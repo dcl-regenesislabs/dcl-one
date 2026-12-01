@@ -2803,6 +2803,11 @@ pub fn process_startup_scenes(
                 None => StartupAttempt::Resolving { n, lookup },
                 Some(Ok((hash, pid))) => {
                     info!("added startup scene from {pid}");
+                    // a retry asks the scene's server again, rather than the failures the last
+                    // attempt left in memory
+                    if n > 1 {
+                        ipfas.ipfs().forget_failed_scene(&hash);
+                    }
                     let source = PortableSource {
                         ens: Some(scene.source.clone()),
                         ..PortableSource::new(pid, None, None, scene.super_user)
@@ -3692,24 +3697,34 @@ mod startup_scene_tests {
         Hangs,
     }
 
-    /// What a worlds server was asked: its `/about`, and preview sockets.
+    /// What a worlds server was asked: its `/about`, the scene's entity, and preview sockets.
     #[derive(Default)]
     struct Requests {
         about: AtomicU32,
+        entity: AtomicU32,
         sockets: AtomicU32,
     }
 
-    /// A worlds server on loopback. Returns its url and what it was asked.
+    /// A worlds server on loopback, which serves its scene's content too and has no entity for
+    /// it. Returns its url and what it was asked.
     fn worlds_server(about: About) -> (String, Arc<Requests>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Requests::default());
         let asked = requests.clone();
+        let content = format!("{url}/contents/");
         std::thread::spawn(move || {
             let mut held = Vec::new();
             for mut stream in listener.incoming().flatten() {
                 let mut request = [0; 4096];
                 let read = stream.read(&mut request).unwrap_or(0);
+                if request[..read].starts_with(b"GET /contents/bafymovement ") {
+                    asked.entity.fetch_add(1, Ordering::SeqCst);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                    );
+                    continue;
+                }
                 if !request[..read].starts_with(b"GET /about ") {
                     // a preview socket's upgrade, refused
                     asked.sockets.fetch_add(1, Ordering::SeqCst);
@@ -3729,7 +3744,9 @@ mod startup_scene_tests {
                             .to_owned()
                     }
                     About::FailsFirst(_) => {
-                        let about = r#"{"configurations":{"scenesUrn":["urn:decentraland:entity:bafymovement?=&baseUrl=https://content.example/contents/"]}}"#;
+                        let about = format!(
+                            r#"{{"configurations":{{"scenesUrn":["urn:decentraland:entity:bafymovement?=&baseUrl={content}"]}}}}"#
+                        );
                         format!(
                             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{about}",
                             about.len()
@@ -3750,24 +3767,36 @@ mod startup_scene_tests {
         started: u32,
     }
 
-    /// Stands in for the scene lifecycle: it spawns an entity for each portable that has none, its
-    /// content failing to load the first `failures` times and loaded at once after (a loaded scene
-    /// has no `SceneLoading`), and despawns a scene no longer a portable.
+    /// Stands in for the scene lifecycle: it spawns an entity for each portable that has none and
+    /// reads its entity from its server, as the scene loader does, its content failing to load the
+    /// first `failures` times and loaded at once after (a loaded scene has no `SceneLoading`), and
+    /// despawns a scene no longer a portable.
     fn scene_lifecycle(
         mut commands: Commands,
         portables: Res<PortableScenes>,
         scenes: Query<(Entity, &SceneHash)>,
         mut loads: ResMut<ContentLoads>,
+        ipfas: IpfsAssetServer,
     ) {
         for (entity, hash) in &scenes {
             if !portables.contains_key(&hash.0) {
                 commands.entity(entity).despawn();
             }
         }
-        for (hash, _) in portables.iter() {
+        for (hash, source) in portables.iter() {
             if scenes.iter().any(|(_, scene)| &scene.0 == hash) {
                 continue;
             }
+            // the loader registers the scene's server under its hash, then reads its entity
+            let _ = ipfas.load_urn::<EntityDefinition>(&source.pid);
+            let ipfs = ipfas.ipfs().clone();
+            let entity =
+                PathBuf::from(&IpfsPath::new_from_urn::<EntityDefinition>(&source.pid).unwrap());
+            IoTaskPool::get()
+                .spawn_compat(async move {
+                    let _ = ipfs.read(&entity).await;
+                })
+                .detach();
             let mut scene = commands.spawn(SceneHash(hash.clone()));
             if loads.started < loads.failures {
                 scene.insert(SceneLoading::Failed);
@@ -3779,20 +3808,23 @@ mod startup_scene_tests {
     /// An app that runs `process_startup_scenes` on `source`, 100 ms of real time a frame, its
     /// content failing to load the first `content_failures` times.
     fn startup_app(source: String, content_failures: u32, preview: bool) -> App {
+        let ipfs = IpfsIo::new(
+            false,
+            Box::new(MemoryAssetReader { root: default() }),
+            None,
+            default(),
+            1,
+            tokio::sync::mpsc::unbounded_channel().0,
+        );
+        ipfs.set_realm_about(ServerAbout::default());
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<EntityDefinition>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 100,
             )))
             .insert_resource(IpfsResource {
-                inner: Arc::new(IpfsIo::new(
-                    false,
-                    Box::new(MemoryAssetReader { root: default() }),
-                    None,
-                    default(),
-                    1,
-                    tokio::sync::mpsc::unbounded_channel().0,
-                )),
+                inner: Arc::new(ipfs),
             })
             .init_resource::<PortableScenes>()
             .add_event::<PreviewCommand>()
@@ -3902,6 +3934,20 @@ mod startup_scene_tests {
         let (url, requests) = worlds_server(About::FailsFirst(0));
         assert_eq!(load(url, 2), loaded(3));
         assert_eq!(requests.about.load(Ordering::SeqCst), 3);
+    }
+
+    /// A retry asks the content server again, rather than taking the failure its last attempt
+    /// left in memory for an answer.
+    #[test]
+    fn a_startup_scene_tried_again_asks_its_content_server_again() {
+        let (url, requests) = worlds_server(About::FailsFirst(0));
+        assert_eq!(load(url, 1), loaded(2));
+        // each read runs on a task of its own: give the second one the time to arrive
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && requests.entity.load(Ordering::SeqCst) < 2 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(requests.entity.load(Ordering::SeqCst), 2);
     }
 
     /// Content that keeps failing is given up after three attempts, and leaves the portables.

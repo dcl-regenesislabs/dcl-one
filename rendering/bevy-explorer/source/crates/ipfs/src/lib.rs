@@ -1784,6 +1784,25 @@ impl IpfsIo {
             .collect()
     }
 
+    /// Forgets the failed downloads of scene `hash`, its entity and the content files it names, so
+    /// the next read of each asks its server again; other urls' failures stay remembered.
+    // note - blocking. use from a blockable thread
+    pub fn forget_failed_scene(&self, hash: &str) {
+        let context = self.context.blocking_read();
+        let Some(base_url) = context.contents_base_url(hash) else {
+            return;
+        };
+        let files = context
+            .entities
+            .get(hash)
+            .into_iter()
+            .flat_map(|entity| entity.collection.0.values().map(String::as_str));
+        let mut failed = self.failed_remotes.lock_ignore_poison();
+        for content in std::iter::once(hash).chain(files) {
+            failed.forget(&format!("{base_url}{content}"));
+        }
+    }
+
     // note - blocking. use from a blockable thread
     pub fn content_url(&self, file_path: &str, content_hash: &str) -> Option<String> {
         let ipfs_path = IpfsPath::new(IpfsType::new_content_file(

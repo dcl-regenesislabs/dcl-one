@@ -2239,6 +2239,41 @@ fn a_scene_animation_with_an_unusable_transition_time_plays_with_a_sane_one() {
     }
 }
 
+/// a scene animation asked for at a NaN speed plays at 1, and a NaN or negative seek starts it
+/// from the top: the avatar moves, and the scene reads a speed and a playback time back
+#[test]
+fn a_scene_animation_with_a_nan_speed_or_seek_plays_from_a_sane_one() {
+    for (speed, seek) in [(f32::NAN, None), (1.0, Some(f32::NAN)), (1.0, Some(-1.0))] {
+        let (app, _, body) = play_scene_walk(common::structs::SceneDrivenAnimationRequest {
+            r#loop: true,
+            speed,
+            transition_seconds: 0.2,
+            seek,
+            ..Default::default()
+        });
+
+        let world = app.world();
+        let case = format!("speed {speed}, seek {seek:?}");
+        let feedback = world
+            .resource::<common::structs::SceneDrivenAnimationFeedback>()
+            .state
+            .clone()
+            .expect("the scene reads its animation back");
+        assert_eq!(
+            (feedback.speed, feedback.playback_time),
+            (1.0, 0.0),
+            "{case}: the scene reads"
+        );
+        let player = world.get::<AnimationPlayer>(body).unwrap();
+        let (_, animation) = player.playing_animations().next().unwrap();
+        assert_eq!(
+            (animation.speed(), animation.seek_time()),
+            (1.0, 0.0),
+            "{case}: the body plays"
+        );
+    }
+}
+
 /// a scene's animated model that is no emote with a prop (no clip named for a prop: a door, a
 /// character) gets no copy
 #[cfg(feature = "explorer")]

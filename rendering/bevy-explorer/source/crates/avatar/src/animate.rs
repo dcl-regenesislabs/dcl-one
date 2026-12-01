@@ -116,6 +116,21 @@ fn scene_transition_seconds(seconds: f32) -> f32 {
         EMOTE_TRANSITION_SECONDS
     }
 }
+
+/// A scene's animation speed as a clip plays it: NaN or an infinite one plays at 1, as a clip
+/// with no speed does.
+fn scene_speed(speed: f32) -> f32 {
+    if speed.is_finite() {
+        speed
+    } else {
+        1.0
+    }
+}
+
+/// A scene's seek (seconds) as a clip takes it: a NaN or negative one is the top.
+fn scene_seek(seek: Option<f32>) -> Option<f32> {
+    seek.map(|seek| if seek >= 0.0 { seek } else { 0.0 })
+}
 /// The evaluator blends every playing clip by weighted average, and the locomotion transitions
 /// always sum to weight 1, so an upper-body clip at weight `s / (1 - s)` gets share `s` of the
 /// bones it animates. Capped short of 1 to keep the weight finite; the remaining locomotion share
@@ -1079,11 +1094,15 @@ pub(crate) fn animate(
                     restart: is_new_anim,
                     ..Default::default()
                 },
-                speed: req.speed,
+                speed: scene_speed(req.speed),
                 transition_seconds: scene_transition_seconds(req.transition_seconds),
                 initial_audio_mark: None,
                 overridable: req.idle,
-                pending_seek: if scene_anim_changed { req.seek } else { None },
+                pending_seek: if scene_anim_changed {
+                    scene_seek(req.seek)
+                } else {
+                    None
+                },
                 source: ActiveEmoteSource::SceneMovementAnim,
                 scene_anim_src: Some(req.src.clone()),
                 fallback: Some(Box::new(velocity_emote)),

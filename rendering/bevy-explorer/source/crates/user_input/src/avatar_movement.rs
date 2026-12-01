@@ -557,6 +557,11 @@ impl<C: Component + Clone + FromConfig> ActivePlayerComponent<C> {
                 continue;
             };
 
+            // what a scene set in the tick it broke on is not taken either
+            if ctx.broken() {
+                continue;
+            }
+
             // prioritise newer portables
             if ctx.is_portable && ctx.start_tick <= current_choice.scene_start_tick {
                 continue;
@@ -1391,6 +1396,28 @@ mod tests {
 
         break_scene(&mut app, scene);
         assert_eq!(requested(&mut app), Vec3::ZERO);
+    }
+
+    /// Nor does the velocity it set in the tick it broke on.
+    #[test]
+    fn a_scene_that_breaks_on_the_tick_it_sets_the_velocity_does_not_drive_the_player() {
+        let (mut app, scene, player) = a_scene_sets_on_the_player(
+            AvatarMovement {
+                velocity: Vec3::new(0.0, 0.0, 5.0),
+                ..default()
+            },
+            ActivePlayerComponent::<AvatarMovement>::pick_latest_frame_only_by_priority,
+        );
+        break_scene(&mut app, scene);
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<ActivePlayerComponent<AvatarMovement>>(player)
+                .unwrap()
+                .component
+                .requested_velocity(),
+            Vec3::ZERO
+        );
     }
 
     /// Nor do its input modifier and locomotion settings still apply.

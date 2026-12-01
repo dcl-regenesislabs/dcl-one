@@ -2179,47 +2179,62 @@ fn an_upper_body_clip_takes_the_preloaded_prop() {
     assert_eq!(hidden_copies(world, player), 1, "and the next copy is made");
 }
 
-/// a scene animation whose transition time no `Duration` holds (NaN, negative, infinite) plays
-/// with a sane one: the default for NaN, a cut for a negative one, the cap for an infinite one
+/// The player playing a walk clip that a scene asks for with `request`'s loop, speed, transition
+/// time and seek, after the frame it is asked for; and its body.
+fn play_scene_walk(request: common::structs::SceneDrivenAnimationRequest) -> (App, Entity, Entity) {
+    let walk = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:4").unwrap();
+    let case = format!("{request:?}");
+    let (mut app, player, body) = app_with_emote_player();
+    app.add_event::<common::structs::EmoteLifecycleEvent>()
+        .add_systems(Update, animate::animate.before(Play));
+    let world = app.world_mut();
+    let gltf = plain_emote_gltf(world);
+    let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
+    register_test_emote_gltf(world, walk.as_str(), gltf);
+    world
+        .entity_mut(player)
+        .insert(common::structs::AvatarDynamicState::default());
+    // the avatar's animation state is set up
+    app.update();
+
+    app.world_mut()
+        .entity_mut(player)
+        .insert(common::structs::SceneDrivenAnim {
+            active: Some(common::structs::SceneDrivenAnimationRequest {
+                src: "assets/walk.glb".to_owned(),
+                urn: walk.as_str().to_owned(),
+                ..request
+            }),
+        });
+    app.update();
+    assert!(
+        body_plays(app.world(), body, &walk),
+        "{case}: the clip plays"
+    );
+    (app, player, body)
+}
+
+/// a scene animation whose transition time no `Duration` holds plays with a usable one: the
+/// default for NaN, an infinite one or one too long to hold, a cut for a negative one; a long one
+/// is kept
 #[test]
 fn a_scene_animation_with_an_unusable_transition_time_plays_with_a_sane_one() {
-    let walk = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:4").unwrap();
     for (asked, expected) in [
         (f32::NAN, 0.2),
         (-1.0, 0.0),
         (f32::NEG_INFINITY, 0.0),
-        (f32::INFINITY, 10.0),
+        (f32::INFINITY, 0.2),
+        (f32::MAX, 0.2),
+        (30.0, 30.0),
     ] {
-        let (mut app, player, body) = app_with_emote_player();
-        app.add_event::<common::structs::EmoteLifecycleEvent>()
-            .add_systems(Update, animate::animate.before(Play));
-        let world = app.world_mut();
-        let gltf = plain_emote_gltf(world);
-        let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
-        register_test_emote_gltf(world, walk.as_str(), gltf);
-        world
-            .entity_mut(player)
-            .insert(common::structs::AvatarDynamicState::default());
-        // the avatar's animation state is set up
-        app.update();
+        let (app, player, _) = play_scene_walk(common::structs::SceneDrivenAnimationRequest {
+            r#loop: true,
+            speed: 1.0,
+            transition_seconds: asked,
+            ..Default::default()
+        });
 
-        app.world_mut()
-            .entity_mut(player)
-            .insert(common::structs::SceneDrivenAnim {
-                active: Some(common::structs::SceneDrivenAnimationRequest {
-                    src: "assets/walk.glb".to_owned(),
-                    urn: walk.as_str().to_owned(),
-                    r#loop: true,
-                    speed: 1.0,
-                    transition_seconds: asked,
-                    ..Default::default()
-                }),
-            });
-        app.update();
-
-        let world = app.world_mut();
-        assert!(body_plays(world, body, &walk), "{asked}: the clip plays");
-        let active = world.get::<animate::ActiveEmote>(player).unwrap();
+        let active = app.world().get::<animate::ActiveEmote>(player).unwrap();
         assert_eq!(active.transition_seconds(), expected, "{asked}");
     }
 }

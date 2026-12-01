@@ -102,18 +102,18 @@ pub const LOWER_BODY_BONES: [&str; 9] = [
 ];
 
 /// A triggered emote's crossfade: the full-body one when nothing asks for another (and for a
-/// scene's NaN one), and the upper-body one, in and out.
+/// scene's one that no `Duration` holds), and the upper-body one, in and out.
 const EMOTE_TRANSITION_SECONDS: f32 = 0.2;
-/// Longest full-body crossfade a scene can ask for; an infinite one gets this.
-const MAX_SCENE_TRANSITION_SECONDS: f32 = 10.0;
 
-/// A scene's full-body transition time as a `Duration` holds it: NaN takes the default, a negative
-/// one cuts, and the rest is capped.
+/// A scene's full-body transition time as a `Duration` holds it: a negative one cuts, and NaN, an
+/// infinite one or one too long to hold take the default; the rest is kept.
 fn scene_transition_seconds(seconds: f32) -> f32 {
-    if seconds.is_nan() {
-        EMOTE_TRANSITION_SECONDS
+    if seconds < 0.0 {
+        0.0
+    } else if Duration::try_from_secs_f32(seconds).is_ok() {
+        seconds
     } else {
-        seconds.clamp(0.0, MAX_SCENE_TRANSITION_SECONDS)
+        EMOTE_TRANSITION_SECONDS
     }
 }
 /// The evaluator blends every playing clip by weighted average, and the locomotion transitions

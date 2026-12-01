@@ -318,11 +318,9 @@ impl NametagContent {
 
     /// What a system scene's avatar shows: the tag the scene put on it. A claimed NAME carries
     /// the verified badge and no suffix; one that isn't, the end of the avatar's id, as a scene
-    /// avatar's does. The colour is the given one, each channel held to 0..=1, else the engine's
-    /// for that name, which is also what a colour with a channel that isn't a number (NaN or
-    /// infinite) gets. The id is read in lower case, as a player's address is for their own tag,
-    /// so a checksummed address gives the same hue and suffix. `None` for a blank name, which
-    /// asks for no tag.
+    /// avatar's does. The colour is the given one, else the engine's for that name. The id is
+    /// read in lower case, as a player's address is for their own tag, so a checksummed address
+    /// gives the same hue and suffix. `None` for a blank name, which asks for no tag.
     fn from_system(tag: &AvatarShapeNametag, shape: &PbAvatarShape) -> Option<Self> {
         let name = tag.name.split('#').next().unwrap_or_default().trim();
         if name.is_empty() {
@@ -331,14 +329,8 @@ impl NametagContent {
         let name = capped(name, MAX_NAME_CHARS);
         let id = shape.id.to_lowercase();
         let color = match &tag.color {
-            Some(color) if [color.r, color.g, color.b].iter().all(|c| c.is_finite()) => {
-                Color::srgb(
-                    color.r.clamp(0.0, 1.0),
-                    color.g.clamp(0.0, 1.0),
-                    color.b.clamp(0.0, 1.0),
-                )
-            }
-            _ => name_color(&name, &id, tag.claimed),
+            Some(color) => Color::srgb(color.r, color.g, color.b),
+            None => name_color(&name, &id, tag.claimed),
         };
         Some(Self {
             color,
@@ -634,18 +626,19 @@ fn resolve_content(
 #[derive(Component, Default)]
 pub(crate) struct PendingSystemNametags(HashMap<SceneEntityId, Option<AvatarShapeNametag>>);
 
-/// The system scenes' words on their avatars' tags that the engine found no system scene for as
-/// they arrived: the scene that sent one was gone (or isn't a system scene). A word already
-/// waiting on its scene ([`PendingSystemNametags`]) goes with that scene without being counted.
-/// Read by `/nametag_state`.
+/// The nametag words the engine found no system scene for as they arrived: the scene that sent
+/// one was gone, or isn't a system scene. A word already waiting on its scene
+/// ([`PendingSystemNametags`]) goes with that scene without being counted. Read by
+/// `/nametag_state`.
 #[derive(Resource, Default)]
 pub(crate) struct DroppedSystemNametags(pub u64);
 
 /// A system scene's word on the tag of one of its avatars: put on it, or taken away. Only the
 /// last word on an entity in an engine update counts. The word names the scene that sent it, and
 /// the entity is read in that scene's own context, so no other scene's entity can be reached,
-/// another system scene's included (one going as another comes). A word whose scene is gone is
-/// dropped, and counted ([`DroppedSystemNametags`]): its entities went with it. The scene's word
+/// another system scene's included (one going as another comes). A word whose scene is gone, or
+/// isn't a system scene, is dropped and counted ([`DroppedSystemNametags`]): a gone scene's
+/// entities went with it. The scene's word
 /// can come before the engine has the entity: it waits on the scene's root
 /// ([`PendingSystemNametags`]) until the scene names the entity, and a tag waiting for an entity
 /// that died is dropped; a word to take it away has nothing to wait for. The scene's
@@ -723,7 +716,7 @@ fn set_system_scene_nametags(
     let lost: usize = words.values().map(Vec::len).sum();
     if lost > 0 {
         dropped.0 += lost as u64;
-        warn!("{lost} nametag words from a system scene that is gone: dropped");
+        warn!("{lost} nametag words from a scene that is gone or isn't a system scene: dropped");
     }
 }
 

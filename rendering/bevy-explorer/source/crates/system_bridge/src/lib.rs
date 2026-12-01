@@ -316,8 +316,10 @@ pub struct NativeUi {
 impl SystemApi {
     /// The message as the engine takes it from the scene whose root is `root`: a word that names
     /// the scene it comes from (`SetAvatarShapeNametag`) is stamped with `root`, whatever the
-    /// scene wrote. A relay between a scene and the engine, which knows which scene its channel
-    /// serves, passes every message through this, so one system scene can't speak for another.
+    /// scene wrote. The web relay, which knows which scene its channel serves, passes every
+    /// message through this, so one system scene can't speak for another; natively the op fills
+    /// the scene from its own context, which a scene's code can't write. A new variant that names
+    /// its scene must be stamped here too.
     pub fn from_scene(self, root: Entity) -> Self {
         match self {
             SystemApi::SetAvatarShapeNametag {

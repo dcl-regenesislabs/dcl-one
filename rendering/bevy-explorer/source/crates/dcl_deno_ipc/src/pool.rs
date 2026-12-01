@@ -265,7 +265,7 @@ pub(crate) struct HostCommand {
 }
 
 impl HostCommand {
-    fn scene_host(endpoint: &str, placement: Placement) -> anyhow::Result<Self> {
+    pub(super) fn scene_host(endpoint: &str, placement: Placement) -> anyhow::Result<Self> {
         let mut program = std::env::current_exe().context("locate the scene host binary")?;
         program.pop();
 

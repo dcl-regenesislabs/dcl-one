@@ -492,8 +492,8 @@ importers:
         specifier: 8.7.0
         version: 8.7.0(@babylonjs/core@8.7.0)(babylonjs-gltf2interface@8.7.0)
       '@dcl-regenesislabs/bevy-explorer-web':
-        specifier: 0.1.0-43959247338.commit-0e22732
-        version: 0.1.0-43959247338.commit-0e22732
+        specifier: 0.1.0-46680603277.commit-a5f3605
+        version: 0.1.0-46680603277.commit-a5f3605
       '@dcl/ecs':
         specifier: 7.29.0
         version: 7.29.0
@@ -781,8 +781,8 @@ packages:
       '@babylonjs/core': ^8.0.0
       babylonjs-gltf2interface: ^8.0.0
 
-  '@dcl-regenesislabs/bevy-explorer-web@0.1.0-43959247338.commit-0e22732':
-    resolution: {integrity: sha512-kcihVWzI6064FmUv1k668xQxM6mSxXEPxOi1hDNLv7oOlN35TjUQAS2F8T8omhsUM8UpoEk0XkTiZzAIHNv7dQ==}
+  '@dcl-regenesislabs/bevy-explorer-web@0.1.0-46680603277.commit-a5f3605':
+    resolution: {integrity: sha512-FF6jQwbei4dNKC4+7YAnclREDdzGd4CY6sX4CczC4d4rNe88a9k/dJ8zRpXZ6rywHl8aShxvJXu2rS8MYT5BUg==}
 
   '@dcl/asset-packs@2.21.0':
     resolution: {integrity: sha512-Gt22ZKWyJra9YUCPTwiiCVLcNArw9m3Y/oPnVo1XNHhw8aCNfN3l7JEmsNnt9jFRy3ukXnK7qNzBG9xi5foEzA==}
@@ -5226,7 +5226,7 @@ snapshots:
       '@babylonjs/core': 8.7.0
       babylonjs-gltf2interface: 8.7.0
 
-  '@dcl-regenesislabs/bevy-explorer-web@0.1.0-43959247338.commit-0e22732': {}
+  '@dcl-regenesislabs/bevy-explorer-web@0.1.0-46680603277.commit-a5f3605': {}
 
   '@dcl/asset-packs@2.21.0(@dcl/ecs@7.29.0)':
     dependencies:

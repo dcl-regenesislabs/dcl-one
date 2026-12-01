@@ -56,7 +56,10 @@ pub async fn registry_layout(
     world_name: &str,
     denylist: &crate::content::Denylist,
 ) -> Result<Option<store::WorldManifest>, ApiError> {
-    let world = parse_world(world_name)?;
+    // A name this area cannot hold is not this node's world: the source answers it.
+    let Ok(world) = parse_world(world_name) else {
+        return Ok(None);
+    };
     let empty = store::WorldManifest {
         parcels: Vec::new(),
         spawn_coordinates: None,

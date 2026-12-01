@@ -168,12 +168,8 @@ mod tests {
         let (tick_tx, mut ticks) = tokio::sync::mpsc::channel(1);
         let (registration_tx, mut registrations) = tokio::sync::mpsc::channel(1);
         let live = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let sender = SceneResponseSender::for_native_ipc(
-            SceneId::DUMMY,
-            tick_tx,
-            registration_tx,
-            live,
-        );
+        let sender =
+            SceneResponseSender::for_native_ipc(SceneId::DUMMY, tick_tx, registration_tx, live);
         let mut state = TestState::default();
         state.put(sender.clone());
 

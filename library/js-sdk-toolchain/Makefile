@@ -92,7 +92,7 @@ format:
 	$(PNPM) exec prettier --write "**/*.{js,ts,tsx,json}" --loglevel=error
 
 install-protobuf:
-	curl -OL https://github.com/protocolbuffers/protobuf/releases/download/v$(PROTOBUF_VERSION)/$(PROTOBUF_ZIP)
+	curl -fSL --retry 5 --retry-delay 2 --retry-all-errors -o $(PROTOBUF_ZIP) https://github.com/protocolbuffers/protobuf/releases/download/v$(PROTOBUF_VERSION)/$(PROTOBUF_ZIP)
 	unzip -o $(PROTOBUF_ZIP) -d node_modules/.bin/protobuf
 	rm $(PROTOBUF_ZIP)
 	chmod +x $(PROTOC_DOWNLOADED)

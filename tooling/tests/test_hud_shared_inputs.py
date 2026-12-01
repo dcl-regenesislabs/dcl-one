@@ -14,6 +14,12 @@ import unittest
 from unittest.mock import patch
 from hud_manifest_fixture import seal, SHARED, WEB, MANIFEST, corpus_files, index_corpus_payload, corpus_manifest
 
+# What the native bundle exports the movement scene from, under the Explorer source.
+MOVEMENT_SCENE_FILES = tuple('movement-scene/' + name for name in (
+    'src/index.ts', 'assets/clip.glb', 'scene.json', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
+    'tsconfig.json'))
+MOVEMENT_SCENE_INPUTS = (*MOVEMENT_SCENE_FILES, 'scripts/movement-scene-export.mjs')
+
 SPEC = importlib.util.spec_from_file_location('hud_inputs', Path(__file__).parents[1] / 'hud_shared_inputs.py')
 reader = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(reader)
@@ -131,8 +137,7 @@ class CheckedGraphTests(unittest.TestCase):
         executable.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$NATIVE_CALLS"\n')
         executable.chmod(0o755)
         for name in ('assets/react-hud/app.html', 'assets/bridge-scene/BevyExplorerUI/about',
-                     'assets/movement-scene/MovementScene/about', 'movement-scene/src/index.ts',
-                     'movement-scene/assets/clip.glb', 'movement-scene/scene.json'):
+                     'assets/movement-scene/MovementScene/about', *MOVEMENT_SCENE_INPUTS):
             self.write(str(source.relative_to(self.root) / name), 'built fixture')
         (source / 'crates/system_api_types').mkdir(parents=True, exist_ok=True)
         stamp = source / 'target/.bundle-native-stamp'
@@ -174,19 +179,31 @@ class CheckedGraphTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertFalse(calls.exists())
 
-    def test_native_movement_scene_edit_or_missing_export_rebuilds(self):
+    def test_native_movement_scene_edit_deletion_or_missing_export_rebuilds(self):
         source, calls, tools, recipe, env = self.native_recipe()
         run = lambda: subprocess.run(['sh', '-c', recipe], cwd=source, env=env, capture_output=True, text=True)
-        for name in ('movement-scene/src/index.ts', 'movement-scene/assets/clip.glb', 'movement-scene/scene.json'):
-            with self.subTest(name=name):
-                self.assertEqual(run().returncode, 0)
-                self.assertFalse(calls.exists())
+        rebuilt = lambda: (run().returncode, calls.exists() and calls.read_text().strip())
+        later = lambda path: os.utime(path, (time.time() + 60, time.time() + 60))
+        now = lambda path: os.utime(path, (time.time(), time.time()))
+        for name in MOVEMENT_SCENE_INPUTS:
+            with self.subTest(changed=name):
+                self.assertEqual(rebuilt(), (0, False))
                 self.write(str(source.relative_to(self.root) / name), 'changed movement scene')
-                os.utime(source / name, (time.time() + 60, time.time() + 60))
-                self.assertEqual(run().returncode, 0)
-                self.assertEqual(calls.read_text().strip(), 'bundle-native')
+                later(source / name)
+                self.assertEqual(rebuilt(), (0, 'bundle-native'))
                 calls.unlink()
-                os.utime(source / name, (time.time(), time.time()))
+                now(source / name)
+        # a deleted file changes only its directory
+        for name in MOVEMENT_SCENE_FILES:
+            with self.subTest(deleted=name):
+                (source / name).unlink()
+                later((source / name).parent)
+                self.assertEqual(rebuilt(), (0, 'bundle-native'))
+                calls.unlink()
+                self.write(str(source.relative_to(self.root) / name), 'built fixture')
+                now(source / name)
+                now((source / name).parent)
+                self.assertEqual(rebuilt(), (0, False))
         (source / 'assets/movement-scene/MovementScene/about').unlink()
         self.assertEqual(run().returncode, 0)
         self.assertEqual(calls.read_text().strip(), 'bundle-native')

@@ -46,7 +46,8 @@ bundle-native: ts-bindings
     cd movement-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts && {{pnpm}} run export-native
     mkdir -p target && touch target/.bundle-native-stamp
 
-# bundle only if react-web, its checked shared dependency graph, the movement scene
+# bundle only if react-web, its checked shared dependency graph, the movement scene (its
+# directories too: a deleted file changes only its directory), its export script
 # or the Rust structs behind its generated types changed since the last successful bundle
 _bundle-native-if-stale:
     #!/usr/bin/env sh
@@ -62,7 +63,8 @@ _bundle-native-if-stale:
        && [ -f "$stamp" ] && [ -f assets/react-hud/app.html ] \
        && [ -f assets/bridge-scene/BevyExplorerUI/about ] \
        && [ -f assets/movement-scene/MovementScene/about ] \
-       && [ -z "$(find react-web crates/system_api_types movement-scene/src movement-scene/assets movement-scene/scene.json -name node_modules -prune -o -type f -newer "$stamp" -print | head -n 1)" ]; then
+       && [ -z "$(find react-web crates/system_api_types -name node_modules -prune -o -type f -newer "$stamp" -print | head -n 1)" ] \
+       && [ -z "$(find movement-scene scripts/movement-scene-export.mjs \( -name node_modules -o -name bin \) -prune -o -newer "$stamp" -print | head -n 1)" ]; then
         echo "HUD sources unchanged; skipping bundle (just bundle-native to force)"
     else
         just bundle-native

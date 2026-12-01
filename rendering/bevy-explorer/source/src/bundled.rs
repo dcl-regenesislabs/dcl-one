@@ -45,18 +45,30 @@ pub fn default_portables(launch: &mut LaunchOptions, roots: impl IntoIterator<It
 }
 
 /// Where a native binary finds the scenes and pages it ships in `assets/`: the executable's
-/// directory first, so a packaged build runs its own, then the working directory and the checkout
-/// (a `cargo run`, whose executable sits in `target/` without them).
+/// directory, so a packaged build runs its own; a debug build then looks in the working directory
+/// and the checkout too (a `cargo run`, whose executable sits in `target/` without them).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn bundle_roots() -> Vec<PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-        .into_iter()
-        .chain([
+    search_roots(
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf)),
+        cfg!(debug_assertions),
+    )
+}
+
+/// `exe_dir`, then for a `debug` build the working directory and the checkout.
+#[cfg(not(target_arch = "wasm32"))]
+fn search_roots(exe_dir: Option<PathBuf>, debug: bool) -> Vec<PathBuf> {
+    let checkout = debug.then(|| {
+        [
             PathBuf::from("."),
             PathBuf::from(env!("CARGO_MANIFEST_DIR")),
-        ])
+        ]
+    });
+    exe_dir
+        .into_iter()
+        .chain(checkout.into_iter().flatten())
         .collect()
 }
 
@@ -118,10 +130,21 @@ mod tests {
         );
     }
 
-    /// The scenes beside the executable come first: an export in the working directory, or at
-    /// the path the build was compiled from, does not replace the ones the build ships.
+    /// A build searches beside its executable first, and a release build only there: an export in
+    /// its working directory, or at the path it was compiled from, never replaces the scenes it
+    /// ships nor stands in for missing ones. A debug build (`cargo run`) looks there after.
     #[test]
-    fn the_executables_directory_is_searched_first() {
+    fn a_release_build_searches_only_beside_its_executable() {
+        let exe = PathBuf::from("beside-the-executable");
+        assert_eq!(search_roots(Some(exe.clone()), false), [exe.clone()]);
+        assert_eq!(
+            search_roots(Some(exe.clone()), true),
+            [
+                exe,
+                PathBuf::from("."),
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            ]
+        );
         let exe = std::env::current_exe().unwrap();
         assert_eq!(bundle_roots().first().map(PathBuf::as_path), exe.parent());
     }

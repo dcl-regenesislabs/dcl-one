@@ -889,3 +889,189 @@ describe("the mobile app's sign-in (handoff)", () => {
     expect(magic.start).toHaveBeenCalledWith(MAGIC_KEY, "google", `/auth/mobile?authRequestId=${REQUEST}`, MOBILE);
   });
 });
+
+describe("a device clock the sign-in relay disagrees with", () => {
+  // jsdom has no modal dialogs: opening and closing only toggle `open`, so the dialog's role shows.
+  const nativeShowModal = HTMLDialogElement.prototype.showModal;
+  const nativeClose = HTMLDialogElement.prototype.close;
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+      this.open = false;
+    };
+  });
+  afterEach(() => {
+    HTMLDialogElement.prototype.showModal = nativeShowModal;
+    HTMLDialogElement.prototype.close = nativeClose;
+  });
+
+  const behind = (minutes: number) =>
+    vi.fn(async (url: string) =>
+      url.endsWith("/health/live")
+        ? new Response(JSON.stringify({ timestamp: Date.now() + minutes * 60_000 }), { status: 200 })
+        : new Response("{}", { status: 404 }),
+    );
+
+  async function signInWithEmail(props: Partial<Parameters<typeof LoginPage>[0]> = {}) {
+    render(<LoginPage redirectTo="/shop" layoutVariant={null} magicApiKey={MAGIC_KEY} authApiUrl="/auth-api" {...props} />);
+    await openCodeModal();
+    await act(async () => {
+      fireEvent.paste(screen.getByTestId("otp-input-0"), { clipboardData: { getData: () => "123456" } });
+    });
+  }
+
+  it("warns once the session is made, and goes on only when the reader continues", async () => {
+    vi.stubGlobal("fetch", behind(5));
+    await signInWithEmail();
+    const modal = await screen.findByRole("dialog", { name: "Device Clock Out of Sync" });
+    // The shared dialog, not one of the page's own.
+    expect(modal.tagName).toBe("DIALOG");
+    expect(assign).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(within(modal).getByRole("button", { name: "Continue to site" }));
+    });
+    expect(assign).toHaveBeenCalledWith("/shop");
+  });
+
+  it("goes straight on when the clocks agree, or when the page has no relay to ask", async () => {
+    vi.stubGlobal("fetch", behind(0));
+    await signInWithEmail();
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/shop"));
+    expect(screen.queryByRole("dialog", { name: "Device Clock Out of Sync" })).toBeNull();
+    cleanup();
+    assign.mockClear();
+
+    const fetchMock = behind(5);
+    vi.stubGlobal("fetch", fetchMock);
+    await signInWithEmail({ authApiUrl: undefined });
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/shop"));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("goes on when the relay can't be asked: the check only warns, it never blocks", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    await signInWithEmail();
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/shop"));
+    expect(screen.queryByRole("dialog", { name: "Device Clock Out of Sync" })).toBeNull();
+  });
+
+  it("does nothing with an email code verified after the page was left", async () => {
+    const health = vi.fn(async () => new Response(JSON.stringify({ timestamp: Date.now() }), { status: 200 }));
+    vi.stubGlobal("fetch", health);
+    let verified: (identity: AuthIdentity) => void = () => {};
+    auth.verifyEmailSignIn.mockImplementationOnce(() => new Promise((resolve) => (verified = resolve)));
+    const { unmount } = render(
+      <LoginPage redirectTo="/shop" layoutVariant={null} magicApiKey={MAGIC_KEY} authApiUrl="/auth-api" />,
+    );
+    await openCodeModal();
+    await act(async () => {
+      fireEvent.paste(screen.getByTestId("otp-input-0"), { clipboardData: { getData: () => "123456" } });
+    });
+    unmount();
+    await act(async () => {
+      verified({ signer: SIGNER } as unknown as AuthIdentity);
+    });
+    expect(assign).not.toHaveBeenCalled();
+    expect(health).not.toHaveBeenCalled();
+  });
+
+  it("hands the app nothing for a test account's code verified after the page was left", async () => {
+    let answer: (res: Response) => void = () => {};
+    const fetchMock = vi.fn((url: string) =>
+      url.endsWith("/send-code")
+        ? Promise.resolve(new Response("{}", { status: 200 }))
+        : url.endsWith("/verify-code")
+          ? new Promise<Response>((resolve) => (answer = resolve))
+          : Promise.resolve(new Response(JSON.stringify({ timestamp: Date.now() }), { status: 200 })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const onSignedIn = vi.fn();
+    const ephemeral = `0x${"c".repeat(40)}`;
+    const { unmount } = render(
+      <LoginPage
+        redirectTo="/auth/mobile"
+        layoutVariant={null}
+        magicApiKey={MAGIC_KEY}
+        authApiUrl="/auth-api"
+        handoff={{
+          mobile: { authRequestId: null, userId: null, sessionId: null },
+          sessionMs: 90 * 86_400_000,
+          testAuth: { emailDomain: "test.example", bffUrl: "https://bff.example" },
+          onSignedIn,
+        }}
+      />,
+    );
+    fireEvent.change(screen.getByPlaceholderText("Enter Your Email"), { target: { value: "qa@test.example" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "NEXT" }));
+    });
+    await act(async () => {
+      fireEvent.paste(screen.getByTestId("otp-input-0"), { clipboardData: { getData: () => "123456" } });
+    });
+    unmount();
+    await act(async () => {
+      answer(
+        new Response(
+          JSON.stringify({
+            data: {
+              address: SIGNER,
+              identity: {
+                ephemeralIdentity: { address: ephemeral, privateKey: `0x${"12".repeat(32)}` },
+                expiration: new Date(Date.now() + 86_400_000).toISOString(),
+                authChain: [
+                  { type: "SIGNER", payload: SIGNER, signature: "" },
+                  { type: "ECDSA_EPHEMERAL", payload: `Ephemeral address: ${ephemeral}`, signature: "0xsig" },
+                ],
+              },
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+    });
+    expect(onSignedIn).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.endsWith("/health/live"))).toEqual([]);
+  });
+
+  it("drops the check's answer once the reader has closed the wait, or picked another way in", async () => {
+    for (const inSync of [true, false]) {
+      let answer: (res: Response) => void = () => {};
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+      await signInWithEmail();
+      expect(screen.getByTestId("connection-status").textContent).toBe(
+        "Just a moment, we're verifying your login credentials...",
+      );
+      await act(async () => {
+        fireEvent.click(within(screen.getByTestId("connection-modal")).getByRole("button", { name: "close" }));
+      });
+      await act(async () => {
+        answer(new Response(JSON.stringify({ timestamp: Date.now() + (inSync ? 0 : 5 * 60_000) }), { status: 200 }));
+      });
+      expect(assign, `in sync: ${inSync}`).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog", { name: "Device Clock Out of Sync" })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("warns before handing the mobile app its session too, and hands it over on Continue", async () => {
+    vi.stubGlobal("fetch", behind(5));
+    const onSignedIn = vi.fn();
+    auth.verifyEmailSignIn.mockResolvedValueOnce({ signer: SIGNER } as unknown as AuthIdentity);
+    await signInWithEmail({
+      handoff: { mobile: { authRequestId: null, userId: null, sessionId: null }, sessionMs: 90 * 86_400_000, testAuth: null, onSignedIn },
+    });
+    const modal = await screen.findByRole("dialog", { name: "Device Clock Out of Sync" });
+    expect(onSignedIn).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(within(modal).getByRole("button", { name: "Continue" }));
+    });
+    expect(onSignedIn).toHaveBeenCalledTimes(1);
+  });
+});

@@ -365,6 +365,71 @@ export function magicRequestProvider(
   };
 }
 
+/** The methods a phone wallet paired through WalletConnect answers for an approval: signatures, as the email and social
+ * accounts do. A transaction would run on a chain the card doesn't name, so it isn't sent from here. */
+export const WALLETCONNECT_METHODS: ReadonlySet<string> = new Set(["personal_sign", "eth_signTypedData_v3", "eth_signTypedData_v4"]);
+
+/** The chains a phone wallet is paired on for an approval: the networks Decentraland signs for, mainnets and testnets. */
+const WALLETCONNECT_CHAINS: ReadonlySet<number> = new Set([1, 137, 11155111, 80002]);
+
+/**
+ * The chain a WalletConnect approval pairs and sends on: the reviewed typed data's domain chain, which a wallet checks
+ * the session's chain against (EIP-712's domainSeparator), or Ethereum mainnet for a message, or for typed data whose
+ * domain names no chain. Null for a chain the pairing isn't made on, or typed data that can't be read: refused before
+ * any pairing code is shown.
+ */
+export function walletConnectChainFor(method: string, params: unknown[]): number | null {
+  if (method === "personal_sign") return 1;
+  let typedData: unknown = params[1];
+  if (typeof typedData === "string") {
+    try {
+      typedData = JSON.parse(typedData);
+    } catch {
+      return null;
+    }
+  }
+  if (!typedData || typeof typedData !== "object") return null;
+  const domain = (typedData as { domain?: unknown }).domain;
+  const raw = domain && typeof domain === "object" ? (domain as { chainId?: unknown }).chainId : undefined;
+  if (raw === undefined) return 1;
+  const chainId = chainIdNumber(raw);
+  return chainId !== null && WALLETCONNECT_CHAINS.has(chainId) ? chainId : null;
+}
+
+/**
+ * A phone wallet paired through WalletConnect as the approval's wallet. It answers for the paired account only, and
+ * forwards exactly the reviewed request to the wallet, which shows it in its own prompt; `beforeSign` runs right before
+ * (the review still holds, the request hasn't expired). A transaction is refused, as for the email and social accounts.
+ */
+export function walletConnectRequestProvider(
+  account: string,
+  send: (method: string, params: unknown[]) => Promise<unknown>,
+  beforeSign: SignGuard = () => {},
+): Eip1193Provider {
+  const self = account.toLowerCase();
+  return {
+    async request({ method, params }) {
+      const args = (params ?? []) as unknown[];
+      switch (method) {
+        case "eth_accounts":
+        case "eth_requestAccounts":
+          return [self];
+        case "personal_sign":
+        case "eth_signTypedData_v3":
+        case "eth_signTypedData_v4": {
+          ownAccount(method === "personal_sign" ? args[1] : args[0], self);
+          beforeSign();
+          return send(method, args);
+        }
+        case "eth_sendTransaction":
+          return unsupported("This account can't send this transaction from here.");
+        default:
+          return unsupported(`This account does not support ${method}.`);
+      }
+    },
+  };
+}
+
 /** The code an approval failure is reported with: the wallet's own when it gave one, otherwise a generic one. */
 export function failureCode(err: unknown): number {
   const code = (err as { code?: unknown } | null)?.code;

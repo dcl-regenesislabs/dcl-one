@@ -155,6 +155,147 @@ describe("relayReviewedCall", () => {
       relayReviewedCall(await tipRoute(), SENDER, { provider, rpc: chain(), beforeSign: () => {} }),
     ).rejects.toThrow("without a transaction hash");
   });
+
+  it("tells the page once the signature is in hand, right before the relayer gets it, and sends nothing when the page says no", async () => {
+    const order: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        order.push("post");
+        return new Response(JSON.stringify({ ok: true, txHash: TX_HASH }));
+      }),
+    );
+    const provider = {
+      request: vi.fn(async () => {
+        order.push("signature");
+        return SIGNATURE;
+      }),
+    };
+    const onSigned = vi.fn(() => {
+      order.push("onSigned");
+    });
+    expect(await relayReviewedCall(await tipRoute(), SENDER, { provider, rpc: chain(), beforeSign: () => {}, onSigned })).toBe(
+      TX_HASH,
+    );
+    expect(order).toEqual(["signature", "onSigned", "post"]);
+
+    const posted = relayer();
+    const cancelled = new Error("The WalletConnect session was cancelled.");
+    const error = await relayReviewedCall(await tipRoute(), SENDER, {
+      provider,
+      rpc: chain(),
+      beforeSign: () => {},
+      onSigned: () => {
+        throw cancelled;
+      },
+    }).catch((err: unknown) => err);
+    expect(posted).toHaveLength(0);
+    expect(error).toBeInstanceOf(MetaTransactionError);
+    expect((error as MetaTransactionError).cause).toBe(cancelled);
+    expect((error as MetaTransactionError).indeterminate).toBe(false);
+  });
+
+  it("calls the outcome unknown when the signed call went to the relayer and no answer says what became of it", async () => {
+    const provider = { request: vi.fn(async () => SIGNATURE) };
+    const outcome = async () =>
+      (await relayReviewedCall(await tipRoute(), SENDER, { provider, rpc: chain(), beforeSign: () => {} }).then(
+        () => null,
+        (err: unknown) => err,
+      )) as MetaTransactionError;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    expect((await outcome()).indeterminate, "a lost response").toBe(true);
+    relayer("<html>Gateway Timeout</html>", 504);
+    expect((await outcome()).indeterminate, "a gateway's answer").toBe(true);
+    relayer({ ok: true }, 200);
+    expect((await outcome()).indeterminate, "an answer with no hash").toBe(true);
+    relayer({ ok: true, txHash: "0xfeed" }, 200);
+    expect((await outcome()).indeterminate, "an answer whose hash isn't 32 bytes").toBe(true);
+
+    // A failure before anything was posted is certain.
+    const posted = relayer();
+    const denied = {
+      request: vi.fn(async () => Promise.reject(Object.assign(new Error("User denied message signature"), { code: 4001 }))),
+    };
+    const refusal = (await relayReviewedCall(await tipRoute(), SENDER, { provider: denied, rpc: chain(), beforeSign: () => {} }).then(
+      () => null,
+      (err: unknown) => err,
+    )) as MetaTransactionError;
+    expect(refusal.indeterminate, "the wallet's refusal").toBe(false);
+    expect(posted).toHaveLength(0);
+  });
+
+  it("calls the outcome unknown when the relayer doesn't answer within its deadline, counted from the post", async () => {
+    let posted = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            posted += 1;
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          }),
+      ),
+    );
+    // A slow signature doesn't eat into the relayer's time.
+    const provider = { request: vi.fn(async () => new Promise<string>((resolve) => setTimeout(() => resolve(SIGNATURE), 40))) };
+    const error = (await relayReviewedCall(await tipRoute(), SENDER, {
+      provider,
+      rpc: chain(),
+      beforeSign: () => {},
+      postTimeoutMs: 30,
+    }).then(
+      () => null,
+      (err: unknown) => err,
+    )) as MetaTransactionError;
+    expect(posted).toBe(1);
+    expect(error).toBeInstanceOf(MetaTransactionError);
+    expect(error.indeterminate).toBe(true);
+    expect((error.cause as Error).name).toBe("TimeoutError");
+  });
+
+  // The node's own answers (catalyst/shop's `POST /transactions`): only `not_sent: true` says nothing went out. The same
+  // `expectation_failed` code answers a relayer that created no transaction and one that broadcast it.
+  it("takes only the relayer's explicit not_sent as certain that nothing went out, and keeps its code either way", async () => {
+    const provider = { request: vi.fn(async () => SIGNATURE) };
+    const outcome = async () =>
+      (await relayReviewedCall(await tipRoute(), SENDER, { provider, rpc: chain(), beforeSign: () => {} }).then(
+        () => null,
+        (err: unknown) => err,
+      )) as MetaTransactionError;
+    const cases: Array<[string, Record<string, unknown>, number, boolean]> = [
+      [
+        "a relayer that created no transaction",
+        { ok: false, not_sent: true, error: "invalid_transaction", message: "Transaction failed: dropped", code: "expectation_failed" },
+        400,
+        false,
+      ],
+      [
+        "a broadcast that failed with its hash recorded",
+        { ok: false, error: "expectation_failed", message: "Transaction failed: dropped", code: "expectation_failed" },
+        500,
+        true,
+      ],
+      ["a relayer that timed out, keeping the reservation", { ok: false, error: "unknown", message: "Relayer timed out", code: "unknown" }, 504, true],
+      [
+        "a coded refusal forwarded from an upstream relay, which never says not_sent",
+        { ok: false, message: "Invalid contract address", code: "invalid_contract_address" },
+        400,
+        true,
+      ],
+    ];
+    for (const [what, envelope, status, indeterminate] of cases) {
+      relayer(envelope, status);
+      const error = await outcome();
+      expect(error, what).toBeInstanceOf(MetaTransactionError);
+      expect(error.indeterminate, what).toBe(indeterminate);
+      expect(error.code, what).toBe(envelope.code);
+      expect(error.message, what).toBe(envelope.message);
+    }
+  });
 });
 
 describe("each kind of account produces a meta-transaction the relayer accepts", () => {

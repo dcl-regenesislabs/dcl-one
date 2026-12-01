@@ -86,6 +86,11 @@ export function authApiClient(authApiUrl: string) {
     return (await validationRequirement(id)) !== false;
   }
 
+  /** Lets go of a response whose body isn't read, so its connection isn't held open. */
+  function discardBody(res: Response): void {
+    if (res.body && !res.bodyUsed) void res.body.cancel().catch(() => {});
+  }
+
   async function postOutcome(id: string, body: OutcomeBody): Promise<Response> {
     return fetch(requestUrl(id, "/outcome"), {
       method: "POST",
@@ -97,7 +102,10 @@ export function authApiClient(authApiUrl: string) {
   async function reportOutcome(id: string, body: OutcomeBody): Promise<null> {
     return withDeadline(
       postOutcome(id, body).then(
-        () => null,
+        (res) => {
+          discardBody(res);
+          return null;
+        },
         () => null,
       ),
       AUTH_API_TIMEOUT_MS,
@@ -105,7 +113,26 @@ export function authApiClient(authApiUrl: string) {
     );
   }
 
-  return { loadRequest, validationRequirement, requiresValidation, postOutcome, reportOutcome };
+  /**
+   * Posts an outcome and says whether the request now has one: true when the server took it, or already held an answer
+   * for the request; false on any other status, a network failure or the deadline, when it may still be pending.
+   */
+  async function deliverOutcome(id: string, body: OutcomeBody): Promise<boolean> {
+    return withDeadline(
+      postOutcome(id, body).then(async (res) => {
+        if (res.ok) {
+          discardBody(res);
+          return true;
+        }
+        const answer = (await res.json().catch(() => null)) as { error?: unknown } | null;
+        return typeof answer?.error === "string" && /already been fulfilled|already has a response/.test(answer.error);
+      }),
+      AUTH_API_TIMEOUT_MS,
+      false,
+    );
+  }
+
+  return { loadRequest, validationRequirement, requiresValidation, postOutcome, reportOutcome, deliverOutcome, discardBody };
 }
 
 export const { loadRequest, validationRequirement, requiresValidation, postOutcome, reportOutcome } =

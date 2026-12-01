@@ -76,6 +76,7 @@ describe("creditsReview", () => {
     expect(await review(typedData, deps({ rate: vi.fn(async () => Promise.reject(new Error("stale"))) }))).toEqual({
       kind: "generic",
       expiresAt: DEADLINE,
+      chainId: POLYGON,
     });
   });
 
@@ -121,7 +122,7 @@ describe("creditsReview", () => {
       ],
     ];
     for (const [what, result] of cases) {
-      expect(await result, what).toEqual({ kind: "generic", expiresAt: DEADLINE });
+      expect(await result, what).toEqual({ kind: "generic", expiresAt: DEADLINE, chainId: POLYGON });
     }
   });
 
@@ -156,7 +157,11 @@ describe("creditsReview", () => {
       expect(d.item, what).not.toHaveBeenCalled();
     }
     // A charge the ledger holds as this item's, but that can't be priced without the rate: nothing to refuse, nothing vouched.
-    expect(await review(manaPurchase, deps({ ...noRate, charge: found(260) }))).toEqual({ kind: "generic", expiresAt: DEADLINE });
+    expect(await review(manaPurchase, deps({ ...noRate, charge: found(260) }))).toEqual({
+      kind: "generic",
+      expiresAt: DEADLINE,
+      chainId: POLYGON,
+    });
   });
 
   it("refuses a purchase whose credit or listing lapsed since it was loaded, rather than drop its deadline", async () => {

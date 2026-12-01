@@ -14,13 +14,27 @@ import type { TransactionRoute } from "./auth-request-route";
 /** The node's own relayer (transactions-api), on the page's origin. */
 export const RELAYER_URL = "/transactions-api/v1";
 
+/**
+ * How long the relayer has to answer a posted call before its outcome is unknown. The node's relay waits up to two
+ * minutes for its relayer to broadcast (150 status checks, 800 ms apart), and answers then: this leaves it room.
+ */
+export const RELAY_POST_DEADLINE_MS = 150_000;
+
 export type RelayDeps = {
   /** The reviewing account's provider: a browser wallet, or the page's own signer for an email or social account. */
   provider: Eip1193Provider;
   rpc: RpcCall;
   /** Checked right before the signature: throws when the review no longer holds (expired, replaced, another account). */
   beforeSign: () => void | Promise<void>;
+  /**
+   * Run once the signature is in hand, before the signed call goes to the relayer: throws, or rejects, to keep it from
+   * being sent (the approval was cancelled, or another page submitted the request). The post follows in the same turn
+   * it settles; from then on the call is submitted and may land whatever happens next, so nothing can take it back.
+   */
+  onSigned?: () => void | Promise<void>;
   relayerUrl?: string;
+  /** The relayer's deadline to answer, from the post (RELAY_POST_DEADLINE_MS). */
+  postTimeoutMs?: number;
 };
 
 const UINT256_WORD_RE = /^0x[0-9a-fA-F]{64}$/;
@@ -52,7 +66,10 @@ export async function relayReviewedCall(
       code: async (address) => String(await deps.rpc(chainId, "eth_getCode", [address, "latest"])),
       signTypedData: async (address, typedData) => {
         await deps.beforeSign();
-        return String(await deps.provider.request({ method: "eth_signTypedData_v4", params: [address, typedData] }));
+        const signature = String(await deps.provider.request({ method: "eth_signTypedData_v4", params: [address, typedData] }));
+        // The helper posts the call as soon as this resolves, with no wait in between.
+        await deps.onSigned?.();
+        return signature;
       },
     },
     account,
@@ -61,5 +78,6 @@ export async function relayReviewedCall(
     route.data,
     route.contract,
     deps.relayerUrl ?? RELAYER_URL,
+    { postTimeoutMs: deps.postTimeoutMs ?? RELAY_POST_DEADLINE_MS },
   );
 }

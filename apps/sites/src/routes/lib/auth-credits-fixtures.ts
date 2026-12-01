@@ -11,6 +11,10 @@ export const POLYGON_MANA = "0xa1c57f48f0deb89f569dfbe6e2b7f46d33606fd4";
 export const CREDITS_MANAGER = "0x8b3a40ca1b6f5cafc99d112a4d02e897d1fd8cc5";
 export const MARKETPLACE_V3 = "0xe38ef22abe871513555cba89adfe45ab4f548ada";
 export const COLLECTION_STORE = "0x214ffc0f0103735728dc66b61a22e4f163e275ae";
+// The same contracts on Amoy, where the testnet sites buy.
+export const AMOY_MANA = "0x7ad72b9f944ea9793cf4055d88f81138cc2c63a0";
+export const AMOY_CREDITS_MANAGER = "0x8052a560e6e6ac86eeb7e711a4497f639b322fb3";
+export const AMOY_MARKETPLACE_V3 = "0x36fd1434a6c4b8ade80c9847c1d15033ce34488c";
 export const CREDIT_SALT = `0x${"5a".repeat(32)}`;
 export const NOW_SECONDS = 1_800_000_000;
 export const ZERO_BYTES32 = `0x${"0".repeat(64)}`;
@@ -94,8 +98,11 @@ export function creditsCall(overrides: CreditsCallOverrides = {}): `0x${string}`
   } as never);
 }
 
-/** The typed data the Explorer asks the page to sign for `functionData`, as decentraland-transactions builds it. */
-export function creditsTypedData(functionData: string = creditsCall(), from: string = BUYER) {
+/**
+ * The typed data the Explorer asks the page to sign for `functionData`, as decentraland-transactions builds it: for the
+ * Credits contract on Polygon, or on Amoy. The chain is in the domain's salt; the domain names no chainId.
+ */
+export function creditsTypedData(functionData: string = creditsCall(), from: string = BUYER, chainId: 137 | 80002 = 137) {
   return {
     types: {
       EIP712Domain: [
@@ -113,8 +120,8 @@ export function creditsTypedData(functionData: string = creditsCall(), from: str
     domain: {
       name: "Decentraland Credits",
       version: "1.0.0",
-      verifyingContract: CREDITS_MANAGER,
-      salt: `0x${(137).toString(16).padStart(64, "0")}`,
+      verifyingContract: chainId === 137 ? CREDITS_MANAGER : AMOY_CREDITS_MANAGER,
+      salt: `0x${chainId.toString(16).padStart(64, "0")}`,
     },
     primaryType: "MetaTransaction",
     message: { nonce: 3, from, functionData },

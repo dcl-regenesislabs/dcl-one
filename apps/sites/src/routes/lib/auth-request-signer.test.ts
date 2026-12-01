@@ -14,6 +14,8 @@ import {
   magicRequestProvider,
   UNSUPPORTED_METHOD,
   type SessionFacts,
+  walletConnectChainFor,
+  walletConnectRequestProvider,
 } from "./auth-request-signer";
 
 const ACCOUNT = "0x1234567890abcdef1234567890abcdef12345678";
@@ -509,5 +511,72 @@ describe("what a page-signed approval refuses before any signing call", () => {
     );
     expect(magic.code).toBe(4100);
     expect(rpc.request.mock.calls.map(([args]) => args.method)).toEqual(["eth_accounts"]);
+  });
+});
+
+describe("walletConnectRequestProvider", () => {
+  const ACCOUNT = "0x1234567890abcdef1234567890abcdef12345678";
+  const setup = () => {
+    const order: string[] = [];
+    const send = vi.fn(async (method: string) => {
+      order.push(`send:${method}`);
+      return "0xsigned";
+    });
+    const beforeSign = vi.fn(() => {
+      order.push("beforeSign");
+    });
+    return { order, send, beforeSign, provider: walletConnectRequestProvider(ACCOUNT, send, beforeSign) };
+  };
+
+  it("forwards exactly the reviewed signature request to the paired wallet, after the last check", async () => {
+    const { order, send, provider } = setup();
+    expect(await provider.request({ method: "personal_sign", params: ["0x6869", ACCOUNT] })).toBe("0xsigned");
+    expect(send).toHaveBeenCalledWith("personal_sign", ["0x6869", ACCOUNT]);
+    const typed = JSON.stringify({ types: {}, domain: {}, primaryType: "Mail", message: {} });
+    expect(await provider.request({ method: "eth_signTypedData_v4", params: [ACCOUNT.toUpperCase().replace("0X", "0x"), typed] })).toBe(
+      "0xsigned",
+    );
+    expect(order).toEqual(["beforeSign", "send:personal_sign", "beforeSign", "send:eth_signTypedData_v4"]);
+    expect(await provider.request({ method: "eth_accounts" })).toEqual([ACCOUNT]);
+  });
+
+  it("signs for the paired account only, and sends nothing once the review no longer holds", async () => {
+    const { send, provider } = setup();
+    await expect(provider.request({ method: "personal_sign", params: ["0x6869", "0x9999999999999999999999999999999999999999"] })).rejects.toThrow(
+      "signs only for itself",
+    );
+    const stale = walletConnectRequestProvider(ACCOUNT, send, () => {
+      throw new Error("This request expired before it was signed.");
+    });
+    await expect(stale.request({ method: "personal_sign", params: ["0x6869", ACCOUNT] })).rejects.toThrow("expired");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("refuses a transaction, as the email and social accounts do", async () => {
+    const { send, provider } = setup();
+    await expect(provider.request({ method: "eth_sendTransaction", params: [{ to: ACCOUNT }] })).rejects.toMatchObject({ code: 4200 });
+    await expect(provider.request({ method: "wallet_switchEthereumChain", params: [] })).rejects.toMatchObject({ code: 4200 });
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("walletConnectChainFor", () => {
+  const typed = (domain: Record<string, unknown>) => ({ types: {}, domain, primaryType: "Mail", message: {} });
+
+  it("pairs on the typed data's own chain, and on mainnet for a message or a domain naming none", () => {
+    expect(walletConnectChainFor("personal_sign", ["0x6869", OTHER])).toBe(1);
+    for (const chainId of [137, "137", "0x89"]) {
+      expect(walletConnectChainFor("eth_signTypedData_v4", [OTHER, JSON.stringify(typed({ chainId }))])).toBe(137);
+    }
+    expect(walletConnectChainFor("eth_signTypedData_v4", [OTHER, typed({ chainId: 1 })])).toBe(1);
+    expect(walletConnectChainFor("eth_signTypedData_v3", [OTHER, typed({ name: "Token" })])).toBe(1);
+    expect(walletConnectChainFor("eth_signTypedData_v4", [OTHER, typed({ chainId: 80002 })])).toBe(80002);
+  });
+
+  it("pairs on no chain Decentraland doesn't sign for, nor for typed data it can't read", () => {
+    expect(walletConnectChainFor("eth_signTypedData_v4", [OTHER, typed({ chainId: 56 })])).toBeNull();
+    expect(walletConnectChainFor("eth_signTypedData_v4", [OTHER, typed({ chainId: "1e3" })])).toBeNull();
+    expect(walletConnectChainFor("eth_signTypedData_v4", [OTHER, "{"])).toBeNull();
+    expect(walletConnectChainFor("eth_signTypedData_v4", [OTHER])).toBeNull();
   });
 });

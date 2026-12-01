@@ -55,7 +55,9 @@ export type CreditsReview = {
  * - `screen`: vouched for whole, shown as the purchase screen;
  * - `generic`: something needed to vouch for it couldn't be had (no session of the buyer's to ask the ledger with, a
  *   ledger or a feed that didn't answer, a counterparty or collection that can't be confirmed), so the payload is shown
- *   whole, and the purchase's own deadline (the credit's or the listing's) still bounds the approval;
+ *   whole, and the purchase's own deadline (the credit's or the listing's) still bounds the approval. Its `chainId` is
+ *   the chain it was validated for, as the screen's is: the typed data names it only in its domain's salt, so it is what
+ *   a phone wallet is paired and asked on;
  * - `refused`: the ledger confirmed the credit debits something other than this purchase (another amount, other lines,
  *   no longer pending, or no such credit for this account). The payload can't show an off-chain debit, so no review of
  *   it can make that safe to sign. That answer wins over anything else missing: it needs nothing more to be conclusive.
@@ -64,7 +66,7 @@ export type CreditsReview = {
  */
 export type CreditsOutcome =
   | { kind: "screen"; review: CreditsReview }
-  | { kind: "generic"; expiresAt: bigint }
+  | { kind: "generic"; expiresAt: bigint; chainId: number }
   | { kind: "refused"; rejection: RequestRejection };
 
 // The ledger's verdict where the price can't be bounded (no MANA/USD rate): what it says about the credit itself (none,
@@ -162,7 +164,7 @@ export async function creditsReview(
     };
   }
   const { purchase } = recognition;
-  const generic: CreditsOutcome = { kind: "generic", expiresAt: purchase.expiresAt };
+  const generic: CreditsOutcome = { kind: "generic", expiresAt: purchase.expiresAt, chainId };
 
   // Every lookup is made, and the ledger's answer is read whatever else couldn't be had: a credit the ledger shows debits
   // something else refuses the purchase even where the screen couldn't vouch for its counterparties or its price.

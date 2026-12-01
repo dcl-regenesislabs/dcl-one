@@ -193,6 +193,12 @@ Check the bin and feature every time; the wrong bin exits 0 through a pipe. Run 
 real scene before pushing anything touching shared systems, because a `Res<>` from a plugin the
 headless build skips panics only at runtime.
 
+A client run (no `--server-mode`) takes its startup portables as the desktop binary does: the
+movement scene in `assets/movement-scene` under the working directory, the checkout or the
+executable's directory, else the world `movecontroller.dcl.eth`. `apps/bevy-explorer/build-headless.py`
+exports the scene and puts it beside the executable in `dist/headless`. A scene server runs no
+startup scenes.
+
 ## The console
 
 The console (`crates/console`) is the debugging surface in every build: `/help` lists
@@ -751,8 +757,9 @@ of the contract.
 - **The bridge scene's build output is not what the engine loads.** After any bridge-scene
   source change run `pnpm run export-native` (native) or `pnpm run bundle` (web) from
   `react-web/bridge-scene/`, or the client runs the stale scene from the exported folder.
-  The movement scene is the same: a native run loads `assets/movement-scene` when it exists
-  (`pnpm run export-native` in `movement-scene/`), else the world `movecontroller.dcl.eth`; to
+  The movement scene is the same: a native run, desktop or headless client, loads
+  `assets/movement-scene` when it exists (`pnpm run export-native` in `movement-scene/`), else
+  the world `movecontroller.dcl.eth`; to
   run a scene under development without exporting, pass `--portables` with its preview server.
 - **Local SDK builds install through overrides, never `file:` paths** in a scene's
   `package.json`. The `@dcl/sdk` tarball carries internal `file:` references that break once

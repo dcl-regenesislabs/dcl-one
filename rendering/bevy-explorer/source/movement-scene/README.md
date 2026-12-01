@@ -84,6 +84,9 @@ scene of its own commit.
   request's web preview therefore runs that pull request's scene.
 - **Desktop.** Bevy Explorer / Desktop runs `export-native` into `assets/movement-scene`, which
   the engine reads beside the executable when `--portables` is absent.
+- **Headless.** `apps/bevy-explorer/build-headless.py` runs `export-native` too and copies the
+  export beside the headless engine, which a client run (without `--server-mode`) reads the same
+  way.
 
 Both scripts (`../scripts/movement-scene-export.mjs`) build the scene with `--production`, export
 it with its content url relative to the realm, and stop if an asset is still a Git LFS pointer:

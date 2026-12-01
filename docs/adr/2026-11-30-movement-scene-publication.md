@@ -37,6 +37,10 @@ read from. The export refuses Git LFS pointers in the scene's assets.
   scene out (`deploy/web/.npmignore`), and its consumers load the world.
 - **Desktop.** Bevy Explorer / Desktop exports it into `assets/movement-scene`, which every
   package copies beside the executable.
+- **Headless.** `apps/bevy-explorer/build-headless.py` exports it the same way and copies it
+  beside the engine into `dist/headless/<target>/assets/movement-scene`, which the headless
+  archives, the tested CI distribution and the container image carry. The npm package of the scene
+  server leaves it out: a scene server runs no startup scenes.
 
 **Each host names the bundled scene as the default portable.** The engine's own default stays the
 world (`DEFAULT_PORTABLES`), for hosts that ship no export.
@@ -48,9 +52,10 @@ world (`DEFAULT_PORTABLES`), for hosts that ship no export.
   `?bundled`, once the scene's `export-web` has written it; otherwise the engine keeps the world.
   The page's url sync (`deploy/web/engine/boot.js`) omits this default from the address bar, as it
   omits its default ui scene.
-- The native binary uses `assets/movement-scene/MovementScene` when `--portables` is absent and
-  one of its HUD roots (the working directory, the checkout, the executable's directory) holds it,
-  as it finds the bridge scene (`src/main.rs`). Otherwise it loads the world.
+- The native binary, and the headless binary in a client run (without `--server-mode`), use
+  `assets/movement-scene/MovementScene` when `--portables` is absent and one of their roots (the
+  working directory, the checkout, the executable's directory) holds it, as the native binary
+  finds the bridge scene (`src/launch.rs`). Otherwise they load the world.
 
 An explicit `--portables` / `?portables=` still replaces the default, so a scene under development
 is tried with its preview server as before. When that set has no movement scene, neither a world of
@@ -72,13 +77,16 @@ serves the movement scene.
 
 ## Consequences
 
-- Every web build, preview and desktop release runs the movement scene of its own commit. A change
-  to the scene reaches users with the engine rollout that carries it, with no separate step.
-- A scene change rebuilds the web app and the desktop bundle, but not the WASM engine: the scene is
-  no engine input (`tooling/play-artifact.py`).
-- The web package and the desktop bundle are about 20 MB larger, mostly the scene's animations.
-- The world `movecontroller.dcl.eth` remains for clients that name it or ship no export: desktop
-  releases built before this change, the Creator Hub scene editor's own engine page, which takes
-  the engine from npm, and the headless client (`src/bin/headless.rs`), whose package carries no
-  scenes. It is deployed by hand, separately from releases. The `dcl` CLI's web join
-  link names no portables, so the player page runs the scene it ships.
+- Every web, desktop and headless build, previews included, runs the movement scene of its own
+  commit. A change to the scene reaches users with the engine rollout that carries it, with no
+  separate step.
+- A scene change rebuilds the web app, the desktop bundle and the headless distribution, but not
+  the WASM engine: the scene is no engine input (`tooling/play-artifact.py`).
+- The web package, the desktop bundle and the headless distribution are about 20 MB larger,
+  mostly the scene's animations.
+- The world `movecontroller.dcl.eth` remains the fallback for clients that name it or find no
+  export: desktop releases built before this change, the Creator Hub scene editor's own engine
+  page, which takes the engine from npm, and a desktop or headless binary run without an export
+  beside it, such as a checkout that has not run `export-native`. It is deployed by hand,
+  separately from releases. The `dcl` CLI's web join link names no portables, so the player page
+  runs the scene it ships.

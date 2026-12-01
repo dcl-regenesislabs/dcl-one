@@ -192,7 +192,9 @@ mod tests {
             Ok((_, SceneResponse::WaitingForInspector))
         ));
         assert!(matches!(
-            registrations.try_recv().map(SceneRegistration::into_response),
+            registrations
+                .try_recv()
+                .map(SceneRegistration::into_response),
             Ok((
                 _,
                 SceneResponse::ImmediateRpcCall(RpcCall::SubscribePlayerConnected { .. })

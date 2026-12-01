@@ -610,7 +610,7 @@ mod tests {
                 parent_scene: None,
                 ens: None,
                 super_user: false,
-                kind: PortableKind::Startup,
+                kind: PortableKind::Startup { pinned: false },
             },
         );
         app.update();

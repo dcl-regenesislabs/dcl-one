@@ -224,6 +224,8 @@ class EngineCacheTests(unittest.TestCase):
                 self.outputs()
             elif args[:2] == ('bash', './build.sh'):
                 self.preview_outputs()
+            elif args[-2:] == ('run', 'export-web'):
+                self.write(artifact.SOURCE + 'deploy/web/movement-scene/static/MovementScene/about', 'realm')
             elif len(args) > 1 and str(args[1]).endswith('tools/package.py'):
                 self.write(Path(args[2]).relative_to(self.root).as_posix() + '/index.html', 'page')
             elif args[0] == 'node':
@@ -260,6 +262,10 @@ class EngineCacheTests(unittest.TestCase):
                        str(self.source / 'react-web/bridge-scene')), calls)
         self.assertIn(('corepack', 'pnpm@12.21.0', '--dir', 'react-web',
                        'install', '--frozen-lockfile', '--ignore-scripts'), calls)
+        self.assertIn(('corepack', 'pnpm@12.21.0', '--dir', 'movement-scene',
+                       'install', '--frozen-lockfile', '--ignore-scripts'), calls)
+        self.assertIn(('corepack', 'pnpm@12.21.0', '--dir', 'movement-scene', 'run', 'export-web'), calls)
+        self.assertTrue((app / 'dist/web/movement-scene/static/MovementScene/about').is_file())
         self.assertTrue(any(c[0] == 'node' for c in calls))
         meta = artifact.verify(app / 'dist/web', self.root, allow_unoptimized=False)
         self.assertEqual(meta['engine']['revision'], SHA)

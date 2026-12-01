@@ -354,6 +354,9 @@ jobs:
             rendering/bevy-explorer/source/target/
           key: ${{ steps.target-cache-key.outputs.key }}
           restore-keys: ${{ steps.target-cache-key.outputs.restore-keys }}
+      - name: Let the v8 build script restore its library after a partial cache match
+        if: steps.target-cache.outputs.cache-hit != 'true'
+        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-target-cache.py" v8-guard target
       - name: Restore the path dependencies' cached file times
         run: |
           python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore target
@@ -596,6 +599,9 @@ jobs:
             rendering/bevy-explorer/source/target/
           key: ${{ steps.target-cache-key.outputs.key }}
           restore-keys: ${{ steps.target-cache-key.outputs.restore-keys }}
+      - name: Let the v8 build script restore its library after a partial cache match
+        if: steps.target-cache.outputs.cache-hit != 'true'
+        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-target-cache.py" v8-guard target
       - name: Restore the path dependencies' cached file times
         run: |
           python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore target

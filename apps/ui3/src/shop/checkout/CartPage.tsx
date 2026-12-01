@@ -31,7 +31,7 @@ import PaymentCtas from "./components/PaymentCtas";
 import { cartRails } from "./lib/cart-rails";
 import { EnsureQueryClient, useShopServices } from "./services";
 import { useMarketplace } from "../market/access";
-import { PRIORITY_LINE_COUNT } from "../cart/pictures";
+import { PRIORITY_LINE_COUNT } from "@shop/cart/pictureConfig";
 import { CREDITS_SHORT, useCheckout, type CheckoutView } from "./useCheckout";
 import { useRailCheckout } from "./useRailCheckout";
 import cartEmptyIllustration from "./assets/cart-empty.svg?url";

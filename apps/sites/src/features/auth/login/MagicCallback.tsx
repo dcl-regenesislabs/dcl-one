@@ -7,12 +7,21 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { setIdentity } from "@/data/lib/auth/session";
+import { useAuthTracker } from "../telemetry";
 import type { AuthIdentity } from "@/data/lib/auth/types";
 
 import type { ConnectionState } from "./flow";
+import type { ConnectionOption } from "./options";
 import { ConnectionModal } from "./LoginModals";
 import { MALFORMED_MOBILE_LINK, MOBILE_IDENTITY_MS, mobilePath, type MobileSignIn } from "../mobile/mobile-flow";
-import { claimMagicReturn, finishMagicSignIn, isConsumedSession, mobileSignInFromState, returnFromState } from "./magic";
+import {
+  claimMagicReturn,
+  finishMagicSignIn,
+  isConsumedSession,
+  mobileSignInFromState,
+  returnFromState,
+  socialMethodFromState,
+} from "./magic";
 import { loginPath, safeRedirectTarget } from "./redirect";
 
 function isFramed(): boolean {
@@ -29,16 +38,20 @@ type MagicCallbackProps = {
    * The end of a mobile app's sign-in (the return carries one, see mobile-flow): its session, signed for the app's
    * three months and not kept here, goes to this view, which hands it to the app.
    */
-  mobileHandoff?: (identity: AuthIdentity, signIn: MobileSignIn) => ReactNode;
+  /** The mobile app's handoff, which calls `onHandedOff` once the app has the session: the sign-in's success. */
+  mobileHandoff?: (identity: AuthIdentity, signIn: MobileSignIn, onHandedOff: () => void) => ReactNode;
 };
 
 export default function MagicCallback({ magicApiKey, mobileHandoff }: MagicCallbackProps) {
   const [state, setState] = useState<ConnectionState>("validating");
   const [detail, setDetail] = useState<string | null>(null);
-  const [handoff, setHandoff] = useState<{ identity: AuthIdentity; signIn: MobileSignIn } | null>(null);
+  const [handoff, setHandoff] = useState<{ identity: AuthIdentity; signIn: MobileSignIn; method: ConnectionOption | null } | null>(
+    null,
+  );
   const started = useRef(false);
   const returnTo = useRef("/");
   const mobile = useRef<MobileSignIn | null>(null);
+  const tracker = useAuthTracker();
 
   // A mobile app's sign-in starts again at /auth/mobile, for the same request; the site's at its sign-in page.
   const backToSignIn = useCallback(
@@ -88,10 +101,16 @@ export default function MagicCallback({ magicApiKey, mobileHandoff }: MagicCallb
         const signIn = mobile.current;
         if (signIn) {
           const identity = await finishMagicSignIn(magicApiKey, MOBILE_IDENTITY_MS, { requireRedirectResult: true });
-          setHandoff({ identity, signIn });
+          tracker.checkpointReached(identity.signer, "social");
+          // The success is counted once the app has the session, with the method picked, as upstream's mobile callback.
+          setHandoff({ identity, signIn, method: socialMethodFromState(params.get("state")) });
           return;
         }
-        setIdentity(await finishMagicSignIn(magicApiKey));
+        const identity = await finishMagicSignIn(magicApiKey);
+        // As upstream's callback: checkpoint 2 and the success, once the provider's return made the account known.
+        tracker.checkpointReached(identity.signer, "social");
+        tracker.loginSuccess(identity.signer, "web2");
+        setIdentity(identity);
         setState("redirecting");
         window.location.assign(returnTo.current);
       } catch (err) {
@@ -99,13 +118,17 @@ export default function MagicCallback({ magicApiKey, mobileHandoff }: MagicCallb
           backToSignIn();
           return;
         }
+        tracker.loginError(err instanceof Error ? err.message : "Unknown error", "Social sign-in return");
         setDetail(err instanceof Error ? err.message : null);
         setState("error-generic");
       }
     })();
-  }, [backToSignIn, magicApiKey, mobileHandoff]);
+  }, [backToSignIn, magicApiKey, mobileHandoff, tracker]);
 
-  if (handoff && mobileHandoff) return <>{mobileHandoff(handoff.identity, handoff.signIn)}</>;
+  if (handoff && mobileHandoff) {
+    const { identity, method } = handoff;
+    return <>{mobileHandoff(identity, handoff.signIn, () => tracker.loginSuccess(identity.signer, "web2", method ?? undefined))}</>;
+  }
 
   return <ConnectionModal state={state} detail={detail} pairing={null} onClose={backToSignIn} onTryAgain={backToSignIn} />;
 }

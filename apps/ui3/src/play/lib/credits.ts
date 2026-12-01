@@ -2,8 +2,12 @@
 // read as the login's account (the in-world Shop's own balance read). Outside the shell (a credentialless embed)
 // there is no login to sign with, so no balance shows.
 import type { HostCredits } from '@explorer-core/hostContract'
-import { inShell, onShellMessage } from '@explorer-core/lib/shell'
+import { inShell, onShellMessage, shellRequest } from '@explorer-core/lib/shell'
+import { CREDITS_EVENT, CREDITS_METHODS, CREDITS_PROTOCOL, isCreditsEvent, parseCreditsCapabilities } from '@dcl/one-ui/apps/shop/creditsProtocol'
 import { parseOperationEvent, SHOP_EVENT } from '@dcl/one-ui/apps/shop/shopProtocol'
+
+/** The shell loads its Buy Credits code on the first request; it answers as soon as its dialog is up. */
+const OPEN_TIMEOUT_MS = 30_000
 
 export const credits: HostCredits | null = inShell
   ? {
@@ -27,6 +31,10 @@ export const credits: HostCredits | null = inShell
           spent.add(op.operation)
           fn()
         })
+        // A pack order that was granted added some.
+        const stopBought = onShellMessage(CREDITS_EVENT, (m) => {
+          if (isCreditsEvent(m)) fn()
+        })
         // Credits bought on the site's page, in another tab, show once the player is back on this one.
         const back = (): void => {
           if (document.visibilityState === 'visible') fn()
@@ -34,8 +42,19 @@ export const credits: HostCredits | null = inShell
         document.addEventListener('visibilitychange', back)
         return () => {
           stopSpent()
+          stopBought()
           document.removeEventListener('visibilitychange', back)
         }
+      },
+      async canBuy() {
+        try {
+          return parseCreditsCapabilities(await shellRequest(CREDITS_METHODS.capabilities)).available
+        } catch {
+          return false
+        }
+      },
+      async buy(input) {
+        await shellRequest(CREDITS_METHODS.open, { v: CREDITS_PROTOCOL, ...(input ? { input } : {}) }, OPEN_TIMEOUT_MS)
       }
     }
   : null

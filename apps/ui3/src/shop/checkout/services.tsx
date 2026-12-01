@@ -9,7 +9,7 @@ import type { ShopSigner } from "@shop/api/signer";
 import { type OfferFetcher } from "@shop/cart/revalidate";
 import { shopCart, type CartStore } from "../cart/store";
 import { shopChainReader, type ChainReader } from "./chain/rpc";
-import { pageLocks } from "./lib/web-lock";
+import { pageLocks } from "@web-core/web-lock";
 import { liveResolvers, type SettlementResolvers } from "./purchase/cart";
 import type { RailContext } from "./purchase/rail";
 import { shopClient } from "../api/host";

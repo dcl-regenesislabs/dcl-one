@@ -24,6 +24,7 @@
 //
 // Its host passes in storage, the storage events of other tabs, the lock and ids (`InWorldCartHost`).
 
+import type { CartStorage } from "./storage";
 import { cardPrice } from "../discovery/cardPrice";
 import type { CatalogItem } from "../discovery/lib/catalogItem";
 import { SIGNED_OUT } from "../model/settlement";
@@ -51,12 +52,7 @@ export interface InWorldCartLine {
 /** What ADD TO CART takes of an item. */
 export type InWorldCartInput = Omit<InWorldCartLine, "quantity" | "addedAt">;
 
-/** The part of Web Storage the cart uses. */
-export interface CartStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
-}
+export type { CartStorage } from "./storage";
 
 const KEY_PREFIX = "dcl-inworld-shop:cart:v2:";
 const RECORD_VERSION = 2;

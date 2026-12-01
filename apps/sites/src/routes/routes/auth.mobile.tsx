@@ -5,6 +5,8 @@ import { signInLayoutVariant } from "@/data/lib/auth/sign-in-flags.server";
 import type { AuthIdentity } from "@/data/lib/auth/types";
 import { t } from "@/features/auth/login/copy";
 import LoginPage from "@/features/auth/login/LoginPage";
+import type { ConnectionOption } from "@/features/auth/login/options";
+import { useAuthTracker, type LoginType } from "@/features/auth/telemetry";
 import {
   MALFORMED_MOBILE_LINK,
   MOBILE_IDENTITY_MS,
@@ -80,7 +82,12 @@ export async function loader({ request }: Route.LoaderArgs) {
  */
 export default function AuthMobileRoute() {
   const { signIn, provider, layoutVariant, magicApiKey, authApiUrl, testAuth } = useLoaderData<typeof loader>();
-  const [identity, setIdentity] = useState<AuthIdentity | null>(null);
+  const [signedIn, setSignedIn] = useState<{
+    identity: AuthIdentity;
+    how: { type: LoginType; method: ConnectionOption } | null;
+  } | null>(null);
+  // The sign-in's success is counted once the app has the session (MobileHandoff), with the method, as upstream does.
+  const tracker = useAuthTracker();
   // Nothing renders until the page knows it isn't inside another page (the headers say so too).
   const [framed, setFramed] = useState<boolean | null>(null);
 
@@ -109,13 +116,15 @@ export default function AuthMobileRoute() {
     );
   }
 
-  if (identity) {
+  if (signedIn) {
+    const { identity, how } = signedIn;
     return (
       <MobileHandoff
         identity={identity}
         signIn={signIn}
         authApiUrl={authApiUrl}
         onStartOver={() => window.location.assign(mobilePath(signIn))}
+        onHandedOff={how ? () => tracker.loginSuccess(identity.signer, how.type, how.method) : undefined}
       />
     );
   }
@@ -126,7 +135,7 @@ export default function AuthMobileRoute() {
       layoutVariant={layoutVariant}
       magicApiKey={magicApiKey}
       loginMethod={provider}
-      handoff={{ mobile: signIn, sessionMs: MOBILE_IDENTITY_MS, testAuth, onSignedIn: setIdentity }}
+      handoff={{ mobile: signIn, sessionMs: MOBILE_IDENTITY_MS, testAuth, onSignedIn: (identity, how) => setSignedIn({ identity, how }) }}
       authApiUrl={authApiUrl}
     />
   );

@@ -10,10 +10,11 @@
 // here (auth-credits-review.ts).
 import { hashTypedData, toFunctionSelector, type AbiFunction } from "viem";
 
-import { ContractName, getContract } from "@/data/lib/creators/chain/contracts";
+import { ContractName, getContract, MARKETPLACES } from "@/data/lib/creators/chain/contracts";
 
 import { CREDITS_MANAGER_ABI, MARKETPLACE_ACCEPT_ABI, STORE_BUY_ABI } from "./auth-credits-abis";
-import { decodeCanonicalCall, manaContract, type DecodedCall } from "./auth-relay-contracts";
+import { AMOY, decodeCanonicalCall, manaContract, POLYGON, type DecodedCall } from "./auth-relay-contracts";
+import { isRecord } from "./auth-request-params";
 import { RefusedDecentralandCall } from "./auth-request-route";
 
 /** One credit is a fixed 10 US cents, and a USD-pegged asset is priced in USD wei (1e18 = $1): a credit is 1e17. */
@@ -26,7 +27,6 @@ const ASSET_TYPE_USD_PEGGED_MANA = 2n;
 const ASSET_TYPE_ERC721 = 3n;
 const ASSET_TYPE_COLLECTION_ITEM = 4n;
 
-const MARKETPLACES = ["OffChainMarketplace", "OffChainMarketplaceV2", "OffChainMarketplaceV3"] as const;
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const ZERO_BYTES32 = `0x${"0".repeat(64)}`;
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
@@ -70,10 +70,6 @@ export type CreditsPurchase = {
   /** The soonest of them, unix seconds: the purchase is void once it passes. */
   expiresAt: bigint;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function toAddress(value: unknown): string | null {
   return typeof value === "string" && ADDRESS_RE.test(value) ? value.toLowerCase() : null;
@@ -164,7 +160,7 @@ export function checkCreditsMetaTransaction(
   // The Credits contract is known by its domain's address, whatever the request says it signs: anything else signed for
   // it is refused below, never left to the generic review.
   const target = toAddress(typedData.domain.verifyingContract);
-  const managers = [137, 80002].map((id) => creditsManager(id)?.address).filter(Boolean);
+  const managers = [POLYGON, AMOY].map((id) => creditsManager(id)?.address).filter(Boolean);
   if (!target || !managers.includes(target)) return null;
   if (typedData.primaryType !== "MetaTransaction") {
     throw new RefusedDecentralandCall(

@@ -51,8 +51,9 @@ class CiLocalTest(unittest.TestCase):
 
     def test_clippy_runs_from_the_catalyst_folder_and_lints_scene_cli_only_changes(self):
         steps = {s.name: s.command for s in ci.pre_push_steps({'services/catalyst/src/lib.rs'})}
-        self.assertTrue(steps['catalyst clippy'].startswith('cd services/catalyst && cargo clippy --locked --workspace '))
-        self.assertEqual(steps['catalyst clippy (ts)'], 'cd services/catalyst && cargo clippy --locked '
+        prefix = f'cd services/catalyst && {ci.CATALYST_V8} && cargo clippy --locked '
+        self.assertTrue(steps['catalyst clippy'].startswith(prefix + '--workspace '))
+        self.assertEqual(steps['catalyst clippy (ts)'], prefix +
                          '--workspace --all-targets --features catalyst/ts -- -D warnings')
         self.assertNotIn('scene cli clippy', steps)
         names = list(steps)
@@ -209,6 +210,25 @@ class CiLocalTest(unittest.TestCase):
             with self.subTest(event=event):
                 self.assertTrue(ci.triggered('bevy-explorer-ci.yml', changed, event=event))
         self.assertIn('gateway configuration', [step.name for step in ci.pre_commit_steps(changed)])
+
+    def test_node_cargo_check_links_the_nix_catalyst_v8(self):
+        step = next(s for s in ci.pre_commit_steps({'services/catalyst/Cargo.toml'}) if s.name == 'cargo check (node)')
+        for archive, expected in (('/nix/store/v8', '/nix/store/v8\n'), ('', 'unset\n')):
+            with self.subTest(archive=archive):
+                env = {**os.environ, 'CATALYST_RUSTY_V8_ARCHIVE': archive}
+                env.pop('RUSTY_V8_ARCHIVE', None)
+                probe = step.command.split('cargo check', 1)[0].replace('cd services/catalyst &&', '')
+                out = subprocess.run(['bash', '-c', f'set -e; {probe} echo "${{RUSTY_V8_ARCHIVE-unset}}"'],
+                                     env=env, capture_output=True, text=True, check=True).stdout
+                self.assertEqual(out, expected)
+
+    def test_node_cargo_check_stops_when_the_catalyst_directory_is_missing(self):
+        step = next(s for s in ci.pre_commit_steps({'services/catalyst/Cargo.toml'}) if s.name == 'cargo check (node)')
+        command = step.command.replace('cargo check', 'echo ran', 1)
+        with tempfile.TemporaryDirectory() as empty:
+            result = subprocess.run(['bash', '-c', f'set -e; {command}'], cwd=empty, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('ran', result.stdout)
 
 
 class HookQueueTest(unittest.TestCase):

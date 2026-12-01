@@ -734,7 +734,7 @@ describe("the mobile app's sign-in (handoff)", () => {
       fireEvent.paste(screen.getByTestId("otp-input-0"), { clipboardData: { getData: () => "123456" } });
     });
     expect(auth.verifyEmailSignIn).toHaveBeenCalledWith("jane.doe@example.com", "123456", { expirationMs: NINETY_DAYS, rethrow: true });
-    expect(onSignedIn).toHaveBeenCalledWith(identity);
+    expect(onSignedIn).toHaveBeenCalledWith(identity, { type: "web2", method: "email" });
     expect(assign).not.toHaveBeenCalled();
   });
 
@@ -764,14 +764,18 @@ describe("the mobile app's sign-in (handoff)", () => {
       fireEvent.paste(screen.getByTestId("otp-input-0"), { clipboardData: { getData: () => "123456" } });
     });
     expect(auth.verifyEmailSignIn).not.toHaveBeenCalled();
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    // Besides the analytics session lookup (features/auth/telemetry.ts), only the BFF is asked.
+    expect(fetchMock.mock.calls.map(([url]) => url).filter((url) => url !== "/internal/session")).toEqual([
       "https://bff.example/test-auth/send-code",
       "https://bff.example/test-auth/verify-code",
     ]);
-    expect(onSignedIn).toHaveBeenCalledWith(expect.objectContaining({ signer: SIGNER }));
+    expect(onSignedIn).toHaveBeenCalledWith(expect.objectContaining({ signer: SIGNER }), { type: "web2", method: "email" });
   });
 
   const TEST_EMAIL = "qa@test.example";
+  // The BFF's calls only: the sign-in tracker reads the site's public config through fetch too.
+  const bffUrls = (mock: { mock: { calls: unknown[][] } }) =>
+    mock.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("https://bff.example/"));
   async function askTestCode() {
     fireEvent.change(screen.getByPlaceholderText("Enter Your Email"), { target: { value: TEST_EMAIL } });
     await act(async () => {
@@ -793,8 +797,8 @@ describe("the mobile app's sign-in (handoff)", () => {
     expect(auth.startEmailSignIn).toHaveBeenCalledWith(TEST_EMAIL);
     await typeCode();
     expect(auth.verifyEmailSignIn).toHaveBeenCalledWith(TEST_EMAIL, "123456", { expirationMs: NINETY_DAYS, rethrow: true });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(onSignedIn).toHaveBeenCalledWith(identity);
+    expect(bffUrls(fetchMock)).toEqual(["https://bff.example/test-auth/send-code"]);
+    expect(onSignedIn).toHaveBeenCalledWith(identity, expect.anything());
   });
 
   it("keeps the code modal open, and hands nothing to the app, when the BFF refuses a test account's code", async () => {
@@ -831,7 +835,7 @@ describe("the mobile app's sign-in (handoff)", () => {
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /Resend Code/ }));
       });
-      expect((fetchMock.mock.calls as unknown as [string][]).map(([url]) => url)).toEqual([
+      expect(bffUrls(fetchMock)).toEqual([
         "https://bff.example/test-auth/send-code",
         "https://bff.example/test-auth/send-code",
       ]);
@@ -878,7 +882,7 @@ describe("the mobile app's sign-in (handoff)", () => {
       mobilePage(onSignedIn, "wallet-connect");
     });
     expect(auth.connectWalletConnect).toHaveBeenCalledWith(expect.objectContaining({ expirationMs: NINETY_DAYS }));
-    expect(onSignedIn).toHaveBeenCalledWith(identity);
+    expect(onSignedIn).toHaveBeenCalledWith(identity, { type: "web3", method: "wallet-connect" });
     expect(assign).not.toHaveBeenCalled();
   });
 
@@ -947,7 +951,7 @@ describe("a device clock the sign-in relay disagrees with", () => {
     vi.stubGlobal("fetch", fetchMock);
     await signInWithEmail({ authApiUrl: undefined });
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/shop"));
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.endsWith("/health/live"))).toEqual([]);
   });
 
   it("goes on when the relay can't be asked: the check only warns, it never blocks", async () => {
@@ -963,7 +967,7 @@ describe("a device clock the sign-in relay disagrees with", () => {
   });
 
   it("does nothing with an email code verified after the page was left", async () => {
-    const health = vi.fn(async () => new Response(JSON.stringify({ timestamp: Date.now() }), { status: 200 }));
+    const health = vi.fn(async (_url: string) => new Response(JSON.stringify({ timestamp: Date.now() }), { status: 200 }));
     vi.stubGlobal("fetch", health);
     let verified: (identity: AuthIdentity) => void = () => {};
     auth.verifyEmailSignIn.mockImplementationOnce(() => new Promise((resolve) => (verified = resolve)));
@@ -979,7 +983,7 @@ describe("a device clock the sign-in relay disagrees with", () => {
       verified({ signer: SIGNER } as unknown as AuthIdentity);
     });
     expect(assign).not.toHaveBeenCalled();
-    expect(health).not.toHaveBeenCalled();
+    expect(health.mock.calls.map(([url]) => String(url)).filter((url) => url.endsWith("/health/live"))).toEqual([]);
   });
 
   it("hands the app nothing for a test account's code verified after the page was left", async () => {

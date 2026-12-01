@@ -16,7 +16,7 @@ use futures_lite::StreamExt;
 use js_sys::{Function, Reflect};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{HtmlMediaElement, HtmlVideoElement, VideoFrame, Worker};
+use web_sys::{AddEventListenerOptions, HtmlMediaElement, HtmlVideoElement, VideoFrame, Worker};
 
 use super::{HOST, HostCommand, HostHandle, MediaEvent, MediaId};
 use crate::{
@@ -53,8 +53,7 @@ pub fn media_host_main(render_worker: Worker) {
     PAGE.with(|page| *page.borrow_mut() = Some((events_tx.clone(), render_worker.clone())));
 
     // A `play()` the browser refused (no user gesture yet) is retried on the next gesture.
-    let document = web_sys::window().unwrap().document().unwrap();
-    let on_gesture = Closure::<dyn FnMut()>::new(|| {
+    on_page_gesture(|| {
         let refused: Vec<_> = MEDIA.with(|media| {
             media
                 .borrow()
@@ -69,12 +68,6 @@ pub fn media_host_main(render_worker: Worker) {
             try_play(id, &media);
         }
     });
-    for event in ["pointerdown", "keydown"] {
-        document
-            .add_event_listener_with_callback(event, on_gesture.as_ref().unchecked_ref())
-            .report();
-    }
-    on_gesture.forget();
 
     wasm_bindgen_futures::spawn_local(async move {
         while let Some(command) = commands_rx.next().await {
@@ -113,6 +106,29 @@ pub fn media_host_main(render_worker: Worker) {
             }
         }
     });
+}
+
+/// Registers `on_gesture` on `document` in the capture phase for user gestures (`pointerdown`,
+/// `keydown`, `touchend`), so handlers that call `stopPropagation()` do not hide them. The
+/// listener lives for the page's lifetime.
+pub fn on_page_gesture(on_gesture: impl FnMut() + 'static) {
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return;
+    };
+    let options = AddEventListenerOptions::new();
+    options.set_capture(true);
+    options.set_passive(true);
+    let callback = Closure::<dyn FnMut()>::new(on_gesture);
+    for event in ["pointerdown", "keydown", "touchend"] {
+        document
+            .add_event_listener_with_callback_and_add_event_listener_options(
+                event,
+                callback.as_ref().unchecked_ref(),
+                &options,
+            )
+            .report();
+    }
+    callback.forget();
 }
 
 /// Registers an existing page `<video>` element (e.g. one a livekit track is attached to) as the

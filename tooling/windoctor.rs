@@ -447,9 +447,9 @@ failed, 2 usage or manifest error.";
     }
 
     fn install(root_path: &Path, manifest: &Manifest, names: &[String]) -> Result<ExitCode> {
+        add_cargo_bin_to_path();
         let mut failed = false;
         for tool in selected_tools(manifest, names)? {
-            add_cargo_bin_to_path();
             let (status, found) = tool.status(root_path);
             if status == ToolStatus::Installed {
                 if names.contains(&tool.name) {

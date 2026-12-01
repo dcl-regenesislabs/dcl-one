@@ -30,14 +30,9 @@ import type { ReadyRequest } from "../lib/auth-request-recovery";
 import { MAX_DISPLAYED_TYPED_DATA_CHARS } from "../lib/auth-typed-data-escape";
 import { SIGNED_BY_DAPPS } from "../lib/auth-typed-data-fixtures";
 
-import AuthRequestRoute, {
-  ApprovalCard,
-  DeepLinkContinueCard,
-  describeRequest,
-  headers,
-  loader,
-  previewIncomplete,
-} from "./auth.requests.$id";
+import { ApprovalCard, DeepLinkContinueCard, describeRequest, previewIncomplete } from "../lib/auth-request-views";
+
+import AuthRequestRoute, { headers, loader } from "./auth.requests.$id";
 
 const REQUEST_ID = "123e4567-e89b-42d3-a456-426614174000";
 const SENDER = "0x1234567890abcdef1234567890abcdef12345678";

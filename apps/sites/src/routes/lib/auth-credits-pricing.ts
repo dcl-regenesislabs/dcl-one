@@ -16,7 +16,7 @@ import { shopEndpointPath } from "@/data/lib/account/credits";
 import { signedFetch } from "@/data/lib/auth/signer";
 import type { AuthIdentity } from "@/data/lib/auth/types";
 import { ContractName, getContract } from "@/data/lib/creators/chain/contracts";
-import { manaUsdRoundVerdict, type RoundData } from "@/data/lib/creators/manaRate";
+import { checkManaUsdRound, type RoundData } from "@/data/lib/creators/manaRate";
 
 import { MANA_USD_AGGREGATOR_ABI, MANA_USD_AGGREGATOR_GETTER_ABI } from "./auth-credits-abis";
 import { CENTS_PER_CREDIT, toCredits } from "./auth-credits-purchase";
@@ -54,7 +54,7 @@ function word(result: unknown): `0x${string}` {
 /**
  * The live MANA/USD rate on `chainId`, from the aggregator the off-chain marketplace converts prices with (V2's
  * `manaUsdAggregator()`), through Decentraland's RPC. Throws on an incomplete, non-positive, stale or future round
- * (manaUsdRoundVerdict).
+ * (checkManaUsdRound). A verdict it doesn't know is refused too.
  */
 export async function readManaUsdRate(chainId: number, rpc: RpcCall, nowMs: number = Date.now()): Promise<ManaUsdRate> {
   const marketplace = getContract(ContractName.OffChainMarketplaceV2, chainId).address;
@@ -69,18 +69,23 @@ export async function readManaUsdRate(chainId: number, rpc: RpcCall, nowMs: numb
     call<number>(aggregator, MANA_USD_AGGREGATOR_ABI, "decimals"),
     call<RoundData>(aggregator, MANA_USD_AGGREGATOR_ABI, "latestRoundData"),
   ]);
-  const age = Math.floor(nowMs / 1000) - Number(round[3]);
-  switch (manaUsdRoundVerdict(round, nowMs, MAX_STALENESS_SECONDS)) {
+  const { verdict, ageSeconds } = checkManaUsdRound(round, nowMs, MAX_STALENESS_SECONDS);
+  switch (verdict) {
+    case "fresh":
+      return { rate: round[1], decimals: Number(decimals) };
     case "incomplete":
       throw new Error("The MANA/USD round is incomplete");
     case "not_positive":
       throw new Error("The MANA/USD rate is not positive");
     case "stale":
-      throw new Error(`The MANA/USD rate is ${age}s old`);
+      throw new Error(`The MANA/USD rate is ${ageSeconds}s old`);
     case "future":
-      throw new Error(`The MANA/USD round is dated ${-age}s in the future`);
+      throw new Error(`The MANA/USD round is dated ${-ageSeconds}s in the future`);
+    default: {
+      const unknown: never = verdict;
+      throw new Error(`The MANA/USD round got a verdict this page doesn't price against: ${String(unknown)}`);
+    }
   }
-  return { rate: round[1], decimals: Number(decimals) };
 }
 
 /** What a credit debits, summed over every line its salt settles. */

@@ -31,15 +31,6 @@
   font-size: 13px;
 }
 
-.left {
-  text-align: left;
-}
-
-.strong {
-  color: var(--dcl-text-primary);
-  font-weight: 600;
-}
-
 .spaced {
   margin-top: var(--dcl-space-12);
 }
@@ -90,7 +81,7 @@
 }
 
 .codeDigits {
-  color: var(--dcl-neutrals-white);
+  color: var(--dcl-text-primary);
   font-family: ui-monospace, monospace;
   font-size: 52px;
   font-weight: 700;

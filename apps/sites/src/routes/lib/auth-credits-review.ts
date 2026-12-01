@@ -132,6 +132,8 @@ async function checkCounterparties(
           if (address !== signer) empty.push(address);
           return true;
         }
+        // The enclosing catch would make this address's verdict false on its own; this one also records the failed
+        // check as `false`, so the item's contract reads it from the map rather than being asked again.
         const collection = await deps.isCollection(address, chainId).catch(() => false);
         collections.set(address, collection);
         return collection;
@@ -205,14 +207,14 @@ export async function creditsReview(
       },
     };
   }
-  const callbackAddresses = counterparties?.callbackAddresses ?? null;
-  if (verdict !== "verified" || charge?.status !== "found" || !counterparties || !callbackAddresses) return generic;
+  if (verdict !== "verified" || charge?.status !== "found" || !counterparties?.callbackAddresses) return generic;
+  const { callbackAddresses, collections } = counterparties;
   // The collection the item comes from must be one Decentraland deployed: an address that merely has no code delivers
   // nothing, and the counterparty check alone would let that through. Its answer for the item's contract is reused; an
   // item contract it didn't ask about (one without code, say) is asked about here.
   const asset = purchase.asset.contractAddress;
   const fromCollection =
-    counterparties.collections.get(asset) ?? (await settled(() => deps.isCollection(asset, chainId), false));
+    collections.get(asset) ?? (await settled(() => deps.isCollection(asset, chainId), false));
   if (!fromCollection) return generic;
   const credits = BigInt(charge.charge.cents) / CENTS_PER_CREDIT;
   const pricing: CreditsPricing =

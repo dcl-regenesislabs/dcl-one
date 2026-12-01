@@ -144,7 +144,10 @@ use scene_runner::{
 };
 
 use crate::{
-    animate::{AvatarAnimPlayer, LOWER_BODY_BONES, LOWER_BODY_MASK_GROUP},
+    animate::{
+        AvatarAnimPlayer, FrozenPose, StandingClip, StandingIdle, LOWER_BODY_BONES,
+        LOWER_BODY_MASK_GROUP,
+    },
     material_cache::{bounds_bits, AvatarMaskKey, AvatarMatKey, BoundsBits},
 };
 #[cfg(feature = "explorer")]
@@ -1604,7 +1607,17 @@ fn process_avatar(
     ),
     mut emote_loader: CollectibleManager<Emote>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    (name_and_parent, local_transforms, previous_avatar, previous_animator, mut reports): (
+    (
+        name_and_parent,
+        local_transforms,
+        previous_avatar,
+        previous_animator,
+        mut reports,
+        frozen_poses,
+        mut app_exit,
+        asset_server,
+        standing_idle,
+    ): (
         Query<(&Name, &ChildOf)>,
         Query<(&Transform, &ChildOf)>,
         Query<&PreviousAvatar>,
@@ -1618,6 +1631,10 @@ fn process_avatar(
             ),
         >,
         EventWriter<AvatarLoadReport>,
+        Query<(), With<FrozenPose>>,
+        EventWriter<AppExit>,
+        Res<AssetServer>,
+        Option<Res<StandingIdle>>,
     ),
 ) {
     let started = bevy::platform::time::Instant::now();
@@ -1636,6 +1653,24 @@ fn process_avatar(
         if not_loaded {
             debug!("not loaded...");
             continue;
+        }
+
+        // a frozen avatar is built only once its standing clip is in: it is never photographed
+        // without the pose, and a clip that cannot load ends the run
+        let mut frozen_clip = None;
+        if frozen_poses.contains(root_player_entity.parent()) {
+            match standing_idle
+                .as_deref()
+                .map_or(StandingClip::Loading, |idle| {
+                    idle.clip(&gltfs, &asset_server)
+                }) {
+                StandingClip::Loading => continue,
+                StandingClip::Ready(clip) => frozen_clip = Some(clip),
+                StandingClip::Failed(reason) => {
+                    animate::fail_frozen_pose(&mut app_exit, &def.body_shape, &reason);
+                    continue;
+                }
+            }
         }
         processed += 1;
 
@@ -1894,12 +1929,13 @@ fn process_avatar(
             let mut clips = Clips::default();
             let mut transitions = AnimationTransitions::default();
             // play default idle anim to avoid t-posing
-            if let Some(clip) = emote_loader
-                .get_representation(EmoteUrn::new("Idle_Male").unwrap(), &def.body_shape)
-                .ok()
-                .and_then(|rep| rep.avatar_animation(&gltfs).ok())
-                .flatten()
-            {
+            if let Some(clip) = frozen_clip.or_else(|| {
+                emote_loader
+                    .get_representation(EmoteUrn::new("Idle_Male").unwrap(), &def.body_shape)
+                    .ok()
+                    .and_then(|rep| rep.avatar_animation(&gltfs).ok())
+                    .flatten()
+            }) {
                 let ix = graph.add_clip(clip, 1.0, graph.root);
                 clips.named.insert("Idle_Male".into(), (ix, 0.0));
                 transitions.play(&mut player, ix, Duration::from_secs_f32(0.2));

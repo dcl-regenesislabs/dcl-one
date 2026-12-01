@@ -11,7 +11,21 @@
 //! "width", "height", "faceDestPath", "faceWidth", "faceHeight", "avatar"}]}`, where
 //! `avatar` is the profile metadata's `avatars[0].avatar`. Each entry writes a body
 //! render to `destPath` and a head render to `faceDestPath`, on a transparent
-//! background. The realm defaults to `DCL_PEER_BASE`, else `baseUrl` without its
+//! background. An entry may also carry `faceZoom`, the head frame's height in metres
+//! (default 0.55, as the Godot client's `--avatar-renderer`).
+//!
+//! Framing, as production's pictures have it: both cameras are orthographic, on the
+//! avatar's front. The head camera is level at y = 1.70, 1.25 m away, and sees `faceZoom`
+//! metres vertically. The body camera sits at (0, 1.25, -3.5), pitched 5 degrees down, and
+//! sees 2.5 m vertically. The width follows the picture's aspect.
+//!
+//! Lighting is the Backpack preview's, not the photo booth's: no directional or spot
+//! light, no sky, no fog; the cameras carry the flat ambient light the Backpack's
+//! camera layer sets (`ambientBrightnessOverride: 5`, as `texture_camera` turns it into an
+//! `AmbientLight`) and the texture camera's own tonemapping and grading. The toon shader
+//! then draws the body in its base colour, flat, with a faint rim light and a shade only
+//! on surfaces turning down and away from the camera; the eyes, eyebrows and mouth take
+//! the shader's fixed facial ambient (see `toon.wgsl`). The realm defaults to `DCL_PEER_BASE`, else `baseUrl` without its
 //! `/content`; the content server (where wearables resolve) defaults to that same
 //! root, not the realm's advertised public URL, so a node renders from itself even
 //! behind a proxy. Exits 0 once every file is written, 1 when the avatars never
@@ -30,15 +44,14 @@ use avatar::{
 use bevy::{
     app::HierarchyPropagatePlugin,
     asset::RenderAssetUsages,
-    core_pipeline::tonemapping::Tonemapping,
     diagnostic::FrameCount,
     prelude::*,
     render::{
-        camera::RenderTarget,
+        camera::{RenderTarget, ScalingMode},
         render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
         view::{
             screenshot::{Screenshot, ScreenshotCaptured},
-            ColorGrading, RenderLayers,
+            RenderLayers,
         },
     },
 };
@@ -48,6 +61,7 @@ use common::{
 };
 use comms::profile::UserProfile;
 use dcl_deno_ipc::init_runtime;
+use platform::default_camera_components;
 use serde::Deserialize;
 use webgpu_build::{offline_app::offline_app, serialized_app_config};
 
@@ -72,6 +86,8 @@ struct Entry {
     face_dest_path: PathBuf,
     face_width: u32,
     face_height: u32,
+    /// the head frame's height in metres
+    face_zoom: Option<f32>,
     avatar: serde_json::Value,
 }
 
@@ -79,6 +95,8 @@ struct Shot {
     path: PathBuf,
     target: Handle<Image>,
     transform: Transform,
+    /// the camera's lens: orthographic, as production's
+    projection: Projection,
 }
 
 struct Job {
@@ -127,6 +145,33 @@ fn shape_of(entity: &str, avatar: &serde_json::Value) -> Result<AvatarShape, Str
     };
     Ok(AvatarShape::from(&profile))
 }
+
+/// Metres the depth range reaches before and behind the avatar's plane. An orthographic lens
+/// built on `default_3d` spans 0 to 1000 m, and at that range the depth test loses the few
+/// centimetres between layers of the avatar: the back of a long hair mesh then draws over the
+/// face skin (p2: `hair_anime_01`, measured at far 400 and above, fine at 240 and below). The
+/// range here spans the avatar with room to spare and keeps the depth test exact.
+const DEPTH_HALF_RANGE: f32 = 3.0;
+
+/// An orthographic lens whose frame is `height` metres tall, at the target's aspect, for an
+/// eye `distance` metres from the avatar's plane.
+fn ortho(height: f32, distance: f32) -> Projection {
+    OrthographicProjection {
+        scaling_mode: ScalingMode::FixedVertical {
+            viewport_height: height,
+        },
+        near: distance - DEPTH_HALF_RANGE,
+        far: distance + DEPTH_HALF_RANGE,
+        ..OrthographicProjection::default_3d()
+    }
+    .into()
+}
+
+/// The ambient the Backpack preview's camera layer gives its texture camera
+/// (`avatarPreview.tsx`: `ambientBrightnessOverride: 5`), as `texture_camera` computes it:
+/// the override, times the ambient brightness setting, times 20. It is far above one light
+/// unit, so the toon shader lights the avatar flat.
+const BACKPACK_AMBIENT_OVERRIDE: f32 = 5.0;
 
 fn target_image(images: &mut Assets<Image>, width: u32, height: u32) -> Handle<Image> {
     let mut image = Image::new_fill(
@@ -230,12 +275,17 @@ fn main() -> AppExit {
         let body = Shot {
             path: entry.dest_path,
             target: target_image(&mut images, entry.width, entry.height),
-            transform: Transform::from_xyz(0.0, 0.95, -3.0).looking_at(Vec3::Y * 0.95, Vec3::Y),
+            // eye at (0, 1.25, -3.5) pitched 5 degrees down: the centre line meets the
+            // avatar's plane at y = 1.25 - 3.5 * tan 5 degrees
+            transform: Transform::from_xyz(0.0, 1.25, -3.5)
+                .looking_at(Vec3::Y * (1.25 - 3.5 * 5.0_f32.to_radians().tan()), Vec3::Y),
+            projection: ortho(2.5, 3.5 / 5.0_f32.to_radians().cos()),
         };
         let face = Shot {
             path: entry.face_dest_path,
             target: target_image(&mut images, entry.face_width, entry.face_height),
-            transform: Transform::from_xyz(0.0, 1.62, -0.8).looking_at(Vec3::Y * 1.62, Vec3::Y),
+            transform: Transform::from_xyz(0.0, 1.70, -1.25).looking_at(Vec3::Y * 1.70, Vec3::Y),
+            projection: ortho(entry.face_zoom.unwrap_or(0.55), 1.25),
         };
         jobs.push(Job {
             entity: entry.entity,
@@ -257,7 +307,7 @@ fn main() -> AppExit {
     app.run()
 }
 
-fn setup(mut booth: PhotoBooth, jobs: Res<Jobs>, mut commands: Commands) {
+fn setup(mut booth: PhotoBooth, jobs: Res<Jobs>, config: Res<AppConfig>, mut commands: Commands) {
     // the booth's own camera renders a placeholder; the shots have cameras of their own
     let placeholder = Extent3d {
         width: 16,
@@ -266,21 +316,31 @@ fn setup(mut booth: PhotoBooth, jobs: Res<Jobs>, mut commands: Commands) {
     };
     let mut booths = Vec::new();
     for job in jobs.jobs.iter() {
-        booths.push(booth.spawn_booth(job.layer.clone(), job.shape.clone(), placeholder));
+        booths.push(
+            booth
+                .spawn_unlit_booth(job.layer.clone(), job.shape.clone(), placeholder)
+                .frozen(&mut commands),
+        );
         for shot in job.shots.iter() {
             commands.spawn((
                 Camera3d::default(),
                 Camera {
+                    // as the Backpack's texture camera
+                    hdr: true,
                     clear_color: ClearColorConfig::Custom(Color::NONE),
                     target: RenderTarget::Image(shot.target.clone().into()),
                     ..default()
                 },
-                // profile colours as picked: the booth's own light alone lights the render
-                Tonemapping::None,
-                ColorGrading::default(),
+                shot.projection.clone(),
+                // the Backpack's lighting: the texture camera's tonemapping and grading, and
+                // the flat ambient its layer sets; no light is spawned
+                default_camera_components(),
                 AmbientLight {
-                    brightness: 0.0,
-                    ..default()
+                    color: Color::WHITE,
+                    brightness: BACKPACK_AMBIENT_OVERRIDE
+                        * config.graphics.ambient_brightness as f32
+                        * 20.0,
+                    affects_lightmapped_meshes: false,
                 },
                 job.layer.clone(),
                 shot.transform,

@@ -29,7 +29,7 @@ use platform::default_camera_components;
 use system_bridge::settings::sync_prepasses;
 use ui_core::ui_actions::{DragData, Dragged, On};
 
-use crate::{AvatarSelection, AvatarShape};
+use crate::{animate::FrozenPose, AvatarSelection, AvatarShape};
 
 pub struct AvatarTexturePlugin;
 
@@ -71,6 +71,27 @@ impl PhotoBooth<'_, '_> {
         shape: AvatarShape,
         size: Extent3d,
     ) -> BoothInstance {
+        self.spawn_booth_lit(render_layers, shape, size, true)
+    }
+
+    /// A booth without its key light and spot light, for a caller that lights the avatar by
+    /// its own cameras (flat ambient light on them, as the Backpack preview does).
+    pub fn spawn_unlit_booth(
+        &mut self,
+        render_layers: RenderLayers,
+        shape: AvatarShape,
+        size: Extent3d,
+    ) -> BoothInstance {
+        self.spawn_booth_lit(render_layers, shape, size, false)
+    }
+
+    fn spawn_booth_lit(
+        &mut self,
+        render_layers: RenderLayers,
+        shape: AvatarShape,
+        size: Extent3d,
+        lit: bool,
+    ) -> BoothInstance {
         let avatar = self
             .commands
             .spawn((
@@ -95,6 +116,7 @@ impl PhotoBooth<'_, '_> {
             size,
             render_layers.clone(),
             &self.config.graphics,
+            lit,
         );
 
         let avatar = Arc::new(avatar);
@@ -128,6 +150,13 @@ impl PhotoBooth<'_, '_> {
 }
 
 impl BoothInstance {
+    /// Hold this booth's avatar in its idle clip at time 0, as production's pictures show it
+    /// (`FrozenPose`). Off unless asked for.
+    pub fn frozen(self, commands: &mut Commands) -> Self {
+        commands.entity(*self.avatar).try_insert(FrozenPose);
+        self
+    }
+
     pub fn image_bundle(&self) -> impl Bundle {
         (
             Node {
@@ -200,6 +229,7 @@ fn add_booth_camera(
     size: Extent3d,
     render_layers: RenderLayers,
     graphics: &GraphicsSettings,
+    lit: bool,
 ) -> (Handle<Image>, Entity) {
     let mut avatar_texture = Image {
         texture_descriptor: TextureDescriptor {
@@ -250,6 +280,10 @@ fn add_booth_camera(
         // here
         sync_prepasses(&mut cmds, graphics);
         camera = Some(cmds.id());
+
+        if !lit {
+            return;
+        }
 
         // the key light: avatars are lit by the brightest directional light and the ambient
         // alone, and a booth has neither the world's sun nor its sky. One light unit lights the

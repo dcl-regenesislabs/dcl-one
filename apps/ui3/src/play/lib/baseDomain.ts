@@ -61,7 +61,6 @@ const GATEWAY_PREFIXES: Readonly<Record<string, string>> = {
   'comms-gatekeeper': '/comms-gatekeeper',
   'comms-gatekeeper-local': '/comms-gatekeeper',
   'auth-api': '/auth-api',
-  storage: '/world-storage',
   rpc: '/rpc',
   'rpc-social-service-ea': '/social-rpc',
   'social-api': '/social-api',

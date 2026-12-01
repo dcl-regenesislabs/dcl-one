@@ -10252,7 +10252,15 @@
           "kind": "regular"
         },
         {
+          "name": "shop-chain-config.ts",
+          "kind": "regular"
+        },
+        {
           "name": "shop-chain-env.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "shop-rpc.ts",
           "kind": "regular"
         },
         {

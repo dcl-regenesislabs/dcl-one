@@ -822,5 +822,29 @@ class CheckedGraphTests(unittest.TestCase):
             reader.read_manifest(self.root, revision)
 
 
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class MovementSceneExportTests(unittest.TestCase):
+    """scripts/movement-scene-export.mjs, in a copy of the tree it reads."""
+
+    def test_an_export_refused_for_lfs_pointers_leaves_no_earlier_export(self):
+        # The engine would load the earlier export as this build's scene.
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            script = source / 'scripts/movement-scene-export.mjs'
+            script.parent.mkdir(parents=True)
+            shutil.copy(Path(__file__).parents[2] / 'rendering/bevy-explorer/source/scripts/movement-scene-export.mjs', script)
+            clip = source / 'movement-scene/assets/clip.glb'
+            clip.parent.mkdir(parents=True)
+            clip.write_text('version https://git-lfs.github.com/spec/v1\noid sha256:' + 'a' * 64 + '\nsize 1\n')
+            for flag, target in (('--native', 'assets/movement-scene'), ('--web', 'deploy/web/movement-scene/static')):
+                with self.subTest(flag=flag):
+                    about = source / target / 'MovementScene/about'
+                    about.parent.mkdir(parents=True)
+                    about.write_text('{}')
+                    result = subprocess.run(['node', str(script), flag], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 3, result.stderr)
+                    self.assertFalse((source / target).exists())
+
+
 if __name__ == '__main__':
     unittest.main()

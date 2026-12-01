@@ -8,7 +8,7 @@
 //
 // Either way the realm is `<destination>/MovementScene/about`, and its scene's content url is
 // relative (`../`), so it resolves against wherever the realm is served or read from. Without the
-// scene's Git LFS files it exports nothing and exits with LFS_MISSING.
+// scene's Git LFS files it exports nothing, removes the previous export and exits with LFS_MISSING.
 import { spawnSync } from 'node:child_process'
 import { closeSync, openSync, readFileSync, readSync, readdirSync, rmSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -75,6 +75,10 @@ if (!target) {
   console.error('usage: movement-scene-export.mjs --web | --native')
   process.exit(2)
 }
+// The previous export goes first: an export refused here leaves none, rather than an older scene
+// the engine would load as this build's.
+const destination = join(source, target)
+rmSync(destination, { recursive: true, force: true })
 // An export of pointers loads as a scene without its animations, sounds or thumbnail.
 const pointers = lfsPointers(scene)
 if (pointers.length > 0) {
@@ -83,7 +87,5 @@ if (pointers.length > 0) {
   process.exit(LFS_MISSING)
 }
 sdk('build', '--production', '--skip-install')
-const destination = join(source, target)
-rmSync(destination, { recursive: true, force: true })
 sdk('export-static', '--destination', destination, '--realmName', REALM, '--baseUrl', '../')
 console.log(relativeSceneUrn(readFileSync(join(destination, REALM, 'about'), 'utf8')))

@@ -193,7 +193,10 @@ class CiLocalTest(unittest.TestCase):
     def test_native_build_inputs_publish_headless_packages(self):
         for name in ('rendering/bevy-explorer/source/.cargo/config.toml', 'rendering/bevy-explorer/source/build.rs',
                      'rendering/bevy-explorer/source/crates/scene_runner/src/lib.rs',
-                     'rendering/bevy-explorer/source/Cargo.lock', 'rendering/bevy-explorer/source/deploy/headless/launcher/install.js'):
+                     'rendering/bevy-explorer/source/Cargo.lock', 'rendering/bevy-explorer/source/deploy/headless/launcher/install.js',
+                     # the headless distribution carries the movement scene's export
+                     'rendering/bevy-explorer/source/movement-scene/src/index.ts',
+                     'rendering/bevy-explorer/source/scripts/movement-scene-export.mjs'):
             self.assertTrue(ci.triggered('bevy-explorer-headless.yml', {name}, event='push'), name)
         # The headless build takes each patched source by the revision that Cargo.lock names.
         for name in ('rendering/bevy-explorer/source/react-web/src/App.tsx', 'rendering/bevy-explorer/source/deploy/web/engine/boot.js',

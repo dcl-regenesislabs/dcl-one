@@ -887,7 +887,7 @@ fn worlds_cards(n: &mut usize) -> String {
                     Extra(
                         "Highlight",
                         "/admin/api/places/place-highlight",
-                        "place_id,highlighted",
+                        "place_id,highlighted,highlighted_image",
                         "Set this place's highlight?",
                     ),
                     Extra(
@@ -913,6 +913,11 @@ fn worlds_cards(n: &mut usize) -> String {
                             "Rating",
                             Input::Select(&["RP", "E", "T", "A", "R"]),
                         ),
+                        Field(
+                            "highlighted_image",
+                            "Highlight image",
+                            Input::Text("https:// URL or /path (highlight)"),
+                        ),
                         Field("reason", "Reason", Input::Text("reason (disable)")),
                     ],
                 )
@@ -934,6 +939,11 @@ fn worlds_cards(n: &mut usize) -> String {
                             "highlighted",
                             "Highlighted",
                             Input::Select(&["true", "false"]),
+                        ),
+                        Field(
+                            "highlighted_image",
+                            "Highlight image",
+                            Input::Text("https:// URL or /path"),
                         ),
                         Field(
                             "content_rating",

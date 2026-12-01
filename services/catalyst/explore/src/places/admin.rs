@@ -18,6 +18,11 @@
 //!   (wkc `withAuth`): highlight, rating and `PUT .../disable` (400 "Invalid
 //!   Auth Chain" without one, 403 "Only admin allowed to update {what}").
 //!
+//! The highlight body also takes an optional `highlighted_image` (an
+//! `https://` URL or a root-relative path, at most 2048 characters; `null`
+//! clears it, an absent key leaves it), which the old routes did not accept;
+//! the answer carries the requested image.
+//!
 //! Every route checks in the old order: its credential, then the path params
 //! (a place id must be a uuid, `Place/schemas.ts:5-11`), then the body
 //! (`createWkcValidator`, `shared/validate.ts:17-36`: the gatsby ajv 400
@@ -302,11 +307,42 @@ fn body_disabled(body: &Value) -> Result<bool, ApiError> {
     Ok(body["disabled"].as_bool().unwrap_or_default())
 }
 
+/// A highlight body: the flag and, when the body names it, the image to
+/// set (`Some(Some(url))`) or clear (`Some(None)`).
+type Highlight = (bool, Option<Option<String>>);
+
 /// `updateHighlightBodySchema` (`Place/schemas.ts:367-378`,
-/// `World/schemas.ts:295-306`).
-fn body_highlighted(body: &Value) -> Result<bool, ApiError> {
+/// `World/schemas.ts:295-306`) plus the optional `highlighted_image`.
+fn body_highlighted(body: &Value) -> Result<Highlight, ApiError> {
     validate_body(&validate::UPDATE_HIGHLIGHT_BODY, body)?;
-    Ok(body["highlighted"].as_bool().unwrap_or_default())
+    let image = body
+        .get("highlighted_image")
+        .map(|v| v.as_str().map(str::to_string));
+    Ok((body["highlighted"].as_bool().unwrap_or_default(), image))
+}
+
+/// Records a highlight, and its image when the body named one.
+async fn highlight(
+    state: &SharedState,
+    target: Target<'_>,
+    (highlighted, image): &Highlight,
+    actor: &str,
+    not_found: impl FnOnce() -> ApiError,
+) -> Result<(), ApiError> {
+    let ctx = moderation::Context {
+        highlighted_image: image.as_ref().map(Option::as_deref),
+        ..Default::default()
+    };
+    moderation::apply_with(
+        &state.pool,
+        target,
+        &Decision::Highlighted(*highlighted),
+        actor,
+        ctx,
+    )
+    .await?
+    .map(|_| ())
+    .ok_or_else(not_found)
 }
 
 /// `updateRatingBodySchema` (`Place/schemas.ts:334-350`,
@@ -414,6 +450,7 @@ pub async fn put_place_rating(
     let ctx = moderation::Context {
         comment: comment.as_deref(),
         notify: notify(&state),
+        highlighted_image: None,
     };
     moderation::apply_with(
         &state.pool,
@@ -450,6 +487,7 @@ pub async fn put_world_rating(
     let ctx = moderation::Context {
         comment: comment.as_deref(),
         notify: notify(&state),
+        highlighted_image: None,
     };
     moderation::apply_with(
         &state.pool,
@@ -480,18 +518,18 @@ pub async fn put_place_highlight(
         .wkc_signer(&headers, method.as_str(), uri.path())
         .await?;
     validate_place_params(&place_id)?;
-    let highlighted = body_highlighted(&body_object(body))?;
+    let body = body_highlighted(&body_object(body))?;
     let actor = require_admin_wallet(&state, user, "highlight")?;
     let mut place = fetch_place(&state, &place_id, Some(&actor)).await?;
-    decide(
-        &state,
-        Target::Place(&place.id),
-        &Decision::Highlighted(highlighted),
-        &actor,
-        || ApiError::not_found(format!("Not found place \"{place_id}\"")),
-    )
+    highlight(&state, Target::Place(&place.id), &body, &actor, || {
+        ApiError::not_found(format!("Not found place \"{place_id}\""))
+    })
     .await?;
+    let (highlighted, image) = body;
     place.highlighted = highlighted;
+    if let Some(image) = image {
+        place.highlighted_image = image;
+    }
     Ok(place_answer(place))
 }
 
@@ -509,18 +547,18 @@ pub async fn put_world_highlight(
         .wkc_signer(&headers, method.as_str(), uri.path())
         .await?;
     validate_world_params(&world_id)?;
-    let highlighted = body_highlighted(&body_object(body))?;
+    let body = body_highlighted(&body_object(body))?;
     let actor = require_admin_wallet(&state, user, "highlight")?;
     let mut world = fetch_world(&state, &world_id, Some(&actor)).await?;
-    decide(
-        &state,
-        Target::World(&world.id),
-        &Decision::Highlighted(highlighted),
-        &actor,
-        || ApiError::not_found(format!("Not found world \"{world_id}\"")),
-    )
+    highlight(&state, Target::World(&world.id), &body, &actor, || {
+        ApiError::not_found(format!("Not found world \"{world_id}\""))
+    })
     .await?;
+    let (highlighted, image) = body;
     world.highlighted = highlighted;
+    if let Some(image) = image {
+        world.highlighted_image = image;
+    }
     Ok(world_answer(world))
 }
 
@@ -551,6 +589,7 @@ pub async fn put_place_disable(
     let ctx = moderation::Context {
         comment: None,
         notify: notify(&state),
+        highlighted_image: None,
     };
     let applied = moderation::apply_with(
         &state.pool,
@@ -594,6 +633,7 @@ pub async fn patch_place_disable(
     let ctx = moderation::Context {
         comment: None,
         notify: notify(&state),
+        highlighted_image: None,
     };
     moderation::apply_with(
         &state.pool,
@@ -1537,7 +1577,54 @@ mod tests {
             refusal(body_disabled(&json!({ "disabled": null })).unwrap_err()).2["messages"],
             json!(["disabled must be boolean {\"type\":\"boolean\"}"])
         );
-        assert!(body_highlighted(&json!({ "highlighted": false })).is_ok_and(|h| !h));
+        assert_eq!(
+            body_highlighted(&json!({ "highlighted": false })).unwrap(),
+            (false, None)
+        );
+        for image in [
+            "https://images.example.org/banner.jpg",
+            "/images/places/banner.jpg",
+        ] {
+            assert_eq!(
+                body_highlighted(&json!({ "highlighted": true, "highlighted_image": image }))
+                    .unwrap(),
+                (true, Some(Some(image.to_string())))
+            );
+        }
+        assert_eq!(
+            body_highlighted(&json!({ "highlighted": true, "highlighted_image": null })).unwrap(),
+            (true, Some(None)),
+            "null clears"
+        );
+        let too_long = format!("https://example.org/{}", "a".repeat(2048));
+        for image in [
+            json!(""),
+            json!("http://example.org/a.jpg"),
+            json!("//example.org/a.jpg"),
+            json!("images/a.jpg"),
+            json!("/images/a b.jpg"),
+            json!("https://"),
+            json!(1),
+            json!(too_long),
+        ] {
+            let (status, message, data) = refusal(
+                body_highlighted(&json!({ "highlighted": true, "highlighted_image": image }))
+                    .unwrap_err(),
+            );
+            assert_eq!(
+                (
+                    status,
+                    message.as_str(),
+                    data["errors"][0]["instancePath"].clone()
+                ),
+                (
+                    400,
+                    validate::GATSBY_INVALID_DATA,
+                    json!("/highlighted_image")
+                ),
+                "{image}"
+            );
+        }
         assert_eq!(
             refusal(body_highlighted(&json!({})).unwrap_err()).2["messages"],
             json!([
@@ -2479,6 +2566,160 @@ mod tests {
             .unwrap()
     }
 
+    /// An admin wallet's highlight sets, keeps (key absent) or clears
+    /// (`null`) the row's `highlighted_image`; the image outlives a mirror
+    /// pass carrying upstream's and the ranking replace, and a disabled
+    /// place records nothing but echoes it.
+    #[tokio::test]
+    async fn the_highlight_routes_set_keep_and_clear_the_highlighted_image() {
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            return;
+        };
+        let (place, disabled) = (
+            uuid::Uuid::new_v4().to_string(),
+            uuid::Uuid::new_v4().to_string(),
+        );
+        let upstream = |id: &str| {
+            let mut row = mirror_row(id, None);
+            row.raw["highlighted_image"] = json!("https://upstream.example.org/u.jpg");
+            row
+        };
+        super::super::mirror::upsert_rows(&pool, &[upstream(&place), upstream(&disabled)])
+            .await
+            .unwrap();
+        sqlx::query("UPDATE explore.place SET disabled = true WHERE id = $1")
+            .bind(&disabled)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let world = format!(
+            "img-{}.dcl.eth",
+            &uuid::Uuid::new_v4().simple().to_string()[..8]
+        );
+        sqlx::query("INSERT INTO explore.place (id, base_position, title, raw) VALUES ($1, '0,0', 'lit world', $2)")
+            .bind(&world)
+            .bind(json!({ "world": true, "world_name": world }))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let app = router(Arc::new(ExploreState::new(
+            pool.clone(),
+            Settings {
+                operator_writes_enabled: true,
+                user_writes_enabled: true,
+                places_admin_token: Some("admin".into()),
+                data_team_token: Some("data".into()),
+                places_admin_addresses: vec![address()],
+                ..Settings::for_tests()
+            },
+            None,
+        )));
+        let highlight = |path: String, body: Value| {
+            let app = app.clone();
+            async move {
+                let (status, body) = call(&app, "PUT", &path, Some("signed"), Some(body)).await;
+                assert_eq!(status, StatusCode::CREATED, "{path}: {body}");
+                (
+                    body["data"]["highlighted"].clone(),
+                    body["data"]["highlighted_image"].clone(),
+                )
+            }
+        };
+        let served = |id: String| {
+            let app = app.clone();
+            async move {
+                let (_, body) = call(&app, "GET", &format!("/api/places/{id}"), None, None).await;
+                body["data"]["highlighted_image"].clone()
+            }
+        };
+        let route = format!("/api/places/{place}/highlight");
+
+        let set = "/images/places/operator.jpg";
+        assert_eq!(
+            highlight(
+                route.clone(),
+                json!({ "highlighted": true, "highlighted_image": set })
+            )
+            .await,
+            (json!(true), json!(set))
+        );
+        assert_eq!(served(place.clone()).await, json!(set));
+        super::super::mirror::upsert_rows(&pool, &[upstream(&place)])
+            .await
+            .unwrap();
+        assert_eq!(served(place.clone()).await, json!(set), "a pass keeps it");
+        let (status, body) = call(
+            &app,
+            "PUT",
+            "/api/destinations/ranking",
+            Some("data"),
+            Some(json!({ "entries": [{ "entity_type": "place", "id": place, "ranking": 3 }] })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(
+            served(place.clone()).await,
+            json!(set),
+            "so does the replace"
+        );
+
+        assert_eq!(
+            highlight(route.clone(), json!({ "highlighted": false })).await,
+            (json!(false), json!(set)),
+            "absent: the image stays"
+        );
+        assert_eq!(
+            highlight(
+                route.clone(),
+                json!({ "highlighted": true, "highlighted_image": null })
+            )
+            .await,
+            (json!(true), Value::Null)
+        );
+        super::super::mirror::upsert_rows(&pool, &[upstream(&place)])
+            .await
+            .unwrap();
+        assert_eq!(
+            served(place.clone()).await,
+            Value::Null,
+            "a clear outlives upstream's image"
+        );
+
+        let https = "https://images.example.org/world.jpg";
+        assert_eq!(
+            highlight(
+                format!("/api/worlds/{world}/highlight"),
+                json!({ "highlighted": true, "highlighted_image": https })
+            )
+            .await,
+            (json!(true), json!(https))
+        );
+        let stored: Option<String> =
+            sqlx::query_scalar("SELECT raw->>'highlighted_image' FROM explore.place WHERE id = $1")
+                .bind(&world)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(stored.as_deref(), Some(https));
+
+        assert_eq!(
+            highlight(
+                format!("/api/places/{disabled}/highlight"),
+                json!({ "highlighted": true, "highlighted_image": set })
+            )
+            .await,
+            (json!(true), json!(set)),
+            "a disabled place echoes the request"
+        );
+        let recorded: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM explore.place_ranking WHERE place_id = $1")
+                .bind(&disabled)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(recorded, 0, "and records nothing");
+    }
+
     /// The old order on every admin route (`updateRating.ts:35-44`,
     /// `updateRanking.ts:32-35`, `featured.ts:21-33`, `rankingExclusion.ts:21-31`,
     /// `replaceRanking.ts:36-38`, `Report/routes.ts:29`): credential, params,
@@ -2827,6 +3068,7 @@ mod tests {
             let ctx = moderation::Context {
                 comment: None,
                 notify: Some("https://places.example.org"),
+                highlighted_image: None,
             };
             moderation::apply_with(&pool, Target::Place(id), &disable, ADMIN_TOKEN_ACTOR, ctx)
                 .await
@@ -3412,6 +3654,36 @@ mod tests {
             ),
             "isAdmin after a valid body, before the row"
         );
+        for (image, expected) in [
+            (
+                json!("//cdn.example.org/a.jpg"),
+                (
+                    StatusCode::BAD_REQUEST,
+                    json!(validate::GATSBY_INVALID_DATA),
+                ),
+            ),
+            (
+                json!("/images/places/a.jpg"),
+                (
+                    StatusCode::FORBIDDEN,
+                    json!("Only admin allowed to update highlight"),
+                ),
+            ),
+        ] {
+            let (status, answer) = call(
+                &app,
+                "PUT",
+                &format!("{place}/highlight"),
+                Some("signed"),
+                Some(json!({ "highlighted": true, "highlighted_image": image })),
+            )
+            .await;
+            assert_eq!(
+                (status, answer["error"].clone()),
+                expected,
+                "a highlight image is checked with the body, before isAdmin: {image}"
+            );
+        }
         let (status, answer) = call(
             &app,
             "PUT",

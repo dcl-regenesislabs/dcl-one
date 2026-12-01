@@ -1849,6 +1849,38 @@ async fn place_world_and_event_moderation_record_the_operator_and_survive_the_mi
         (StatusCode::OK, Some(true)),
         "a world by its name: {body}"
     );
+    for (image, expected) in [
+        (
+            json!("https://images.example.org/world.jpg"),
+            json!("https://images.example.org/world.jpg"),
+        ),
+        (Value::Null, Value::Null),
+    ] {
+        let (status, body) = post(
+            &app,
+            &cookie,
+            "/admin/api/places/world-highlight",
+            json!({ "world_id": world_name, "highlighted": true, "highlighted_image": image }),
+        )
+        .await;
+        assert_eq!(
+            (status, body["body"]["data"]["highlighted_image"].clone()),
+            (StatusCode::OK, expected),
+            "the image is set, then cleared: {body}"
+        );
+    }
+    let (status, _) = post(
+        &app,
+        &cookie,
+        "/admin/api/places/world-highlight",
+        json!({ "world_id": world_name, "highlighted": true, "highlighted_image": "//cdn.example.org/a.jpg" }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "the admin route's image rule"
+    );
     let (status, _) = post(
         &app,
         &cookie,
@@ -1985,6 +2017,8 @@ async fn place_world_and_event_moderation_record_the_operator_and_survive_the_mi
             ("events.moderate", "ok"),
             ("places.world.rating", "error"),
             ("places.world.highlight", "ok"),
+            ("places.world.highlight", "ok"),
+            ("places.world.highlight", "ok"),
             ("places.place.rating", "ok"),
             ("places.place.disable", "ok"),
             ("places.place.rating", "ok"),
@@ -1992,6 +2026,7 @@ async fn place_world_and_event_moderation_record_the_operator_and_survive_the_mi
     );
     for sql in [
         "DELETE FROM explore.place_moderation WHERE place_id = ANY($1)",
+        "DELETE FROM explore.place_ranking WHERE place_id = ANY($1)",
         "DELETE FROM explore.place WHERE id = ANY($1)",
         "DELETE FROM explore.event_moderation WHERE event_id = ANY($1)",
         "DELETE FROM explore.events_local WHERE id = ANY($1)",

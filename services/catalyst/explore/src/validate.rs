@@ -991,12 +991,37 @@ pub static UPDATE_RANKING_BODY: LazyLock<ObjectSchema> = LazyLock::new(|| {
         .closed()
 });
 
-/// places `Place/schemas.ts:367-378` / `World/schemas.ts:295-306`.
+/// An operator's `highlighted_image`: an `https://` URL or a root-relative
+/// path (`/images/...`, served by the places site), never protocol-relative
+/// (`//host`) and without whitespace.
+pub const HIGHLIGHTED_IMAGE_PATTERN: &str = r"^(https://[^\s/]|/[^\s/])\S*$";
+pub const HIGHLIGHTED_IMAGE_MAX_LENGTH: usize = 2048;
+
+/// `highlighted_image`: a URL, or `null` to clear it.
+fn highlighted_image() -> Prop {
+    string_rules(StringRules {
+        max_length: Some(HIGHLIGHTED_IMAGE_MAX_LENGTH),
+        pattern: Some(HIGHLIGHTED_IMAGE_PATTERN),
+        ..Default::default()
+    })
+    .nullable()
+}
+
+/// places `Place/schemas.ts:367-378` / `World/schemas.ts:295-306`, plus the
+/// optional `highlighted_image` this node accepts beside the flag.
 pub static UPDATE_HIGHLIGHT_BODY: LazyLock<ObjectSchema> = LazyLock::new(|| {
-    ObjectSchema::new(vec![("highlighted", boolean())])
-        .required(&["highlighted"])
-        .closed()
+    ObjectSchema::new(vec![
+        ("highlighted", boolean()),
+        ("highlighted_image", highlighted_image()),
+    ])
+    .required(&["highlighted"])
+    .closed()
 });
+
+/// The `highlighted_image` of a console highlight body, whose other keys
+/// (`place_id`, `world_id`) the console reads itself.
+pub static HIGHLIGHTED_IMAGE_FIELD: LazyLock<ObjectSchema> =
+    LazyLock::new(|| ObjectSchema::new(vec![("highlighted_image", highlighted_image())]));
 
 /// places `Place/schemas.ts:380-392`.
 pub static UPDATE_DISABLED_BODY: LazyLock<ObjectSchema> = LazyLock::new(|| {

@@ -142,7 +142,7 @@ use crate::storage::Storage;
 
 use http::ApiError;
 
-pub const DEFAULT_MAX_IMAGES_PER_USER: u64 = 500;
+pub const DEFAULT_MAX_IMAGES_PER_USER: u64 = 1000;
 pub const DEFAULT_PLACES_CACHE_TTL_SECONDS: u64 = 300;
 pub const DEFAULT_PLACES_CACHE_MAX_SIZE: u64 = 1000;
 
@@ -158,7 +158,7 @@ pub struct Settings {
     /// Without an external origin, image URLs redirect to this service's protected
     /// `/api/files` route, which resolves names to immutable hashes internally.
     pub bucket_url: Option<String>,
-    /// Old `MAX_IMAGES_PER_USER` (500).
+    /// Old `MAX_IMAGES_PER_USER` (1000).
     pub max_images_per_user: u64,
     /// Old `CATALYRST_CAMERA_REEL_ADMIN_TOKEN`; unset refuses the admin routes.
     pub admin_token: Option<String>,

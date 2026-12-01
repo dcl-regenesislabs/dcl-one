@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-16
+- Amended by: [The movement scene ships with the engine, like the bridge scene](2026-11-30-movement-scene-publication.md) (the World item: each build carries the scene, and the world is the fallback)
 
 ## Context
 

@@ -399,7 +399,8 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   parcel), `entity`, `clip`, `state`, `weight`, `speed`, `seekSeconds`, `durationSeconds` and
   `looping`).
 - Movement: `/movement_state` reads the locomotion settings, the last movement step, the
-  height over the ground and the `controller`: the scene that drives the movement, and the
+  height over the ground and the `controller`: the scene that drives the movement (one that set
+  the player's `AvatarMovement` in its last tick: the movement scene sets it every tick), and the
   startup scenes that failed to load.
 - The preview-only commands (`/jump`, `/speed`, `/move_player_to`, the debug dumps) stay preview-only.
 

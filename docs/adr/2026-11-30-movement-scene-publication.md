@@ -48,14 +48,17 @@ world (`DEFAULT_PORTABLES`), for hosts that ship no export.
 - The web pages pass `portables` when the entry url has none: /play
   (`apps/ui3/src/play/lib/engineLaunch.ts`) the realm under its own directory, beside the bridge
   scene Sites serves; the standalone web app (`react-web/src/lib/engineLaunch.ts`) the realm under
-  its versioned base, beside its bridge scene. Its dev server serves the export only under
-  `?bundled`, once the scene's `export-web` has written it; otherwise the engine keeps the world.
+  its versioned base, beside its bridge scene. Its dev server names the export only under
+  `?bundled`; without that the engine keeps the world, and with it but before the scene's
+  `export-web` has written the export, the engine gives the scene up and the player stands still.
   The page's url sync (`deploy/web/engine/boot.js`) omits this default from the address bar, as it
   omits its default ui scene.
 - The native binary, and the headless binary in a client run (without `--server-mode`), use
-  `assets/movement-scene/MovementScene` when `--portables` is absent and one of their roots (the
-  working directory, the checkout, the executable's directory) holds it, as the native binary
-  finds the bridge scene (`src/launch.rs`). Otherwise they load the world.
+  `assets/movement-scene/MovementScene` when `--portables` is absent and one of their roots holds
+  it, as the native binary finds the bridge scene (`src/bundled.rs`). The executable's directory
+  comes first, so a packaged build runs the scene it ships rather than an export in its working
+  directory or at the checkout path it was built from; those two serve a `cargo run`. Otherwise
+  they load the world.
 
 An explicit `--portables` / `?portables=` still replaces the default, so a scene under development
 is tried with its preview server as before. When that set has no movement scene, neither a world of
@@ -86,7 +89,8 @@ serves the movement scene.
   mostly the scene's animations.
 - The world `movecontroller.dcl.eth` remains the fallback for clients that name it or find no
   export: desktop releases built before this change, the Creator Hub scene editor's own engine
-  page, which takes the engine from npm, and a desktop or headless binary run without an export
-  beside it, such as a checkout that has not run `export-native`. It is deployed by hand,
-  separately from releases. The `dcl` CLI's web join link names no portables, so the player page
-  runs the scene it ships.
+  page, which takes the engine from npm, the Nix `bevy-explorer` package, which installs the
+  binaries alone, and a desktop or headless binary run without an export beside it, such as a
+  checkout that has not run `export-native` or whose scene's Git LFS files are not pulled. It is
+  deployed by hand, separately from releases. The `dcl` CLI's web join link names no portables, so
+  the player page runs the scene it ships.

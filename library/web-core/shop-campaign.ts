@@ -224,3 +224,18 @@ export async function fetchCampaign(signal?: AbortSignal): Promise<Campaign | nu
 }
 
 export const shopCampaignQuery = [["campaign"], fetchCampaign, { staleMs: 5 * 60_000 }] as const;
+
+export type CampaignHero = { title: string; desktopImage: string; mobileImage: string; cta: { label: string; href: string } | null; bannerId: string; campaignName: string | null };
+
+export function campaignHero(campaign: Campaign | null, slot: string, locale: ContentfulLocale = "en-US"): CampaignHero | null {
+  const banner = campaign?.banners[slot];
+  if (!campaign || !banner) return null;
+  const title = localized(banner.desktopTitle, locale) ?? "";
+  const desktopImage = assetUrl(campaign.assets, localized(banner.fullSizeBackground, locale));
+  const mobileImage = assetUrl(campaign.assets, localized(banner.mobileBackground, locale)) || desktopImage;
+  if (!title && !desktopImage) return null;
+  const show = localized(banner.showButton, locale) === true;
+  const href = localized(banner.buttonLink, locale);
+  const label = localized(banner.buttonsText, locale);
+  return { title, desktopImage, mobileImage, cta: show && href && label ? { href, label } : null, bannerId: banner.id, campaignName: campaign.name };
+}

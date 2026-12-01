@@ -3,7 +3,7 @@
 
 import { ShopIndexNotice as IndexNotice, ShopOutfitDetail, ShopGlyph as Icon, useShopQuery } from "@dcl/one-ui";
 import { useEffect, useMemo, useState } from "react";
-import { CardLink } from "../components/CardLink";
+import { CardLink } from "@ui/shop/discovery/components/CardLink";
 import { Link, useParams } from "react-router";
 
 import { isShopApiError } from "@shop/api/client";

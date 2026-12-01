@@ -10,7 +10,6 @@ import { shortAddress } from "@shop/model/address";
 import { readUrlFilters, type FilterValue } from "@shop/discovery/lib/urlFilters";
 import { readMirrorFreshness, type IndexFreshness } from "@shop/discovery/freshness";
 import { shopCampaignQuery, type Campaign } from "@web-core/shop-campaign";
-import { fetchCampaignContracts } from "./lib/campaign";
 import { isSaleActive, saleTimeLeft, type SaleInfo } from "@shop/discovery/lib/sale";
 import { useShopQuery } from "@dcl/one-ui";
 import { cachedProfile, rememberProfiles } from "./lib/profileCache";
@@ -171,16 +170,6 @@ export function useSeo({ title, description, noindex, image }: ShopSeoOptions): 
 export function useCampaign(): { campaign: Campaign | null; isPending: boolean; error: unknown } {
   const { data, isLoading, error } = useShopQuery(...shopCampaignQuery);
   return { campaign: data ?? null, isPending: isLoading, error };
-}
-
-export function useCampaignContracts(tags: string[], named: string[] = []): { contracts: string[] | undefined; isPending: boolean; error: unknown } {
-  const key = tags.length ? ["campaign-contracts", ...tags] : null;
-  const { data, isLoading, error } = useShopQuery(key, (signal) => fetchCampaignContracts(tags, signal), { staleMs: 5 * 60_000 });
-  const contracts = useMemo(() => {
-    if (tags.length === 0) return named.length ? [...new Set(named)] : [];
-    return data ? [...new Set([...data, ...named])] : undefined;
-  }, [tags.length, data, named]);
-  return { contracts, isPending: !!key && isLoading, error };
 }
 
 export function useListingsFreshness(enabled = true): IndexFreshness | null {

@@ -4,6 +4,36 @@ use anyhow::Context;
 use shop::types::{ChainId, EvmAddress};
 use std::time::Duration;
 
+/// The `PROFILE_IMAGES_*` settings as `serve` and `profile-images` both read
+/// them, so the two agree on where pictures are stored and how long they live.
+pub(crate) fn profile_images_raw(
+    config: &Config,
+    content_public_url: String,
+) -> crate::social::profile_images::RawSettings {
+    crate::social::profile_images::RawSettings {
+        cache_dir: config.social.profile_images_cache_dir.clone(),
+        cache_ttl_seconds: config.social.profile_images_cache_ttl_seconds,
+        cache_max_bytes: config.social.profile_images_cache_max_bytes,
+        origin_url: config.social.profile_images_origin_url.clone(),
+        render_enabled: config.social.profile_images_render_enabled,
+        renderer: config.social.profile_images_renderer.clone(),
+        avatar_render_bin: config.social.profile_images_avatar_render_bin.clone(),
+        godot_bin: config.social.profile_images_godot_bin.clone(),
+        godot_project: config.social.profile_images_godot_project.clone(),
+        rendering_method: config.social.profile_images_rendering_method.clone(),
+        rendering_driver: config.social.profile_images_rendering_driver.clone(),
+        dclenv: config.social.profile_images_dclenv.clone(),
+        godot_headless: config.social.profile_images_godot_headless,
+        godot_display: config.social.profile_images_godot_display.clone(),
+        godot_extra_args: config.social.profile_images_godot_extra_args.clone(),
+        render_timeout_seconds: config.social.profile_images_render_timeout_seconds,
+        render_max_concurrent: config.social.profile_images_render_max_concurrent,
+        render_batch: config.social.profile_images_render_batch,
+        render_workdir: config.social.profile_images_render_workdir.clone(),
+        content_public_url,
+    }
+}
+
 /// The job runner `serve` and `index` both build: leased in
 /// `JOB_LEASE_NAMESPACE` unless `JOB_LEASES_ENABLED=false`, standing fleet
 /// jobs down on an API replica (`FLEET_JOBS_ENABLED=false`). One builder

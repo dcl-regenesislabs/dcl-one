@@ -1391,6 +1391,75 @@ Inputs are a community uuid from the packet topic and the sender's LiveKit ident
 either query reads updates this section and the root `AGENTS.md` comms ownership in the same
 change.
 
+## Profile image jobs workload
+
+`social.profile_image_jobs` (`schemas/40_social.sql`) says which profile entities are to be
+drawn. `catalyst profile-images` (`social::profile_images::worker`) draws them and stores the
+pictures in `social.profile_images` and the blob store, where `/profile-images` reads them. One
+row per profile entity (`entity_id`, the primary key).
+
+Writers, all through `social.enqueue_profile_image_job`:
+
+- the trigger `profile_image_job_trigger` on `content.deployments` (`AFTER INSERT`, rows with
+  `entity_type = 'profile'`), priority 1. It runs in the inserting transaction, so the job
+  commits or rolls back with the deployment on every path that inserts one: a local deployment
+  (`content.deploy_entity_<hash>`), a sync flush (up to 500 entities in one transaction) and the
+  read-through. Each profile insert pays one more insert and one function call; other entity
+  types pay the `WHEN` test. An insert that hits `ON CONFLICT (entity_id) DO NOTHING` fires no
+  row trigger;
+- `serve`, for a `/profile-images` request that found nothing stored while
+  `PROFILE_IMAGES_RENDER_ENABLED` is set, priority 0. It raises a queued job's priority and
+  reopens a closed one (a `failed` one only after an hour);
+- `catalyst profile-images-backfill`, priority 2: it pages `content.active_pointers` by `pointer`
+  (its primary key) for `entity_type = 'profile'`, joined to `content.deployments` on
+  `entity_id`. A profile that has a job keeps it, so the command can be stopped and run again.
+
+The worker's statements:
+
+- the claim: `UPDATE ... WHERE entity_id IN (SELECT ... ORDER BY priority, entity_timestamp DESC
+  LIMIT n FOR UPDATE SKIP LOCKED)` over `profile_image_jobs_open_idx` (`(priority,
+  entity_timestamp DESC)`, open jobs only). It sets `rendering` and moves `next_attempt_at` to
+  the end of the lease (the run's time limit plus 60 s), so a job whose worker died is claimed
+  again after it, and several workers never hold one job. A job is due by the later of the
+  worker's clock and the database's;
+- per claim, one read of `content.deployments` by `entity_id` (`entity_type`,
+  `deleter_deployment`, the first avatar of `entity_metadata`) with the keys of the entity's
+  `content.content_files`, and per entity a probe of `social.profile_images` for each kind;
+- the reuse probe: `avatar_hash` over `profile_image_jobs_avatar_hash_idx` (drawn jobs only);
+- store and close: both `social.profile_images` rows and the job's status in one transaction,
+  under the blob store's shared lock (`gc::store_for_row`);
+- a failure: one update of the run's jobs, which gives them back or counts the attempt and
+  sets the retry time.
+
+`serve` reads a waiting reader's job by primary key four times a second until its 25 s budget
+ends.
+
+A queued job sends an empty message on the `profile_image_jobs` channel. The worker holds one
+connection of its pool on it and also looks every 30 s, which is what finds retries that became
+due and leases that ran out. The rows are the queue, so a message nobody received costs at most
+that interval. A pooler in transaction mode has no session to subscribe on: the worker then runs
+on the 30 s look alone.
+
+Invariants:
+
+- the table stays bounded where no worker runs: one fleet-wide pass an hour in `serve`
+  (`profile-image-jobs-retention`) deletes closed jobs 30 days after they closed
+  (`profile_image_jobs_closed_idx`) and deployment and backfill jobs nobody claimed within 7
+  days. A reader's job is kept;
+- the pictures of a job commit with its `done` or `reused` status, never after it;
+- the workload reads `content.deployments`, `content.content_files` and
+  `content.active_pointers` and writes none of them. The trigger is the one object it adds to
+  another schema's table: changing `entity_type`, `entity_id`, `entity_pointers` or
+  `entity_timestamp` there updates the trigger, this section and the root `AGENTS.md` ownership
+  in the same change.
+
+The table, its three indexes, the two functions and the trigger are new objects: an existing
+database gains them from the object pass of `catalyst schema migrate`, so no step exists.
+Profiles deployed before that have no job until the backfill command queues them or a reader
+asks. Not measured: the trigger's cost on a sync flush of 500 profiles, and the job rows a first
+sync writes (one per profile entity stored, replaced ones included; the worker closes those
+`superseded` without a render).
+
 ## Native referral login workload
 
 `POST /social-api/v1/client-login` derives the invited wallet from ADR-44 signed

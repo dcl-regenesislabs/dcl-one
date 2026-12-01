@@ -915,6 +915,8 @@ pub struct SocialConfig {
     #[arg(long, env = "PROFILE_IMAGES_ORIGIN_URL", default_value = "")]
     pub profile_images_origin_url: String,
 
+    /// A `catalyst profile-images` worker serves this database: `serve` then
+    /// queues a job for a picture nobody stored and waits for it.
     #[arg(long, env = "PROFILE_IMAGES_RENDER_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
     pub profile_images_render_enabled: bool,
 
@@ -966,12 +968,19 @@ pub struct SocialConfig {
     )]
     pub profile_images_render_timeout_seconds: u64,
 
+    /// The most renderer processes one `catalyst profile-images` worker runs
+    /// at once; their number follows the job backlog up to it. 0 = a quarter
+    /// of the host's cores, between 1 and 4.
     #[arg(
         long,
         env = "PROFILE_IMAGES_RENDER_MAX_CONCURRENT",
-        default_value_t = 1
+        default_value_t = 0
     )]
     pub profile_images_render_max_concurrent: u64,
+
+    /// The most avatars one renderer run draws.
+    #[arg(long, env = "PROFILE_IMAGES_RENDER_BATCH", default_value_t = 8)]
+    pub profile_images_render_batch: u64,
 
     /// Empty = `<cache dir>/.render-tmp`.
     #[arg(long, env = "PROFILE_IMAGES_RENDER_WORKDIR", default_value = "")]

@@ -57,6 +57,14 @@ pub struct NodeConfig {
     #[arg(long, env = "INDEX_METRICS_BIND", default_value = "127.0.0.1:5008")]
     pub index_metrics_bind: String,
 
+    /// Operator-local scrape listener used by the standalone profile-images process.
+    #[arg(
+        long,
+        env = "PROFILE_IMAGES_METRICS_BIND",
+        default_value = "127.0.0.1:5009"
+    )]
+    pub profile_images_metrics_bind: String,
+
     #[arg(
         long,
         env = "STORAGE_ROOT_FOLDER",

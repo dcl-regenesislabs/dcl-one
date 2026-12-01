@@ -262,7 +262,7 @@ pub(super) struct ShopProfileFaces(pub(super) social::profile_images::SharedStat
 
 impl shop::market::ProfileFaces for ShopProfileFaces {
     fn derives_faces(&self) -> bool {
-        self.0.origin.is_some() || self.0.render_queue.is_some()
+        self.0.settings.derives_faces()
     }
 
     fn warm(&self, entities: Vec<String>) {

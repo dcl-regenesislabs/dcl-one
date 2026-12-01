@@ -29,6 +29,23 @@ enum Command {
     Serve(Box<Config>),
     /// Run chain indexes and marketplace mirrors with a private metrics listener.
     Index(Box<Config>),
+    /// Draw profile pictures: claim the profile image jobs and run the avatar
+    /// renderer over them, with a private metrics listener. Deployed beside
+    /// `serve`, on its database and blob store (AGENTS.md, "Ownership").
+    ProfileImages(Box<Config>),
+    /// Queue the pictures of every active profile that has no profile image
+    /// job, for a node that held profiles before the jobs existed. A profile
+    /// that has a job keeps it, so the command can be stopped and run again.
+    ProfileImagesBackfill {
+        #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+        database_url: String,
+        /// Only profiles signed at or after this UTC time, e.g. 2026-11-01T00:00:00.
+        #[arg(long)]
+        since: Option<chrono::NaiveDateTime>,
+        /// Profiles queued per statement.
+        #[arg(long, default_value_t = 500)]
+        page: i64,
+    },
     /// Administrative schema operations.
     Schema {
         #[command(subcommand)]
@@ -637,6 +654,12 @@ fn main() -> anyhow::Result<()> {
             }
             check_posture(config)?;
         }
+        Command::ProfileImages(config) => {
+            if let Some(arguments) = matches.subcommand_matches("profile-images") {
+                config.refuse_argv_secrets(arguments)?;
+            }
+            check_posture(config)?;
+        }
         _ => {}
     }
     tokio::runtime::Builder::new_multi_thread()
@@ -667,6 +690,17 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
         Command::Serve(config) => catalyst::serve::serve(*config).await,
         Command::Index(config) => catalyst::index::run(*config).await,
+        Command::ProfileImages(config) => catalyst::profile_images::run(*config).await,
+        Command::ProfileImagesBackfill {
+            database_url,
+            since,
+            page,
+        } => {
+            let pool = operator_pool(&database_url).await?;
+            let profiles = catalyst::profile_images::backfill(&pool, since, page).await?;
+            println!("{}", serde_json::json!({ "profiles": profiles }));
+            Ok(())
+        }
         Command::Schema {
             command: SchemaCommand::Apply { database_url },
         } => {

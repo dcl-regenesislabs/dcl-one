@@ -36,6 +36,15 @@ are external. Explorer images: pipeline.
   elsewhere, the identities the Explorer trusts. The image smoke test runs its `--help`
   ([message router](../../services/catalyst/docs/comms/comms-crate.md#message-router)).
 - The APIs image has no SDK Play embed (`PLAY_EMBED_DIR` unset) and no `scene-build.wasm`.
+- Profile pictures are drawn by `catalyst profile-images`, a process beside `serve`
+  ([decision](../../docs/adr/2026-12-01-profile-image-worker.md)). The APIs image does not carry its
+  renderer, the Explorer's `avatar_render`, so no image runs that process yet. Where one is run, it needs
+  `DATABASE_URL` (after `schema`), `serve`'s `STORAGE_ROOT_FOLDER` on the same volume,
+  `PROFILE_IMAGES_AVATAR_RENDER_BIN`, the content URL settings `serve` has and a Vulkan device, hardware or
+  software. It scrapes at `PROFILE_IMAGES_METRICS_BIND` (`127.0.0.1:5009`). Set
+  `PROFILE_IMAGES_RENDER_ENABLED=true` on `serve` only where such a worker runs: `serve` then queues a
+  picture nobody stored and waits for the worker, and answers 503 while none draws it. Several workers on
+  one database are safe; each runs up to `PROFILE_IMAGES_RENDER_MAX_CONCURRENT` renderer processes.
 - The APIs image carries `cast-bot` (`.#cast-bot`, `infra/packages/cast-bot.nix`), the LiveKit
   participant `serve` starts once per Cast presentation, and sets `CAST_BOT_BIN` to it, so
   `POST /cast-presenter-service/presentations` does not answer 503

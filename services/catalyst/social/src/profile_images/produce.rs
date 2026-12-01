@@ -5,7 +5,8 @@
 //! than the read-through's default guard) and a bound on productions at once
 //! ([`MAX_CONCURRENT`]): it asks the origin (retrying transient failures),
 //! fills the profile entity through the read-through when the origin has no
-//! image, then tries the renderer. It answers 404 only when the entity is not a profile or every
+//! image, then queues a reader's job for the `catalyst profile-images` worker
+//! and waits for the picture it stores. It answers 404 only when the entity is not a profile or every
 //! configured source says there is no image, and remembers that for a
 //! minute; a source that failed or ran out of time is a 503 instead, and the
 //! production that outlived its reader still stores what it got.
@@ -28,8 +29,8 @@ use tokio::time::Instant;
 
 use super::ProfileImagesState;
 use super::cache::{ImageKind, ImageSource};
+use super::jobs;
 use super::origin::OriginResult;
-use super::queue::RenderOutcome;
 use super::resolver::snapshot_from_content;
 use crate::auth::is_canonical_cid;
 
@@ -50,6 +51,8 @@ const MEMO_MAX: usize = 65_536;
 /// A profile deployed this recently may not be drawn upstream yet: its
 /// origin 404 is retried within the budget.
 const FRESH_PROFILE_SECS: i64 = 600;
+/// How often a production waiting for the worker looks for its picture.
+const WORKER_WAIT_STEP: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Debug)]
 pub enum Answer {
@@ -167,6 +170,17 @@ impl Drop for InflightGuard {
 struct Held {
     entity_type: String,
     timestamp: NaiveDateTime,
+    /// The profile's address, lower-cased.
+    pointer: String,
+}
+
+/// What waiting for the worker came to.
+enum Drawn {
+    Image(Bytes),
+    /// The job closed without pictures: nothing to draw.
+    Nothing,
+    /// The job failed, or could not be queued or read.
+    Failed,
 }
 
 impl ProfileImagesState {
@@ -286,7 +300,7 @@ impl ProfileImagesState {
         }
         let mut fetched = fetch(held.as_ref().is_some_and(is_fresh)).await;
         // Without an origin or a renderer the fill could not lead to an image.
-        let derives = self.origin.is_some() || self.render_queue.is_some();
+        let derives = self.settings.derives_faces();
         if held.is_none() && !failed && derives && !matches!(fetched, Some(OriginResult::Hit(_))) {
             held = self.fill(entity, deadline).await.unwrap_or_else(|e| {
                 tracing::error!(entity, error = %e, "profile entity fill failed");
@@ -323,27 +337,60 @@ impl ProfileImagesState {
             }
             Some(OriginResult::NotFound) | None => {}
         }
-        if let (Some(queue), Some(_)) = (&self.render_queue, profile) {
-            match tokio::time::timeout_at(deadline, queue.render_once(entity)).await {
-                Ok(RenderOutcome::Rendered { body, face }) => {
+        if let (true, Some(held)) = (self.settings.render_enabled, profile) {
+            match self.drawn_by_the_worker(entity, kind, held).await {
+                Drawn::Image(bytes) => {
                     bump(&counters.render);
-                    return Answer::Image(match kind {
-                        ImageKind::Body => body,
-                        ImageKind::Face => face,
-                    });
+                    return Answer::Image(bytes);
                 }
-                Ok(RenderOutcome::NotFound) => {}
-                Ok(RenderOutcome::Failed(e)) => {
-                    tracing::warn!(entity, error = %e, "avatar render failed");
-                    failed = true;
-                }
-                Err(_) => failed = true,
+                Drawn::Nothing => {}
+                Drawn::Failed => failed = true,
             }
         }
         if failed {
             Answer::Unavailable
         } else {
             self.no_image(entity, kind)
+        }
+    }
+
+    /// Queues the entity's pictures as a reader's job and waits until the
+    /// worker stored this one or closed the job without it. The production's
+    /// budget ends the wait; the job stays queued, so a later request finds
+    /// the picture stored.
+    async fn drawn_by_the_worker(&self, entity: &str, kind: ImageKind, held: &Held) -> Drawn {
+        if let Err(e) = jobs::enqueue(
+            &self.pool,
+            entity,
+            &held.pointer,
+            held.timestamp,
+            jobs::PRIORITY_READER,
+        )
+        .await
+        {
+            tracing::error!(entity, error = %e, "queueing a profile image job failed");
+            return Drawn::Failed;
+        }
+        loop {
+            if let Some(bytes) = self.cache.get(entity, kind).await {
+                return Drawn::Image(bytes);
+            }
+            match jobs::status(&self.pool, entity).await {
+                Ok(Some(status)) if status == "failed" => return Drawn::Failed,
+                // Closed: its pictures, if any, were committed with the status.
+                Ok(Some(status)) if status != "queued" && status != "rendering" => {
+                    return match self.cache.get(entity, kind).await {
+                        Some(bytes) => Drawn::Image(bytes),
+                        None => Drawn::Nothing,
+                    };
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::error!(entity, error = %e, "reading a profile image job failed");
+                    return Drawn::Failed;
+                }
+            }
+            tokio::time::sleep(WORKER_WAIT_STEP).await;
         }
     }
 
@@ -354,16 +401,17 @@ impl ProfileImagesState {
 
     /// The type and timestamp of the entity's deployment here, if any.
     async fn held_here(&self, entity: &str) -> Result<Option<Held>, sqlx::Error> {
-        let row: Option<(String, NaiveDateTime)> = sqlx::query_as(
-            "SELECT entity_type, entity_timestamp FROM content.deployments \
-             WHERE entity_id = $1 LIMIT 1",
+        let row: Option<(String, NaiveDateTime, String)> = sqlx::query_as(
+            "SELECT entity_type, entity_timestamp, lower(COALESCE(entity_pointers[1], '')) \
+             FROM content.deployments WHERE entity_id = $1 LIMIT 1",
         )
         .bind(entity)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(entity_type, timestamp)| Held {
+        Ok(row.map(|(entity_type, timestamp, pointer)| Held {
             entity_type,
             timestamp,
+            pointer,
         }))
     }
 
@@ -386,7 +434,7 @@ impl ProfileImagesState {
     /// response leads to finds them stored. Bounded: a face queued in the
     /// last ten minutes is skipped and a full queue drops the rest.
     pub fn warm(self: &Arc<Self>, entities: impl IntoIterator<Item = String>) {
-        if self.origin.is_none() && self.render_queue.is_none() {
+        if !self.settings.derives_faces() {
             return;
         }
         self.start_warm_workers();

@@ -1298,6 +1298,87 @@ CREATE TABLE social.profile_images (
     CONSTRAINT profile_images_size_check CHECK (byte_size > 0 AND byte_size <= 8388608)
 );
 
+-- The profile entities whose face and body are to be drawn: one row per
+-- entity, written by the deployment trigger below, by a /profile-images
+-- request that found nothing stored and by `catalyst
+-- profile-images-backfill`, and claimed by `catalyst profile-images`
+-- (DATABASE.md "Profile image jobs workload"). priority: 0 a reader waits, 1 a deployment, 2 the
+-- backfill. A claim sets `rendering` and moves next_attempt_at to the end of
+-- its lease, so a worker that dies gives the job back when the lease ends.
+-- alone: the job runs in a renderer run of its own, after a shared run wrote
+-- nothing for it. avatar_hash: what the pictures were drawn from, so a
+-- profile with the same avatar takes them without a render.
+CREATE TABLE social.profile_image_jobs (
+    entity_id text NOT NULL,
+    pointer text NOT NULL,
+    entity_timestamp timestamp without time zone NOT NULL,
+    priority smallint NOT NULL,
+    status text NOT NULL DEFAULT 'queued',
+    attempts integer NOT NULL DEFAULT 0,
+    alone boolean NOT NULL DEFAULT false,
+    next_attempt_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    avatar_hash text,
+    last_error text,
+    created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    CONSTRAINT profile_image_jobs_pkey PRIMARY KEY (entity_id),
+    CONSTRAINT profile_image_jobs_priority_check CHECK (priority BETWEEN 0 AND 2),
+    CONSTRAINT profile_image_jobs_attempts_check CHECK (attempts >= 0),
+    CONSTRAINT profile_image_jobs_status_check
+        CHECK (status IN ('queued', 'rendering', 'done', 'reused', 'skipped', 'superseded', 'failed'))
+);
+-- The claim: open jobs, readers first, then the newest profile.
+CREATE INDEX profile_image_jobs_open_idx ON social.profile_image_jobs (priority, entity_timestamp DESC)
+    WHERE status IN ('queued', 'rendering');
+-- The retention delete of closed jobs.
+CREATE INDEX profile_image_jobs_closed_idx ON social.profile_image_jobs (updated_at)
+    WHERE status NOT IN ('queued', 'rendering');
+-- The reuse probe: a drawn entity with the same avatar.
+CREATE INDEX profile_image_jobs_avatar_hash_idx ON social.profile_image_jobs (avatar_hash)
+    WHERE status IN ('done', 'reused');
+
+-- The one write path into the jobs. A known entity keeps its row; a more
+-- urgent request raises its priority; a reader (priority 0) reopens a closed
+-- job, since it asks only after finding no stored picture, but a failed one
+-- only after an hour. The message carries no payload, so every call of one
+-- transaction folds into one wake-up.
+CREATE FUNCTION social.enqueue_profile_image_job(
+    p_entity_id text, p_pointer text, p_entity_timestamp timestamp without time zone, p_priority smallint
+) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO social.profile_image_jobs AS j (entity_id, pointer, entity_timestamp, priority)
+    VALUES (p_entity_id, p_pointer, p_entity_timestamp, p_priority)
+    ON CONFLICT (entity_id) DO UPDATE
+        SET priority = LEAST(j.priority, EXCLUDED.priority),
+            status = CASE WHEN j.status IN ('queued', 'rendering') THEN j.status ELSE 'queued' END,
+            attempts = CASE WHEN j.status IN ('queued', 'rendering') THEN j.attempts ELSE 0 END,
+            next_attempt_at = CASE
+                WHEN j.status IN ('queued', 'rendering') THEN j.next_attempt_at
+                ELSE timezone('UTC', now()) END,
+            updated_at = timezone('UTC', now())
+        WHERE (j.status IN ('queued', 'rendering') AND j.priority > EXCLUDED.priority)
+           OR (EXCLUDED.priority = 0 AND j.status IN ('done', 'reused', 'skipped', 'superseded'))
+           OR (EXCLUDED.priority = 0 AND j.status = 'failed'
+               AND j.updated_at < timezone('UTC', now()) - interval '1 hour');
+    PERFORM pg_notify('profile_image_jobs', '');
+END;
+$$;
+
+-- Every profile deployment row queues its pictures in its own transaction,
+-- whichever path inserted it (a local deployment, sync, the read-through).
+CREATE FUNCTION social.profile_deployed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM social.enqueue_profile_image_job(
+        NEW.entity_id, lower(COALESCE(NEW.entity_pointers[1], '')), NEW.entity_timestamp, 1::smallint);
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER profile_image_job_trigger
+    AFTER INSERT ON content.deployments
+    FOR EACH ROW WHEN (NEW.entity_type = 'profile')
+    EXECUTE FUNCTION social.profile_deployed();
+
 -- ══ Domain-agent sections: append inside the matching block only ═══════════
 
 -- ==== section: communities ====

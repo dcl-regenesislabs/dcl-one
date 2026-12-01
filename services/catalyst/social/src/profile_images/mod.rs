@@ -9,10 +9,15 @@
 //! and the read-through all store, so the image is a keyed lookup plus a blob
 //! read ([`resolver`]). A profile whose files this node does not hold (an
 //! entity without them, or a blob not stored yet) has its image rendered from
-//! the avatar in the entity's metadata, as the old crate did:
-//! behind `PROFILE_IMAGES_RENDER_ENABLED` ([`render`], [`queue`]) with the
-//! engine's headless `avatar_render` (`PROFILE_IMAGES_RENDERER=bevy`, the
-//! default) or the godot-explorer client on a throwaway X display (`godot`).
+//! the avatar in the entity's metadata, by another process: `catalyst
+//! profile-images` ([`worker`]) claims the profile image jobs ([`jobs`]) and
+//! runs the engine's headless `avatar_render` (`PROFILE_IMAGES_RENDERER=bevy`,
+//! the default) or the godot-explorer client on a throwaway X display
+//! (`godot`) over them ([`render`]). A profile deployment queues its own job,
+//! so its pictures are drawn before anyone asks; with
+//! `PROFILE_IMAGES_RENDER_ENABLED` this process queues a job for a reader
+//! who found nothing stored and waits for the picture. It never starts a
+//! renderer itself.
 //! The proxy of an upstream profile-images service sits behind
 //! `PROFILE_IMAGES_ORIGIN_URL` ([`origin`]). Both keep what they produce in
 //! the ONE blob store ([`cache`], `social.profile_images`). A profile entity
@@ -29,11 +34,12 @@
 
 pub mod cache;
 pub mod images;
+pub mod jobs;
 pub mod origin;
 pub mod produce;
-pub mod queue;
 pub mod render;
 pub mod resolver;
+pub mod worker;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -49,12 +55,12 @@ use crate::storage::Storage;
 
 use cache::ImageCache;
 use origin::Origin;
-use queue::RenderQueue;
-use render::{AvatarRenderer, RenderBackend, RenderSettings};
+use render::{RenderBackend, RenderSettings};
 
 pub const DEFAULT_CACHE_DIR: &str = "/var/lib/catalyst/profile-images";
 pub const DEFAULT_CACHE_TTL_SECONDS: u64 = 86_400;
 pub const DEFAULT_RENDER_TIMEOUT_SECONDS: u64 = 120;
+pub const DEFAULT_RENDER_BATCH: usize = 8;
 
 /// The environment as `Config` hands it over: `PROFILE_IMAGES_*` (the old names).
 #[derive(Debug, Clone, Default)]
@@ -67,7 +73,8 @@ pub struct RawSettings {
     pub cache_max_bytes: u64,
     /// `PROFILE_IMAGES_ORIGIN_URL`: upstream profile-images service (proxy / render fallback).
     pub origin_url: String,
-    /// `PROFILE_IMAGES_RENDER_ENABLED` (false).
+    /// `PROFILE_IMAGES_RENDER_ENABLED` (false): a `catalyst profile-images`
+    /// worker serves this database, so a picture nobody stored is asked of it.
     pub render_enabled: bool,
     /// `PROFILE_IMAGES_RENDERER`: `bevy` (empty) or `godot`.
     pub renderer: String,
@@ -92,8 +99,11 @@ pub struct RawSettings {
     pub godot_extra_args: String,
     /// `PROFILE_IMAGES_RENDER_TIMEOUT_SECONDS` (120).
     pub render_timeout_seconds: u64,
-    /// `PROFILE_IMAGES_RENDER_MAX_CONCURRENT` (1).
+    /// `PROFILE_IMAGES_RENDER_MAX_CONCURRENT` (0: a quarter of the cores,
+    /// between 1 and 4): the most renderer processes one worker runs at once.
     pub render_max_concurrent: u64,
+    /// `PROFILE_IMAGES_RENDER_BATCH` (8): the most avatars in one renderer run.
+    pub render_batch: u64,
     /// `PROFILE_IMAGES_RENDER_WORKDIR` (empty: `<cache dir>/.render-tmp`).
     pub render_workdir: String,
     /// This node's public content URL (`content.settings.content_public_url`):
@@ -110,7 +120,8 @@ pub struct Settings {
     /// one re-render or re-fetch.
     pub cache_max_bytes: Option<u64>,
     pub origin_url: Option<String>,
-    pub render: Option<RenderSettings>,
+    /// A worker draws what nothing else has: a miss queues a job and waits.
+    pub render_enabled: bool,
     pub content_public_url: String,
     /// How long one image's production may take ([`produce::BUDGET`]).
     pub budget: std::time::Duration,
@@ -129,7 +140,7 @@ impl Settings {
     /// Whether `/profile-images` can produce a face the profile never
     /// uploaded (or this node does not hold): an origin or a renderer.
     pub fn derives_faces(&self) -> bool {
-        self.origin_url.is_some() || self.render.is_some()
+        self.origin_url.is_some() || self.render_enabled
     }
 
     /// The old `Config::from_env` checks over [`RawSettings`].
@@ -141,19 +152,56 @@ impl Settings {
         {
             bail!("PROFILE_IMAGES_ORIGIN_URL must be a public http(s) URL");
         }
+        Ok(Self {
+            cache_dir: PathBuf::from(cache_dir),
+            cache_ttl_seconds: raw.cache_ttl_seconds,
+            cache_max_bytes: (raw.cache_max_bytes > 0).then_some(raw.cache_max_bytes),
+            origin_url,
+            render_enabled: raw.render_enabled,
+            content_public_url: raw.content_public_url.trim_end_matches('/').to_string(),
+            budget: produce::BUDGET,
+        })
+    }
+
+    pub fn for_tests(cache_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            cache_dir: cache_dir.into(),
+            cache_ttl_seconds: 0,
+            cache_max_bytes: None,
+            origin_url: None,
+            render_enabled: false,
+            content_public_url: "http://127.0.0.1:5210/content".to_string(),
+            budget: produce::BUDGET,
+        }
+    }
+}
+
+/// The most renderer processes at once when the setting leaves it to the
+/// host: a quarter of its cores, between 1 and 4. Each renderer sizes its own
+/// thread pools to every core, and four side by side is the most measured.
+fn default_render_ceiling() -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    (cores / 4).clamp(1, 4)
+}
+
+impl RenderSettings {
+    /// The renderer `catalyst profile-images` runs, from [`RawSettings`]: the
+    /// named binary must be set, whatever `PROFILE_IMAGES_RENDER_ENABLED` says
+    /// (that setting tells `catalyst serve` a worker exists).
+    pub fn parse(raw: &RawSettings) -> anyhow::Result<Self> {
+        let cache_dir = non_empty(&raw.cache_dir).unwrap_or_else(|| DEFAULT_CACHE_DIR.to_string());
         let backend = match raw.renderer.trim() {
             "" | "bevy" => RenderBackend::Bevy,
             "godot" => RenderBackend::Godot,
             other => bail!("PROFILE_IMAGES_RENDERER must be bevy or godot, not {other:?}"),
         };
-        let render = if raw.render_enabled {
+        {
             let (bin, work_root) = match backend {
                 RenderBackend::Bevy => {
                     let Some(bin) = non_empty(&raw.avatar_render_bin) else {
                         bail!(
-                            "PROFILE_IMAGES_RENDER_ENABLED=true with the bevy renderer requires \
-                             PROFILE_IMAGES_AVATAR_RENDER_BIN (the engine's avatar_render, \
-                             packages.batch-tools)"
+                            "the bevy renderer requires PROFILE_IMAGES_AVATAR_RENDER_BIN \
+                             (the engine's avatar_render, packages.batch-tools)"
                         );
                     };
                     (bin, None)
@@ -188,7 +236,7 @@ impl Settings {
                     (godot_bin, Some(work_root))
                 }
             };
-            Some(RenderSettings {
+            Ok(RenderSettings {
                 backend,
                 bin,
                 work_root,
@@ -208,33 +256,17 @@ impl Settings {
                 } else {
                     raw.render_timeout_seconds
                 },
-                max_concurrent: crate::casts::to_usize(raw.render_max_concurrent.max(1)),
+                max_concurrent: match raw.render_max_concurrent {
+                    0 => default_render_ceiling(),
+                    n => crate::casts::to_usize(n),
+                },
+                batch: match raw.render_batch {
+                    0 => DEFAULT_RENDER_BATCH,
+                    n => crate::casts::to_usize(n),
+                },
                 workdir_root: non_empty(&raw.render_workdir)
                     .unwrap_or_else(|| format!("{cache_dir}/.render-tmp")),
             })
-        } else {
-            None
-        };
-        Ok(Self {
-            cache_dir: PathBuf::from(cache_dir),
-            cache_ttl_seconds: raw.cache_ttl_seconds,
-            cache_max_bytes: (raw.cache_max_bytes > 0).then_some(raw.cache_max_bytes),
-            origin_url,
-            render,
-            content_public_url: raw.content_public_url.trim_end_matches('/').to_string(),
-            budget: produce::BUDGET,
-        })
-    }
-
-    pub fn for_tests(cache_dir: impl Into<PathBuf>) -> Self {
-        Self {
-            cache_dir: cache_dir.into(),
-            cache_ttl_seconds: 0,
-            cache_max_bytes: None,
-            origin_url: None,
-            render: None,
-            content_public_url: "http://127.0.0.1:5210/content".to_string(),
-            budget: produce::BUDGET,
         }
     }
 }
@@ -244,7 +276,6 @@ pub struct ProfileImagesState {
     pub storage: Arc<Storage>,
     pub settings: Settings,
     pub cache: ImageCache,
-    pub render_queue: Option<RenderQueue>,
     pub origin: Option<Origin>,
     /// The content read-through that fills a profile entity this node holds
     /// no deployment of.
@@ -262,16 +293,6 @@ impl ProfileImagesState {
             settings.cache_ttl_seconds,
             settings.cache_max_bytes,
         );
-        let render_queue = settings.render.clone().map(|rc| {
-            RenderQueue::new(
-                cache.clone(),
-                pool.clone(),
-                AvatarRenderer::new(rc.clone()),
-                settings.content_public_url.clone(),
-                rc.max_concurrent,
-                rc.workdir_root.clone(),
-            )
-        });
         let origin = settings
             .origin_url
             .clone()
@@ -282,7 +303,6 @@ impl ProfileImagesState {
             storage,
             settings,
             cache,
-            render_queue,
             origin,
             read_through: None,
             producer,
@@ -294,10 +314,32 @@ impl ProfileImagesState {
         self
     }
 
+    /// Keeps the jobs table bounded, on a node no worker serves too: one
+    /// fleet-wide pass an hour drops closed jobs and deployment jobs nobody
+    /// drew ([`jobs::retain`]).
+    pub fn spawn_jobs(&self, jobs: &crate::jobs::Jobs) {
+        let pool = self.pool.clone();
+        jobs.spawn_periodic_leased(
+            "profile-image-jobs-retention",
+            crate::jobs::PeriodicCfg::every(std::time::Duration::from_secs(3600))
+                .with_jitter(std::time::Duration::from_secs(60)),
+            move |_ctx| {
+                let pool = pool.clone();
+                async move {
+                    let dropped = jobs::retain(&pool, jobs::now(), 1000).await?;
+                    if dropped > 0 {
+                        tracing::info!(dropped, "profile image jobs dropped");
+                    }
+                    Ok(())
+                }
+            },
+        );
+    }
+
     /// `content` | `content+render` | `content+proxy` | `content+render+proxy`, for logs and status.
     pub fn sources_label(&self) -> String {
         let mut parts = vec!["content"];
-        if self.render_queue.is_some() {
+        if self.settings.render_enabled {
             parts.push("render");
         }
         if self.origin.is_some() {

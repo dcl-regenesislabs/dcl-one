@@ -646,27 +646,9 @@ pub(super) fn social_states(
         .clone()
         .unwrap_or_else(|| format!("http://{}", config.node.bind_addr()));
     let content_public_url = content.settings.content_public_url.clone();
-    let profile_images_settings = profile_images::Settings::parse(profile_images::RawSettings {
-        cache_dir: config.social.profile_images_cache_dir.clone(),
-        cache_ttl_seconds: config.social.profile_images_cache_ttl_seconds,
-        cache_max_bytes: config.social.profile_images_cache_max_bytes,
-        origin_url: config.social.profile_images_origin_url.clone(),
-        render_enabled: config.social.profile_images_render_enabled,
-        renderer: config.social.profile_images_renderer.clone(),
-        avatar_render_bin: config.social.profile_images_avatar_render_bin.clone(),
-        godot_bin: config.social.profile_images_godot_bin.clone(),
-        godot_project: config.social.profile_images_godot_project.clone(),
-        rendering_method: config.social.profile_images_rendering_method.clone(),
-        rendering_driver: config.social.profile_images_rendering_driver.clone(),
-        dclenv: config.social.profile_images_dclenv.clone(),
-        godot_headless: config.social.profile_images_godot_headless,
-        godot_display: config.social.profile_images_godot_display.clone(),
-        godot_extra_args: config.social.profile_images_godot_extra_args.clone(),
-        render_timeout_seconds: config.social.profile_images_render_timeout_seconds,
-        render_max_concurrent: config.social.profile_images_render_max_concurrent,
-        render_workdir: config.social.profile_images_render_workdir.clone(),
-        content_public_url: content_public_url.clone(),
-    })
+    let profile_images_settings = profile_images::Settings::parse(
+        crate::settings::profile_images_raw(config, content_public_url.clone()),
+    )
     .context("PROFILE_IMAGES_* configuration")?;
     let faces = communities::profiles::FaceUrls::new(
         market.settings.profile_cdn_base_url.as_deref(),

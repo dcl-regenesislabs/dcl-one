@@ -1,23 +1,28 @@
-//! The external renderer, one process per entity writing the body and face
-//! PNGs into a work directory: the engine's headless `avatar_render` (bevy,
-//! windowless, the default) or the godot-explorer client's `--avatar-renderer`
-//! mode on a throwaway X display. Both take the same `avatars.json` payload.
-//! Nothing here runs unless `PROFILE_IMAGES_RENDER_ENABLED=true` names a binary.
+//! The external renderer, one process per run writing the body and face PNGs
+//! of every avatar in its payload into a work directory: the engine's
+//! headless `avatar_render` (bevy, windowless, the default) or the
+//! godot-explorer client's `--avatar-renderer` mode on a throwaway X display.
+//! Both take the same `avatars.json` payload. Only `catalyst profile-images`
+//! starts one ([`super::worker`]).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use bytes::Bytes;
+use futures::future::BoxFuture;
 use serde_json::{Value, json};
 use tokio::process::Command;
-
-use super::cache::ImageKind;
 
 pub const BODY_W: u32 = 256;
 pub const BODY_H: u32 = 512;
 
 pub const FACE_W: u32 = 256;
 pub const FACE_H: u32 = 256;
+
+/// What each avatar after the first adds to a run's time limit.
+const ENTRY_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Which renderer `PROFILE_IMAGES_RENDERER` names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,79 +50,111 @@ pub struct RenderSettings {
     pub bin: String,
     /// The directory the binary runs in: the godot project root
     /// (`PROFILE_IMAGES_GODOT_PROJECT`, default: two levels above the binary);
-    /// `None` runs it in the job's work directory.
+    /// `None` runs it in the run's work directory.
     pub work_root: Option<String>,
     pub rendering_method: String,
     pub rendering_driver: String,
     pub dclenv: Option<String>,
     pub display: Option<String>,
     pub extra_args: Vec<String>,
+    /// The time limit of a run of one avatar.
     pub timeout_seconds: u64,
+    /// The most renderer processes at once (`PROFILE_IMAGES_RENDER_MAX_CONCURRENT`).
     pub max_concurrent: usize,
+    /// The most avatars in one run (`PROFILE_IMAGES_RENDER_BATCH`).
+    pub batch: usize,
     pub workdir_root: String,
 }
 
+/// One avatar of a run.
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub entity: String,
+    /// The avatar object of the profile's metadata.
+    pub avatar: Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct Pictures {
+    pub body: Bytes,
+    pub face: Bytes,
+}
+
+/// What a run left.
+#[derive(Debug, Default)]
+pub struct Run {
+    /// The pictures of every entry the renderer wrote both of.
+    pub pictures: HashMap<String, Pictures>,
+    /// Why entries have none: the end of the renderer's output, or what
+    /// stopped the run.
+    pub error: Option<String>,
+    /// The renderer itself could not run (no binary, a crash, bad
+    /// arguments), as opposed to refusing an avatar or running out of time.
+    pub fault: bool,
+}
+
+/// What draws avatars: the renderer process, or a stand-in under test.
+pub trait Draw: Send + Sync + 'static {
+    /// Draws every entry; never fails, the run says what is missing.
+    fn draw(&self, entries: Vec<Entry>) -> BoxFuture<'_, Run>;
+
+    /// The longest a run of `entries` avatars takes before it is killed.
+    fn time_limit(&self, entries: usize) -> Duration;
+}
+
 #[derive(Debug, thiserror::Error)]
-pub enum RenderError {
+enum RenderError {
     #[error("avatar renderer binary not found at {0}")]
     BinaryMissing(PathBuf),
     #[error("failed to spawn the avatar renderer: {0}")]
     Spawn(String),
-    #[error("avatar render timed out after {0:?}")]
-    Timeout(Duration),
-    #[error("avatar renderer exited with status {status}: {tail}")]
-    NonZero { status: String, tail: String },
-    #[error("render produced no {kind} png (the renderer ran but output missing)")]
-    OutputMissing { kind: &'static str },
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("payload serialize error: {0}")]
     Serde(#[from] serde_json::Error),
 }
 
-pub struct RenderOutputs {
-    pub body_path: PathBuf,
-    pub face_path: PathBuf,
-}
-
 pub struct AvatarRenderer {
     cfg: RenderSettings,
+    /// The content endpoint the payload names: this node's own.
+    content_base: String,
 }
 
 impl AvatarRenderer {
-    pub fn new(cfg: RenderSettings) -> Self {
-        Self { cfg }
+    pub fn new(cfg: RenderSettings, content_base: String) -> Self {
+        Self { cfg, content_base }
     }
 
-    pub async fn render(
-        &self,
-        entity: &str,
-        avatar: &Value,
-        content_base: &str,
-        workdir: &Path,
-    ) -> Result<RenderOutputs, RenderError> {
+    /// Runs the renderer once over `entries` in `workdir`. `Err` is a
+    /// renderer that could not run at all.
+    async fn run(&self, entries: &[Entry], workdir: &Path) -> Result<Run, RenderError> {
         let bin = PathBuf::from(&self.cfg.bin);
         if !bin.is_file() {
             return Err(RenderError::BinaryMissing(bin));
         }
 
         tokio::fs::create_dir_all(workdir).await?;
-        let body_path = workdir.join(format!("{entity}.png"));
-        let face_path = workdir.join(format!("{entity}_face.png"));
+        let paths: Vec<(PathBuf, PathBuf)> = (0..entries.len())
+            .map(|n| {
+                (
+                    workdir.join(format!("{n}.png")),
+                    workdir.join(format!("{n}_face.png")),
+                )
+            })
+            .collect();
         let payload_path = workdir.join("avatars.json");
-
         let payload = json!({
-            "baseUrl": content_base,
-            "payload": [{
-                "entity": entity,
-                "destPath": body_path.to_string_lossy(),
+            "baseUrl": self.content_base,
+            "payload": entries.iter().zip(&paths).map(|(entry, (body, face))| json!({
+                "entity": entry.entity,
+                "destPath": body.to_string_lossy(),
                 "width": BODY_W,
                 "height": BODY_H,
-                "faceDestPath": face_path.to_string_lossy(),
+                "faceDestPath": face.to_string_lossy(),
                 "faceWidth": FACE_W,
                 "faceHeight": FACE_H,
-                "avatar": avatar,
-            }]
+                "avatar": entry.avatar,
+            })).collect::<Vec<_>>(),
         });
         tokio::fs::write(&payload_path, serde_json::to_vec(&payload)?).await?;
 
@@ -152,52 +189,88 @@ impl AvatarRenderer {
             cmd.env("DISPLAY", display);
         }
         if self.cfg.backend == RenderBackend::Bevy {
-            // the engine keeps its log, settings and asset cache under the XDG
-            // dirs; the job's own keep concurrent renders apart and go with it
-            let xdg = workdir.join("xdg");
-            cmd.env("XDG_DATA_HOME", xdg.join("data"))
-                .env("XDG_CACHE_HOME", xdg.join("cache"))
-                .env("XDG_CONFIG_HOME", xdg.join("config"));
+            // The engine keeps its settings and the wearables it downloaded
+            // under the XDG dirs. Every run of this worker shares one tree,
+            // so a wearable is downloaded once. The engine writes each cached
+            // file under a staging name of its own before renaming it, so
+            // runs side by side do not corrupt each other's files.
+            let engine = Path::new(&self.cfg.workdir_root).join("engine");
+            cmd.env("XDG_DATA_HOME", engine.join("data"))
+                .env("XDG_CACHE_HOME", engine.join("cache"))
+                .env("XDG_CONFIG_HOME", engine.join("config"));
         }
-        cmd.env("DCL_PEER_BASE", peer_base_of(content_base));
+        cmd.env("DCL_PEER_BASE", peer_base_of(&self.content_base));
 
-        tracing::debug!(entity = %entity, backend = self.cfg.backend.label(), bin = %bin.display(), args = ?args, "spawning the avatar renderer");
+        tracing::debug!(entries = entries.len(), backend = self.cfg.backend.label(), bin = %bin.display(), args = ?args, "spawning the avatar renderer");
 
         let child = cmd.spawn().map_err(|e| RenderError::Spawn(e.to_string()))?;
         let pgid = child.id();
 
-        let timeout = Duration::from_secs(self.cfg.timeout_seconds);
-        let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
+        let limit = self.time_limit(entries.len());
+        let output = match tokio::time::timeout(limit, child.wait_with_output()).await {
             Ok(Ok(o)) => o,
             Ok(Err(e)) => return Err(RenderError::Spawn(e.to_string())),
             Err(_) => {
                 if let Some(pgid) = pgid {
                     kill_process_group(pgid);
                 }
-                return Err(RenderError::Timeout(timeout));
+                return Ok(Run {
+                    error: Some(format!("avatar render timed out after {limit:?}")),
+                    ..Run::default()
+                });
             }
         };
 
-        let body_ok = verify_output(&body_path, ImageKind::Body).await;
-        let face_ok = verify_output(&face_path, ImageKind::Face).await;
-        if let (Ok(()), Ok(())) = (&body_ok, &face_ok) {
-            if !output.status.success() {
-                tracing::warn!(status = %output.status, backend = self.cfg.backend.label(), "the renderer exited non-zero after writing both images; serving them");
+        let mut pictures = HashMap::new();
+        for (entry, (body, face)) in entries.iter().zip(&paths) {
+            if let (Some(body), Some(face)) = (picture(body).await, picture(face).await) {
+                pictures.insert(entry.entity.clone(), Pictures { body, face });
             }
-        } else if !output.status.success() {
-            let tail = tail_of(&output.stderr, &output.stdout);
-            return Err(RenderError::NonZero {
-                status: output.status.to_string(),
-                tail,
-            });
         }
-        body_ok?;
-        face_ok?;
-
-        Ok(RenderOutputs {
-            body_path,
-            face_path,
+        let complete = pictures.len() == entries.len();
+        if complete && !output.status.success() {
+            tracing::warn!(status = %output.status, backend = self.cfg.backend.label(), "the renderer exited non-zero after writing every picture; keeping them");
+        }
+        Ok(Run {
+            error: (!complete).then(|| {
+                format!(
+                    "avatar renderer exited with status {}: {}",
+                    output.status,
+                    tail_of(&output.stderr, &output.stdout)
+                )
+            }),
+            // 0 is every picture written and 1 an avatar the renderer
+            // refused or never finished loading; anything else is the
+            // renderer failing.
+            fault: pictures.is_empty() && !matches!(output.status.code(), Some(0 | 1)),
+            pictures,
         })
+    }
+}
+
+impl Draw for AvatarRenderer {
+    fn draw(&self, entries: Vec<Entry>) -> BoxFuture<'_, Run> {
+        Box::pin(async move {
+            let workdir = Path::new(&self.cfg.workdir_root).join(format!(
+                "run-{}-{}",
+                std::process::id(),
+                uuid::Uuid::new_v4().simple()
+            ));
+            let started = Instant::now();
+            let run = self.run(&entries, &workdir).await.unwrap_or_else(|e| Run {
+                error: Some(e.to_string()),
+                fault: true,
+                ..Run::default()
+            });
+            let _ = tokio::fs::remove_dir_all(&workdir).await;
+            tracing::debug!(entries = entries.len(), drawn = run.pictures.len(), elapsed = ?started.elapsed(), "avatar renderer run ended");
+            run
+        })
+    }
+
+    fn time_limit(&self, entries: usize) -> Duration {
+        let extra = u32::try_from(entries.saturating_sub(1)).unwrap_or(u32::MAX);
+        Duration::from_secs(self.cfg.timeout_seconds) + ENTRY_TIMEOUT.saturating_mul(extra)
     }
 }
 
@@ -236,12 +309,16 @@ fn kill_process_group(pgid: u32) {
 #[cfg(not(unix))]
 fn kill_process_group(_pgid: u32) {}
 
+/// A picture smaller than this is a blank frame, not an avatar.
 const BLANK_BYTES_THRESHOLD: u64 = 3000;
 
-async fn verify_output(path: &Path, kind: ImageKind) -> Result<(), RenderError> {
+/// The picture at `path`, when the renderer wrote one that is not blank.
+async fn picture(path: &Path) -> Option<Bytes> {
     match tokio::fs::metadata(path).await {
-        Ok(m) if m.is_file() && m.len() >= BLANK_BYTES_THRESHOLD => Ok(()),
-        _ => Err(RenderError::OutputMissing { kind: kind.label() }),
+        Ok(m) if m.is_file() && m.len() >= BLANK_BYTES_THRESHOLD => {
+            tokio::fs::read(path).await.ok().map(Bytes::from)
+        }
+        _ => None,
     }
 }
 

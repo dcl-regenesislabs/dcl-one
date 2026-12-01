@@ -1,0 +1,99 @@
+# ADR: Profile pictures are drawn by a `catalyst profile-images` process fed by a job table
+
+- Status: Proposed
+- Date: 2026-12-01
+
+## Context
+
+`/profile-images` serves a profile entity's `face.png` (256×256) and `body.png` (256×512).
+Current clients deploy no snapshot files with a profile, so for a new profile the pictures
+exist only once the avatar in its metadata is rendered.
+
+Until now `catalyst serve` rendered on the first request: the route started the engine's
+`avatar_render` (or the godot client), one process per entity, one at a time by default, and
+the first reader waited for it inside the route's 25 s budget. That put a renderer, a Vulkan
+device and seconds of work per avatar into the API process, whose image carries no renderer.
+
+Upstream (`decentraland/profile-images` @ e75cc9a6) renders ahead of requests instead: it
+consumes an SQS queue that an SNS topic fills with profile deployments. This repository has
+neither. Its content tables already announce every deployment inside PostgreSQL: each
+insert into `content.deployments` sends `new_deployment` from a trigger in the inserting
+transaction.
+
+The [native social events decision](2026-11-04-native-social-events.md) adds no generic
+event bus and no separate service for social events.
+
+## Decision
+
+- **A job row commits with the deployment.** `social.profile_image_jobs` holds one row per
+  profile entity to draw. A trigger on `content.deployments` inserts it for every profile
+  row, in the inserting transaction, whichever path wrote the deployment (a local
+  deployment, sync, the read-through). The rows are the queue.
+- **The notification only wakes the worker.** Queuing a job sends an empty message on the
+  `profile_image_jobs` channel. A worker that missed it finds the job at its next look
+  (every 30 s), so nothing depends on a session being subscribed.
+- **A worker process of the same binary draws.** `catalyst profile-images` claims jobs
+  (`FOR UPDATE SKIP LOCKED`, a lease that runs out if the worker dies), runs the renderer
+  and stores both pictures with the job's closing status in one transaction. It has no API
+  of its own: it reads and writes PostgreSQL and the blob store directly, as `serve` does,
+  so it runs where it can open the node's `STORAGE_ROOT_FOLDER`.
+- **`serve` never starts a renderer.** With `PROFILE_IMAGES_RENDER_ENABLED`, a request that
+  finds nothing stored queues a job at the readers' priority and waits for the stored
+  picture within its budget. The two routes, their status codes and the URLs that profile
+  `snapshots` name are unchanged.
+- **Renderer processes follow the backlog.** Avatars inside one renderer process are drawn
+  one after another, while separate processes run side by side. The worker starts a run
+  while a job is due and a slot is free, up to `PROFILE_IMAGES_RENDER_MAX_CONCURRENT`, and
+  spreads the due jobs evenly over the free slots (at most `PROFILE_IMAGES_RENDER_BATCH`
+  avatars to a run). A run ends when its avatars are drawn, so an idle worker runs no
+  renderer. With a ceiling of two or more, one slot takes only readers' jobs, each alone.
+- **Nothing is drawn twice.** The worker closes a job without a render when the profile was
+  replaced and nobody waits for it, when its pictures are stored already, when it carries
+  its own snapshot files, when it has no avatar, and when another entity was drawn with the
+  same avatar (the body shape, wearables, forced categories and the eye, hair and skin
+  colours): that entity's pictures are stored for this one.
+- **A failure costs the avatar, not the batch.** The renderer writes nothing for a run that
+  holds an avatar it refuses. Each entry of such a shared run runs again alone, uncounted.
+  Alone, a job is retried after 60 s, then 120 s, and ends `failed` after the third claim;
+  a reader reopens a failed job after an hour.
+
+## Rejected options
+
+- **The notification alone:** PostgreSQL keeps nothing for a session that is away, so every
+  restart or reconnect would need a comparison of all active profiles with the stored
+  pictures.
+- **A reader of `content.deployments` with an id cursor:** no trigger on the write path, but
+  ids become visible out of order, so it needs gap tracking for the same job table.
+- **Logical replication:** durable and ordered, at the price of `wal_level = logical`, a
+  replication role, a slot that fills the primary's disk when its consumer stalls and a
+  replication client the workspace does not have.
+- **NATS from the writers:** not in the deployment's transaction and not durable; content
+  would depend on the comms bus.
+- **Keep rendering in `serve` on request:** the first reader of every profile waits for a
+  render, and every API replica needs a renderer and a graphics device.
+- **A service with its own crate, store and HTTP API:** an internal hop and a second copy of
+  the blob contract for one consumer of one table.
+
+## Consequences
+
+- Every profile insert pays one more insert and one function call in its transaction. The
+  cost on a sync flush of 500 profiles is not measured yet.
+- A sync writes a job for every profile entity it stores, replaced ones included; the
+  worker closes those `superseded` without a render.
+- On a database no worker serves, jobs accumulate until `serve`'s hourly retention pass
+  drops deployment and backfill jobs older than 7 days; a reader's request still queues one.
+- Profiles deployed before the jobs existed have none until
+  `catalyst profile-images-backfill` queues them or a reader asks.
+- The worker needs the node's blob store directory and a Vulkan device, hardware or
+  software. The `apis` image does not carry `avatar_render`; packaging the renderer with
+  the binary is separate work.
+- The worker loads no content denylist. It can draw a profile the store withholds; `serve`
+  still refuses to serve it.
+- `PROFILE_IMAGES_RENDER_MAX_CONCURRENT=0`, the default, means a quarter of the host's
+  cores, between 1 and 4. Nothing limits a renderer's memory, so the ceiling is the bound;
+  after a renderer that could not run, the worker starts fewer for ten minutes.
+- Stored pictures keep their `PROFILE_IMAGES_CACHE_TTL_SECONDS` lifetime: one older than
+  that is drawn again when it is next asked for.
+- This is a second process of the `catalyst` binary, as `index` and `pulse` are, with one
+  table and one consumer, as the content forwarding outbox has. It adds no event bus and no
+  service API, so the native social events decision stands.

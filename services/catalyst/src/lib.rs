@@ -11,6 +11,7 @@ pub mod presence;
 pub mod scene_proxy;
 pub use catalyst_db::schema_migrate;
 pub mod index;
+pub mod profile_images;
 pub mod serve;
 mod settings;
 

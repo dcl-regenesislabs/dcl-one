@@ -154,9 +154,26 @@ impl ImageCache {
         source: ImageSource,
         data: &Bytes,
     ) -> anyhow::Result<()> {
-        let cid = crate::auth::hash::hash_bytes_v1(data);
         let mut tx = self.pool.begin().await?;
-        crate::storage::gc::store_for_row(&mut tx, &self.storage, &cid, data.clone()).await?;
+        self.put_on(&mut tx, entity, kind, source, data).await?;
+        tx.commit().await?;
+        self.note_written(data.len() as u64);
+        Ok(())
+    }
+
+    /// [`put`](Self::put) on the caller's transaction, for an image that
+    /// commits with something else (the worker's job row). The caller commits
+    /// and then reports the bytes with [`note_written`](Self::note_written).
+    pub async fn put_on(
+        &self,
+        tx: &mut sqlx::PgConnection,
+        entity: &str,
+        kind: ImageKind,
+        source: ImageSource,
+        data: &Bytes,
+    ) -> anyhow::Result<()> {
+        let cid = crate::auth::hash::hash_bytes_v1(data);
+        crate::storage::gc::store_for_row(tx, &self.storage, &cid, data.clone()).await?;
         sqlx::query(
             "INSERT INTO social.profile_images (entity_id, kind, blob_cid, byte_size, source, stored_at) \
              VALUES ($1, $2, $3, $4, $5, $6) \
@@ -169,17 +186,15 @@ impl ImageCache {
         .bind(i32::try_from(data.len())?)
         .bind(source.label())
         .bind(now())
-        .execute(&mut *tx)
+        .execute(tx)
         .await?;
-        tx.commit().await?;
-        self.note_written(data.len() as u64);
         Ok(())
     }
 
     /// The sweep is detached on purpose: a render already costs seconds, and
     /// making the caller wait on the eviction would add its cost to a request
     /// that has nothing to do with it.
-    fn note_written(&self, bytes: u64) {
+    pub fn note_written(&self, bytes: u64) {
         let Some(max) = self.max_bytes else {
             return;
         };

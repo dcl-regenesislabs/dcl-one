@@ -1,0 +1,331 @@
+// The web shell's side of Buy Credits (shell/credits/topUp): who may buy, the packs, the payment tab, and what the
+// watch of an order comes to. The node (packs, balance, checkout, order status) is a fake here.
+import { describe, expect, it, vi } from 'vitest'
+import { ShopApiError } from '@shop/api/client'
+import type { ShopClient } from '@shop/api/shop'
+import type { StoredLogin } from '@explorer-core/features/auth/sso'
+import { isShellError } from '@explorer-core/lib/shellReply'
+import { CREDITS_BUSY, CREDITS_EVENT, CREDITS_UNAVAILABLE } from '@dcl/one-ui/apps/shop/creditsProtocol'
+import type { CreditsTopUpHandlers, CreditsTopUpView } from '@hud/features/credits/topUpTypes'
+import type { OrderStatus } from '../../shop/credits/payments'
+import { createShellTopUp, payable, type ShellTopUpServices } from '../shell/credits/topUp'
+
+const BUYER = '0x' + 'aa'.repeat(20)
+const EXPIRES = new Date(Date.now() + 3_600_000).toISOString()
+const LOGIN: StoredLogin = {
+  address: BUYER,
+  identity: {
+    ephemeralIdentity: { address: '0x' + '1'.repeat(40), publicKey: '0x04', privateKey: '0x' + 'ab'.repeat(32) },
+    expiration: EXPIRES,
+    authChain: [
+      { type: 'SIGNER', payload: BUYER, signature: '' },
+      { type: 'ECDSA_EPHEMERAL', payload: 'Decentraland Login', signature: '0x' }
+    ]
+  }
+} as StoredLogin
+const PACKS = [
+  { id: 'pack_5', usd: 5.99, credits: 40, artUrl: 'https://img.test/pack5.webp' },
+  { id: 'pack_10', usd: 11.99, credits: 100, bestValue: true, artUrl: 'javascript:alert(1)' }
+]
+const PAY = 'https://pay.test/c/session_1'
+const CLIENT = {} as ShopClient
+
+function setup(over: Partial<ShellTopUpServices> = {}, opts: { login?: StoredLogin | null; otherDialog?: boolean; statuses?: Array<OrderStatus | Error> } = {}) {
+  const views: CreditsTopUpView[] = []
+  let handlers: CreditsTopUpHandlers | null = null
+  const posts: unknown[] = []
+  const tabs: Array<{ went: string[]; closed: boolean }> = []
+  const statuses = [...(opts.statuses ?? [{ status: 'credited', creditsGranted: 40, newBalance: 52 } as OrderStatus])]
+  let now = 1_000_000
+  const polls: Array<{ intervalMs: number; timeoutMs: number }> = []
+  const services: Partial<ShellTopUpServices> = {
+    client: () => CLIENT,
+    packs: async () => PACKS,
+    balance: async () => 12,
+    checkout: vi.fn(async () => ({ orderId: 'ord_1', url: PAY, mock: false })),
+    // Each watch takes the whole of its time, then answers with the next status given (the last one, once they run out).
+    poll: async (_order, phase) => {
+      polls.push(phase)
+      now += phase.timeoutMs
+      const next = statuses.length > 1 ? statuses.shift()! : statuses[0]!
+      if (next instanceof Error) throw next
+      return next
+    },
+    sleep: async (ms) => void (now += ms),
+    now: () => now,
+    ...over
+  }
+  const topUp = createShellTopUp({
+    login: () => (opts.login === undefined ? LOGIN : opts.login),
+    ui: {
+      show: (v, h) => {
+        views.push(v)
+        handlers = h
+      },
+      hide: () => views.push({ step: 'hidden' } as unknown as CreditsTopUpView)
+    },
+    post: (e) => posts.push(e),
+    openPayment: () => {
+      const tab = { went: [] as string[], closed: false }
+      tabs.push(tab)
+      return { go: (url) => void tab.went.push(url), close: () => void (tab.closed = true) }
+    },
+    otherDialogOpen: () => opts.otherDialog === true,
+    services
+  })
+  const settled = async (): Promise<void> => {
+    for (let i = 0; i < 30; i++) await Promise.resolve()
+    await new Promise((r) => setTimeout(r, 0))
+  }
+  const open = async (): Promise<void> => {
+    await topUp.request('credits.open', { v: 1 })
+    await settled()
+  }
+  return { topUp, views, posts, tabs, polls, services, settled, open, handlers: () => handlers!, steps: () => views.map((v) => v.step) }
+}
+
+describe('who may buy Credits here', () => {
+  it('any signed-in account that is not a guest: no wallet is asked for', async () => {
+    expect(await setup().topUp.request('credits.capabilities', undefined)).toEqual({ v: 1, available: true })
+    expect(await setup({}, { login: { ...LOGIN, guest: true } as StoredLogin }).topUp.request('credits.capabilities', undefined)).toMatchObject({ available: false, reason: 'guest' })
+    expect(await setup({}, { login: null }).topUp.request('credits.capabilities', undefined)).toMatchObject({ available: false, reason: 'signedOut' })
+  })
+
+  it('refuses to open for a guest, while another dialog is up, and while its own is', async () => {
+    const guest = await setup({}, { login: { ...LOGIN, guest: true } as StoredLogin }).topUp.request('credits.open', { v: 1 }).catch((e: unknown) => e)
+    expect(isShellError(guest, CREDITS_UNAVAILABLE)).toBe(true)
+    const busy = await setup({}, { otherDialog: true }).topUp.request('credits.open', { v: 1 }).catch((e: unknown) => e)
+    expect(isShellError(busy, CREDITS_BUSY)).toBe(true)
+    const t = setup()
+    await t.open()
+    expect(isShellError(await t.topUp.request('credits.open', { v: 1 }).catch((e: unknown) => e), CREDITS_BUSY)).toBe(true)
+    expect(t.topUp.open()).toBe(false)
+    expect(t.topUp.dialogOpen()).toBe(true)
+  })
+
+  it('admits only how it was pressed from the app', async () => {
+    const t = setup()
+    await expect(t.topUp.request('credits.open', { v: 1, packId: 'pack_5' })).rejects.toThrow('unexpected credits.open fields: packId')
+    await expect(t.topUp.request('credits.open', { v: 2 })).rejects.toThrow('unsupported credits protocol version')
+    expect(t.topUp.dialogOpen()).toBe(false)
+  })
+})
+
+describe('buying a pack', () => {
+  it('shows the packs with the balance, drawing only a pack picture that is safe to', async () => {
+    const t = setup()
+    await t.open()
+    expect(t.steps()).toEqual(['loading', 'packs'])
+    expect(t.views.at(-1)).toEqual({
+      step: 'packs',
+      balance: 12,
+      packs: [
+        { id: 'pack_5', usd: 5.99, credits: 40, artUrl: 'https://img.test/pack5.webp' },
+        { id: 'pack_10', usd: 11.99, credits: 100, bestValue: true }
+      ]
+    })
+  })
+
+  it('shows the packs without a balance that could not be read, and offers RETRY when the packs could not', async () => {
+    const noBalance = setup({ balance: async () => Promise.reject(new Error('down')) })
+    await noBalance.open()
+    expect(noBalance.views.at(-1)).toMatchObject({ step: 'packs', balance: null })
+
+    let fail = true
+    const t = setup({ packs: async () => (fail ? Promise.reject(new Error('down')) : PACKS) })
+    await t.open()
+    expect(t.views.at(-1)).toEqual({ step: 'packsFailed' })
+    fail = false
+    t.handlers().onRetry!()
+    await t.settled()
+    expect(t.views.at(-1)).toMatchObject({ step: 'packs' })
+  })
+
+  it('opens the tab in the press, sends it to the payment page, and shows the Credits once the order is granted', async () => {
+    const t = setup()
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    // the tab is opened before the node answers
+    expect(t.tabs).toEqual([{ went: [], closed: false }])
+    await t.settled()
+    expect(t.services.checkout).toHaveBeenCalledWith('pack_5', CLIENT)
+    expect(t.tabs).toEqual([{ went: [PAY], closed: false }])
+    expect(t.steps()).toEqual(['loading', 'packs', 'creating', 'waiting', 'credited'])
+    expect(t.views[3]).toMatchObject({ step: 'waiting', url: PAY })
+    expect(t.views.at(-1)).toEqual({ step: 'credited', credits: 40, balance: 52, artUrl: 'https://img.test/pack5.webp' })
+    expect(t.posts).toEqual([{ type: CREDITS_EVENT, v: 1, state: 'credited' }])
+    t.handlers().onClose()
+    expect(t.topUp.dialogOpen()).toBe(false)
+  })
+
+  it('reads the balance itself when the order names none, and shows the pack’s own Credits when it names no grant', async () => {
+    const t = setup({}, { statuses: [{ status: 'credited' }] })
+    await t.open()
+    t.handlers().onBuy!('pack_10')
+    await t.settled()
+    expect(t.views.at(-1)).toEqual({ step: 'credited', credits: 100, balance: 12 })
+  })
+
+  it('orders once however often BUY is pressed, and ignores a pack it did not show', async () => {
+    const t = setup()
+    await t.open()
+    const { onBuy } = t.handlers()
+    onBuy!('pack_99')
+    onBuy!('pack_5')
+    onBuy!('pack_5')
+    onBuy!('pack_10')
+    await t.settled()
+    expect(t.services.checkout).toHaveBeenCalledTimes(1)
+    expect(t.tabs).toHaveLength(1)
+  })
+
+  it('settles with no payment page when the node names none, closing the tab it opened', async () => {
+    const t = setup({ checkout: async () => ({ orderId: 'mock_cs_pack_5_1', mock: true }) })
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(t.tabs).toEqual([{ went: [], closed: true }])
+    expect(t.views.at(-1)).toMatchObject({ step: 'credited' })
+  })
+})
+
+describe('a payment that does not start', () => {
+  it.each([
+    [404, 'Card payments are not available right now.', false],
+    [503, 'Card payments are temporarily unavailable. Please try again later.', true],
+    [400, 'This pack is not available. Please reload the page and try again.', false],
+    [502, 'Something went wrong starting your purchase. Please try again.', true]
+  ])('says why for a %i, closes the tab, and offers RETRY only where it can help', async (status, message, retry) => {
+    const t = setup({ checkout: async () => Promise.reject(new ShopApiError('refused', status, 'https://node.test/shop-api/v1/pack-orders')) })
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(t.views.at(-1)).toEqual({ step: 'failed', message, retry })
+    expect(t.tabs).toEqual([{ went: [], closed: true }])
+    expect(t.handlers().onRetry == null).toBe(!retry)
+    expect(t.posts).toEqual([])
+  })
+
+  it('RETRY goes back to the packs, where another can be bought', async () => {
+    let refuse = true
+    const t = setup({ checkout: async () => (refuse ? Promise.reject(new Error('network')) : { orderId: 'ord_2', url: PAY, mock: false }) })
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(t.views.at(-1)).toMatchObject({ step: 'failed', retry: true })
+    refuse = false
+    t.handlers().onRetry!()
+    await t.settled()
+    expect(t.views.at(-1)).toMatchObject({ step: 'packs' })
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(t.views.at(-1)).toMatchObject({ step: 'credited' })
+  })
+
+  it('opens no payment page that is not https', async () => {
+    const t = setup({ checkout: async () => ({ orderId: 'ord_1', url: 'javascript:alert(1)', mock: false }) })
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(t.tabs).toEqual([{ went: [], closed: true }])
+    expect(t.views.at(-1)).toMatchObject({ step: 'failed', retry: true })
+    expect(payable('https://pay.test/c/1')).toBe(true)
+    expect(payable('http://localhost:5000/pay')).toBe(true)
+    expect(payable('http://pay.test/c/1')).toBe(false)
+    expect(payable('not a url')).toBe(false)
+    expect(payable(undefined)).toBe(false)
+  })
+})
+
+describe('the watch of an order', () => {
+  it('watches every 1.5 s for a minute, then every 10 s for ten more, and shows Credits granted late', async () => {
+    const t = setup({}, { statuses: [{ status: 'pending' }, { status: 'credited', creditsGranted: 40, newBalance: 52 }] })
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(t.polls).toEqual([
+      { intervalMs: 1_500, timeoutMs: 60_000 },
+      { intervalMs: 10_000, timeoutMs: 600_000 }
+    ])
+    // the same step all along: the buyer is still paying in the other tab
+    expect(t.steps()).toEqual(['loading', 'packs', 'creating', 'waiting', 'credited'])
+  })
+
+  it('says no payment was seen when neither watch saw the order settle', async () => {
+    const t = setup({}, { statuses: [{ status: 'pending' }] })
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(t.views.at(-1)).toEqual({ step: 'unsettled', pack: { id: 'pack_5', usd: 5.99, credits: 40, artUrl: 'https://img.test/pack5.webp' } })
+    expect(t.posts).toEqual([])
+  })
+
+  it('says nobody was charged for a payment page that was left, and what the node says of a failed grant', async () => {
+    const left = setup({}, { statuses: [{ status: 'abandoned' }] })
+    await left.open()
+    left.handlers().onBuy!('pack_5')
+    await left.settled()
+    expect(left.views.at(-1)).toEqual({ step: 'failed', message: 'Purchase cancelled. You were not charged.', retry: true })
+
+    const refused = setup({}, { statuses: [{ status: 'failed', error: 'Card declined.' }] })
+    await refused.open()
+    refused.handlers().onBuy!('pack_5')
+    await refused.settled()
+    expect(refused.views.at(-1)).toEqual({ step: 'failed', message: 'Card declined.', retry: true })
+
+    const silent = setup({}, { statuses: [{ status: 'failed' }] })
+    await silent.open()
+    silent.handlers().onBuy!('pack_5')
+    await silent.settled()
+    expect(silent.views.at(-1)).toMatchObject({ message: 'The payment could not be completed. Please try again.' })
+  })
+
+  it('goes on through a read of the order that fails', async () => {
+    let reads = 0
+    const t = setup({
+      poll: async () => {
+        if (++reads < 3) throw new Error('network')
+        return { status: 'credited', creditsGranted: 40, newBalance: 52 }
+      }
+    })
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(reads).toBe(3)
+    expect(t.views.at(-1)).toMatchObject({ step: 'credited' })
+  })
+
+  it('CLOSE while waiting takes the dialog away and stops nothing: the app is still told of the Credits', async () => {
+    let grant: (status: OrderStatus) => void = () => undefined
+    const t = setup({ poll: () => new Promise<OrderStatus>((resolve) => (grant = resolve)) })
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(t.views.at(-1)).toMatchObject({ step: 'waiting' })
+    t.handlers().onClose()
+    expect(t.topUp.dialogOpen()).toBe(false)
+    // the tab stays: the buyer is paying in it
+    expect(t.tabs).toEqual([{ went: [PAY], closed: false }])
+    const shown = t.views.length
+    grant({ status: 'credited', creditsGranted: 40, newBalance: 52 })
+    await t.settled()
+    expect(t.posts).toEqual([{ type: CREDITS_EVENT, v: 1, state: 'credited' }])
+    expect(t.views).toHaveLength(shown)
+    // and the dialog opens again meanwhile, from the app or from this page
+    expect(t.topUp.open('keyboard')).toBe(true)
+  })
+
+  it('closed while the payment page is asked for, opens none and watches nothing', async () => {
+    let answer: (session: { orderId: string; url: string; mock: boolean }) => void = () => undefined
+    const t = setup({ checkout: () => new Promise((resolve) => (answer = resolve)) })
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(t.views.at(-1)).toMatchObject({ step: 'creating' })
+    t.handlers().onClose()
+    answer({ orderId: 'ord_1', url: PAY, mock: false })
+    await t.settled()
+    expect(t.tabs).toEqual([{ went: [], closed: true }])
+    expect(t.polls).toEqual([])
+  })
+})

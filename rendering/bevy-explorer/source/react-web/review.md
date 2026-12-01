@@ -665,19 +665,27 @@ Sites `/play` web shell; null here outside `?mock=1`, whose fake host answers a 
   Nothing shows for a guest, for nobody, on a failed read, or until the first answer.
 - **When it is read:** as its surface shows (the panel opening, the lobby mounting), and again when the host says
   it may have changed: on `/play`, a purchase in the in-world Shop succeeding (once for each, and not for a NAME's
-  rehearsal), and the page becoming visible again (Credits bought on the site's page in another tab). One read at
-  a time: changes while one is on its way come to one more read after it. An amount already shown stays while it
-  is read again and when that read answers none (the host's answer for a read that failed too), and goes with the
-  account it was read for; a change of phase alone reads nothing.
+  rehearsal), a pack order's Credits being granted (`bevy-shell:credits`), and the page becoming visible again
+  (Credits bought on the site's page in another tab). One read at a time: changes while one is on its way come to
+  one more read after it. An amount already shown stays while it is read again and when that read answers none (the
+  host's answer for a read that failed too), and goes with the account it was read for; a change of phase alone
+  reads nothing.
 - **What the read costs the shell:** the lobby reads at every start, so before the Shop's code is loaded the shell
   answers `shop.balance` without it (`apps/ui3/src/play/shell/shop/balance.ts`: no purchase code, dialog or wallet),
   and nobody and a guest get their answer with nothing loaded at all (`shell/mount.ts`). Once the Shop is loaded it
   answers, with the same read.
-- **BUY CREDITS and the lobby's Credits** open the site's credits page in a new tab (`openCreditsPage`). Neither
-  reports a click: no event name for it has been checked against mobile's.
-- Tests: `library/ui/apps/hud/test/credits.test.tsx`, `shopPanel.test.tsx`; the `/play` host's side in
-  `apps/ui3/src/play/test/creditsHost.test.ts`, `shellBalance.test.ts` and `shellMount.test.ts`. Both surfaces show
-  in `?mock=1`, whose guest is shown the fixed balance all the same.
+- **BUY CREDITS** (the Shop panel's button, the lobby's Credits): the host's own dialog where this session can
+  buy there (`credits.canBuy`, asked once per account, so the press itself knows), else the credits page of the
+  site in a new tab (`useBuyCredits`, `openCreditsPage`). The mock host cannot buy, so `?mock=1` opens the page.
+  Neither reports a click: no event name for it has been checked against mobile's.
+- **The Buy Credits panel** (`features/credits/CreditsTopUpPanel.tsx`) is drawn by the `/play` shell
+  (`apps/ui3/src/play/shell/credits`), which lists the packs, opens the payment page in another tab and watches the
+  order. BUY on a pack answers only `ARM_MS` (500 ms) after the packs appear (`design/ArmedButton`). While waiting it
+  links to the payment page; CLOSE takes the panel away and stops nothing.
+- Tests: `library/ui/apps/hud/test/credits.test.tsx`, `creditsTopUpPanel.test.tsx`, `shopPanel.test.tsx`; the `/play`
+  side in `apps/ui3/src/play/test/creditsHost.test.ts`, `creditsTopUp.test.ts`, `shellBalance.test.ts` and
+  `shellMount.test.ts`. Both balance surfaces show in `?mock=1`, whose guest is shown the fixed balance all the
+  same; the panel is drawn by the `/play` shell, so it has no visual baseline.
 
 ## Map
 

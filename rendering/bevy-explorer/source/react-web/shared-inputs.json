@@ -3771,6 +3771,18 @@
       "path": "library/ui/apps/hud/features/credits",
       "entries": [
         {
+          "name": "CreditsTopUpPanel.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "CreditsTopUpPanel.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "topUpTypes.ts",
+          "kind": "regular"
+        },
+        {
           "name": "useCredits.ts",
           "kind": "regular"
         }
@@ -5173,6 +5185,10 @@
           "kind": "regular"
         },
         {
+          "name": "creditsTopUpPanel.test.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "design.ported.test.tsx",
           "kind": "regular"
         },
@@ -5420,6 +5436,10 @@
         },
         {
           "name": "backpackDeploy.test.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "backpackEmotePreview.test.tsx",
           "kind": "regular"
         },
         {
@@ -6001,6 +6021,10 @@
         },
         {
           "name": "catalogueQuery.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "creditsProtocol.ts",
           "kind": "regular"
         },
         {
@@ -8934,6 +8958,10 @@
           "kind": "regular"
         },
         {
+          "name": "InputField.error.test.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "InputField.focus.test.tsx",
           "kind": "regular"
         },
@@ -10235,7 +10263,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/avatarPreview.tsx",
-      "sha256": "3da39ae186e0f3f63ed2e6a70818d1282596b3774ee43ff3bbda8c9debf38601"
+      "sha256": "91f2011919f93eba10ffa06e18242a3761797ab8d4fef452731f21051a632369"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/catalog.ts",
@@ -10479,7 +10507,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/mockCredits.ts",
-      "sha256": "76d874c44cb3fc08f3a3650aee02930f4c7bb1adcb01c8a73c7e8dcecf6486a6"
+      "sha256": "083312d785e9d8ae0ac43e901c22b08c55d090aa06db6e818f84553f7edbe7e2"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/mockGifting.ts",
@@ -10523,7 +10551,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/baseDomain.test.ts",
-      "sha256": "d365aec10f9284a5f5521e5b00c96d4ffd61545afdaa023441ce90f026386949"
+      "sha256": "4609ce225bf60b6b783e1a66656b21a72c685f1c7601acb8f9e84a5a43e1e986"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/benchmarkSwitches.test.tsx",
@@ -10547,7 +10575,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bridgeAvatarPreviewShop.test.ts",
-      "sha256": "462a6e8ffad93844f10631d5425d5e35af39c3b56e28465c11c353942f933684"
+      "sha256": "843fd6e601c4bafeb06e6a589295280075dc6992a0489b174b803e1c622980d1"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bridgeCatalog.test.ts",
@@ -11030,7 +11058,7 @@
     },
     {
       "path": "library/explorer-core/engine/protocol.ts",
-      "sha256": "04beb02e9ebdf1c92638b52cb8fe74428d0cfd81a3ed83f9b411cfae034413a8"
+      "sha256": "3d3a2b78d25d071d38e54afb8fd205f4bca44f25d3c28f95fdc9b62f904097ca"
     },
     {
       "path": "library/explorer-core/engine/requestIds.ts",
@@ -11326,7 +11354,7 @@
     },
     {
       "path": "library/explorer-core/hostContract.ts",
-      "sha256": "1aa0d99506cc841707d61a1a4c3acb0bc9db205bc1d61144779e8c454f42bbd2"
+      "sha256": "6f2a6bbb813d9e524c25d31d26c3d4d4d4b54b2807f0d93b7eb165b858b419c6"
     },
     {
       "path": "library/explorer-core/lib/analytics.ts",
@@ -11526,7 +11554,7 @@
     },
     {
       "path": "library/explorer-core/test/gateway.test.ts",
-      "sha256": "75e635970ece57db561b1640a0c7a8447482d76d6d278052b483db44a23eb587"
+      "sha256": "958f65d2eda9f18bdd258e1d2fe2a75ce67355529e5a4a66e34339b4ec039805"
     },
     {
       "path": "library/explorer-core/test/giftItem.test.ts",
@@ -13390,7 +13418,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/backpack/BackpackPage.tsx",
-      "sha256": "2a7bd80e84e31e12db56cb5de47d324b94b37b7de9923f8bfcb8096de6aa2b15"
+      "sha256": "a5c11ea76c06f4173c601f9b3abf416e841cfb96e5a511186b739b1289c6b47a"
     },
     {
       "path": "library/ui/apps/hud/features/backpack/OutfitSlotCard.tsx",
@@ -13494,7 +13522,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/chat/chatText.tsx",
-      "sha256": "726139f4604c7521b4ad894429a74f671920b8b70614a7db89556a5f75a0e7c8"
+      "sha256": "1010018a50a6fa1779170cda8baeff5b098277383fb9fd303a2566258f23bb56"
     },
     {
       "path": "library/ui/apps/hud/features/chat/dmStateCopy.ts",
@@ -13577,8 +13605,20 @@
       "sha256": "1b4eef62cfc9191414633519f9ba51771e49853203a4f3b1422bd21209344ccf"
     },
     {
+      "path": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.module.css",
+      "sha256": "e857ee75e7f7b9c2c3a1a7ac1b5d392753d80993019b390594c5279f0f37ff05"
+    },
+    {
+      "path": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "sha256": "e217db90887517ccbfd7b4c60fc6665ae6170c10ccb762f0ce8211cfbd63b177"
+    },
+    {
+      "path": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "sha256": "b43aa5d6c6f69670abd7ec2f58115133c22e2539f48b10a5b1a8caa2438305d3"
+    },
+    {
       "path": "library/ui/apps/hud/features/credits/useCredits.ts",
-      "sha256": "884530981b5f4a1e0b04fad39f4493b2a9fab91a1a11ec964b2f7b96e04771b6"
+      "sha256": "29d69c9ac2d8625b210fd94e6a29ec9ff80cdeb0c641225c624d1920908e3c63"
     },
     {
       "path": "library/ui/apps/hud/features/debug/DebugPanel.module.css",
@@ -14014,7 +14054,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/lobby/LobbyHome.tsx",
-      "sha256": "3f51b66a2e98f5c0c3e36d2e4aa2bde9aa78c5f2dafc28ebb6b35801c1ccbda0"
+      "sha256": "34967daf43c085a615ed3f1d2f7d80065fad78bed7d4a5043c7cfee0af2b44db"
     },
     {
       "path": "library/ui/apps/hud/features/lobby/LobbyProfileMenu.module.css",
@@ -14510,7 +14550,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/sidebar/panels/ShopPanel.tsx",
-      "sha256": "e88a543b3477649c16f1b0715c1aec91609e0aa4ebd2177171142cead5caf846"
+      "sha256": "fa2bffe0bfe9d1dbaede1ea32633cb2b66ac5a3e7e17b6e0e4deebd0e950494d"
     },
     {
       "path": "library/ui/apps/hud/features/sidebar/panels/SystemPanel.tsx",
@@ -14758,7 +14798,11 @@
     },
     {
       "path": "library/ui/apps/hud/test/credits.test.tsx",
-      "sha256": "ddd0ef6b7ac85e5f5ee10228dca316f2457bb7718dbcd9af87eca9273643ec61"
+      "sha256": "74924384b879fb9b3310e4543e79fa4b940ce5d772b1fe3b7476f170ae5eb98f"
+    },
+    {
+      "path": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "sha256": "6f3a98e7a3a18d35c79913a61ad4bb6164d332748b823fed5ce72e0a761aa8f3"
     },
     {
       "path": "library/ui/apps/hud/test/design.ported.test.tsx",
@@ -14837,6 +14881,10 @@
       "sha256": "c2df2e04ed03a83e064fd2a112b6f1b96813a3ff19c4ddc14569a576e0f834bd"
     },
     {
+      "path": "library/ui/apps/hud/test/hosted/backpackEmotePreview.test.tsx",
+      "sha256": "a92c39c3b0b969273a33a4e28ca506c7d17dc6288ff86552504d25cabdf2804a"
+    },
+    {
       "path": "library/ui/apps/hud/test/hosted/backpackFilter.test.tsx",
       "sha256": "cbafbab83c5394dcbb6dabce0063e5bed1fd639dd14471d73c8f334973ab7be3"
     },
@@ -14898,7 +14946,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/chat.rich.test.tsx",
-      "sha256": "4e028945b78749d2fc1713c37f3f6ebc71c36e0f63c5f3c35a96fa7be9b4b262"
+      "sha256": "b9d3eda7fd8f0e48b8ed2ecea29f7771792fa23b2ef5263411394c1204b7c765"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/chat.test.tsx",
@@ -17422,11 +17470,11 @@
     },
     {
       "path": "library/ui/components/InputField/InputField.icons.tsx",
-      "sha256": "edaf3a76022900ced440bf1f052ae7d0c0a3c8b319970dcad10d2414c88ffd75"
+      "sha256": "00ea9b6eeba797889337aa7d46fc3184c7682ab48a288ed7dd09b5947dd6d214"
     },
     {
       "path": "library/ui/components/InputField/InputField.module.css",
-      "sha256": "f1af69d1fd8a43c92209f3c493214dbd653b8fe41a008c2a64e4f71c45f521be"
+      "sha256": "31607ebba235cea1564f5cb19c8b491e210d70e892d4bb8e8ebe100e66ff5957"
     },
     {
       "path": "library/ui/components/InputField/InputField.module.css.d.ts",
@@ -17434,7 +17482,7 @@
     },
     {
       "path": "library/ui/components/InputField/InputField.tsx",
-      "sha256": "5fd77f8f4d20ed974bc950df59698b30304d3d83bcf6303ab30fc0e5eb001ff3"
+      "sha256": "61e533df312571c11bb7d88b07dbfd1b32aa8e19e35468800b02eab1737f529b"
     },
     {
       "path": "library/ui/components/InputField/InputFieldWebControls.tsx",
@@ -17902,7 +17950,7 @@
     },
     {
       "path": "library/ui/index.ts",
-      "sha256": "1c4f65e22ba940e91b61ebc91ec217a44b103f106f699af1a84fd1056d41271b"
+      "sha256": "61c00d132a0f48c41cd5052dd5c5158154dc3d056c9709b7f354fe9b8c8aa94b"
     },
     {
       "path": "library/ui/link.helpers.ts",
@@ -27779,6 +27827,96 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/assets/sidebar-shop/credits.svg",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/assets/sidebar-shop/credits.svg",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/assets/sidebar-shop/credits.svg",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/useCredits.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/useCredits.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/useCredits.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/index.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/index.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/index.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/hud/features/credits/useCredits.ts",
       "to": "library/explorer-core/lib/utm.ts",
       "kind": "native:runtime"
@@ -46196,6 +46334,51 @@
     {
       "from": "library/ui/apps/hud/test/credits.test.tsx",
       "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/design/ArmedButton.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/design/ArmedButton.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/design/ArmedButton.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
       "kind": "test:runtime"
     },
     {
@@ -46840,6 +47023,51 @@
     },
     {
       "from": "library/ui/apps/hud/test/hosted/backpackDeploy.test.tsx",
+      "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackEmotePreview.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/BackpackPage.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackEmotePreview.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/BackpackPage.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackEmotePreview.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/BackpackPage.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackEmotePreview.test.tsx",
+      "to": "library/ui/apps/hud/features/session/SessionContext.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackEmotePreview.test.tsx",
+      "to": "library/ui/apps/hud/features/session/SessionContext.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackEmotePreview.test.tsx",
+      "to": "library/ui/apps/hud/features/session/SessionContext.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackEmotePreview.test.tsx",
+      "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackEmotePreview.test.tsx",
+      "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackEmotePreview.test.tsx",
       "to": "library/ui/apps/hud/test/harness.tsx",
       "kind": "test:runtime"
     },
@@ -67826,6 +68054,21 @@
     {
       "from": "library/ui/index.ts",
       "to": "library/ui/components/InputExplorerNames/InputExplorerNames.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/InputField/InputField.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/InputField/InputField.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/InputField/InputField.tsx",
       "kind": "test:runtime"
     },
     {
@@ -70615,6 +70858,16 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/features/credits/useCredits.ts",
       "kind": "type"
     },
@@ -71610,6 +71863,11 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/test/design.ported.test.tsx",
       "kind": "type"
     },
@@ -71701,6 +71959,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/test/hosted/backpackDeploy.test.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/test/hosted/backpackEmotePreview.test.tsx",
       "kind": "type"
     },
     {

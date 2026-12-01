@@ -5,7 +5,7 @@
 // of fetchWearablesPage; equipping goes back through setAvatar.
 
 import { Button, EmptyState, KeyCap, MaskIcon, Skeleton } from '@dcl/one-ui'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chip, ColorPicker, HintsButton, OptionMenu, Pager, SearchField, Tabs, WearableCard, showConfirm, rarityPanel, rarityTile, type Rarity, type TabItem, NameSeal } from '../../design'
 import allIcon from '../../assets/category-icons/all.png'
 import arrowLeftIcon from '../../assets/backpack/icon-arrow-left.webp'
@@ -345,6 +345,16 @@ export function BackpackPage({
   // The emote wheel slot (0–9) an assigned emote will go into; the left list selects it.
   const [emoteSlot, setEmoteSlot] = useState(1)
   const [emotePage, setEmotePage] = useState(0)
+  // Only an emote this page played is stopped: the lobby's avatar, which the modal shares, plays its own.
+  const emoting = useRef(false)
+  const playOnPreview = useCallback((urn: string): void => {
+    emoting.current = true
+    backpack.emote(urn)
+  }, [backpack.emote])
+  const equipEmote = useCallback((slot: number, urn: string): void => {
+    emotes.equip(slot, urn)
+    playOnPreview(urn)
+  }, [emotes.equip, playOnPreview])
   // Filter & sort (client-side, on the loaded catalog).
   const [showFilter, setShowFilter] = useState(false)
   const [sortKey, setSortKey] = useState<SortKey>('newest')
@@ -375,11 +385,11 @@ export function BackpackPage({
     const onKey = (e: KeyboardEvent): void => {
       if (!/^[0-9]$/.test(e.key) || isEditableTarget(e.target)) return
       e.preventDefault()
-      emotes.equip(Number(e.key), hoveredEmote)
+      equipEmote(Number(e.key), hoveredEmote)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [backpack.open, tab, hoveredEmote, emotes])
+  }, [backpack.open, tab, hoveredEmote, equipEmote])
 
   // Ignores force render so a slot shown anyway keeps its toggle.
   const hiders = useMemo(() => hiddenBy([...equippedByCat.values()], []), [equippedByCat])
@@ -466,6 +476,13 @@ export function BackpackPage({
     }
   }, [backpack.open, backpack.preview])
 
+  const showingEmotes = backpack.open && tab === 'emotes'
+  useEffect(() => {
+    if (showingEmotes || !emoting.current) return
+    emoting.current = false
+    backpack.emote(null)
+  }, [showingEmotes, backpack.emote])
+
   // A refused outfit save or delete is told in the Outfits tab until the player leaves it.
   const showingOutfits = backpack.open && tab === 'wearables' && section === 'outfits'
   useEffect(() => {
@@ -498,6 +515,10 @@ export function BackpackPage({
       : equipSetWith(w)
     backpack.equip(next)
     backpack.preview(null)
+  }
+  const selectEmote = (e: Emote): void => {
+    setSelected(e)
+    playOnPreview(e.urn)
   }
   // Selecting an item (card click) — show it in the detail panel only. It is NOT equipped, and the
   // avatar is left untouched; equipping is an explicit action (the card's EQUIP pill or a double-click).
@@ -755,7 +776,7 @@ export function BackpackPage({
                           aria-pressed={emoteSlot === num}
                           onClick={() => {
                             setEmoteSlot(num)
-                            if (e) setSelected(e)
+                            if (e) selectEmote(e)
                           }}
                         >
                           <span className={styles.emoteSlotSelected} aria-hidden="true" />
@@ -797,9 +818,9 @@ export function BackpackPage({
                           slotNumber={e.slot ?? undefined}
                           selected={selected != null && 'urn' in selected && selected.urn === e.urn}
                           categoryIcon={<MaskIcon src={emotesIcon} size={16} />}
-                          onClick={() => setSelected(e)}
-                          onDoubleClick={() => { if (e.slot == null) emotes.equip(emoteSlot, e.urn) }}
-                          onEquip={() => (e.slot != null ? emotes.equip(e.slot, '') : emotes.equip(emoteSlot, e.urn))}
+                          onClick={() => selectEmote(e)}
+                          onDoubleClick={() => { if (e.slot == null) equipEmote(emoteSlot, e.urn) }}
+                          onEquip={() => (e.slot != null ? emotes.equip(e.slot, '') : equipEmote(emoteSlot, e.urn))}
                           onHoverChange={(on) => setHoveredEmote((h) => (on ? e.urn : h === e.urn ? null : h))}
                         />
                       ))}

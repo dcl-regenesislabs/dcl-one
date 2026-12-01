@@ -113,6 +113,7 @@ fn event_of(row: &sqlx::postgres::PgRow) -> CollectionEvent {
         beneficiary: row.get("beneficiary"),
         metadata: row.get("metadata"),
         content_hash: row.get("content_hash"),
+        tx_hash: None,
     }
 }
 

@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vitest";
 
-import { itemsFilterDefaults, itemsGrid, itemsQuery } from "./itemsGrid";
+import { itemsFilterDefaults, itemsGrid, itemsPageIndex, itemsPageRequest, itemsQuery } from "./itemsGrid";
 import { readUrlFilters } from "./urlFilters";
 
 describe("itemsGrid", () => {
+  it("keeps the first page cache key and starts later pages at an exact offset", () => {
+    const key = ["shop-items", { sortBy: "newest" }];
+    expect(itemsPageRequest(key, itemsPageIndex(new URLSearchParams("page=1")))).toEqual({ key, skip: 0 });
+    expect(itemsPageRequest(key, itemsPageIndex(new URLSearchParams("page=3")))).toEqual({ key: [...key, 96], skip: 96 });
+  });
+
+  it("defaults invalid or unsafe page numbers to the first page", () => {
+    for (const value of ["0", "-1", "1.2", "1e2", "abc", "9007199254740992"]) {
+      expect(itemsPageIndex(new URLSearchParams({ page: value })), value).toBe(0);
+    }
+  });
+
   it("restores a search from a shared URL with empty list entries and an unknown sort", () => {
     const params = new URLSearchParams("q=+Hat+&rarities=rare,,epic,&smart=1&sort=unknown&from=shared");
     const { rawQuery, q } = itemsQuery(params);

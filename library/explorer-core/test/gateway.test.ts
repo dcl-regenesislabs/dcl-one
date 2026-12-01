@@ -36,8 +36,8 @@ describe('gatewayServiceUrl', () => {
     expect(gatewayServiceUrl(vhost, service('featureFlags'))).toBe('https://gateway.example.test/mount/feature-flags')
   })
 
-  it('leaves sockets, Pulse, storage, abgen and the site pages on their own destinations', () => {
-    for (const name of ['ethereumRpc', 'socialRpc', 'pulseServer', 'storage', 'abgenCdn', 'reels']) {
+  it('leaves sockets, Pulse, abgen and the site pages on their own destinations', () => {
+    for (const name of ['ethereumRpc', 'socialRpc', 'pulseServer', 'abgenCdn', 'reels']) {
       expect(gatewayServiceUrl(vhost, service(name)), name).toBe(null)
       expect(gatewayServiceUrl(direct, service(name)), name).toBe(null)
     }

@@ -3,7 +3,9 @@
 .pager {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: safe flex-end;
+  overflow-x: auto;
+  padding-block: 4px;
   gap: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -83,5 +85,13 @@
 @media (max-width: 768px) {
   .pager {
     gap: 6px;
+  }
+}
+
+@media (max-width: 380px) {
+  .arrow,
+  .num,
+  .gap {
+    width: 26px;
   }
 }

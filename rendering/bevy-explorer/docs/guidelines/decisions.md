@@ -93,6 +93,15 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   multiplies that. Wearables are the exception: an avatar drops the strength, as Unity does, and
   draws a factor of 1 at 12.5 times a lit white surface, so a wearable glows as its creator saw
   it in Unity.
+- **A wearable asks for its glTF vertex colours.** A scene glTF's `COLOR_0` multiplies its base
+  colour. Unity's avatar shader takes no vertex colour, so a published wearable can carry any:
+  one whose vertices are black would draw black, not its texture. An avatar drops the attribute
+  from the meshes of a wearable unless its metadata sets `data.useVertexColor` to `true`; the
+  body is a wearable and answers for its own meshes. The absent flag is compatibility for the
+  wearables published before it existed, not the default for new ones: the creator tools are to
+  set it to `true` on every new wearable, and do not write it yet. Unity does not read the flag.
+  Emote props keep their colours. See the
+  [decision record](../../../../docs/adr/2026-11-30-wearable-vertex-colour-opt-in.md).
 - **A Material that names a glTF keeps the glTF's rules.** An SDK unlit material is opaque
   unless it has an alpha texture, whose brightness scales the alpha, and an SDK PBR emissive
   colour is drawn as it is, as in Unity. A glTF's own unlit material cuts out or blends through
@@ -316,8 +325,8 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   - Don't keep a muted mic's track published. Muting unpublishes it, so no audio leaves a muted
     user. In a stream `MuteSpeakerFromCommunityVoiceChat` is still sent, so every client shows the
     same state (a focus pause is the exception, below).
-  - Don't play calls at the nearby-voice volume. Calls and streams follow `Voice Chat Volume` and
-    nearby players `Voice Volume`, both scaled by `Master`.
+  - Don't play calls at the nearby-voice volume. Calls and community voice streams follow
+    `Voice Chat Volume` and nearby players `Voice Volume`, both scaled by `Master`.
   - Don't rebuild a microphone route to change its input. On the web, Settings › Sounds ›
     Microphone (`config.audio.microphone`) moves each live track in place with livekit's
     `setDeviceId`, under the same publication. An unplugged input is left to livekit, which
@@ -426,6 +435,13 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     unity-explorer's user menu has them; the request, blocked-list and community-member menus
     do not carry them.
   - Don't apply it to calls or community streams: as in unity-explorer it is nearby voice only.
+- **Videos and streams have their own volume.** unity-explorer
+  (`04c7a938ba06bffab6450070e49b5b6645b94bc5`) plays a scene's media players at the world
+  volume, the `In-World Music & SFX` slider. Here `Streaming Volume` sets the video players,
+  audio streams and livestreams that scenes play, and `Scene Volume` sets scene sounds only, so
+  a player can quiet one without the other. A saved configuration without a streaming value
+  starts at 100 and does not copy the saved Scene Volume: a missing value takes its default, as
+  for every other setting. A player who decreased Scene Volume sets the new slider once.
 - **Profiles from the centralized catalyst.** unity-explorer switches between the
   asset-bundle registry and a catalyst with `USE_CENTRALIZED_PROFILES` and reads a remote
   player's catalyst from their LiveKit metadata. We read the base-domain catalyst's lambdas:
@@ -1009,6 +1025,23 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   signed as the account, which only the Sites `/play` web shell can do, so the Explorer's own HUD
   shows none. unity-explorer shows the balance to a guest too and answers a press with its
   upgrade-account prompt; here a guest has no balance to read, and the amount is left out.
+- **Buy Credits is the web shell's dialog, on `/play` only.** BUY CREDITS in the rail's Shop
+  panel, the lobby's Credits, the Shop's Credits pill and the purchase dialog's "Buy credits" open
+  it: the packs, the payment page in another tab, then the Credits once the order is granted. The
+  pack order is signed with the login, which only the Sites `/play` web shell holds; no wallet
+  signs, so any account that is not a guest can buy. Elsewhere, and for a guest, BUY CREDITS opens
+  the web Shop's credits page. The order is watched as unity-explorer watches it (every 1.5 s for
+  a minute, then every 10 s for ten more), and closing the dialog stops nothing: a payment made
+  after is still granted, and the balance is read again. Two differences: an unknown pack says to
+  reload the page, not to restart the client, and an order the watch never saw paid says no
+  payment was seen yet, where unity-explorer keeps its waiting step. Its analytics events are not
+  reported.
+- **The Shop's header shows MANA only to a buyer who can pay in it.** Beside the Credits, the
+  header shows the MANA the buyer holds on the chain the Shop settles on, to two decimals and
+  never rounded up, and none under 0.01 MANA or when the read fails, as unity-explorer's does.
+  It follows the one rule for MANA here (a web3 wallet sign-in with `shop-mana-in-world` on),
+  so an in-app (managed) sign-in sees no MANA balance, where unity-explorer shows it to any
+  account while its MANA payments are on.
 - **Media reopens on the web.** The web backend keeps unity-explorer's counts and delays: a
   failed URL source is reopened up to 5 times, 2, 4, 8, 16 and 32 s after each failure, the count
   restarts when the scene changes the source, and a source that gave up stays failed until the
@@ -1404,9 +1437,70 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   and clips playing together mix by their normalised weights. Unity's player for legacy clips
   passes `speed` and `weight` through, starts every clip on its first frame, leaves a dropped
   clip as it was and gives each clip a layer of its own. Do not copy those.
+- **The local player's animation states (#2576).** The movement scene's animator table
+  (`movement-scene/src/character-animator.ts`) carries the base layer of Unity's avatar animator
+  with its values. Kept differences:
+  - Locomotion plays one clip instead of blending the Movement tree. The glide loop likewise
+    plays one of its poses, picked by horizontal speed. The trees still time the transitions.
+    Weighted blending needs the engine (#2698).
+    - The clip is the tree's dominant child at the movement blend, the same pick that gives the
+      jump states their tier, at the rate the tree plays. A gait change or a stop switches
+      between the clips (a stop from jog passes through walk to idle) where Unity fades their
+      weights.
+    - An avatar moving under its keys plays at least the walk: below a blend of 0.5, where Idle
+      has the largest weight, a slow walk (a scene's walk speed of 0.6 m/s settles at 0.4) and
+      the first 0.1 s of every start play Walk at the tree's rate, where Unity mixes up to half
+      walk into Idle.
+    - A switch between Walk, Jog and Run starts the new clip at the normalized time the engine
+      reports for the clip it replaces, as the tree's children share one normalized time: the
+      three clips put each foot down at nearly the same normalized time (the right at 0.03 to
+      0.10, the left at 0.53 to 0.60), so no clip has an offset. A switch from or to Idle starts
+      the clip at its first frame.
+    - Every switch between Idle, Walk, Jog and Run cross-fades over 0.1 s. The clip switches at
+      the blend's midpoint between two gaits, where Unity has already moved half the weight, so
+      a 0.2 s fade showed each gait about 0.1 s late: full Jog 0.52 s into a start, full Run
+      0.28 s after Shift, full Idle 0.38 s after a stop from jog and 0.50 s from run (Unity 0.38
+      to 0.40, 0.18 to 0.20, 0.33 to 0.35 and 0.42 s). With 0.1 s: 0.42, 0.18, 0.32 and 0.40 s.
+      A start switches from Idle to Walk on its first tick, so Walk is full at 0.12 s, where
+      Unity reaches it at 0.18 to 0.20 s as the blend rises to 1.
+    - Above a gait's default speed, where the blend stays at the gait's index, the clip plays
+      faster by the ground speed over that default: a scene's walk of 7.5 m/s plays Walk 5 times
+      as fast. Unity keeps the tree's rate there, so its feet slide.
+    - A rate that keeps the feet planted at every speed, the ground speed over the clip's foot
+      speed, was tried and looked worse: the default jog would cycle 2.14 times as fast, so the
+      rate only grows above the gait's default speed.
+  - No jump or double jump starts while the glider is open, opening included: the glider is
+    part of the glide clips, and a jump clip would hide it.
+  - When the glide's end and its loop are both due on one update, the end plays; in Unity the
+    end interrupts the loop's cross-fade on the next update, so the loop only flashes.
+  - A landing with the glider open plays the tier's landing clip with the glider closing in it
+    (`Gliding_*_Jump_EndRig`). Unity closes its glider prop apart from the animator; here the
+    glider exists only in the clips.
+  - Up keeps the jump's start clip instead of the rise loops, which never lead in Unity either:
+    the next state interrupts the cross-fade into Up on the next update.
+  - No slide while falling (the movement model has no slope sliding), and the double jump
+    clips do not loop: the air jump leaves at 0.778 of its clip.
+  - A requested emote also waits while a jump state is being blended into; Unity reads only the
+    state blended from.
+
+  Jog_Stop is left out, as in Unity, where its transition is muted.
+- **The local player turns toward its heading at the same pace at every frame rate.** The
+  movement scene's facing takes 1/6 of the rotation left to its heading every 1/60 s
+  (`movement-scene/src/turn.ts`): a frame runs its whole steps, then the part of a step left
+  over as exactly that part of a step's turn. It turns as unity-explorer's does at 60 fps and
+  faces the same way after the same time at any frame rate, from 10 to 240 fps and on uneven
+  frames. unity-explorer lerps by 10 × the frame time each frame: an about-turn opens 53° in one
+  30 fps frame against 44° over two 60 fps frames, and at 10 fps or below it snaps to the
+  heading in one frame. Don't copy the per-frame share, and don't give a part of a step a share
+  compounded from 1/6: the lerp's share does not add up over a wide gap, and an about-turn at
+  144 fps runs 2° behind 60 fps after 0.1 s.
 
 ## Deliberate choices that look like mistakes
 
+- **The imposter debug tint wraps boimp's shaders at runtime.** Explorer owns the requested
+  tile identity and sets the per-mesh color tag. Session-only forward wrappers delegate
+  sampling, lighting and depth to boimp, keeping its render and bake shaders general-purpose.
+  Turning the tint off restores the original shaders.
 - **Fog does not hide the loading edge.** The fog is the sky preset's: one exponential density
   (0.0005 per metre) and a colour by time of day, as the Unity client renders it. It does not
   thicken with a shorter scene load distance, so the edge of the loaded scenes shows through it,

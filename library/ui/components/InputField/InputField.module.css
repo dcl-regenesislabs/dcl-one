@@ -121,7 +121,7 @@
     padding: 0;
     line-height: 19.36px;
   }
-  .root[data-surface='explorer'] .error {
+  .errorRow[data-surface='explorer'] .error {
     min-height: 17px;
     color: var(--dcl-feedback-error);
     line-height: 16.94px;
@@ -224,17 +224,28 @@
 @layer dcl.components {
   .errorRow {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: var(--dcl-space-4);
     min-width: 0;
     color: var(--dcl-feedback-error);
+  }
+  /* The icon keeps its box and sits in the middle of the message's first line, where a one-line message has it:
+     a message that wraps keeps it beside its first line. The offset is half of the line's height less the icon's. */
+  .errorIcon {
+    flex: none;
+  }
+  .errorRow[data-surface='web'] .errorIcon {
+    margin-block-start: calc((21px - 16px) / 2);
+  }
+  .errorRow[data-surface='explorer'] .errorIcon {
+    margin-block-start: calc((17px - 15px) / 2);
   }
   .root[data-surface='web'] .status {
     flex-direction: column;
     align-items: stretch;
     gap: var(--dcl-space-4);
   }
-  .root[data-surface='web'] .error {
+  .errorRow[data-surface='web'] .error {
     line-height: 21px;
   }
   .webField .input::selection {

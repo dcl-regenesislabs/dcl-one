@@ -65,6 +65,25 @@ describe("mergeSuggestions", () => {
     expect(ids(merged.items)).toEqual(["other-a"])
   })
 
+  it("should keep the other network's item at the anchor's contract and item: Ethereum and Polygon contracts can share an address", () => {
+    const polygon = item({ id: "p", itemId: "a" })
+    const ethereum = item({ id: "e", itemId: "a", network: "ETHEREUM", chainId: 1 })
+
+    const onPolygon = mergeSuggestions({ collection: [polygon], related: [ethereum] }, { contractAddress: ANCHOR_CONTRACT, itemId: "a", network: "MATIC" })
+    expect(ids(onPolygon.items)).toEqual(["e"])
+
+    const onEthereum = mergeSuggestions({ collection: [ethereum], related: [polygon] }, { contractAddress: ANCHOR_CONTRACT, itemId: "a", network: "ETHEREUM" })
+    expect(ids(onEthereum.items)).toEqual(["p"])
+  })
+
+  it("should not take the other network's item for the anchor by a feed id they share", () => {
+    // A row without a trade is id'd by contract and item alone, so both networks' items can carry the same id.
+    const twin = item({ id: "0xanchor-a", itemId: "a", network: "ETHEREUM", chainId: 1 })
+    const merged = mergeSuggestions({ collection: [], related: [twin] }, { id: "0xanchor-a", contractAddress: ANCHOR_CONTRACT, itemId: "a", network: "MATIC" })
+
+    expect(ids(merged.items)).toEqual(["0xanchor-a"])
+  })
+
   it("should recognise the anchor across feeds that id the same item differently", () => {
     // The unified feeds put the tradeId in `id`; the catalog feed puts contract-itemId there. Only
     // (contract, itemId) identifies the item in both.

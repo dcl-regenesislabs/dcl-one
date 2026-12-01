@@ -37,7 +37,7 @@ import { modalHole } from '../backpack/BackpackModal'
 import { EngineViewport } from '../engine/EngineViewport'
 import { DEGREES_PER_PX } from '../engine/AvatarDragSurface'
 import { openCommunityModal } from '../communities/CommunityModal'
-import { openCreditsPage, useCredits, wholeCredits } from '../credits/useCredits'
+import { useBuyCredits, useCredits, wholeCredits } from '../credits/useCredits'
 import { openEventDetail } from '../events/EventDetail'
 import { eventCalendarUrl, eventCopyLink, eventShareUrl } from '../events/eventFormat'
 import { lobbyEvents } from '../events/eventsStore'
@@ -207,6 +207,7 @@ export function LobbyHome({
   const profile = session.profile.data
   const stored = useStoredProfile(session.login.account ?? undefined)
   const credits = useCredits(true)
+  const buyCredits = useBuyCredits()
   const rootRef = useRef<HTMLDivElement>(null)
   const { canvas, toCanvas } = useCanvas(rootRef)
 
@@ -619,7 +620,7 @@ export function LobbyHome({
           <span className={styles.pillLabel}>Events</span>
         </BarButton>
         {credits != null && (
-          <BarButton aria-label={`${wholeCredits(credits)} Credits. Buy Credits`} onClick={openCreditsPage}>
+          <BarButton aria-label={`${wholeCredits(credits)} Credits. Buy Credits`} onClick={(e) => buyCredits(e.detail === 0 ? 'keyboard' : 'pointer')}>
             <img src={creditsIcon} alt="" width={32} height={32} draggable={false} />
             <span className={styles.pillLabel}>{wholeCredits(credits)}</span>
           </BarButton>

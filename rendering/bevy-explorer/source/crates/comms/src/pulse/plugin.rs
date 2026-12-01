@@ -462,6 +462,11 @@ impl PulseSession {
         self.taken_over
     }
 
+    /// Whether this session is a player's, which carries its avatar, rather than a scene server's.
+    pub(crate) fn is_player(&self) -> bool {
+        matches!(self.role, PulseRole::Player(_))
+    }
+
     fn connection_enabled(&self, no_render: bool) -> Result<bool, &'static str> {
         if no_render || common::structs::server_mode() {
             return Err("Only a graphical player client can control the Pulse connection");

@@ -598,6 +598,7 @@ fn a_duplicate_session_ends_the_island_connection() {
     let mut harness = Harness::established(1.0);
     let [realm_room, island, scene_room] = realm_rooms(&mut harness.world);
 
+    assert!(harness.session().is_player());
     harness.report(PulseStatus::Disconnected(PulseDisconnect::DuplicateSession));
     harness.pump_at(2.0);
 
@@ -642,6 +643,8 @@ fn a_rate_limit_disconnect_leaves_the_island_connection() {
 fn a_duplicate_session_on_a_listener_ends_only_pulse() {
     let (mut harness, _scenes) = Harness::listener([IVec2::ZERO]);
     let rooms = realm_rooms(&mut harness.world);
+    // a scene server carries no avatar: the HUD's Multiplayer status lists no Pulse row for it
+    assert!(!harness.session().is_player());
 
     harness.report(PulseStatus::Disconnected(PulseDisconnect::DuplicateSession));
     harness.pump_at(2.0);

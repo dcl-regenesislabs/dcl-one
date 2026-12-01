@@ -1,6 +1,5 @@
 // The screens that end an entry: Session Ended when another sign-in of the account took the
-// session, and Connection Error when a loading stops moving forward or the first multiplayer
-// connection never came (the engine waits 30 s for it).
+// session, and Connection Error when a loading stops moving forward.
 
 /** How long a loading screen may go without moving forward before Connection Error offers a way
  *  out. A slow loading that keeps moving never reaches it. */
@@ -25,8 +24,8 @@ export const LOADING_CONNECTION_ERROR = {
 }
 
 /** The screen to show, Session Ended first: it only exits. */
-export function loadingFailure(input: { sessionEnded: boolean; firstConnectionFailed: boolean; loadingTimedOut: boolean }): LoadingFailure | null {
+export function loadingFailure(input: { sessionEnded: boolean; loadingTimedOut: boolean }): LoadingFailure | null {
   if (input.sessionEnded) return 'sessionEnded'
-  if (input.firstConnectionFailed || input.loadingTimedOut) return 'connectionError'
+  if (input.loadingTimedOut) return 'connectionError'
   return null
 }

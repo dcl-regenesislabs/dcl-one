@@ -361,7 +361,7 @@ export interface CommunityState {
 }
 
 export type RoomState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'failed'
-  | 'paused' | 'denied' | 'invalid' | 'identity_conflict' | 'credentials_required'
+  | 'paused' | 'denied' | 'invalid' | 'identity_conflict' | 'credentials_required' | 'not_connected'
 
 export interface VoiceState {
   mic: { available: boolean; enabled: boolean; sceneBlocked: boolean }
@@ -390,8 +390,6 @@ export interface ConnectivityState {
   suppressed: boolean
   /** Another sign-in of the account ended the session (shown under `alfa-stop-on-duplicate-identity`). */
   sessionEnded: boolean
-  /** The first entry waited 30 s for multiplayer without a connection. */
-  firstConnectionFailed: boolean
   rooms: { scope: string; state: RoomState; retryAt: number | null }[]
 }
 

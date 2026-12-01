@@ -15,7 +15,7 @@ const { PopupHost, closeTopPopup, resetPopups } = await import('../../design')
 const { LoadingFailure } = await import('../../features/error/LoadingFailure')
 const { LOADING_TIMEOUT_MS, loadingFailure, loadingScreenShown } = await import('@explorer-core/features/session/loadingFailure')
 
-const idle = { connectionLost: false, probing: false, sessionEnded: false, firstConnectionFailed: false, rooms: [] }
+const idle = { connectionLost: false, probing: false, sessionEnded: false, rooms: [] }
 
 beforeEach(() => {
   host.native = false
@@ -27,8 +27,8 @@ afterEach(() => { act(resetPopups); vi.useRealTimers() })
 // DOMAIN: the screens that end an entry, Session Ended and Connection Error.
 describe('loading failure', () => {
   it('Session Ended comes first and only exits, and Escape does not close it', async () => {
-    expect(loadingFailure({ sessionEnded: true, firstConnectionFailed: true, loadingTimedOut: true })).toBe('sessionEnded')
-    render(<><PopupHost /><LoadingFailure advances={0} loading state={{ ...idle, sessionEnded: true, firstConnectionFailed: true }} /></>)
+    expect(loadingFailure({ sessionEnded: true, loadingTimedOut: true })).toBe('sessionEnded')
+    render(<><PopupHost /><LoadingFailure advances={0} loading state={{ ...idle, sessionEnded: true }} /></>)
     expect(screen.getAllByRole('alertdialog')).toHaveLength(1)
     expect(screen.getByRole('alertdialog', { name: 'Session Ended' })).toBeVisible()
     expect(screen.getByText('Your Session was ended because your account logged from another location.')).toBeVisible()
@@ -41,21 +41,25 @@ describe('loading failure', () => {
     expect(screen.getByRole('alertdialog', { name: 'Session Ended' })).toBeVisible()
   })
 
-  it('a failed first connection shows Connection Error, and Continue goes back to the lobby on the web', async () => {
-    const { rerender } = render(<><PopupHost /><LoadingFailure advances={0} loading state={{ ...idle, firstConnectionFailed: true }} /></>)
+  it('Connection Error says so, and Continue goes back to the lobby on the web', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { rerender } = render(<><PopupHost /><LoadingFailure advances={0} loading state={idle} /></>)
+    act(() => { vi.advanceTimersByTime(LOADING_TIMEOUT_MS) })
     expect(screen.getByRole('alertdialog', { name: 'Connection Error' })).toBeVisible()
     expect(screen.getByText('We were unable to connect to Decentraland. Please verify your connection and retry.')).toBeVisible()
     expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['Exit Application', 'Continue'])
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(returnToLobby).toHaveBeenCalledTimes(1)
-    // a connection that comes late lets the player in: the engine clears the failure
+    // a loading that finishes after all closes it
     rerender(<><PopupHost /><LoadingFailure advances={0} loading={false} state={idle} /></>)
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('on the desktop Connection Error only exits', () => {
     host.native = true
-    render(<><PopupHost /><LoadingFailure advances={0} loading state={{ ...idle, firstConnectionFailed: true }} /></>)
+    vi.useFakeTimers()
+    render(<><PopupHost /><LoadingFailure advances={0} loading state={idle} /></>)
+    act(() => { vi.advanceTimersByTime(LOADING_TIMEOUT_MS) })
     expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['Exit Application'])
   })
 

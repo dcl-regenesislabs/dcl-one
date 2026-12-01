@@ -51,13 +51,15 @@ and scoped access messages. Runtime verification reads `/connectivity_state`, us
 `Exit Application`, and status `Multiplayer status`. The engine's Connectivity debug section exposes the
 same safe snapshot and Retry action. Preview, held-world and terminal access failures must
 never become an offline alert. A reachable network with a failed or disconnected room shows its
-room status. An initial `connecting` room stays quiet during ordinary scene crossings.
+room status. An initial `connecting` room stays quiet during ordinary scene crossings; one the
+engine reports `not_connected` (still connecting after 30 s) shows as "not connected", and so does
+the avatar connection (`pulse`, "Avatars"), without blocking. `?mockconnectivity=not-connected`
+shows both in the mock HUD.
 The same popup carries the loading's failures (`library/ui/apps/hud/test/hosted/loadingFailure.test.tsx`):
-Connection Error after the loading screen has gone 2 minutes without moving forward, or when the engine reports
-`firstConnectionFailed`, with `Exit Application` and, on the web, `Continue` back to the lobby;
-and Session Ended when it reports `sessionEnded`, with `Exit Application` only, which stays once
-shown. In the mock HUD, `?mockconnectivity=first-connection-failed` and
-`?mockconnectivity=session-ended` open them.
+Connection Error after the loading screen has gone 2 minutes without moving forward, with
+`Exit Application` and, on the web, `Continue` back to the lobby; and Session Ended when the
+engine reports `sessionEnded`, with `Exit Application` only, which stays once shown.
+`?mockconnectivity=session-ended` opens Session Ended in the mock HUD.
 
 | Tier | Command | What it proves | Engine? | Deterministic? |
 |------|---------|----------------|---------|----------------|
@@ -115,8 +117,8 @@ baseline in `?mock=1`, and the amount in the navigation bar's Shop panel). Its c
 `library/ui/apps/hud/test/credits.test.tsx` and `shopPanel.test.tsx`.
 
 Not yet baselined: the loading's Connection Error and Session Ended (`features/error/LoadingFailure.tsx`,
-on the shared `ErrorPopup`; `?mockconnectivity=first-connection-failed` or `=session-ended` opens them
-in `?mock=1`). Their contract is tier-1, in `library/ui/apps/hud/test/hosted/loadingFailure.test.tsx`.
+on the shared `ErrorPopup`; `?mockconnectivity=session-ended` opens Session Ended in `?mock=1`, and
+Connection Error needs its 2 minutes). Their contract is tier-1, in `library/ui/apps/hud/test/hosted/loadingFailure.test.tsx`.
 
 Not yet baselined: the integrated-GPU guide (`features/gate/IntegratedGpuGuide.tsx`, opened over the
 lobby or world when the pre-boot probe sees an Intel adapter on Windows; `?mock=1&gpuGuide=1` forces

@@ -6,7 +6,6 @@ export interface ConnectivityState {
   connectionLost: boolean
   probing: boolean
   sessionEnded: boolean
-  firstConnectionFailed: boolean
   rooms: Array<{ scope: string; state: string; retryAt?: number | null }>
 }
 

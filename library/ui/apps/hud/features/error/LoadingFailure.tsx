@@ -26,7 +26,6 @@ export function LoadingFailure({ loading, advances, state }: { loading: boolean;
   }, [loading, advances])
   const failure = loadingFailure({
     sessionEnded: ended,
-    firstConnectionFailed: state?.firstConnectionFailed === true,
     loadingTimedOut: loading && timedOut
   })
   useEffect(() => {

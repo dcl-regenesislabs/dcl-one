@@ -9,8 +9,4 @@ export type ConnectivitySnapshot = { connectionLost: boolean, probing: boolean, 
  * Another sign-in of this account ended the session, and `alfa-stop-on-duplicate-identity`
  * turns the Session Ended dialog on.
  */
-sessionEnded: boolean, 
-/**
- * The session's first entry has waited 30 s for multiplayer without a connection.
- */
-firstConnectionFailed: boolean, rooms: Array<ConnectivityRoomStatus>, };
+sessionEnded: boolean, rooms: Array<ConnectivityRoomStatus>, };

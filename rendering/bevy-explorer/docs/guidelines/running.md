@@ -411,13 +411,14 @@ State, in every build:
   menu's Hush and Hear do, and saves it on the social service.
 - `/connectivity_state`: `connectionLost`, `probing`, `everConnected`, `suppressed`,
   `sessionEnded` (another sign-in of the account ended the session, under
-  `alfa-stop-on-duplicate-identity`), `firstConnectionFailed` (the first entry waited 30 s for
-  multiplayer) and `rooms` (`scope`, `state`, `retryAt`). Scope names identify realm, scene or private chat rooms without
-  adapter URLs or credentials. `/connectivity_retry` requests immediate recovery and a new
+  `alfa-stop-on-duplicate-identity`) and `rooms` (`scope`, `state`, `retryAt`). Scope names
+  identify realm, scene or private chat rooms, and `pulse` the avatar connection, without adapter
+  URLs or credentials. A Pulse, realm, scene or island row still connecting after 30 s reads
+  `not_connected`, unless the realm has no multiplayer by design or the world is held. `/connectivity_retry` requests immediate recovery and a new
   reachability check; terminal admission failures and intentional pauses stay stopped.
   The Connectivity debug section exposes both. The HUD's Connection Lost alert has Retry and
   Exit Application buttons; recovery dismisses it, while Exit signs out through the existing session flow.
-  `sessionEnded` opens Session Ended and `firstConnectionFailed` the loading's Connection Error.
+  `sessionEnded` opens Session Ended.
   Room states share the same calculation as voice and room diagnostics: first admission is
   `connecting`, a refused dial is `failed`, and pauses and terminal refusals retain their
   specific labels. Room diagnostic `attempts` counts failures since the last stable reset.

@@ -57,7 +57,6 @@ use prost::Message as _;
 use wallet::Wallet;
 
 use crate::global_crdt::ChannelControl;
-pub use connectivity::FirstConnectionGate;
 pub use moderation::{
     AdmissionView, BanScope, BlockedOrBanned, SceneAdmission, SceneRoomModeration,
 };

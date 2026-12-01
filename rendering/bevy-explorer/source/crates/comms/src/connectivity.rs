@@ -52,43 +52,44 @@ impl Watchdog {
     }
 }
 
-/// How long the session's first entry waits for multiplayer before it fails: an entry with no
-/// multiplayer would put the player in an empty world with no sign of why.
-pub(crate) const FIRST_CONNECTION_WAIT: f64 = 30.0;
+/// How long a service the realm uses may stay unconnected before the HUD's Multiplayer status says
+/// so: unity-explorer's wait for its rooms.
+const CONNECT_GRACE: f64 = 30.0;
 
-/// The session's first entry into a world: the player stays behind the loading screen until
-/// multiplayer has connected once, and the entry fails after [`FIRST_CONNECTION_WAIT`]. A later
-/// connection still lets the player in; the HUD's dialog then closes.
+/// The `state` of a service that has not connected within [`CONNECT_GRACE`].
+const NOT_CONNECTED: &str = "not_connected";
+
+/// What a status row watches: a room's entity, or Pulse.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Watched {
+    Room(Entity),
+    Pulse,
+}
+
+/// When each service still waiting for its connection began waiting.
 #[derive(Resource, Default)]
-pub(crate) struct FirstConnection {
-    since: Option<f64>,
-    holding: bool,
-    failed: bool,
-}
+struct ConnectWaits(bevy::platform::collections::HashMap<Watched, f64>);
 
-impl FirstConnection {
-    /// `entering`: the player waits out of world, signed in and not held for a lobby. `exempt`:
-    /// nothing to wait for (no multiplayer by design, or a stop that has its own screen).
-    fn sample(&mut self, now: f64, entering: bool, connected: bool, exempt: bool) {
-        if connected || exempt || !entering {
-            *self = Self::default();
-            return;
+impl ConnectWaits {
+    /// The state to show for `service`: `state` itself, or [`NOT_CONNECTED`] once it has waited
+    /// out the grace. `waiting`: it is connecting, and its realm expects it to.
+    fn state(
+        &mut self,
+        service: Watched,
+        state: &'static str,
+        waiting: bool,
+        now: f64,
+    ) -> &'static str {
+        if !waiting {
+            self.0.remove(&service);
+            return state;
         }
-        let since = *self.since.get_or_insert(now);
-        self.holding = true;
-        self.failed = now - since >= FIRST_CONNECTION_WAIT;
-    }
-}
-
-/// Whether the landing must keep waiting for the session's first multiplayer connection.
-#[derive(bevy::ecs::system::SystemParam)]
-pub struct FirstConnectionGate<'w> {
-    first: Option<Res<'w, FirstConnection>>,
-}
-
-impl FirstConnectionGate<'_> {
-    pub fn holds(&self) -> bool {
-        self.first.as_ref().is_some_and(|first| first.holding)
+        let since = *self.0.entry(service).or_insert(now);
+        if now - since >= CONNECT_GRACE {
+            NOT_CONNECTED
+        } else {
+            state
+        }
     }
 }
 
@@ -97,29 +98,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn first_entry_waits_for_multiplayer_and_fails_after_thirty_seconds() {
-        let mut first = FirstConnection::default();
-        first.sample(0.0, false, false, false);
-        assert!(!first.holding, "nothing to wait for in the lobby");
-        first.sample(1.0, true, false, false);
-        assert!(first.holding && !first.failed);
-        first.sample(30.9, true, false, false);
-        assert!(!first.failed);
-        first.sample(31.0, true, false, false);
-        assert!(first.holding && first.failed);
-        first.sample(40.0, true, true, false);
-        assert!(
-            !first.holding && !first.failed,
-            "a late connection still lets the player in"
+    fn a_service_still_connecting_after_thirty_seconds_is_not_connected() {
+        let mut waits = ConnectWaits::default();
+        assert_eq!(
+            waits.state(Watched::Pulse, "connecting", true, 0.0),
+            "connecting"
         );
-    }
-
-    #[test]
-    fn first_entry_does_not_wait_when_exempt() {
-        let mut first = FirstConnection::default();
-        first.sample(0.0, true, false, true);
-        first.sample(60.0, true, false, true);
-        assert!(!first.holding && !first.failed);
+        assert_eq!(
+            waits.state(Watched::Pulse, "connecting", true, 29.9),
+            "connecting"
+        );
+        assert_eq!(
+            waits.state(Watched::Pulse, "connecting", true, 30.0),
+            NOT_CONNECTED
+        );
+        // connected: the wait ends, and a later one starts afresh
+        assert_eq!(
+            waits.state(Watched::Pulse, "connected", false, 31.0),
+            "connected"
+        );
+        assert_eq!(
+            waits.state(Watched::Pulse, "connecting", true, 40.0),
+            "connecting"
+        );
+        assert_eq!(
+            waits.state(Watched::Pulse, "connecting", true, 69.9),
+            "connecting"
+        );
     }
 
     #[test]
@@ -243,11 +248,10 @@ use bevy::{
 };
 use bevy_console::ConsoleCommand;
 use common::{
-    autopilot::Autopilot,
     base_domain::{self, Service},
     feature_flags::FeatureFlags,
     rpc::RpcStreamSender,
-    structs::{CurrentRealm, NoRenderApp, OutOfWorld, PreviewMode, PrimaryUser, WorldHold},
+    structs::{CurrentRealm, PreviewMode, WorldHold},
     util::{TaskCompat, TaskExt},
 };
 use console::{AddDebugSection, DebugSection, DoAddConsoleCommand};
@@ -291,7 +295,7 @@ impl Plugin for ConnectivityPlugin {
         }
         app.init_resource::<ConnectivityMonitor>()
             .init_resource::<ConnectivityStatus>()
-            .init_resource::<FirstConnection>()
+            .init_resource::<ConnectWaits>()
             .add_systems(
                 Update,
                 (
@@ -313,7 +317,6 @@ impl Plugin for ConnectivityPlugin {
                     ("Previously connected", "everConnected"),
                     ("Offline warning suppressed", "suppressed"),
                     ("Session ended elsewhere", "sessionEnded"),
-                    ("First connection failed", "firstConnectionFailed"),
                     ("Room status", "rooms"),
                 ],
                 actions: &[("Retry connections", "/connectivity_retry")],
@@ -422,6 +425,7 @@ fn sample_connectivity(
     disabled: Option<Res<DisableRealmComms>>,
     pulse: Option<Res<PulseSession>>,
     rooms: Query<(
+        Entity,
         RoomStatus,
         Option<&RoomAccessScope>,
         Has<RealmRoom>,
@@ -430,22 +434,37 @@ fn sample_connectivity(
     )>,
     mut monitor: ResMut<ConnectivityMonitor>,
     mut status: ResMut<ConnectivityStatus>,
-    mut first: ResMut<FirstConnection>,
+    mut waits: ResMut<ConnectWaits>,
     flags: Option<Res<FeatureFlags>>,
-    autopilot: Option<Res<Autopilot>>,
-    no_render: Option<Res<NoRenderApp>>,
-    out_of_world: Query<(), (With<PrimaryUser>, With<OutOfWorld>)>,
 ) -> bool {
     let now = time.elapsed_secs_f64();
     let (pulse_healthy, pulse_suppressed) = pulse
         .as_deref()
         .map(PulseSession::connectivity)
         .unwrap_or_default();
+    let offline = realm
+        .comms
+        .as_ref()
+        .and_then(|comms| comms.fixed_adapter.as_deref().or(comms.adapter.as_deref()))
+        .is_some_and(|adapter| {
+            crate::adapter::parse_adapter(adapter)
+                .is_ok_and(|(kind, _)| kind == crate::adapter::AdapterKind::Offline)
+        });
+    // No multiplayer by design, or Pulse stopped on purpose or for good (a ban, another device):
+    // neither the offline warning nor a service's "not connected" applies.
+    let no_multiplayer = preview.is_preview
+        || realm.is_local()
+        || disabled.as_deref().is_some_and(|disabled| disabled.0)
+        || offline
+        || pulse_suppressed;
+    // A service that is still connecting counts against its grace only while the realm expects
+    // multiplayer from a signed-in player in the world.
+    let expected = !no_multiplayer && wallet.address().is_some() && hold.is_none();
     let mut healthy = pulse_healthy;
     let mut required = pulse.is_some();
-    let mut room_count = 0;
+    let mut rows = Vec::new();
     let mut identity_conflict = pulse.as_deref().is_some_and(PulseSession::taken_over);
-    for (room, scope, realm_room, scene_room, island) in &rooms {
+    for (entity, room, scope, realm_room, scene_room, island) in &rooms {
         if !realm_room && !scene_room && !island && scope.is_none() {
             continue;
         }
@@ -472,56 +491,60 @@ fn sample_connectivity(
             RoomState::Reconnecting | RoomState::Disconnected | RoomState::Failed
         )
         .then_some(room.recovery.retry.due);
-        if let Some(row) = status.rooms.get_mut(room_count) {
+        let waiting = expected
+            && (realm_room || scene_room || island)
+            && !room.suspended
+            && state == RoomState::Connecting;
+        let shown = waits.state(Watched::Room(entity), state.name(), waiting, now);
+        rows.push((scope, shown, retry_at));
+    }
+    // Avatars travel over Pulse alone: a player without it sees nobody, whatever the rooms say.
+    if let Some(pulse) = pulse
+        .as_deref()
+        .filter(|pulse| pulse.is_player() && !pulse_suppressed)
+    {
+        let state = if pulse.connectivity().0 {
+            "connected"
+        } else {
+            "connecting"
+        };
+        let shown = waits.state(
+            Watched::Pulse,
+            state,
+            expected && state == "connecting",
+            now,
+        );
+        rows.push(("pulse", shown, None));
+    } else {
+        waits.0.remove(&Watched::Pulse);
+    }
+    waits.0.retain(|watched, _| match watched {
+        Watched::Room(entity) => rooms.contains(*entity),
+        Watched::Pulse => true,
+    });
+    let row_count = rows.len();
+    for (index, (scope, state, retry_at)) in rows.into_iter().enumerate() {
+        if let Some(row) = status.rooms.get_mut(index) {
             if row.scope != scope {
                 row.scope.clear();
                 row.scope.push_str(scope);
             }
-            if row.state != state.name() {
+            if row.state != state {
                 row.state.clear();
-                row.state.push_str(state.name());
+                row.state.push_str(state);
             }
             row.retry_at = retry_at;
         } else {
             status.rooms.push(ConnectivityRoomStatus {
                 scope: scope.to_owned(),
-                state: state.name().to_owned(),
+                state: state.to_owned(),
                 retry_at,
             });
         }
-        room_count += 1;
     }
-    status.rooms.truncate(room_count);
-    let offline = realm
-        .comms
-        .as_ref()
-        .and_then(|comms| comms.fixed_adapter.as_deref().or(comms.adapter.as_deref()))
-        .is_some_and(|adapter| {
-            crate::adapter::parse_adapter(adapter)
-                .is_ok_and(|(kind, _)| kind == crate::adapter::AdapterKind::Offline)
-        });
-    // No multiplayer by design, or Pulse stopped on purpose or for good (a ban, another device):
-    // neither the offline warning nor the first entry's wait applies.
-    let no_multiplayer = preview.is_preview
-        || realm.is_local()
-        || disabled.as_deref().is_some_and(|disabled| disabled.0)
-        || offline
-        || pulse_suppressed;
+    status.rooms.truncate(row_count);
     let suppressed = no_multiplayer || !required || wallet.address().is_none() || hold.is_some();
     let start = monitor.0.sample(now, healthy, suppressed);
-    // The first entry has nothing to wait for without comms in the realm yet (the wait starts once
-    // the realm says it has them), after another device took the session (Session Ended says so),
-    // for the benchmark autopilot, or in a client with no rendering, which has no HUD to say why it
-    // waits. Test runs are exempt where the landing waits (restricted_actions' handle_out_of_world),
-    // as comms can't see `TestingData`.
-    let exempt = no_multiplayer
-        || realm.comms.is_none()
-        || identity_conflict
-        || autopilot.is_some()
-        || no_render.is_some();
-    let entering = wallet.address().is_some() && hold.is_none() && !out_of_world.is_empty();
-    first.sample(now, entering, monitor.0.ever_connected, exempt);
-    status.first_connection_failed = first.failed;
     status.session_ended = identity_conflict
         && flags
             .as_deref()
@@ -656,7 +679,7 @@ mod room_tests {
         world.init_resource::<PreviewMode>();
         world.init_resource::<ConnectivityMonitor>();
         world.init_resource::<ConnectivityStatus>();
-        world.init_resource::<FirstConnection>();
+        world.init_resource::<ConnectWaits>();
         world
     }
 
@@ -697,39 +720,52 @@ mod room_tests {
         assert!(common::feature_flags::FLAGS.contains(&STOP_ON_DUPLICATE_IDENTITY));
     }
 
+    fn advance(world: &mut World, seconds: f32) {
+        world
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(seconds));
+    }
+
+    fn states(world: &World) -> Vec<(String, String)> {
+        world
+            .resource::<ConnectivityStatus>()
+            .rooms
+            .iter()
+            .map(|row| (row.scope.clone(), row.state.clone()))
+            .collect()
+    }
+
     #[test]
-    fn the_first_entry_waits_for_rooms_and_another_device_does_not_hold_it() {
+    fn a_room_still_connecting_after_thirty_seconds_shows_not_connected() {
         let mut world = monitor_world();
-        world.spawn((PrimaryUser::default(), OutOfWorld::default()));
         world.spawn((RealmRoom, RoomRecovery::default()));
-        // no comms in the realm yet: nothing to wait for
         world.run_system_once(sample_connectivity).unwrap();
-        assert!(!world.resource::<FirstConnection>().holding);
+        assert_eq!(states(&world), [("realm".into(), "connecting".into())]);
+        advance(&mut world, 30.0);
+        world.run_system_once(sample_connectivity).unwrap();
+        assert_eq!(states(&world), [("realm".into(), NOT_CONNECTED.into())]);
+    }
 
-        world.resource_mut::<CurrentRealm>().comms = Some(common::structs::CommsConfig {
-            healthy: true,
-            protocol: "v3".to_owned(),
-            fixed_adapter: None,
-            adapter: Some("archipelago:wss://archipelago.example/ws".to_owned()),
-        });
+    #[test]
+    fn no_multiplayer_by_design_never_shows_not_connected() {
+        let mut world = monitor_world();
+        world.resource_mut::<PreviewMode>().is_preview = true;
+        world.spawn((RealmRoom, RoomRecovery::default()));
         world.run_system_once(sample_connectivity).unwrap();
-        assert!(world.resource::<FirstConnection>().holding);
+        advance(&mut world, 60.0);
+        world.run_system_once(sample_connectivity).unwrap();
+        assert_eq!(states(&world), [("realm".into(), "connecting".into())]);
+    }
 
-        // a client with no rendering has no HUD to say why it waits
-        world.insert_resource(NoRenderApp);
+    #[test]
+    fn a_held_world_never_shows_not_connected() {
+        let mut world = monitor_world();
+        world.insert_resource(WorldHold);
+        world.spawn((RealmRoom, RoomRecovery::default()));
         world.run_system_once(sample_connectivity).unwrap();
-        assert!(!world.resource::<FirstConnection>().holding);
-        world.remove_resource::<NoRenderApp>();
+        advance(&mut world, 60.0);
         world.run_system_once(sample_connectivity).unwrap();
-        assert!(world.resource::<FirstConnection>().holding);
-
-        let recovery = RoomRecovery {
-            failure: Some(FailureKind::IdentityConflict),
-            ..Default::default()
-        };
-        world.spawn((RealmRoom, recovery));
-        world.run_system_once(sample_connectivity).unwrap();
-        assert!(!world.resource::<FirstConnection>().holding);
+        assert_eq!(states(&world), [("realm".into(), "connecting".into())]);
     }
 
     #[test]

@@ -51,8 +51,6 @@ pub struct ConnectivitySnapshot {
     /// Another sign-in of this account ended the session, and `alfa-stop-on-duplicate-identity`
     /// turns the Session Ended dialog on.
     pub session_ended: bool,
-    /// The session's first entry has waited 30 s for multiplayer without a connection.
-    pub first_connection_failed: bool,
     pub rooms: Vec<ConnectivityRoomStatus>,
 }
 

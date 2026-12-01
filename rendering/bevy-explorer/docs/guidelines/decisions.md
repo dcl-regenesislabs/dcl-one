@@ -1479,16 +1479,18 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   opens on the lobby, as unity-explorer's Continue runs its sign-in flow again. The desktop dialog
   has only Exit Application: once a world is entered the engine can't return to the lobby without
   a restart.
-- **The first entry waits 30 s for multiplayer.** As unity-explorer's
-  `EnsureLivekitConnectionStartupOperation`, the session's first entry keeps the player behind
-  the loading screen until multiplayer has connected once, and shows Connection Error after 30 s
-  (`comms::connectivity::FirstConnection`). A connection that comes later still lets the player in
-  and closes the dialog. Nothing waits where there is no multiplayer by design (a preview, a local
-  realm, an offline adapter, a realm without comms, disabled comms), after Pulse stopped for good
-  (a ban, another device), for the autopilot, a client with no rendering, or in test runs. A realm
-  without Pulse whose every room is refused still waits, and then shows Connection Error.
-  unity-explorer's status check before sign-in (archipelago and gatekeeper, three tries) is not
-  ported.
+- **A service that hasn't connected is named, and nothing waits for it.** unity-explorer's
+  `EnsureLivekitConnectionStartupOperation` holds the first entry for 30 s waiting for its rooms
+  and then fails it with Connection Error. Here the player enters at once, and each service the
+  realm uses that is still connecting after 30 s shows in the Multiplayer status as "not
+  connected": the avatar connection (Pulse, "Avatars"), and the realm, scene and island rooms.
+  Avatars travel over Pulse alone, and chat, voice and scene messages over the rooms, so a player
+  can be missing either one, and a hold on either-or would let the other fail silently; with
+  everything down it would block entry, where the player can still play alone. Nothing is named
+  where there is no multiplayer by design (a preview, a local realm, an offline adapter, disabled
+  comms), after Pulse stopped on purpose or for good (a ban, another device), or while the world
+  is held. unity-explorer's status check before sign-in (archipelago and gatekeeper, three tries)
+  is not ported.
 - **Session Ended follows `alfa-stop-on-duplicate-identity`.** With the flag on, another sign-in
   of the account (Pulse's `DuplicateSession`, or LiveKit's `DuplicateIdentity`) shows Session
   Ended with Exit Application only, and nothing closes it. With it off, the multiplayer status

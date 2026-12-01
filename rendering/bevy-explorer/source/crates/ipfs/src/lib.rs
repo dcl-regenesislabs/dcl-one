@@ -1780,9 +1780,8 @@ impl IpfsIo {
 
     /// Forgets the failed downloads of scene `hash`, its entity and the content files it names, so
     /// the next read of each asks its server again; other urls' failures stay remembered.
-    // note - blocking. use from a blockable thread
-    pub fn forget_failed_scene(&self, hash: &str) {
-        let context = self.context.blocking_read();
+    pub async fn forget_failed_scene(&self, hash: &str) {
+        let context = self.context.read().await;
         let Some(base_url) = context.contents_base_url(hash) else {
             return;
         };

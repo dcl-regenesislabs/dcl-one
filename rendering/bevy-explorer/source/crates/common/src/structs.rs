@@ -2229,6 +2229,10 @@ pub struct StartupScene {
     pub hot_reload: Option<tokio::sync::mpsc::UnboundedSender<PreviewCommand>>,
     pub hash: Option<String>,
     pub attempt: StartupAttempt,
+    /// How long an attempt may take to resolve the source (its server's `/about`, and the server's
+    /// active entities when that names no scene): a server that takes the request and never
+    /// answers would otherwise hold the scene, and the world behind it, for good.
+    pub lookup_timeout: std::time::Duration,
 }
 
 impl StartupScene {
@@ -2240,6 +2244,7 @@ impl StartupScene {
             hot_reload: None,
             hash: None,
             attempt: default(),
+            lookup_timeout: std::time::Duration::from_secs(5),
         }
     }
 
@@ -2255,10 +2260,11 @@ impl StartupScene {
 pub enum StartupAttempt {
     /// Attempt `n` starts at `at`, in seconds of real time.
     Waiting { n: u32, at: f64 },
-    /// Attempt `n` resolves the source to the scene's hash and portable id.
+    /// Attempt `n` resolves the source, and is given up at `until`, in seconds of real time.
     Resolving {
         n: u32,
-        lookup: bevy::tasks::Task<Result<(String, String), String>>,
+        lookup: bevy::tasks::Task<Result<ResolvedStartupScene, String>>,
+        until: f64,
     },
     /// Attempt `n` loads the scene's content.
     Loading { n: u32 },
@@ -2272,6 +2278,13 @@ impl Default for StartupAttempt {
     fn default() -> Self {
         Self::Waiting { n: 1, at: 0.0 }
     }
+}
+
+/// A startup scene's source, resolved: the scene's hash, its portable id and its name.
+pub struct ResolvedStartupScene {
+    pub hash: String,
+    pub pid: String,
+    pub ens: Option<String>,
 }
 
 #[derive(Resource)]

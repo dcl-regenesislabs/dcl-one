@@ -5403,6 +5403,10 @@
           "kind": "regular"
         },
         {
+          "name": "autoGraphicsHud.test.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "avatarPreview.test.tsx",
           "kind": "regular"
         },
@@ -10986,7 +10990,7 @@
     },
     {
       "path": "library/explorer-core/engine/mockBridge.ts",
-      "sha256": "a29d45e7f9dbcf0a4571c3179ad9578b956f2e14af88be5bc021394c36d003db"
+      "sha256": "099074540d8610373e49b1cc844b08fab562b9268480783a6a9243404b0472ce"
     },
     {
       "path": "library/explorer-core/engine/mockEvents.ts",
@@ -14811,6 +14815,10 @@
     {
       "path": "library/ui/apps/hud/test/hosted/autoGraphics.test.tsx",
       "sha256": "9811ad09614b5fa8fb8e391f13012ef758d0141bcc83c71f983274f49142570c"
+    },
+    {
+      "path": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
+      "sha256": "9a6c40179562974e0d26795a4cc410b1089f5740624aced930989b384c724f19"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/avatarPreview.test.tsx",
@@ -46626,6 +46634,66 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
+      "to": "library/ui/apps/hud/App.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
+      "to": "library/ui/apps/hud/App.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
+      "to": "library/ui/apps/hud/App.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
+      "to": "library/ui/apps/hud/features/autoGraphics/autoGraphicsToast.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
+      "to": "library/ui/apps/hud/features/autoGraphics/autoGraphicsToast.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
+      "to": "library/ui/apps/hud/features/autoGraphics/autoGraphicsToast.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
+      "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
+      "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
+      "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/hud/test/hosted/avatarPreview.test.tsx",
       "to": "library/ui/apps/hud/test/harness.tsx",
       "kind": "native:runtime"
@@ -71608,6 +71676,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/test/hosted/autoGraphics.test.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",
       "kind": "type"
     },
     {

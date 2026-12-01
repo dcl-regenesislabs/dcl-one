@@ -19,8 +19,9 @@ const PERFORMANCE_TAB: Selector = { name: 'Performance', role: 'tab' }
 const GRAPHICS_TAB: Selector = { name: 'Graphics', role: 'tab' }
 const AUTO_GRAPHICS: Selector = { name: 'Auto Graphics', role: 'switch' }
 const TIMEOUT_MS = 20_000
-/** How long one sample message is given to reach the toast before it is raised again: the relay
- *  does not replay a message it dropped while backing off. */
+/** How long one sample message is given to reach the toast before it is raised again: the HUD drops a
+ *  message that arrives outside the world or with the chrome hidden (Settings may still be closing), and
+ *  the relay does not replay one it dropped while it backs off. */
 const NOTICE_WAIT_MS = 3_000
 
 interface AutoGraphicsState {

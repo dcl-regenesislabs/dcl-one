@@ -2,7 +2,8 @@
 //! it, the session's graphics are lowered one rung of a ladder at a time (`ladder`), and a rung is
 //! kept only when the frame got shorter and stayed shorter for a second reading. Rungs are tried
 //! again upwards from time to time and kept only when the frame did not get longer. The rungs,
-//! in the order measured to buy the most frame time on the web: the sun's shadows off, the render
+//! in the order measured to buy the most frame time on the web: shadows off (the sun's and the scene
+//! lights'), the render
 //! scale down to the player's floor (50%) in Render Resolution steps, bloom off. The player's
 //! saved settings never change: the lowered ones live in `SessionGraphics::auto`.
 //!
@@ -125,6 +126,10 @@ struct Controller {
     trial_spread: f32,
     /// A rung of the descent in progress shortened the frame at least once.
     descent_helped: bool,
+    /// The target and the medians of the last completed reading; 0 before the first.
+    last_target_ms: f32,
+    last_frame_ms: f32,
+    last_cpu_ms: f32,
 }
 
 impl Controller {
@@ -144,6 +149,9 @@ impl Controller {
             display_ms: 0.0,
             trial_spread: 0.0,
             descent_helped: false,
+            last_target_ms: 0.0,
+            last_frame_ms: 0.0,
+            last_cpu_ms: 0.0,
         }
     }
 
@@ -185,6 +193,9 @@ impl Controller {
         let spread = (self.frame_ms[last * 9 / 10] - self.frame_ms[last / 10]) / frame;
         let cpu = median(&mut self.cpu_ms);
         self.clear_window();
+        self.last_target_ms = limits.target_ms;
+        self.last_frame_ms = frame;
+        self.last_cpu_ms = cpu;
         self.decide(now, frame, cpu, spread, limits);
         self.steps
     }
@@ -247,14 +258,17 @@ impl Controller {
                     };
                     self.higher_hold_until = now + hold;
                 } else {
-                    // a rung helped to reach this phase, so the frame's period is not the display's
+                    // Confirming follows a rung that helped, so this descent cannot show the
+                    // display's rate
                     self.lower_further(now, from_steps, from_ms);
                 }
             }
             Phase::TryingHigher { from_ms } => {
                 self.phase = Phase::Steady;
-                let kept =
-                    at_target || frame_ms - from_ms <= MAX_LOSS_MS.max(from_ms * MAX_LOSS_SHARE);
+                // a climb that leaves the frame over its target is not kept, however small its
+                // loss: kept climbs would otherwise walk up to the ceiling and back down forever
+                let loss_small = frame_ms - from_ms <= MAX_LOSS_MS.max(from_ms * MAX_LOSS_SHARE);
+                let kept = at_target || (loss_small && frame_ms <= limits.target_ms * OVER_TARGET);
                 if kept {
                     self.higher_hold_seconds = FIRST_HOLD_SECONDS;
                     self.higher_hold_until = now + CLIMB_SECONDS;
@@ -357,6 +371,12 @@ impl Plugin for AutoGraphicsPlugin {
                     ("Shadows", "shadows"),
                     ("Render scale", "renderScale"),
                     ("Bloom", "bloom"),
+                    ("Target frame ms", "targetMs"),
+                    ("Frame ms (median)", "frameMs"),
+                    ("CPU ms (median)", "cpuMs"),
+                    ("Display ms (0: not learned)", "displayMs"),
+                    ("Lower hold left (s)", "lowerHoldSeconds"),
+                    ("Higher hold left (s)", "higherHoldSeconds"),
                     ("Messages raised", "notices"),
                 ],
                 actions: &[("Raise sample message", "/auto_graphics_notice")],
@@ -464,7 +484,7 @@ fn auto_adjust_graphics(
     time: Res<Time<Real>>,
     config: Res<AppConfig>,
     mut session: ResMut<SessionGraphics>,
-    breakdown: Option<Res<FrameTimeBreakdown>>,
+    breakdown: Res<FrameTimeBreakdown>,
     scene_loop: Option<Res<SceneLoopTiming>>,
     focus_pause: Res<FocusPause>,
     mut state: ResMut<AutoGraphicsState>,
@@ -504,10 +524,8 @@ fn auto_adjust_graphics(
     let refresh_hz = scene_loop.and_then(|timing| timing.refresh_hz);
     let target_ms = target_frame_ms(&session, &config, refresh_hz);
     // the limiter's sleep is inside the main world's schedules and is not work
-    let cpu_ms = breakdown.map_or(0.0, |breakdown| {
-        (breakdown.main_world_schedules_ms - breakdown.frame_limiter_sleep_ms)
-            .max(breakdown.render_world_cpu_ms)
-    });
+    let cpu_ms = (breakdown.main_world_schedules_ms - breakdown.frame_limiter_sleep_ms)
+        .max(breakdown.render_world_cpu_ms);
     let frame_ms = time.delta_secs_f64() as f32 * 1000.0;
     let running = state.running.as_mut().unwrap();
     let limits = Limits {
@@ -544,13 +562,17 @@ fn auto_adjust_graphics(
 /// Read Auto Graphics: `enabled`, `phase` (`off`, `steady`, `trying lower`, `confirming`,
 /// `trying higher`), `rung` and `rungs` (0 is the lowest graphics, the last the player's own), what
 /// is lowered (`shadows`, `renderScale`, `bloom`: `null` while the player's own setting is in
-/// effect) and `notices`, the number of messages raised this session.
+/// effect), the last reading (`targetMs`, `frameMs` and `cpuMs`, the frame and CPU medians, and
+/// `displayMs`, the display's frame time, 0 until learned), the seconds left of the holds before
+/// another lower or higher trial (`lowerHoldSeconds`, `higherHoldSeconds`) and `notices`, the
+/// number of messages raised this session.
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/auto_graphics_state")]
 struct AutoGraphicsStateCommand;
 
 fn auto_graphics_state(
     mut cmd: ConsoleCommand<AutoGraphicsStateCommand>,
+    time: Res<Time<Real>>,
     config: Res<AppConfig>,
     session: Res<SessionGraphics>,
     state: Res<AutoGraphicsState>,
@@ -558,6 +580,9 @@ fn auto_graphics_state(
 ) {
     let Some(Ok(_)) = cmd.take() else { return };
     let (rung, rungs) = state.rung().unzip();
+    let controller = state.running.as_ref().map(|running| &running.controller);
+    let now = time.elapsed_secs_f64();
+    let remaining = |until: f64| (until - now).max(0.0);
     cmd.reply_ok(
         serde_json::json!({
             "enabled": config.graphics.auto_graphics,
@@ -567,6 +592,12 @@ fn auto_graphics_state(
             "shadows": session.auto.shadows.map(|s| format!("{s:?}")),
             "renderScale": session.auto.render_scale,
             "bloom": session.auto.bloom.map(|b| format!("{b:?}")),
+            "targetMs": controller.map(|c| c.last_target_ms),
+            "frameMs": controller.map(|c| c.last_frame_ms),
+            "cpuMs": controller.map(|c| c.last_cpu_ms),
+            "displayMs": controller.map(|c| c.display_ms),
+            "lowerHoldSeconds": controller.map(|c| remaining(c.lower_hold_until)),
+            "higherHoldSeconds": controller.map(|c| remaining(c.higher_hold_until)),
             "notices": streams.raised,
         })
         .to_string(),
@@ -631,6 +662,39 @@ mod tests {
         // the trial of 70% that follows is undone
         run(&mut controller, &mut now, 70.0, cost);
         assert_eq!((controller.steps(), controller.phase()), (6, Phase::Steady));
+    }
+
+    #[test]
+    fn small_climbs_that_leave_the_frame_over_target_do_not_oscillate() {
+        // each rung is worth 0.5 ms, under the loss a climb may cost: 6 is the last rung under
+        // 1.1 times the target, and a climb to 7 is undone with a doubling hold
+        let cost = |steps: i32| (20.0 - 0.5 * (10 - steps) as f32, 4.0);
+        let mut controller = Controller::new(10);
+        let mut now = 0.0;
+        let mut changes = 0;
+        let mut previous = controller.steps();
+        while now < 600.0 {
+            let (frame_ms, cpu_ms) = cost(controller.steps());
+            now += f64::from(frame_ms) / 1000.0;
+            let steps = controller.frame(now, frame_ms, cpu_ms, LIMITS);
+            if steps != previous {
+                changes += 1;
+                previous = steps;
+            }
+        }
+        // the descent and a climb take about ten changes, and the undone trials at 30, 60, 120,
+        // 240 and 480 s two each; kept climbs over the target would change a rung every few
+        // seconds
+        assert!(changes <= 40, "{changes} changes of rung");
+        let mut guard = 0;
+        while controller.phase() != Phase::Steady && guard < 1000 {
+            let (frame_ms, cpu_ms) = cost(controller.steps());
+            now += f64::from(frame_ms) / 1000.0;
+            controller.frame(now, frame_ms, cpu_ms, LIMITS);
+            guard += 1;
+        }
+        assert_eq!(controller.phase(), Phase::Steady);
+        assert!(controller.steps() < 10);
     }
 
     #[test]
@@ -880,5 +944,94 @@ mod tests {
                 AutoGraphics::default(),
             ]
         );
+    }
+
+    /// An app with Auto Graphics on, all the graphics a ladder lowers on, and one rung lowered.
+    fn lowered_app() -> App {
+        use bevy::time::{TimePlugin, TimeUpdateStrategy};
+        use std::time::Duration;
+
+        let mut config = AppConfig::default();
+        config.graphics.auto_graphics = true;
+        config.graphics.shadow_settings = ShadowSetting::Low;
+        config.graphics.bloom = BloomSetting::On;
+        config.graphics.render_scale = 1.0;
+        let mut app = App::new();
+        app.add_plugins(TimePlugin)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                16,
+            )))
+            .insert_resource(config)
+            .init_resource::<SessionGraphics>()
+            .init_resource::<FocusPause>()
+            .init_resource::<AutoGraphicsState>()
+            .insert_resource(FrameTimeBreakdown {
+                whole_frame_wall_ms: 0.0,
+                main_world_schedules_ms: 0.0,
+                scene_runtime_loop_ms: 0.0,
+                frame_limiter_sleep_ms: 0.0,
+                render_world_cpu_ms: 0.0,
+                swapchain_present_wait_ms: None,
+                gpu_frame_time_ms: None,
+                scene_ticks_run_count: 0,
+                scene_jobs_left_count: 0,
+                bottleneck: None,
+            })
+            .add_event::<AutoGraphicsRaised>()
+            .add_systems(Update, auto_adjust_graphics);
+        // the first frame starts the controller; then the lowest rung is put in effect
+        app.update();
+        let mut state = app.world_mut().resource_mut::<AutoGraphicsState>();
+        state.running.as_mut().unwrap().controller.steps = 0;
+        app.update();
+        assert!(app.world().resource::<SessionGraphics>().auto.is_adjusted());
+        app
+    }
+
+    #[test]
+    fn turning_the_setting_off_gives_the_players_graphics_back() {
+        let mut app = lowered_app();
+        app.world_mut()
+            .resource_mut::<AppConfig>()
+            .graphics
+            .auto_graphics = false;
+        app.update();
+        assert!(!app.world().resource::<SessionGraphics>().auto.is_adjusted());
+        assert!(app
+            .world()
+            .resource::<AutoGraphicsState>()
+            .running
+            .is_none());
+    }
+
+    #[test]
+    fn a_hosts_render_scale_stops_the_controller() {
+        let mut app = lowered_app();
+        app.world_mut()
+            .resource_mut::<SessionGraphics>()
+            .render_scale = Some(0.8);
+        app.update();
+        let session = app.world().resource::<SessionGraphics>();
+        assert!(!session.auto.is_adjusted());
+        assert_eq!(session.render_scale, Some(0.8));
+        assert!(app
+            .world()
+            .resource::<AutoGraphicsState>()
+            .running
+            .is_none());
+    }
+
+    #[test]
+    fn changing_a_setting_the_ladder_is_built_from_starts_again_at_the_top() {
+        let mut app = lowered_app();
+        app.world_mut()
+            .resource_mut::<AppConfig>()
+            .graphics
+            .shadow_settings = ShadowSetting::Off;
+        app.update();
+        let rungs = ladder(&app.world().resource::<AppConfig>().graphics).len();
+        let state = app.world().resource::<AutoGraphicsState>();
+        assert_eq!(state.rung(), Some((rungs - 1, rungs)));
+        assert!(!app.world().resource::<SessionGraphics>().auto.is_adjusted());
     }
 }

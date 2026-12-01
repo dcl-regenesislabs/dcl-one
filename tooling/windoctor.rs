@@ -36,7 +36,7 @@ fn main() -> ExitCode {
 
 #[cfg(windows)]
 mod doctor {
-    use anyhow::{anyhow, bail, ensure, Context, Result};
+    use anyhow::{anyhow, bail, Context, Result};
     use clap::Parser;
     use serde::Deserialize;
     use std::env;
@@ -420,33 +420,36 @@ failed, 2 usage or manifest error.";
         }
     }
 
+    /// The tools `names` selects, in manifest order; `all` selects every tool.
+    fn selected_tools<'a>(manifest: &'a Manifest, names: &[String]) -> Result<Vec<&'a Tool>> {
+        if let Some(name) = names
+            .iter()
+            .find(|name| *name != "all" && !manifest.tools.iter().any(|t| &t.name == *name))
+        {
+            bail!("unknown tool `{name}`; `tooling\\windoctor.ps1 install` lists the names");
+        }
+        let all = names.iter().any(|name| name == "all");
+        Ok(manifest
+            .tools
+            .iter()
+            .filter(|tool| all || names.contains(&tool.name))
+            .collect())
+    }
+
     fn install(root_path: &Path, manifest: &Manifest, names: &[String]) -> Result<ExitCode> {
-        let tools = &manifest.tools;
         if names.is_empty() {
             println!("Nothing installed. Name the tools to install, or `all` for every missing or broken one:");
-            for tool in tools {
+            for tool in &manifest.tools {
                 println!("  {:<18} {}", tool.name, tool.areas.join(", "));
             }
             return Ok(ExitCode::SUCCESS);
         }
-        let everything = names.iter().any(|name| name == "all");
-        let unknown: Vec<&String> = names
-            .iter()
-            .filter(|name| *name != "all" && !tools.iter().any(|t| &t.name == *name))
-            .collect();
-        ensure!(
-            unknown.is_empty(),
-            "unknown tool {unknown:?}; `tooling\\windoctor.ps1 install` lists the names"
-        );
         let mut failed = false;
-        for tool in tools
-            .iter()
-            .filter(|tool| everything || names.contains(&tool.name))
-        {
+        for tool in selected_tools(manifest, names)? {
             add_cargo_bin_to_path();
             let (status, found) = tool.status(root_path);
             if status == ToolStatus::Installed {
-                if !everything {
+                if names.contains(&tool.name) {
                     println!("{}: already installed ({found})", tool.name);
                 }
                 continue;
@@ -958,6 +961,24 @@ failed, 2 usage or manifest error.";
                 .err()
                 .unwrap();
             assert!(format!("{error:#}").starts_with("[tools.x]: unknown field `instal`"));
+        }
+
+        #[test]
+        fn selects_tools_in_manifest_order() {
+            let text = "[areas]\n[tools.a]\nareas = []\nversion = \"any\"\n[tools.b]\nareas = []\nversion = \"any\"\n";
+            let manifest = Manifest::parse(text).unwrap();
+            let names = |selection: &[&str]| -> Vec<String> {
+                let selection: Vec<String> =
+                    selection.iter().map(|name| name.to_string()).collect();
+                selected_tools(&manifest, &selection)
+                    .unwrap()
+                    .iter()
+                    .map(|tool| tool.name.clone())
+                    .collect()
+            };
+            assert_eq!(names(&["b", "a"]), ["a", "b"]);
+            assert_eq!(names(&["all"]), ["a", "b"]);
+            assert!(selected_tools(&manifest, &["c".to_string()]).is_err());
         }
 
         #[test]

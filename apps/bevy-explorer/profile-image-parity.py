@@ -29,6 +29,7 @@ bit-packed silhouettes.
 """
 import argparse
 import functools
+from http import client as http_client
 import itertools
 import json
 import operator
@@ -523,7 +524,8 @@ def http(url, data=None, retries=3, timeout=60):
         except urllib.error.HTTPError as error:
             if error.code in (400, 401, 403, 404) or attempt == retries - 1:
                 raise
-        except (urllib.error.URLError, TimeoutError):
+        except (urllib.error.URLError, http_client.HTTPException, OSError):
+            # a refused or reset connection, a timeout, a body that ends before its Content-Length
             if attempt == retries - 1:
                 raise
         time.sleep(1 + attempt)
@@ -534,6 +536,8 @@ def profile_from_entity(entity):
     avatars = (entity.get('metadata') or {}).get('avatars') or []
     if not avatars or 'avatar' not in avatars[0]:
         raise ValueError('the entity has no avatars[0].avatar')
+    if not isinstance(entity.get('id'), str):
+        raise ValueError('the entity has no id')
     return entity['id'], avatars[0]['avatar']
 
 
@@ -558,19 +562,35 @@ def read_profile_list(path):
     return [{'address': line} for line in lines if line]
 
 
+def complete_png(data):
+    """Whether `data` starts with the PNG signature and ends with the IEND chunk."""
+    return data[:8] == b'\x89PNG\r\n\x1a\n' and data[-8:-4] == b'IEND'
+
+
 def fetch_reference(reference, entity, cache, prod_dir, label):
     """Production's pictures of one entity, into `prod_dir` as `<label>_<shot>.png`.
 
     The download is kept in `cache` under the entity id, so a label that names another profile on a later
     run never meets an earlier profile's pictures, and a picture that is already there is not fetched again.
+    Only a complete PNG is kept: it is checked, written beside its final name and renamed into place, and a
+    cached file that is not a complete PNG is fetched again.
     """
     if not re.fullmatch(r'[A-Za-z0-9]+', entity):
         raise ValueError(f'{entity!r} is not an entity id')
     cache.mkdir(parents=True, exist_ok=True)
     for shot in SHOTS:
         kept = cache / f'{entity}_{shot}.png'
-        if not kept.exists():
-            kept.write_bytes(http(f"{reference.rstrip('/')}/entities/{entity}/{shot}.png"))
+        if not (kept.exists() and complete_png(kept.read_bytes())):
+            url = f"{reference.rstrip('/')}/entities/{entity}/{shot}.png"
+            data = http(url)
+            if not complete_png(data):
+                raise ValueError(f'{url} did not return a complete PNG ({len(data)} bytes)')
+            part = kept.with_name(kept.name + '.part')
+            try:
+                part.write_bytes(data)
+                os.replace(part, kept)
+            finally:
+                part.unlink(missing_ok=True)
         shutil.copyfile(kept, prod_dir / f'{label}_{shot}.png')
 
 
@@ -679,8 +699,25 @@ def parse_arguments(argv=None):
     return args
 
 
+def blamed_profiles(log_text, profiles):
+    """The labels of the profiles whose entity id a renderer log names."""
+    return [p['label'] for p in profiles if p['entity'] in log_text]
+
+
 def main(argv=None):
+    """The exit code: 0, 1 or 2 as in the module docstring. A usage error exits 2 through argparse, and
+    whatever else goes wrong ends in a message and 2, never in a traceback, which would exit 1."""
     args = parse_arguments(argv)
+    try:
+        return run(args)
+    except KeyboardInterrupt:
+        raise
+    except Exception as error:
+        print(f'error: {type(error).__name__}: {error}', file=sys.stderr)
+        return 2
+
+
+def run(args):
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
     prod_dir, bevy_dir = args.prod or out / 'prod', args.bevy or out / 'bevy'
@@ -693,7 +730,8 @@ def main(argv=None):
             for p in profiles:
                 if 'entity' not in p:
                     p['entity'], p['avatar'] = fetch_profile(args.catalyst, p['address'])
-            (out / 'profiles.json').write_text(json.dumps(
+            profiles_file = out / 'profiles.json'
+            profiles_file.write_text(json.dumps(
                 [{'label': p['label'], 'entity': p['entity'], 'avatar': p['avatar']} for p in profiles], indent=1))
             prod_dir.mkdir(parents=True, exist_ok=True)
             for p in profiles:
@@ -706,7 +744,13 @@ def main(argv=None):
                 payload.write_text(json.dumps(build_payload(profiles, args.catalyst, folders)))
                 code = render(args.avatar_render, payload, args.catalyst, out / 'avatar_render.log')
                 if code:
-                    print(f'avatar_render exited {code}; see {out / "avatar_render.log"}', file=sys.stderr)
+                    # the renderer stops the whole batch when one avatar fails: no profile has a picture
+                    log = out / 'avatar_render.log'
+                    named = blamed_profiles(log.read_text(errors='replace'), profiles) if log.exists() else []
+                    print(f'avatar_render exited {code} and the batch of {len(profiles)} profile(s) has no pictures: it stops '
+                          f'every entry when one avatar fails. '
+                          + (f"The log names {', '.join(named)} (see {profiles_file}); " if named else 'The log names no profile; ')
+                          + f'read {log}, then run again without that profile.', file=sys.stderr)
                     return 2
             labels = [p['label'] for p in profiles]
         else:
@@ -714,7 +758,7 @@ def main(argv=None):
             if not labels:
                 print('no profiles given and no pictures in ' + str(prod_dir), file=sys.stderr)
                 return 2
-    except (urllib.error.URLError, ValueError, OSError) as error:
+    except (urllib.error.URLError, http_client.HTTPException, ValueError, OSError) as error:
         print(f'error: {error}', file=sys.stderr)
         return 2
     result, failures, errors = {}, [], []

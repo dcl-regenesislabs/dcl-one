@@ -270,6 +270,9 @@ fits from the 1x pictures). Production's pictures are kept under `--out/referenc
 of addresses, one per line, or a JSON list of `{"entity", "avatar"}` objects. Without `--avatar-render` it
 compares existing folders: `--prod`, `--bevy` and `--bevy-4x` hold `<label>_face.png` and `<label>_body.png`.
 The renderer takes its engine cache from `DCL_PROFILE_DIR`.
+All profiles go to one renderer process (a start costs several seconds), and the renderer stops every entry
+when one avatar fails to load, so a single broken profile leaves the whole batch without pictures. The command
+then exits 2 and prints which profile the renderer's log names; remove that profile and run again.
 
 Measured for each shot, in `result.json`, with a sheet per profile (production, renderer, silhouette overlap
 as red, cyan and white; face above body):

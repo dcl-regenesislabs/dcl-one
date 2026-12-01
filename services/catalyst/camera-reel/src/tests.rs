@@ -1738,7 +1738,7 @@ async fn explorer_boot_corpus_shapes_answer_for_an_unknown_wallet_and_place() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         json_of(&body),
-        json!({ "currentImages": 0, "maxImages": 500 })
+        json!({ "currentImages": 0, "maxImages": 1000 })
     );
     // row 2: GET /camera-reel-service/api/places/{uuid}/images
     let (status, _, body) = send(
@@ -1777,7 +1777,7 @@ async fn explorer_boot_corpus_shapes_answer_for_an_unknown_wallet_and_place() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         json_of(&body),
-        json!({ "images": [], "currentImages": 0, "maxImages": 500 }),
+        json!({ "images": [], "currentImages": 0, "maxImages": 1000 }),
         "no nextCursor on an offset page"
     );
     let (status, _, body) = send(s.app(), "GET", &format!("{PREFIX}/health"), vec![], None).await;
@@ -1903,7 +1903,7 @@ async fn upload_over_signed_fetch_is_served_back_and_owned() {
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&resp));
     let uploaded = json_of(&resp);
     assert_eq!(uploaded["currentImages"], 1);
-    assert_eq!(uploaded["maxImages"], 500);
+    assert_eq!(uploaded["maxImages"], 1000);
     let image_hash = hash_bytes_v1(&bytes);
     let image_id = uploaded["image"]["id"].as_str().unwrap().to_string();
     assert_eq!(
@@ -2063,7 +2063,7 @@ async fn upload_over_signed_fetch_is_served_back_and_owned() {
         (status, json_of(&resp)),
         (
             StatusCode::OK,
-            json!({ "currentImages": 0, "maxImages": 500 })
+            json!({ "currentImages": 0, "maxImages": 1000 })
         )
     );
     let (status, _, _) = send(
@@ -2306,7 +2306,7 @@ async fn the_moderator_hides_a_rejected_row_and_its_blobs() {
         (status, json_of(&resp)),
         (
             StatusCode::OK,
-            json!({ "currentImages": 0, "maxImages": 500 })
+            json!({ "currentImages": 0, "maxImages": 1000 })
         )
     );
     let (status, _, _) = send(

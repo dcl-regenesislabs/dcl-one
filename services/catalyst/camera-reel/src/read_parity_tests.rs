@@ -349,7 +349,7 @@ async fn read_pages_keep_counts_when_empty_and_reject_offsets_outside_sql_range(
         let (status, counts) =
             json_request(&state, "GET", &format!("/api/users/{owner}"), signer, None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(counts, json!({"currentImages":count,"maxImages":500}));
+        assert_eq!(counts, json!({"currentImages":count,"maxImages":1000}));
         let (status, gallery) = json_request(
             &state,
             "GET",
@@ -407,7 +407,7 @@ async fn read_pages_keep_counts_when_empty_and_reject_offsets_outside_sql_range(
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             serde_json::from_slice::<Value>(&body).unwrap(),
-            json!({"images":[],"currentImages":2,"maxImages":500})
+            json!({"images":[],"currentImages":2,"maxImages":1000})
         );
         let (status, body) = get(&state, &format!("/api/places/{place}/images?{query}")).await;
         assert_eq!(status, StatusCode::OK);

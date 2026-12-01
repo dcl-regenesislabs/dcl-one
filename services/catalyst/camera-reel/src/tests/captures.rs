@@ -261,6 +261,8 @@ async fn the_camera_reel_host_answers_as_its_captures() {
         .to_string();
     let mut settings = Settings::new(api_url);
     settings.bucket_url = Some(bucket_url);
+    // The captures were recorded from a deployment that capped galleries at 500.
+    settings.max_images_per_user = 500;
     let Some(s) = scratch(settings).await else {
         return;
     };

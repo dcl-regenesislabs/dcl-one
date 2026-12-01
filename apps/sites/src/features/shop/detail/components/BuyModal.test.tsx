@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+import "../../test-setup";
 // Buy now's dialog over the cart's own fakes (checkout/demo): the screens upstream's BuyModal shows, and that the
 // purchase goes through the cart's checkout without ever touching the buyer's cart.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -6,12 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSplitPaymentForTests } from "@shop/payment/present";
 
 import type { CartAddInput } from "@shop/cart/store";
-import { createDemo, DemoShell, type DemoScenario } from "../../checkout/demo";
-import { RESUME_CART_KEY } from "../../checkout/purchase/cart";
-import { takeBuyNowReturn, takeTopUpReturn } from "../../credits/returns";
-import { primeRemoteFlags } from "../../discovery/lib/remoteFlags";
-import { requireContracts } from "../../checkout/chain/contracts";
-import { batchAuthorization, relayedApproval, type FakeHandlers } from "../../checkout/fakes";
+import { createDemo, DemoShell, type DemoScenario } from "@ui/shop/checkout/demo";
+import { RESUME_CART_KEY } from "@ui/shop/checkout/purchase/cart";
+import { takeBuyNowReturn, takeTopUpReturn } from "@ui/shop/credits/returns";
+import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
+import { requireContracts } from "@ui/shop/checkout/chain/contracts";
+import { batchAuthorization, relayedApproval, type FakeHandlers } from "@ui/shop/checkout/fakes";
 import { evmAddress } from "@shop/model/address";
 import { CHAIN } from "@shop/model/chain";
 import { usdCents } from "@shop/model/money";
@@ -19,7 +21,7 @@ import type { PurchaseOffer } from "@shop/model/purchase";
 import { BOOK, storeMint } from "@shop/payment/fixtures";
 import type { OfferFetcher } from "@shop/cart/revalidate";
 import BuyModal, { resetBuyNowCarts, splitReason } from "./BuyModal";
-import { readSplitHold, SPLIT_EXPIRY_CONFIRM_MS, SPLIT_HOLD_MS, splitHoldLine } from "../../checkout/purchase/splitHold";
+import { readSplitHold, SPLIT_EXPIRY_CONFIRM_MS, SPLIT_HOLD_MS, splitHoldLine } from "@ui/shop/checkout/purchase/splitHold";
 
 const PATH = "/shop/item/0x00000000000000000000000000000000000000c0/7";
 

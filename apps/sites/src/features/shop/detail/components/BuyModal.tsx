@@ -20,7 +20,7 @@ import { useNavigate } from "react-router";
 
 import { cartLineId, type CartAddInput, type CartStorage, type CartStore } from "@shop/cart/store";
 import { createCartStore, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
-import AuthorizeStep from "../../checkout/components/AuthorizeStep";
+import AuthorizeStep from "@ui/shop/checkout/components/AuthorizeStep";
 import {
   DialogAsset,
   DialogBody,
@@ -37,11 +37,11 @@ import {
   PendingBody,
   ProcessingBody,
   useDialog,
-} from "../../checkout/components/CheckoutDialog";
+} from "@ui/shop/checkout/components/CheckoutDialog";
 import { EnsureQueryClient, ShopServicesProvider, useShopServices } from "../../checkout/services";
 import { useCheckout, type Blocker, type BlockerKind, type PurchasedLine } from "../../checkout/useCheckout";
-import { isIapMode } from "../../credits/iap";
-import { bindBuyNowTopUp, dropBuyNowTopUp, stashBuyNowTopUp, type BuyNowReturn } from "../../credits/returns";
+import { isIapMode } from "@dcl/one-ui/apps/shop/flags";
+import { bindBuyNowTopUp, dropBuyNowTopUp, stashBuyNowTopUp, type BuyNowReturn } from "@ui/shop/credits/returns";
 import { myItemsRouteFor } from "@shop/discovery/lib/routes";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { ShopConfetti, ShopJumpInIcon } from "@dcl/one-ui";
@@ -50,8 +50,8 @@ import type { CartLineDisplay } from "@shop/model/purchase";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { backpackDeepLink, jumpUrl } from "../lib/jump";
 import styles from "./BuyModal.module.css";
-import { useCombinedBuy } from "./CombinedBuy";
-import PaymentMethodStep, { type StepRail, type StepRails } from "./PaymentMethodStep";
+import { useCombinedBuy } from "@ui/shop/detail/components/CombinedBuy";
+import PaymentMethodStep, { type StepRail, type StepRails } from "@ui/shop/detail/components/PaymentMethodStep";
 
 const TEXT = {
   titleBuy: "Buy Item",

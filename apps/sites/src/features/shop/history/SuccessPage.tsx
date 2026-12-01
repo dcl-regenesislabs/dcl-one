@@ -12,7 +12,7 @@ import { myItemsRouteFor } from "@shop/discovery/lib/routes";
 import { showsWalletConfirmations } from "@ui/shop/checkout/lib/wallet-kind";
 import { EnsureQueryClient } from "../checkout/services";
 import { isIapMode } from "@ui/shop/credits/iap";
-import { backpackDeepLink, jumpUrl } from "@ui/shop/detail/lib/jump";
+import { backpackDeepLink, jumpUrl } from "../detail/lib/jump";
 import { isSuccessNavState, loadReceipt, type SuccessNavState } from "./receipt";
 import { useSettlement, type OwnershipCheck } from "./useSettlement";
 

@@ -33,7 +33,7 @@ import { showsWalletConfirmations } from "@ui/shop/checkout/lib/wallet-kind";
 import FlowBanner from "@ui/shop/checkout/components/FlowBanner";
 import Blockie from "@ui/shop/checkout/settings/Blockie";
 import { EnsureQueryClient, useShopServices } from "./services";
-import "@ui/shop/checkout/settingspage.css";
+import "./settingspage.css";
 
 /** `revokeOnly`: never granted from this page, listed only while the chain holds it, so it can be revoked. */
 type Grant = ShopAuthorizationDescriptor & { spenderName: string; tokenName: string; revokeOnly?: boolean };

@@ -8,7 +8,7 @@ import { revalidationIdentity } from "@shop/cart/revalidate";
 import type { CartPartition } from "@shop/cart/partition";
 import type { CartLine } from "@shop/model/purchase";
 import type { PaymentMethod } from "@shop/model/settlement";
-import type { CartRail } from "./lib/cart-rails";
+import type { CartRail } from "@ui/shop/checkout/lib/cart-rails";
 import type { CheckoutView } from "./useCheckout";
 
 /** Shown when a rail re-priced the cart onto a total the buyer has not seen yet. */

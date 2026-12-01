@@ -31,11 +31,11 @@ import { cartRails } from "@ui/shop/checkout/lib/cart-rails";
 import { EnsureQueryClient, useShopServices } from "./services";
 import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { PRIORITY_LINE_COUNT } from "@shop/cart/pictureConfig";
-import { CREDITS_SHORT, useCheckout, type CheckoutView } from "@ui/shop/checkout/useCheckout";
-import { useRailCheckout } from "@ui/shop/checkout/useRailCheckout";
+import { CREDITS_SHORT, useCheckout, type CheckoutView } from "./useCheckout";
+import { useRailCheckout } from "./useRailCheckout";
 import cartEmptyIllustration from "@ui/shop/checkout/assets/cart-empty.svg?url";
 import { shopReads } from "@/data/lib/shop/reads";
-import "@ui/shop/checkout/cartpage.css";
+import "./cartpage.css";
 import { listingTypeFor } from "@shop/market/access-rule";
 
 export type CartNavState = { resumeCheckout?: boolean; creditsAdded?: number };

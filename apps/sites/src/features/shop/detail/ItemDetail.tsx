@@ -83,7 +83,7 @@ import "./itemdetail.css";
 
 // The purchase dialogs and the LAND page carry the checkout and LAND code: a visitor needs them only after a buy click
 // or on a LAND token, so they load on demand and the item page hydrates without them.
-const BuyModal = preloadable(() => import("@ui/shop/detail/components/BuyModal"));
+const BuyModal = preloadable(() => import("./components/BuyModal"));
 const CombinedBuy = preloadable(() => import("@ui/shop/detail/components/CombinedBuy"));
 const LegacyOrderBuy = preloadable(() => import("@ui/shop/detail/components/LegacyOrderBuy"));
 const LandBranch = preloadable(() => import("./components/LandBranch"));

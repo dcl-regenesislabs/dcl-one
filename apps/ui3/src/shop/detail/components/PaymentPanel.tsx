@@ -7,7 +7,7 @@ import { Link } from "react-router";
 import { Button } from "@dcl/one-ui";
 import Icon from "../../discovery/components/Icon";
 import { useCreditsManaSplit } from "../../discovery/flags";
-import { pdpText } from "../copy";
+import { pdpText } from "@shop/detail/lib/copy";
 import { chainLabel } from "@shop/model/chain";
 import { creditsCeil, formatMana, type ManaWei, type UsdCents } from "@shop/model/money";
 import type { PurchaseOffer } from "@shop/model/purchase";

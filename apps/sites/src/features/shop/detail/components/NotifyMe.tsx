@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 
 import { useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
-import { pdpText } from "@ui/shop/detail/copy";
+import { pdpText } from "@shop/detail/lib/copy";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 
 const isEmailish = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());

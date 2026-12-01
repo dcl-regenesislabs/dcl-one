@@ -29,7 +29,7 @@ import {
   type LandFilters,
   type LandStatusFilter,
 } from "@shop/land/api";
-import { landChainId } from "@ui/shop/land/chain";
+import { landChainId } from "@/data/lib/shop/land-chain";
 import LandCard from "./LandCard";
 import LandMap from "./LandMap";
 import MapGridAge from "./MapGridAge";

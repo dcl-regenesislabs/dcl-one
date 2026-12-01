@@ -26,9 +26,10 @@ import { CHAIN, type ChainId } from "@shop/model/chain";
 import { manaUsdCentsCeil, type ManaUsdRate, type ManaWei, type UsdCents } from "@shop/model/money";
 import { requireChain } from "@shop/checkout/chain/wallet-network";
 import { requireContracts } from "@/data/lib/shop/checkout/chain/contracts";
-import { isGaslessUnavailable, relayMetaTransaction } from "@ui/shop/checkout/chain/metatx";
+import { isGaslessUnavailable } from "@shop/checkout/chain/metatx";
+import { relayMetaTransaction } from "@/data/lib/shop/checkout/chain/metatx";
 import { shopChainReader, type ChainReader as ShopChainReader } from "@/data/lib/shop/checkout/chain/rpc";
-import { landChainId } from "@ui/shop/land/chain";
+import { landChainId } from "@/data/lib/shop/land-chain";
 import { landNetwork } from "@shop/land/contracts";
 import {
   encodeCall,

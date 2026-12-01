@@ -19,7 +19,7 @@ import type { NftResult } from "@catalyst-api/market/NftResult";
 import { landTokenId } from "@shop/land/contracts";
 import { EstateUpgradeWarning } from "../../land/LandSections";
 import { fetchNftResult, indexOutage, landData, landParcels, type LandNftData } from "@shop/land/api";
-import { landChainId } from "@ui/shop/land/chain";
+import { landChainId } from "@/data/lib/shop/land-chain";
 import { landCategoryOf, landNetwork } from "@shop/land/contracts";
 import { isEstateListingAffectedByUpgrade } from "@shop/land/estate";
 import { dateText, epochMs, manaText } from "../../land/format";

@@ -14,7 +14,7 @@ import { creditsCeil, creditsFloor, formatMana, usdCents, type ManaWei } from "@
 import { offerQuote, type PurchaseOffer } from "@shop/model/purchase";
 import { outageText, optionStateText } from "@shop/payment/copy";
 import { presentPayment } from "@shop/payment/present";
-import { landChainId } from "@ui/shop/land/chain";
+import { landChainId } from "@/data/lib/shop/land-chain";
 import { landNetwork } from "@shop/land/contracts";
 import { erc20Abi, readContract, rpcReader, txHref, TxPendingError, type ChainReader } from "@ui/shop/land/evm";
 import { useLandWallet } from "../land/useLandWallet";

@@ -2,7 +2,7 @@ import { InteractiveParcelMap, type InteractiveParcelMapProps } from "@dcl/one-u
 import type { LandTile } from "@shop/land/tiles";
 import { landNetwork, landTokenId } from "@shop/land/contracts";
 import { serviceHref } from "@web-core/catalyst/client";
-import { landChainId } from "@ui/shop/land/chain";
+import { landChainId } from "@/data/lib/shop/land-chain";
 import { Mana } from "./format";
 
 /** The Shop token page a parcel is sold as: its estate when it belongs to one, else the LAND itself. */

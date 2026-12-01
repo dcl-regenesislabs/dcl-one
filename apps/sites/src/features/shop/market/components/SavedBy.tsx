@@ -10,7 +10,7 @@ import { Modal, ShopLoadMore as LoadMore } from "@dcl/one-ui";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 
-import { pdpText } from "@ui/shop/detail/copy";
+import { pdpText } from "@shop/detail/lib/copy";
 
 import { useProfiles } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { shortAddress } from "@shop/model/address";

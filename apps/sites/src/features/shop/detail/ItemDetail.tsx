@@ -61,7 +61,7 @@ import type { LegacyOrderRef } from "@shop/detail/api";
 import { fetchItemVideoUrl, fetchSmartWearableRequiredPermissions } from "./builder";
 import ItemPreview from "@ui/shop/detail/components/ItemPreview";
 import NotifyMe from "./components/NotifyMe";
-import { pdpText } from "@ui/shop/detail/copy";
+import { pdpText } from "@shop/detail/lib/copy";
 import PaymentPanel from "@ui/shop/detail/components/PaymentPanel";
 import ResaleOffers from "./components/ResaleOffers";
 import { ItemOwners, LatestSales } from "./components/TradeHistory";

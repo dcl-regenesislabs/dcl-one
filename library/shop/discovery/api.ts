@@ -347,10 +347,12 @@ async function withRunningSales(items: CatalogItem[], scope: { creator?: string;
   try {
     const { listings, creatorSalesLive } = await fetchShopListingsRaw({ ...scope, first: 200, listingType: "primary" }, opts);
     if (!creatorSalesLive) return items;
+    // Keyed by chain too: Ethereum and Polygon contracts can share an address, and one network's sale is not the other's.
+    const saleKey = (chainId: number, contractAddress: string, itemId: string) => `${chainId}:${contractAddress.toLowerCase()}-${itemId}`;
     const sales = new Map<string, { compareAtCredits: number; saleEndsAt?: number; priceCredits: number }>();
     for (const l of listings) {
       if (l.itemId == null || l.compareAtCredits == null) continue;
-      sales.set(`${l.contractAddress.toLowerCase()}-${l.itemId}`, {
+      sales.set(saleKey(l.chainId, l.contractAddress, l.itemId), {
         compareAtCredits: l.compareAtCredits,
         priceCredits: l.priceCredits,
         ...(l.saleEndsAt != null ? { saleEndsAt: l.saleEndsAt * 1000 } : {}),
@@ -358,7 +360,7 @@ async function withRunningSales(items: CatalogItem[], scope: { creator?: string;
     }
     if (sales.size === 0) return items;
     return items.map((item) => {
-      const sale = item.itemId == null ? undefined : sales.get(`${item.contractAddress.toLowerCase()}-${item.itemId}`);
+      const sale = item.itemId == null ? undefined : sales.get(saleKey(item.chainId, item.contractAddress, item.itemId));
       return sale ? { ...item, ...sale } : item;
     });
   } catch {

@@ -25,7 +25,7 @@ import {
   unifiedListingToItem,
   withoutSale,
 } from "@shop/discovery/api";
-import { catalogClient, catalogTransport, COLLECTION, CREATOR, ITEM_ID, PRIMARY_WEARABLE, RESALE_WEARABLE, RESELLER, saleWearable, STORE_EMOTE, TOKEN_ID } from "./fixtures";
+import { catalogClient, catalogRow, catalogTransport, COLLECTION, CREATOR, ITEM_ID, PRIMARY_WEARABLE, RESALE_WEARABLE, RESELLER, saleWearable, STORE_EMOTE, TOKEN_ID } from "./fixtures";
 import { indexUnavailable, needsNotice, readFreshness, readMirrorFreshness } from "@shop/discovery/freshness";
 import { catalogNetwork } from "@shop/discovery/lib/catalogItem";
 
@@ -112,6 +112,21 @@ describe("the browse feed", () => {
 });
 
 describe("the catalogue and collections", () => {
+  it("a creator's running sale shows on its own network's card only: Ethereum and Polygon contracts can share an address", async () => {
+    // Item 7 on Polygon and the Ethereum item at the same address and ID; only the Ethereum one is on sale.
+    const polygon = catalogRow(PRIMARY_WEARABLE);
+    const ethereum = catalogRow({ ...PRIMARY_WEARABLE, chainId: 1, network: "ETHEREUM", name: "Ethereum Twin" });
+    const sale = { ...PRIMARY_WEARABLE, chainId: 1, network: "ETHEREUM", listingType: "primary", priceCredits: 9, compareAtCredits: 12 };
+    const client = catalogClient("ok", {
+      "/v3/catalog/items": { data: [polygon, ethereum], total: 2 },
+      "/v3/catalog/shop": { data: [sale], total: 1 },
+    });
+    const { items } = await fetchCatalogItems({ creator: CREATOR }, { client, creatorSales: () => true });
+    expect(items.find((i) => i.chainId === 1)).toMatchObject({ priceCredits: 9, compareAtCredits: 12 });
+    expect(items.find((i) => i.chainId === 137)).toMatchObject({ priceCredits: PRIMARY_WEARABLE.priceCredits });
+    expect(items.find((i) => i.chainId === 137)?.compareAtCredits ?? null).toBeNull();
+  });
+
   it("asks /v3/catalog/items with repeated rarities and an empty set as the zero address", async () => {
     const client = catalogClient();
     await fetchCatalogItems({ contractAddresses: [], rarities: ["epic", "rare"], isOnSale: false }, { client, creatorSales: OFF });

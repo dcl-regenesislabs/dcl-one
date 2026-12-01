@@ -249,13 +249,19 @@ async fn write_scene_frame(
         }
     };
     let reason = if data.len() as u64 > limits.bytes {
-        format!("scene ended: outbound IPC frame exceeds {} bytes", limits.bytes)
+        format!(
+            "scene ended: outbound IPC frame exceeds {} bytes",
+            limits.bytes
+        )
     } else if REPLY_CHANNELS
         .with_borrow_mut(|channels| channels.open(scene, opened.clone(), limits.replies))
     {
         return write_frame(stream, &data).await;
     } else {
-        format!("scene ended: more than {} open reply channels", limits.replies)
+        format!(
+            "scene ended: more than {} open reply channels",
+            limits.replies
+        )
     };
     drop(data);
     fail_scene(stream, id, opened, reason).await

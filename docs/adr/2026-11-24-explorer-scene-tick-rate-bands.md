@@ -71,9 +71,9 @@ answers each.
   forwarder, which swaps one receiver per context and forwards what the new one holds to every
   scene of the context, then has only the updates sent between the subscription and its swap to
   forward again, which the scenes apply idempotently. Since a new receiver starts with the
-  current camera FOV, the FOV is sent only when it changes, not again every two seconds. Subscribing at load start would hold every
-  update sent while the script downloads, up to 1,024, and send them to every live scene a
-  second time, past the count above.
+  current camera FOV, the FOV is sent only when it changes. Subscribing at load start would
+  hold every update sent while the script downloads, up to 1,024, and send them to every live
+  scene a second time, past the count above.
 - **Unread peer messages make a scene due too.** A scene's inbound message queues, the string
   and binary buses (1,024 each) and the topic inbox (630, `TOPIC_INBOX_CAPACITY`), also drain
   only at a tick, and drop new messages when full. Each queue's sender is a component on the

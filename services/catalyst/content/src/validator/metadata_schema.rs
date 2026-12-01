@@ -41,6 +41,28 @@ pub fn validate_metadata(entity: &Entity) -> ValidationResponse {
         EntityType::Emote => emote(metadata),
         EntityType::Outfits => outfits(metadata),
     };
+    response(entity, result)
+}
+
+/// What a deployment made to this node meets beyond the reference schema: a
+/// wearable's `data.useVertexColor` is a boolean when present. The reference
+/// takes any value for that key, so an entity a peer serves is not asked.
+pub fn validate_new_deployment_metadata(entity: &Entity) -> ValidationResponse {
+    if entity.timestamp < adr_timestamps::ADR_45 || entity.entity_type != EntityType::Wearable {
+        return ValidationResponse::Ok;
+    }
+    let data = entity
+        .metadata
+        .as_ref()
+        .and_then(|m| m.get("data"))
+        .and_then(Value::as_object);
+    let result = data.map_or(Ok(()), |data| {
+        nullable(data, "useVertexColor", &child(ROOT, "data"), boolean)
+    });
+    response(entity, result)
+}
+
+fn response(entity: &Entity, result: Check) -> ValidationResponse {
     match result {
         Ok(()) => ValidationResponse::Ok,
         Err(reason) => ValidationResponse::from_errors(vec![
@@ -1299,6 +1321,15 @@ mod tests {
             validate_metadata(&e).errors().unwrap()[1],
             "metadata must have required property 'main'"
         );
+    }
+
+    #[test]
+    fn the_reference_schema_takes_any_vertex_colour_flag() {
+        for flag in [json!(true), Value::Null, json!("true"), json!(1)] {
+            let mut w = wearable();
+            w["data"]["useVertexColor"] = flag;
+            assert_valid(EntityType::Wearable, w);
+        }
     }
 
     #[test]

@@ -247,33 +247,51 @@ fn validate_context(event: &Value, context: &Value, address: &str, settings: &Se
         return soft();
     }
     if text(event, "type") != Some("track") {
-        tracing::warn!(kind = ?event.get("type"), "Invalid event type");
+        tracing::warn!("Invalid event type");
         return soft();
     }
     if !is_eth_address(address) {
-        tracing::warn!(address, "Invalid Ethereum address format");
+        tracing::warn!("Invalid Ethereum address format");
         return soft();
     }
     if !chain_shape_is_valid(context, address) {
         tracing::warn!(address, "Invalid auth_chain structure or signer");
         return soft();
     }
-    if let Some(expected) = settings.expected_realm.as_deref() {
-        let realm = text(context, if bevy { "realm_name" } else { "realm" });
-        let url_matches = settings.expected_realm_url.as_deref().is_none_or(|url| {
-            if bevy {
-                text(context, "realm")
-                    .is_some_and(|root| root.trim_end_matches('/') == url.trim_end_matches('/'))
-            } else {
-                text(context, "realm_url") == Some(url)
-            }
-        });
-        if !realm.is_some_and(|name| name.eq_ignore_ascii_case(expected)) || !url_matches {
-            tracing::warn!(realm = ?context.get("realm"), "Unknown realm");
-            return soft();
-        }
+    if let Some(reason) = settings.expected_realm.as_deref().and_then(|expected| {
+        realm_context_mismatch(
+            context,
+            bevy,
+            expected,
+            settings.expected_realm_url.as_deref(),
+        )
+    }) {
+        tracing::warn!(reason, "Unexpected explorer realm");
+        return soft();
     }
     true
+}
+
+fn realm_context_mismatch(
+    context: &Value,
+    bevy: bool,
+    expected: &str,
+    expected_url: Option<&str>,
+) -> Option<&'static str> {
+    let realm = text(context, if bevy { "realm_name" } else { "realm" });
+    if !realm.is_some_and(|name| name.eq_ignore_ascii_case(expected)) {
+        return Some("name_mismatch");
+    }
+
+    let url_matches = expected_url.is_none_or(|url| {
+        if bevy {
+            text(context, "realm")
+                .is_some_and(|root| root.trim_end_matches('/') == url.trim_end_matches('/'))
+        } else {
+            text(context, "realm_url") == Some(url)
+        }
+    });
+    (!url_matches).then_some("url_mismatch")
 }
 
 /// The notifier's shape check, narrowed to the chain [`auth_chain_is_valid`]
@@ -340,9 +358,17 @@ mod tests {
         let event = json!({"userId": "f83d3fbb-79be-46c3-85ce-bc05b4dc4a32", "type": "track"});
         assert!(validate_context(&event, &context, &owner, &settings));
         context["realm_name"] = json!("another");
+        assert_eq!(
+            realm_context_mismatch(&context, true, "main", Some("https://realm.example")),
+            Some("name_mismatch")
+        );
         assert!(!validate_context(&event, &context, &owner, &settings));
         context["realm_name"] = json!("main");
         context["realm"] = json!("https://other.example/");
+        assert_eq!(
+            realm_context_mismatch(&context, true, "main", Some("https://realm.example")),
+            Some("url_mismatch")
+        );
         assert!(!validate_context(&event, &context, &owner, &settings));
         context["realm"] = json!("https://realm.example/");
         let malformed = json!({"userId": "different-wallet", "type": "track"});

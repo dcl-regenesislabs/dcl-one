@@ -11220,7 +11220,7 @@
     },
     {
       "path": "library/explorer-core/features/lobby/lobbyAnalytics.ts",
-      "sha256": "d059447a3e2b998d8686af70825b2275f1a65e404daf92883fbbe6ff7a7e23b4"
+      "sha256": "0bfb178443c54200a83a5a0acc5b731c67ed447581029b3dfe8626e1ffd3e01b"
     },
     {
       "path": "library/explorer-core/features/lobby/lobbyApi.ts",
@@ -11324,7 +11324,7 @@
     },
     {
       "path": "library/explorer-core/features/places/placesAnalytics.ts",
-      "sha256": "4c934bba042a9a6f021c9e5b253ea600eb64f19b19b96b18d3660cec1ff3d463"
+      "sha256": "b9baace9b1049a9b69de4ad6dcbf7f3d8121225f2ca9e5421c3a21e5826809b1"
     },
     {
       "path": "library/explorer-core/features/places/placesApi.ts",
@@ -11656,7 +11656,7 @@
     },
     {
       "path": "library/explorer-core/test/places.test.ts",
-      "sha256": "df6392935605273413a08756d05057cd7cf9d142c3aca90e8110a74bcbbf9160"
+      "sha256": "c0704791b4ceef363ec78a26ca20526a1d4b5330672ce3dffdbb4944cccc934f"
     },
     {
       "path": "library/explorer-core/test/placesSigning.test.ts",
@@ -18879,6 +18879,21 @@
     },
     {
       "from": "library/explorer-core/features/lobby/lobbyAnalytics.ts",
+      "to": "library/explorer-core/features/places/placesAnalytics.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/explorer-core/features/lobby/lobbyAnalytics.ts",
+      "to": "library/explorer-core/features/places/placesAnalytics.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/explorer-core/features/lobby/lobbyAnalytics.ts",
+      "to": "library/explorer-core/features/places/placesAnalytics.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/explorer-core/features/lobby/lobbyAnalytics.ts",
       "to": "library/explorer-core/lib/analytics.ts",
       "kind": "native:runtime"
     },
@@ -20799,6 +20814,36 @@
     },
     {
       "from": "library/explorer-core/test/places.test.ts",
+      "to": "library/explorer-core/features/lobby/lobbyAnalytics.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/places.test.ts",
+      "to": "library/explorer-core/features/lobby/lobbyAnalytics.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/places.test.ts",
+      "to": "library/explorer-core/features/lobby/lobbyAnalytics.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/places.test.ts",
+      "to": "library/explorer-core/features/places/placesAnalytics.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/places.test.ts",
+      "to": "library/explorer-core/features/places/placesAnalytics.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/places.test.ts",
+      "to": "library/explorer-core/features/places/placesAnalytics.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/places.test.ts",
       "to": "library/explorer-core/features/places/placesApi.ts",
       "kind": "native:runtime"
     },
@@ -20810,6 +20855,21 @@
     {
       "from": "library/explorer-core/test/places.test.ts",
       "to": "library/explorer-core/features/places/placesApi.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/places.test.ts",
+      "to": "library/explorer-core/lib/analytics.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/places.test.ts",
+      "to": "library/explorer-core/lib/analytics.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/places.test.ts",
+      "to": "library/explorer-core/lib/analytics.ts",
       "kind": "test:runtime"
     },
     {

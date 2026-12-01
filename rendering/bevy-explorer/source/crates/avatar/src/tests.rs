@@ -1141,7 +1141,6 @@ fn avatar_resolution_events_only_measure_the_local_player() {
     app.add_event::<RuntimeAnalytics>();
     let world = app.world_mut();
     let model = usable_body_gltf(world);
-    register_test_body(world, base_wearables::default_bodyshape_urn(), model);
     let owners = [false, true].map(|local| {
         let mut owner = world.spawn((
             Transform::default(),
@@ -1158,7 +1157,15 @@ fn avatar_resolution_events_only_measure_the_local_player() {
         owner.id()
     });
     world.run_system_once(update_render_avatar).unwrap();
+    assert!(world.get::<AvatarResolutionStart>(owners[0]).is_none());
+    assert!(world.get::<AvatarResolutionStart>(owners[1]).is_some());
+
+    register_test_body(world, base_wearables::default_bodyshape_urn(), model);
+    world.run_system_once(update_render_avatar).unwrap();
     let builds = owners.map(|owner| avatar_build(world, owner));
+    assert!(world.get::<AvatarAssemblyTiming>(builds[0]).is_none());
+    assert!(world.get::<AvatarAssemblyTiming>(builds[1]).is_some());
+    assert!(world.get::<AvatarResolutionStart>(owners[1]).is_none());
     world.run_system_once(spawn_scenes).unwrap();
     app.update();
     let world = app.world_mut();

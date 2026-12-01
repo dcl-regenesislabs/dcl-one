@@ -389,21 +389,21 @@ pub struct SegmentEventExplorerMoveToParcel {
 
 #[derive(Default, Serialize)]
 pub struct SegmentEventSystemInfoReport {
-    pub platform: &'static str,
+    pub(crate) platform: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub operating_system: Option<String>,
+    pub(crate) operating_system: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub processor_type: Option<String>,
+    pub(crate) processor_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub processor_count: Option<usize>,
+    pub(crate) processor_count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub graphics_device_name: Option<String>,
+    pub(crate) graphics_device_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub graphics_device_type: Option<String>,
+    pub(crate) graphics_device_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub graphics_device_version: Option<String>,
+    pub(crate) graphics_device_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub system_memory_size: Option<u64>,
+    pub(crate) system_memory_size: Option<u64>,
 }
 
 // Same shape as godot's event

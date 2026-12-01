@@ -586,7 +586,7 @@ describe('the in-world purchase with MANA', () => {
       expect(p.events.at(-1)).toMatchObject({ state: 'succeeded' })
     })
 
-    it('reads the terms anew when the balance fell short before anything was reserved, never offering the old split', async () => {
+    it.each(['completes', 'cancels'] as const)('reads the terms anew after the balance changes and %s the same purchase', async (outcome) => {
       on()
       const w = world()
       w.chain.allowances.set(`137:${BUYER}:${MANAGER}`, maxUint256)
@@ -596,6 +596,7 @@ describe('the in-world purchase with MANA', () => {
       w.shop = createFakeShop({
         authorizeCreditBatch: () => {
           cents = 20
+          splitShop(w)
           return { status: 402, body: { error: 'insufficient', balanceCents: 20, requiredCents: 50 } }
         }
       })
@@ -611,6 +612,23 @@ describe('the in-world purchase with MANA', () => {
       expect(again.view).toMatchObject({ notice: 'Your Credits balance changed, so the split was updated.' })
       expect(first.view).not.toHaveProperty('notice')
       expect(w.relay.posts).toHaveLength(0)
+      const analyticsBeforeChoice = [
+        [BUYER, 'Shop Started Checkout', { source: 'in_world' }],
+        [BUYER, 'Shop Started Purchase', { payment_type: 'credits_and_mana' }]
+      ]
+      expect(p.analytics.mock.calls).toEqual(analyticsBeforeChoice)
+      if (outcome === 'cancels') {
+        again.handlers.onClose()
+        expect(p.analytics.mock.calls).toEqual([...analyticsBeforeChoice, [BUYER, 'Shop Purchase Cancelled', { stage: 'purchase' }]])
+      } else {
+        w.clock.now += 3_000
+        again.handlers.onPay?.('split')
+        await p.until('success')
+        expect(p.analytics.mock.calls).toEqual([
+          ...analyticsBeforeChoice,
+          [BUYER, 'Shop Completed Purchase', { items_count: 1, payment_type: 'credits_and_mana', duration_sec: 3 }]
+        ])
+      }
     })
 
     it('says the split is gone when the terms read anew offer only MANA after the node refused the Credits part', async () => {

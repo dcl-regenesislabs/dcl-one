@@ -244,9 +244,9 @@ export async function fetchUserPurchases(
 }
 
 /**
- * credits-server's own pack-order vocabulary: `initiated` (checkout opened, nobody paid, still
- * payable), `processing`/`crediting` (money in, credits not yet in the balance), `credited`, `failed`,
- * `abandoned` (retired unpaid).
+ * Pack-order statuses accepted by Shop. `initiated` remains payable. Catalyst uses `processing`
+ * for unsettled orders, including unpaid ones. A provider returning `crediting` has confirmed
+ * payment and is still granting Credits. `credited`, `failed`, and `abandoned` end the order.
  */
 export type CreditOrderStatus = "initiated" | "processing" | "crediting" | "credited" | "failed" | "abandoned";
 

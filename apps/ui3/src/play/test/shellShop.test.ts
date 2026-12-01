@@ -275,15 +275,18 @@ function locks() {
 
 describe('the shell purchase', () => {
   it('starts only one replacement checkout when Retry is pressed twice before opening it', async () => {
+    let runs = 0
     const t = setup({
-      run: async () => ({ status: 'failed', failure: { kind: 'rejected', message: 'You declined the signature.' }, released: [] })
+      run: async () => (++runs === 1
+        ? { status: 'failed', failure: { kind: 'rejected', message: 'You declined the signature.' }, released: [] }
+        : { status: 'confirmed', txHash: TX })
     })
     await t.buy()
     ;(await t.until('confirm')).handlers.onConfirm?.()
     const retry = (await t.until('failed')).handlers.onRetry!
     retry()
     retry()
-    await t.until('confirm')
+    const confirmed = await t.until('confirm')
     expect(t.deps.analytics.mock.calls.map((call) => call[1])).toEqual([
       'Shop Started Checkout',
       'Shop Started Purchase',
@@ -291,6 +294,10 @@ describe('the shell purchase', () => {
       'credits_purchase_retry_clicked'
     ])
     expect(new Set(t.events.filter((event) => event.state === 'reviewing').map((event) => event.operation)).size).toBe(2)
+    confirmed.handlers.onConfirm?.()
+    await t.until('success')
+    expect(t.deps.analytics.mock.calls.slice(-2).map((call) => call[1])).toEqual(['Shop Started Purchase', 'Shop Completed Purchase'])
+    expect(t.deps.analytics.mock.calls.filter((call) => call[1] === 'Shop Started Checkout')).toHaveLength(1)
   })
 
   it('settles the purchase and frees its lock even when analytics throws', async () => {

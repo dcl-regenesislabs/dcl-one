@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import { placeCardClicked, placeJumpedIn } from '../features/lobby/lobbyAnalytics'
+import { placeAnalytics } from '../features/places/placesAnalytics'
+import { pending } from '../lib/analytics'
 import {
   placeCoords,
   placeCreator,
@@ -36,6 +39,22 @@ const worldPlace: DiscoverPlace = {
   world: true,
   world_name: 'limmagarden.dcl.eth'
 }
+
+describe('place analytics', () => {
+  it('limits public titles everywhere, including a multibyte character at the boundary', () => {
+    const boundedTitle = 'a'.repeat(99) + '🪐'
+    const place = { ...parcelPlace, title: boundedTitle + 'b'.repeat(1_000) }
+    expect(placeAnalytics(place)).toMatchObject({ place_id: 'p1', place_name: boundedTitle, place_coords: '-3,-2' })
+    expect(placeAnalytics(parcelPlace).place_name).toBe(parcelPlace.title)
+    const before = pending().length
+    placeCardClicked(place, 'recent')
+    placeJumpedIn(place, 'recent')
+    expect(pending().slice(before)).toMatchObject([
+      { event: 'place_card_clicked', properties: { place_id: 'p1', place_name: boundedTitle, source: 'lobby' } },
+      { event: 'place_jumped_in', properties: { place_id: 'p1', place_name: boundedTitle, source: 'lobby' } }
+    ])
+  })
+})
 
 describe('placeCoords', () => {
   it('returns the base_position for a parcel place', () => {

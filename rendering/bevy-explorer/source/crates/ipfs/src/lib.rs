@@ -805,8 +805,22 @@ pub struct InFlightRealmChange {
     id: u64,
     realm: String,
     report: bool,
-    result: RpcResultReceiver<Result<(), String>>,
+    result: RpcResultReceiver<Result<(), RealmChangeError>>,
     travel: Option<(Entity, TravelTiming)>,
+}
+
+#[derive(Clone, Serialize)]
+enum RealmChangeError {
+    Refused(String),
+    Load(String),
+}
+
+impl RealmChangeError {
+    fn into_message(self) -> String {
+        match self {
+            Self::Refused(message) | Self::Load(message) => message,
+        }
+    }
 }
 
 pub fn change_realm(
@@ -847,7 +861,7 @@ pub fn change_realm(
         if result.is_err() && change.id == latest {
             *target = RealmInitialLocation::None;
             if let Some(analytics) = analytics.as_deref_mut() {
-                if change.travel.is_some() {
+                if change.travel.is_some() && matches!(result, Err(RealmChangeError::Load(_))) {
                     analytics.send(RuntimeAnalytics::RealmChangeFailed);
                 }
             }
@@ -863,7 +877,11 @@ pub fn change_realm(
         if change.report {
             print.write(PrintConsoleLine::new(match result {
                 Ok(_) => format!("Realm set to `{}`", change.realm),
-                Err(e) => format!("Failed to set realm `{}`: {e}", change.realm),
+                Err(error) => format!(
+                    "Failed to set realm `{}`: {}",
+                    change.realm,
+                    error.into_message()
+                ),
             }));
         }
         false
@@ -1014,7 +1032,7 @@ pub fn change_realm(
                     let result = async {
                         // a known platform ban refuses the change before world access
                         if banned {
-                            return Err(REALM_CHANGE_BANNED.to_owned());
+                            return Err(RealmChangeError::Refused(REALM_CHANGE_BANNED.to_owned()));
                         }
                         let secret = match &world {
                             Some((world, wallet)) => {
@@ -1032,14 +1050,14 @@ pub fn change_realm(
                             None => None,
                         };
                         if superseded.is_superseded() {
-                            return Err(superseded.refusal());
+                            return Err(RealmChangeError::Refused(superseded.refusal()));
                         }
                         ipfs.set_realm(new_realm, content_server_override, secret)
                             .await
-                            .map_err(|e| e.to_string())
+                            .map_err(|e| RealmChangeError::Load(e.to_string()))
                     }
                     .await;
-                    response.send(result.clone());
+                    response.send(result.clone().map_err(RealmChangeError::into_message));
                     sx.send(result);
                 })
                 .detach();
@@ -2732,20 +2750,10 @@ mod tests {
         "HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n";
 
     #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn startup_realm_does_not_start_teleport_timing() {
+    fn realm_change_test_app() -> (bevy::prelude::App, bevy::prelude::Entity) {
         use super::*;
         use bevy::asset::io::memory::{Dir, MemoryAssetReader};
 
-        let (realm, server) = scene_list_server(4, |i, _| {
-            if i.is_multiple_of(2) {
-                ok_with_tag(r#"{"configurations":{"map":{"sizes":[]}}}"#)
-            } else {
-                // This realm has no upfront scene list.
-                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    .to_owned()
-            }
-        });
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_event::<ChangeRealmEvent>()
@@ -2755,7 +2763,6 @@ mod tests {
             .init_resource::<PreviewMode>()
             .init_resource::<WorldCommsSecret>()
             .insert_resource(RealmInitialLocation::None)
-            .insert_resource(WorldHold)
             .insert_resource(IpfsResource {
                 inner: Arc::new(IpfsIo::new(
                     false,
@@ -2774,6 +2781,25 @@ mod tests {
             .world_mut()
             .spawn((PrimaryUser::default(), Transform::default()))
             .id();
+        (app, player)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn startup_realm_does_not_start_teleport_timing() {
+        use super::*;
+
+        let (realm, server) = scene_list_server(4, |i, _| {
+            if i.is_multiple_of(2) {
+                ok_with_tag(r#"{"configurations":{"map":{"sizes":[]}}}"#)
+            } else {
+                // This realm has no upfront scene list.
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .to_owned()
+            }
+        });
+        let (mut app, player) = realm_change_test_app();
+        app.insert_resource(WorldHold);
 
         for expected_travel in [false, true] {
             let (response, mut result) = RpcResultSender::channel();
@@ -2815,6 +2841,73 @@ mod tests {
                 app.world().get::<TravelTiming>(player).is_some(),
                 expected_travel
             );
+        }
+        server.join().unwrap();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn policy_refusals_do_not_report_loading_failures() {
+        use super::*;
+        use common::platform_ban::{PlatformBanInfo, PlatformBanSource};
+
+        let (realm, server) = scene_list_server(1, |_, _| {
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_owned()
+        });
+        let (mut app, _) = realm_change_test_app();
+        let mut ban = PlatformBanStatus::new();
+        ban.apply_platform_ban(
+            Some(PlatformBanInfo::from_refusal("fixture ban")),
+            PlatformBanSource::SceneAdmissionRefusal,
+            0.0,
+        );
+        app.insert_resource(ban);
+
+        for banned in [true, false] {
+            if !banned {
+                app.world_mut().remove_resource::<PlatformBanStatus>();
+            }
+            app.insert_resource(RealmInitialLocation::Parcel {
+                parcel: IVec2::ONE,
+                spawn_point: None,
+            });
+            let (response, mut result) = RpcResultSender::channel();
+            app.world_mut().send_event(ChangeRealmEvent {
+                new_realm: realm.clone(),
+                content_server_override: None,
+                response,
+                report: false,
+            });
+            let start = std::time::Instant::now();
+            let mut reply = None;
+            let mut events = Vec::new();
+            loop {
+                app.update();
+                if reply.is_none() {
+                    reply = result.poll_once().expect("realm reply channel closed");
+                }
+                events.extend(
+                    app.world_mut()
+                        .resource_mut::<Events<RuntimeAnalytics>>()
+                        .drain(),
+                );
+                if reply.is_some()
+                    && *app.world().resource::<RealmInitialLocation>() == RealmInitialLocation::None
+                {
+                    break;
+                }
+                assert!(start.elapsed() < std::time::Duration::from_secs(10));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let error = reply.unwrap().unwrap_err();
+            if banned {
+                assert_eq!(error, REALM_CHANGE_BANNED);
+                assert!(events.is_empty());
+            } else {
+                assert!(error.contains("503"), "{error}");
+                assert_eq!(events, [RuntimeAnalytics::RealmChangeFailed]);
+            }
         }
         server.join().unwrap();
     }

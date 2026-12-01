@@ -18,6 +18,8 @@ use serde::Deserialize;
 use tokio::sync::{oneshot, watch};
 use wallet::{sign_service_request, SignedLoginMeta, Wallet};
 
+use super::RealmChangeError;
+
 pub const SUPERSEDED: &str = "superseded by a later realm change";
 
 /// The latest issued realm change id, and the answer of every earlier change that stands down.
@@ -199,7 +201,7 @@ pub async fn world_entry(
 /// Whether the local user may enter `world`, and with what password. `known_secret` is a password
 /// that got them in before, tried before asking. `Err` is the reason they may not, in words for
 /// the player.
-pub async fn check_world_access(
+pub(super) async fn check_world_access(
     realm: &str,
     world: &str,
     wallet: &Wallet,
@@ -207,10 +209,15 @@ pub async fn check_world_access(
     client: &reqwest::Client,
     prompter: Option<&WorldPasswordPrompter>,
     superseded: &mut Superseded,
-) -> Result<Option<String>, String> {
-    match world_entry(world, wallet, client).await? {
+) -> Result<Option<String>, RealmChangeError> {
+    match world_entry(world, wallet, client)
+        .await
+        .map_err(RealmChangeError::Load)?
+    {
         WorldEntry::Open | WorldEntry::Listed => Ok(None),
-        WorldEntry::NotListed => Err("you are not on this world's access list".to_owned()),
+        WorldEntry::NotListed => Err(RealmChangeError::Refused(
+            "you are not on this world's access list".to_owned(),
+        )),
         WorldEntry::Password => {
             if let Some(password) = known_secret {
                 if validate_password(realm, world, &password, wallet, client)
@@ -221,9 +228,9 @@ pub async fn check_world_access(
                 }
             }
             let Some(prompter) = prompter else {
-                return Err(
+                return Err(RealmChangeError::Refused(
                     "this world needs a password, and there is no way to ask for one".to_owned(),
-                );
+                ));
             };
             let mut error = None;
             loop {
@@ -237,12 +244,14 @@ pub async fn check_world_access(
                     Ok(()) => tokio::select! {
                         answer = answered => answer.ok().flatten(),
                         // drops the prompt unanswered, which withdraws it from the HUD
-                        refusal = superseded.wait() => return Err(refusal),
+                        refusal = superseded.wait() => return Err(RealmChangeError::Refused(refusal)),
                     },
                     Err(_) => None,
                 };
                 let Some(password) = password else {
-                    return Err("this world needs a password to enter".to_owned());
+                    return Err(RealmChangeError::Refused(
+                        "this world needs a password to enter".to_owned(),
+                    ));
                 };
                 match validate_password(realm, world, &password, wallet, client).await {
                     Ok(()) => return Ok(Some(password)),

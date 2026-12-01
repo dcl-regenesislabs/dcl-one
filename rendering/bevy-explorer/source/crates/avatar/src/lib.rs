@@ -893,6 +893,7 @@ fn update_render_avatar(
             Option<&PartitionedDownloads>,
             Option<&AvatarLoadFailures>,
             Option<&AvatarResolutionStart>,
+            Has<PrimaryUser>,
         ),
         Or<(Changed<AvatarSelection>, With<RetryRenderAvatar>)>,
     >,
@@ -936,11 +937,12 @@ fn update_render_avatar(
         maybe_downloads,
         maybe_failures,
         resolution_start,
+        local_player,
     ) in &query
     {
         commands.entity(entity).try_remove::<RetryRenderAvatar>();
 
-        let resolution_start = match resolution_start {
+        let resolution_start = local_player.then(|| match resolution_start {
             Some(start) if !selection.is_changed() => start.0,
             _ => {
                 let now = Instant::now();
@@ -949,7 +951,7 @@ fn update_render_avatar(
                     .try_insert(AvatarResolutionStart(now));
                 now
             }
-        };
+        });
 
         debug!("updating render avatar");
 
@@ -1303,22 +1305,26 @@ fn update_render_avatar(
             body_shape: body_urn.as_str().to_owned(),
             state: LoadingState::Loading,
         });
-        let assembly_started = Instant::now();
         let mut owner = commands.entity(entity);
-        owner.try_remove::<AvatarResolutionStart>();
+        if resolution_start.is_some() {
+            owner.try_remove::<AvatarResolutionStart>();
+        }
         owner.try_with_children(|commands| {
-            commands.spawn((
+            let mut avatar = commands.spawn((
                 Transform::from_rotation(Quat::from_rotation_y(PI)),
                 Visibility::default(),
                 definition,
                 UsedWearables(urns),
-                AvatarAssemblyTiming {
+            ));
+            if let Some(resolution_start) = resolution_start {
+                let assembly_started = Instant::now();
+                avatar.insert(AvatarAssemblyTiming {
                     wearables_count: initial_count,
                     visible_wearables_count,
                     wearables_resolved: assembly_started.duration_since(resolution_start),
                     assembly_started,
-                },
-            ));
+                });
+            }
         });
 
         // remove existing children

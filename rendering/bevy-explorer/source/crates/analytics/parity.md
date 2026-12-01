@@ -1,6 +1,6 @@
 # Explorer analytics parity
 
-[Issue #2632](https://github.com/decentraland/dcl-one/issues/2632) compares Bevy with [Unity’s event catalog at fcf5d0cb](https://github.com/decentraland/unity-explorer/blob/fcf5d0cb7aa69ca592181ac18b329682193e3cb4/Explorer/Assets/DCL/PerformanceAndDiagnostics/Analytics/AnalyticsEvents.cs). The catalog has 161 distinct event names after excluding property and page constants. The table maps the implementation at source. Production delivery and dashboard results require a release-qualified trace.
+The map uses Unity’s declarations at `fcf5d0cb` and excludes property and page constants. [Unity event catalog](https://github.com/decentraland/unity-explorer/blob/fcf5d0cb7aa69ca592181ac18b329682193e3cb4/Explorer/Assets/DCL/PerformanceAndDiagnostics/Analytics/AnalyticsEvents.cs)
 
 ## Event map
 
@@ -8,7 +8,7 @@ Of the 161 declarations, 136 have a Bevy producer with the same wire name on at 
 
 | Unity domain | Matching Bevy wire names | Other Unity names and Bevy disposition |
 | --- | --- | --- |
-| General | `system_info_report`, `initial_loading`, `loading_error`, `teleport_operation_duration` | `performance_report` uses `Performance Metrics`. `plugins_init` Unity’s plugin bootstrap has no Bevy counterpart. Use startup and scene-load measurements. `error` Unity’s generic error contract has no one-to-one meaning. Bevy keeps `Explorer Error` and `loading_error` with different scopes. Structured crash work is tracked in #2627. `meets_minimum_requirements` Bevy has no equivalent evaluated Unity hardware threshold. |
+| General | `system_info_report`, `initial_loading`, `loading_error`, `teleport_operation_duration` | `performance_report` uses `Performance Metrics`. `plugins_init` Unity’s plugin bootstrap has no Bevy counterpart. Use startup and scene-load measurements. `error` Unity’s generic error contract has no one-to-one meaning. Bevy keeps `Explorer Error` and `loading_error` with different scopes. `meets_minimum_requirements` Bevy has no equivalent evaluated Unity hardware threshold. |
 | World | `move_to_parcel`, `time_spent_in_world` | — |
 | Wearables | `used_emote` (engine playback) | `used_emote` (manual backpack assignment) uses `equipped_emote` in Bevy to keep wheel assignment out of playback and badge counts. |
 | Backpack | `backpack_opened`, `avatar_changed` | — |
@@ -47,7 +47,3 @@ Of the 161 declarations, 136 have a Bevy producer with the same wire name on at 
 - **Discovery and camera.** Places carries the actual entry surface. Search sends the result count and omits the typed query. Listing pagination and stale requests do not create extra search actions. Favorite and home actions follow the product control. Reel grid and detail share/download actions have separate entry points, and deletion waits for success. SDK media resolution sends source category and media kind without a raw URL. Existing gift and event entry points retain their native or hosted behavior. [Places](../../../../../library/ui/apps/hud/features/places/usePlaces.ts) · [Reel](../../../../../library/ui/apps/hud/features/gallery/ReelGrid.tsx) · [Runtime payloads](src/runtime.rs)
 - **Runtime.** A single Bevy performance window feeds its historic readers and the shared performance fact. Unity and Bevy report different units and denominators. Compare normalized milliseconds and measured counts. A missing GPU or heap measurement remains unavailable. Bevy also keeps `Feature Flags Resolved`, `Settings Snapshot`, `Explorer Move To Parcel`, and the loading screen funnel. Use one wire per question to avoid double counting. Engine-ready and scene-ready timing, platform capability, and playtime attribution are specified in the [analytics README](README.md).
 - **Warehouse.** Compare ordinary actions by client, canonical action, and original wire name. Compare payment stages using daily counts. The shared payment view omits receipt IDs and precise timestamps for both clients, including historical Unity data. A declared event may have zero receipts until a client emits it and Segment creates its table.
-
-## Acceptance evidence
-
-Run Unity and the changed Bevy build in the same scene under matching consent, account type and scripted actions. Compare UTC-stamped envelopes and the resulting staged rows. Record the client versions, realm, scene hash, flags and platform with each clip. For payment stages compare aggregate receipts. For badge writes verify a delegated webhook result. Static producer coverage, component tests and a warehouse fixture establish different parts of that contract. Issue closure still requires the paired recordings and agreement on the remaining differences.

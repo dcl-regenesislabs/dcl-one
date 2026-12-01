@@ -10,7 +10,7 @@ interface Attempt {
   reviewed: boolean
   prompted: boolean
   running: boolean
-  finished: boolean
+  end?: 'reported' | 'requote'
   startedAt?: number
   method?: ShopPaymentMethod
 }
@@ -32,8 +32,8 @@ export function createPurchaseAnalytics(send: ShellCommerceAnalytics | undefined
 
   function finish(op: Operation): void {
     const attempt = attempts.get(op)
-    if (!attempt || attempt.running || attempt.finished || attempt.operations.some(isInProgress)) return
-    attempt.finished = true
+    if (!attempt || attempt.running || attempt.end || attempt.operations.some(isInProgress)) return
+    attempt.end = 'reported'
     const bought = attempt.operations.filter((part) => part.state === 'succeeded')
     if (bought.length === 0) {
       if (attempt.operations.some((part) => part.state === 'failed')) failure(op, attempt)
@@ -65,7 +65,17 @@ export function createPurchaseAnalytics(send: ShellCommerceAnalytics | undefined
         return
       }
       const previous = retryOf?.buyer === op.buyer ? attempts.get(retryOf) : undefined
-      attempts.set(op, { request, operations: [op], cartSize: unitsOf(request.items), reviewed: previous?.reviewed ?? false, prompted: false, running: false, finished: false })
+      const continued = previous?.end === 'requote' ? previous : undefined
+      attempts.set(op, {
+        request,
+        operations: [op],
+        cartSize: unitsOf(request.items),
+        reviewed: previous?.reviewed ?? false,
+        prompted: continued?.prompted ?? false,
+        running: false,
+        startedAt: continued?.startedAt,
+        method: continued?.method
+      })
       if (!request.cart && !previous) emit(op, 'Shop Started Checkout', { source: 'in_world' })
     },
     reviewed(op: Operation, quote: Quote): void {
@@ -103,9 +113,13 @@ export function createPurchaseAnalytics(send: ShellCommerceAnalytics | undefined
     },
     fail(op: Operation): void {
       const attempt = attempts.get(op)
-      if (!attempt || attempt.finished || attempt.operations.length > 1) return
-      attempt.finished = true
+      if (!attempt || attempt.end || attempt.operations.length > 1) return
+      attempt.end = 'reported'
       failure(op, attempt)
+    },
+    requote(op: Operation): void {
+      const attempt = attempts.get(op)
+      if (attempt && !attempt.end) attempt.end = 'requote'
     },
     finish,
     navigate(op: Operation, destination: 'get_credits' | 'backpack', stage: 'insufficient_funds' | 'success'): void {

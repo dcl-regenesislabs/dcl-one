@@ -1,5 +1,6 @@
 import { track } from '../../lib/analytics'
 import { friendJumpClicked } from '../friends/friendAnalytics'
+import { placeAnalyticsName } from '../places/placesAnalytics'
 
 const SOURCE = 'lobby'
 
@@ -28,7 +29,7 @@ export interface TrackedPlace {
 
 const placePayload = (p: TrackedPlace, origin: CardOrigin): Record<string, unknown> => ({
   place_id: p.id,
-  place_name: p.title,
+  place_name: placeAnalyticsName(p.title),
   place_coords: p.world_name && p.world_name.trim() !== '' ? p.world_name : (p.base_position ?? ''),
   highlighted: p.highlighted === true,
   from_section: origin,

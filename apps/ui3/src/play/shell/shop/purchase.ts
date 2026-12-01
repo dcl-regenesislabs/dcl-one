@@ -1489,6 +1489,8 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     if (!canRestart(op)) return
     op.unwatchWallet?.()
     op.unwatchWallet = undefined
+    // The automatic split refresh only replaces the operation. The player still has the same checkout.
+    if (refused) analytics.requote(op)
     move(op, ended)
     starting = true
     void create(req, signedIn()?.buyer ?? null, req.items, op)

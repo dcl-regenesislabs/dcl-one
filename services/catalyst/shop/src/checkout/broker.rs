@@ -122,7 +122,7 @@ pub async fn buy(
         ))
     })?;
 
-    require_broadcast_enabled(&state, "broker buys")?;
+    require_broadcast_enabled(&state, "broker buys").await?;
 
     let Some(signer) = state.transaction.direct_signer() else {
         return Err(ApiError::RelayerUnavailable(
@@ -398,7 +398,7 @@ pub async fn approve_mana_collections(
         None => U256::MAX,
     };
 
-    require_broadcast_enabled(&state, "MANA approvals")?;
+    require_broadcast_enabled(&state, "MANA approvals").await?;
     let Some(signer) = state.transaction.direct_signer() else {
         return Err(ApiError::RelayerUnavailable(
             "MANA approve requires the direct JSON-RPC signer (set META_TX_BROADCAST_ENABLED=true with RELAYER_PRIVATE_KEY_FILE + RPC_ENDPOINT_POLYGON); nothing was broadcast.".into(),
@@ -605,7 +605,7 @@ fn trade_delivered_token_id(
 /// the forward transaction hash once the token is in escrow custody; the
 /// row's status decides the rest exactly as a repeated [`buy`] does.
 pub async fn resume(state: &SharedState, key: &str) -> Result<String, ApiError> {
-    require_broadcast_enabled(state, "broker buys")?;
+    require_broadcast_enabled(state, "broker buys").await?;
     let Some(signer) = state.transaction.direct_signer() else {
         return Err(ApiError::RelayerUnavailable(
             "resuming a broker buy requires the direct JSON-RPC signer".into(),

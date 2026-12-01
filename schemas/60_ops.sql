@@ -18,11 +18,14 @@
 -- an economy broker purchase, reconciled on read.
 --
 -- Authority: the credits ledger, checkouts, authorizations and the operator
--- audit are LOCAL authority behind OPS_WRITES_ENABLED (default false; 503
--- envelope like src/social/writes.rs). The former `telemetry` schema (the
--- Sentry/Segment sink and its console) is retired: a database stamped before
--- the removal drops it through schemas/releases/telemetry-retired.sql;
--- client telemetry goes to Segment.
+-- audit use the owning route's write gate (OPS_WRITES_ENABLED defaults false;
+-- 503 envelope like src/social/writes.rs). Emergency relayer toggle/signer
+-- routes deliberately write shop.relayer_control and this audit even with
+-- DATA_WRITES_ENABLED and OPS_WRITES_ENABLED off, behind the economy bearer.
+-- Their committed control applies to every replica sharing this database.
+-- The former `telemetry` schema (the Sentry/Segment sink and its console) is
+-- retired: a database stamped before the removal drops it through
+-- schemas/releases/telemetry-retired.sql; client telemetry goes to Segment.
 --
 -- Domain agents append ONLY inside the `-- ==== section: ... ====` blocks at
 -- the end, after re-reading this file.

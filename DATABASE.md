@@ -2071,6 +2071,61 @@ recorded for a lease another claim took over changes nothing. The bootstrap
 defines the table; an existing database gains it from the object pass, so no
 step exists.
 
+## Shop broadcast control and pack admission
+
+The operator's broadcast admission control is one `shop.relayer_control` row,
+keyed by the checked `singleton = true` primary key. `enabled`,
+`signer_preference` (`auto`, `oz`, `direct`) and `revision` are read together
+by the relayer, broker, escrow and NAME paths on every replica.
+`shop::credits::settlement::Revoker` uses its own signer independently of this
+control. Reads occur at new broadcast authorization and operator status
+requests; edits are low-rate operator actions. The expected relation size is
+one row, with no secondary index. Production rates and latency are unmeasured.
+Reads and edits have a three-second client deadline. Each transaction sets a
+two-second SQL lock timeout and a 2.5-second statement timeout; these settings
+end with the transaction and do not affect the next pool borrower. Missing
+authority or database failure refuses new authorization.
+
+An edit locks the row, changes only its requested field, increments its
+revision and writes an `ops.admin_audit` record with domain `economy` through
+`shared::audit::record` in the same transaction. Concurrent toggle and preference
+edits cannot replace one another. The audit actor is the authenticated bearer
+principal `token:economy-admin`; caller-supplied identity headers are ignored.
+An audit insert failure aborts the transaction. An unconfirmed commit may have
+taken effect: the error instructs operators to re-read `GET /v1/admin/relayer`
+before retrying. The bootstrap seeds enabled and auto only when the table is
+created; the additive object pass does the same for an existing database and
+never resets an existing choice. No importer reads or writes this table.
+
+The toggle and signer routes deliberately remain emergency controls with both
+`DATA_WRITES_ENABLED=false` and `OPS_WRITES_ENABLED=false`. The economy admin
+bearer is still required. Their control and audit writes affect every replica
+sharing the database; a process must lack the economy credential to lack this
+operator authority. The write gates alone do not remove it.
+
+The successful read admits an operation; an off switch does not retract
+already-authorized external calls or chain transactions. The meta-transaction
+handler captures its provider once after quota reservation and uses that
+choice for dispatch. A refused control read releases the reservation and
+answers `not_sent`. Broker, escrow and NAME routes check enabled and retain
+their required direct signer. A local meta-transaction provider requires RPC
+signature verification regardless of the current control value.
+
+`credits.packs` remains the authority for pack admission. Each new Checkout
+Session, PaymentIntent or mock purchase selects its active `sku` by primary
+key. The read has a three-second client deadline, a 2.5-second statement limit
+and a two-second lock limit. SQL limits apply only to the read transaction,
+which ends before any Stripe request and restores the connection's settings.
+Unavailable authority refuses admission. That read admits the returned price,
+currency and credits; later edits do not change those terms. PaymentIntent
+responses include those admitted terms for clients to display before confirming
+payment. Display listings retain their independent memo. Settlement reads
+`credits.purchases` and checks the stored accepted amount, preserving earlier
+offers after repricing or deactivation. The Stripe request and purchase
+insertion order and idempotency keys stay unchanged. This adds one indexed
+lookup per admission, with no additional table or index. Production admission
+rates and latency are unmeasured.
+
 ## Credits checkout and broker claim edges
 
 A credits checkout line buys through the shop broker under the claim key

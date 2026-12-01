@@ -14,8 +14,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde_json::json;
 
-/// Every authoritative write of the operator slice answers 503 until this is
-/// set; the twin of `SOCIAL_WRITES_ENABLED`.
+/// Gated operator writes answer 503 until this is set; the twin of
+/// `SOCIAL_WRITES_ENABLED`. Authenticated emergency relayer controls remain open.
 pub const OPS_WRITES_ENABLED: &str = "OPS_WRITES_ENABLED";
 
 pub const WRITES_DISABLED_MESSAGE: &str =
@@ -107,10 +107,11 @@ pub fn guard_with(router: Router, gate: Gate) -> Router {
 /// and `Retry-After`; the reads keep answering. `POST /v1/payments/verify`
 /// reads a receipt and changes nothing, so it stays open, as do the
 /// economy's two relayer controls (`/v1/admin/relayer/{toggle,signer}`):
-/// they flip process-local atomics behind `CATALYRST_ECONOMY_ADMIN_TOKEN`
-/// and write no durable row, the social gate's `disconnect` rule, so an
-/// operator can pause broadcasting or pick the signer before turning
-/// writes on.
+/// they deliberately remain emergency authority behind
+/// `CATALYRST_ECONOMY_ADMIN_TOKEN`, even with DATA and OPS writes disabled.
+/// They write `shop.relayer_control` and `ops.admin_audit` atomically and affect
+/// every replica sharing the database. A process without this credential has
+/// no relayer operator authority. Write gates alone do not remove it.
 pub struct DataWrites;
 
 impl DataWrites {

@@ -37,7 +37,7 @@ fn main() -> ExitCode {
 #[cfg(windows)]
 mod doctor {
     use anyhow::{anyhow, bail, ensure, Context, Result};
-    use clap::{CommandFactory, FromArgMatches, Parser};
+    use clap::Parser;
     use serde::Deserialize;
     use std::env;
     use std::fs;
@@ -50,10 +50,10 @@ mod doctor {
     /// Check and install the tools this repository builds and tests with, at the versions
     /// tooling/versions.toml pins.
     #[derive(Parser)]
-    #[command(name = "windoctor", bin_name = r"tooling\windoctor.ps1")]
+    #[command(name = "windoctor", bin_name = r"tooling\windoctor.ps1", after_help = AFTER_HELP)]
     struct Cli {
         #[command(subcommand)]
-        command: Option<Subcommand>,
+        command: Subcommand,
     }
 
     #[derive(clap::Subcommand)]
@@ -61,7 +61,8 @@ mod doctor {
         /// Print each tool's required version, the version found, its status and how to install
         /// it.
         Check {
-            /// Areas or tool names to check; an area includes the core tools. All when empty.
+            /// Areas ([areas] in tooling/versions.toml) or tool names to check; an area includes
+            /// the core tools. All when empty.
             selection: Vec<String>,
         },
         /// Install the named tools. Each install prints its exact command and runs it only after
@@ -83,7 +84,7 @@ Make targets (Git Bash):
   make windoctor-install DEPS=all       install every missing or broken tool
   make windoctor-install                list the tool names, install nothing
 
-ToolStatus:
+Status:
   installed  present at the required version
   missing    not found
   broken     present but at another version, or its version probe fails
@@ -99,26 +100,13 @@ failed, 2 usage or manifest error.";
     }
 
     pub(super) fn run() -> Result<ExitCode> {
-        let root = repository_root();
-        let manifest = root.as_deref().map(Manifest::load);
-        // A manifest that does not load must not break the help.
-        let areas = match &manifest {
-            Some(Ok(manifest)) => areas_text(manifest),
-            _ => String::new(),
-        };
-        let mut command = Cli::command().after_help(format!("{AFTER_HELP}{areas}"));
-        let cli = Cli::from_arg_matches(&command.get_matches_mut())?;
-        let Some(subcommand) = cli.command else {
-            command.print_help()?;
-            return Ok(ExitCode::SUCCESS);
-        };
-        let (Some(root), Some(manifest)) = (root, manifest) else {
-            bail!("cannot find the repository root; run it from inside the checkout");
-        };
-        let manifest = manifest?;
-        match subcommand {
-            Subcommand::Check { selection } => check(&root, &manifest, &selection),
-            Subcommand::Install { tools } => install(&root, &manifest, &tools),
+        let cli = Cli::parse();
+        let root_path = repository_root_path()
+            .context("cannot find the repository root; run it from inside the checkout")?;
+        let manifest = Manifest::load(&root_path)?;
+        match cli.command {
+            Subcommand::Check { selection } => check(&root_path, &manifest, &selection),
+            Subcommand::Install { tools } => install(&root_path, &manifest, &tools),
         }
     }
 
@@ -184,8 +172,8 @@ failed, 2 usage or manifest error.";
     }
 
     impl Manifest {
-        fn load(root: &Path) -> Result<Manifest> {
-            let text = fs::read_to_string(root.join(MANIFEST)).context(MANIFEST)?;
+        fn load(root_path: &Path) -> Result<Manifest> {
+            let text = fs::read_to_string(root_path.join(MANIFEST)).context(MANIFEST)?;
             Manifest::parse(&text).context(MANIFEST)
         }
 
@@ -275,8 +263,8 @@ failed, 2 usage or manifest error.";
             }
         }
 
-        fn status(&self, root: &Path) -> (ToolStatus, String) {
-            match self.probe(root) {
+        fn status(&self, root_path: &Path) -> (ToolStatus, String) {
+            match self.probe(root_path) {
                 ProbeResult::Absent => (ToolStatus::Missing, "-".into()),
                 ProbeResult::Unusable(reason) => (ToolStatus::Broken, reason),
                 ProbeResult::Version(version) if self.accepts(&version) => {
@@ -286,13 +274,13 @@ failed, 2 usage or manifest error.";
             }
         }
 
-        fn probe(&self, root: &Path) -> ProbeResult {
+        fn probe(&self, root_path: &Path) -> ProbeResult {
             match self.kind.as_deref() {
                 Some("rustup") => rust_toolchain(self),
                 Some("cef") => cef_build(),
                 Some("chrome") => chrome(),
                 Some("git-bash") => match git_bash() {
-                    Some(path) => version_of(&[&path.to_string_lossy(), "--version"], root),
+                    Some(path) => version_of(&[&path.to_string_lossy(), "--version"], root_path),
                     None => ProbeResult::Absent,
                 },
                 Some("vswhere") => match &self.requires {
@@ -300,27 +288,27 @@ failed, 2 usage or manifest error.";
                     None => ProbeResult::Unusable("no `requires` in the manifest".into()),
                 },
                 Some("windows-sdk") => windows_sdk(),
-                Some("env-dir") => self.env_dir(root),
-                Some("cargo-target-dir") => cargo_target_dir(root),
+                Some("env-dir") => self.env_dir(root_path),
+                Some("cargo-target-dir") => cargo_target_dir(root_path),
                 Some(other) => ProbeResult::Unusable(format!("unknown probe kind `{other}`")),
-                None => self.run_probe(root),
+                None => self.run_probe(root_path),
             }
         }
 
-        fn run_probe(&self, root: &Path) -> ProbeResult {
+        fn run_probe(&self, root_path: &Path) -> ProbeResult {
             let Some(probe) = &self.probe else {
                 return ProbeResult::Unusable("no probe in the manifest".into());
             };
             let dir = self
                 .probe_dir
                 .as_ref()
-                .map_or(root.to_path_buf(), |dir| root.join(dir));
+                .map_or(root_path.to_path_buf(), |dir| root_path.join(dir));
             version_of(&probe.split_whitespace().collect::<Vec<_>>(), &dir)
         }
 
         /// The directory a variable names must hold `file`; the version is the probe's, or
         /// `present` without one.
-        fn env_dir(&self, root: &Path) -> ProbeResult {
+        fn env_dir(&self, root_path: &Path) -> ProbeResult {
             let (Some(variable), Some(file)) = (&self.env, &self.file) else {
                 return ProbeResult::Unusable(
                     "`env-dir` needs `env` and `file` in the manifest".into(),
@@ -342,7 +330,7 @@ failed, 2 usage or manifest error.";
                 return ProbeResult::Unusable(format!("{variable} has no {file}"));
             }
             if self.probe.is_some() {
-                self.run_probe(root)
+                self.run_probe(root_path)
             } else {
                 ProbeResult::Version("present".into())
             }
@@ -381,7 +369,7 @@ failed, 2 usage or manifest error.";
     // ---------------------------------------------------------------------------------------------
     // Commands
 
-    fn check(root: &Path, manifest: &Manifest, selection: &[String]) -> Result<ExitCode> {
+    fn check(root_path: &Path, manifest: &Manifest, selection: &[String]) -> Result<ExitCode> {
         if let Some(name) = selection.iter().find(|name| {
             !manifest.is_area(name) && !manifest.tools.iter().any(|t| &t.name == *name)
         }) {
@@ -400,7 +388,7 @@ failed, 2 usage or manifest error.";
             .iter()
             .filter(|tool| selected(tool))
             .map(|tool| {
-                let (status, found) = tool.status(root);
+                let (status, found) = tool.status(root_path);
                 let hint = if status == ToolStatus::Installed {
                     String::new()
                 } else {
@@ -432,7 +420,7 @@ failed, 2 usage or manifest error.";
         }
     }
 
-    fn install(root: &Path, manifest: &Manifest, names: &[String]) -> Result<ExitCode> {
+    fn install(root_path: &Path, manifest: &Manifest, names: &[String]) -> Result<ExitCode> {
         let tools = &manifest.tools;
         if names.is_empty() {
             println!("Nothing installed. Name the tools to install, or `all` for every missing or broken one:");
@@ -456,7 +444,7 @@ failed, 2 usage or manifest error.";
             .filter(|tool| everything || names.contains(&tool.name))
         {
             add_cargo_bin_to_path();
-            let (status, found) = tool.status(root);
+            let (status, found) = tool.status(root_path);
             if status == ToolStatus::Installed {
                 if !everything {
                     println!("{}: already installed ({found})", tool.name);
@@ -483,10 +471,10 @@ failed, 2 usage or manifest error.";
                 failed = true;
                 continue;
             }
-            match shell(&command).current_dir(root).status() {
+            match shell(&command).current_dir(root_path).status() {
                 Ok(exit) if exit.success() => {
                     add_cargo_bin_to_path();
-                    let (after, found) = tool.status(root);
+                    let (after, found) = tool.status(root_path);
                     println!("  {}: {} ({found})", tool.name, after.label());
                     // A later install may need this tool (cargo, npm, corepack).
                     match after {
@@ -520,25 +508,6 @@ failed, 2 usage or manifest error.";
         } else {
             ExitCode::SUCCESS
         })
-    }
-
-    /// The manifest's areas, each with its tools.
-    fn areas_text(manifest: &Manifest) -> String {
-        let mut text = format!("\n\nAreas ({MANIFEST}):");
-        for (area, description) in &manifest.areas {
-            let names: Vec<&str> = manifest
-                .tools
-                .iter()
-                .filter(|t| t.areas.contains(area))
-                .map(|t| t.name.as_str())
-                .collect();
-            text.push_str(&format!(
-                "\n  {area:<18} {description}\n  {:<18} {}",
-                "",
-                names.join(", ")
-            ));
-        }
-        text
     }
 
     fn print_table<const N: usize>(header: &[&str; N], rows: &[[String; N]]) {
@@ -819,11 +788,11 @@ failed, 2 usage or manifest error.";
     }
 
     /// The Explorer's target directory: CARGO_TARGET_DIR, else its workspace's `target`.
-    fn cargo_target_dir(root: &Path) -> ProbeResult {
+    fn cargo_target_dir(root_path: &Path) -> ProbeResult {
         let target = env::var_os("CARGO_TARGET_DIR")
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| root.join(r"rendering\bevy-explorer\source\target"));
+            .unwrap_or_else(|| root_path.join(r"rendering\bevy-explorer\source\target"));
         let target = std::path::absolute(&target).unwrap_or(target);
         let cargo_home = env::var_os("CARGO_HOME")
             .map(PathBuf::from)
@@ -868,21 +837,21 @@ failed, 2 usage or manifest error.";
 
     /// The repository root: DCL_ONE_ROOT, else the parent of this script's folder, else the nearest
     /// ancestor of the working directory that holds the manifest.
-    fn repository_root() -> Option<PathBuf> {
+    fn repository_root_path() -> Option<PathBuf> {
         let is_root = |dir: &Path| dir.join(MANIFEST).is_file();
-        if let Some(root) = env::var_os("DCL_ONE_ROOT")
+        if let Some(root_path) = env::var_os("DCL_ONE_ROOT")
             .map(PathBuf::from)
             .filter(|dir| is_root(dir))
         {
-            return Some(root);
+            return Some(root_path);
         }
         if let Some(script) = env::var_os("RUST_SCRIPT_PATH").map(PathBuf::from) {
-            if let Some(root) = script
+            if let Some(root_path) = script
                 .parent()
                 .and_then(Path::parent)
                 .filter(|dir| is_root(dir))
             {
-                return Some(root.to_path_buf());
+                return Some(root_path.to_path_buf());
             }
         }
         env::current_dir()
@@ -1044,8 +1013,8 @@ failed, 2 usage or manifest error.";
 
         #[test]
         fn the_manifest_loads() {
-            let root = repository_root().expect("run the tests inside the checkout");
-            let manifest = Manifest::load(&root).unwrap();
+            let root_path = repository_root_path().expect("run the tests inside the checkout");
+            let manifest = Manifest::load(&root_path).unwrap();
             assert!(manifest
                 .tools
                 .iter()

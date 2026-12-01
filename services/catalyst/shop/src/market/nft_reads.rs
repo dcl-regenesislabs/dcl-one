@@ -361,10 +361,10 @@ enum ReadConnError {
     Pool(sqlx::Error),
 }
 
-/// The connection a read of `sources` for `f` runs on: the snapshot of
-/// `land`'s index when it reads LAND (unavailable on a network without
-/// LAND), else a read-only snapshot; on either the nft index is checked
-/// again ([`check_nft`]).
+/// The connection a read of `sources` for `f` runs on: the snapshot of the
+/// index of the state's LAND network (`ETH_NETWORK`'s registries) when it
+/// reads LAND (unavailable on a network without LAND), else a read-only
+/// snapshot; on either the nft index is checked again ([`check_nft`]).
 async fn open_read_conn(
     state: &MarketplaceState,
     f: &NftFilters,
@@ -508,7 +508,8 @@ pub(crate) fn nft_prices_not_ready(e: &str) -> Option<(Source, &str)> {
 }
 
 /// `Err(envelope)` unless every index `sources` needs for `f` is published;
-/// LAND reads the index of `land`'s registries (`ETH_NETWORK`'s).
+/// LAND reads the index of the state's LAND network (`ETH_NETWORK`'s
+/// registries).
 pub async fn require_ready(
     state: &MarketplaceState,
     f: &NftFilters,

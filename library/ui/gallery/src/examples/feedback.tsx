@@ -307,6 +307,22 @@ export const feedbackEntries: GalleryEntry[] = [
         )
       },
       {
+        id: 'drawer',
+        title: 'Drawer layout: a side panel at the right edge',
+        render: () => (
+          <ModalDemo
+            trigger="Open drawer"
+            layout="drawer"
+            title="Filters"
+            closeLabel="Close filters"
+          >
+            <p className={textClasses.bodyMd} style={{ margin: 0 }}>
+              Category
+            </p>
+          </ModalDemo>
+        )
+      },
+      {
         id: 'detail',
         title: 'Detail layout: an 880px card under an edge-to-edge cover',
         render: () => (

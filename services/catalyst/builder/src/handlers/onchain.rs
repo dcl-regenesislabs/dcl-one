@@ -95,6 +95,7 @@ mod tests {
     #[tokio::test]
     async fn a_failing_subgraph_is_a_5xx_not_an_empty_200() {
         let settings = crate::chain_index::IndexSettings {
+            eth_collections_subgraph_url: Some("https://subgraph.invalid/eth".to_string()),
             matic_collections_subgraph_url: Some("https://subgraph.invalid/graphql".to_string()),
             ..crate::chain_index::IndexSettings::for_tests()
         };
@@ -112,6 +113,67 @@ mod tests {
         .await
         .unwrap_err();
         assert!(err.status() >= 500, "{err}");
+    }
+
+    /// The address reads merge both networks' rows, so a node reading one
+    /// collections subgraph of two (a mirror for one handed-back network)
+    /// answers 503, never one network's rows as the whole answer, and reads
+    /// nothing. With both readers, each subgraph is read.
+    #[tokio::test]
+    async fn the_address_reads_need_both_collections_readers() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use crate::tests::support::{empty_collections_graph, market_reading};
+        let (eth_hits, matic_hits) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let eth = empty_collections_graph(eth_hits.clone()).await;
+        let matic = empty_collections_graph(matic_hits.clone()).await;
+        for (only_eth, only_matic) in [(Some(eth.clone()), None), (None, Some(matic.clone()))] {
+            let state = state_without_db(Some(market_reading(only_eth, only_matic))).await;
+            let err = get_address_collections(State(state.clone()), Path(ADDR.to_string()))
+                .await
+                .expect_err("one reader of two is unavailable, not a partial list");
+            assert_eq!(err.status(), 503);
+            let err = get_address_items(
+                State(state),
+                Path(ADDR.to_string()),
+                Query(ItemsParams::default()),
+            )
+            .await
+            .expect_err("one reader of two is unavailable, not a partial list");
+            assert_eq!(err.status(), 503);
+        }
+        assert_eq!(
+            (
+                eth_hits.load(Ordering::SeqCst),
+                matic_hits.load(Ordering::SeqCst)
+            ),
+            (0, 0),
+            "a refused read queries no subgraph"
+        );
+
+        let state = state_without_db(Some(market_reading(Some(eth), Some(matic)))).await;
+        let Json(collections) =
+            get_address_collections(State(state.clone()), Path(ADDR.to_string()))
+                .await
+                .expect("both readers answer");
+        assert!(collections.data.is_empty());
+        let Json(items) = get_address_items(
+            State(state),
+            Path(ADDR.to_string()),
+            Query(ItemsParams::default()),
+        )
+        .await
+        .expect("both readers answer");
+        assert!(items.data.is_empty());
+        assert!(
+            eth_hits.load(Ordering::SeqCst) >= 2,
+            "Ethereum read for both routes"
+        );
+        assert!(
+            matic_hits.load(Ordering::SeqCst) >= 2,
+            "Polygon read for both routes"
+        );
     }
 
     #[tokio::test]

@@ -45,7 +45,7 @@ describe('?gateway=', () => {
     const m = await import('../lib/baseDomain')
     expect(m.serviceUrl('events')).toBe('https://gateway.example.test/events')
     expect(m.serviceUrl('places')).toBe('https://places.decentraland.org')
-    expect(m.serviceUrl('storage')).toBe('https://storage.decentraland.org')
+    expect(m.serviceUrl('reels')).toBe('https://decentraland.org/reels')
     const { untrustedLaunchParams } = await import('../lib/launchGate')
     expect(untrustedLaunchParams({ native: false }).map((p) => p.name)).toEqual(['gateway'])
     expect(m.nativeProfileImage('https://profile-images.decentraland.org/a%2Fb?q=1')).toBe(

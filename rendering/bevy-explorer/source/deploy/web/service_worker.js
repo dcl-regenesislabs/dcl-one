@@ -66,6 +66,11 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
+    if (request.destination === 'worker' && new URL(request.url).pathname.endsWith('/sandbox_worker.bundle.js')) {
+        event.respondWith(addSandboxPolicy(request));
+        return;
+    }
+
     // Same-origin page loads: isolate the app, and keep the shell that embeds it unisolated
     if (request.mode === 'navigate' || request.destination === 'document') {
         event.respondWith(addCrossOriginIsolationHeaders(request));
@@ -420,6 +425,24 @@ async function trimContentCache(capBytes, quotaError, usedNow = [], keepAlive = 
     if (quotaError) keepAlive(pruned);
     else await pruned;
     return report;
+}
+
+// The sandbox bundle is self-contained. Evaluation and wasm stay available, and
+// the worker can connect through the scene fetch and WebSocket.
+const SANDBOX_POLICY = "default-src 'none'; script-src 'unsafe-eval' 'wasm-unsafe-eval'; " +
+    'connect-src http: https: ws: wss: data: blob:';
+
+async function addSandboxPolicy(request) {
+    const response = await fetch(request);
+    // A copied response uses the request URL. Preserve redirects and let the sandbox check its policy.
+    if (response.redirected) return response;
+    const headers = new Headers(response.headers);
+    headers.append('Content-Security-Policy', SANDBOX_POLICY);
+    return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+    });
 }
 
 /**

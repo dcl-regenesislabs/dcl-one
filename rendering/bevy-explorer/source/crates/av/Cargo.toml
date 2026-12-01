@@ -45,6 +45,8 @@ web-sys = { workspace = true, optional = true, features = [
   "HtmlVideoElement",
   "HtmlCollection",
   "AudioContext",
+  "AudioContextState",
+  "BaseAudioContext",
   "AudioBuffer",
   "AudioBufferSourceNode",
   "AudioScheduledSourceNode",
@@ -66,6 +68,7 @@ wasm-bindgen-futures = { workspace = true }
 ffmpeg-next = "6.0.0"
 
 [dev-dependencies]
+test_logging = { workspace = true }
 wasm-bindgen-test = { workspace = true }
 js-sys = { workspace = true }
 

@@ -4,16 +4,39 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use dcl_metrics::{CounterFamily, Descriptor};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::super::Shared;
 use super::http_cache;
+
+/// Tile bodies built at once. A build holds the projected grid as JSON
+/// values and then its serialized body, and each distinct bbox or projection
+/// is a key of its own, so the per-key flight alone does not bound them.
+pub(super) const MAX_CONCURRENT_BUILDS: usize = 2;
+/// How long a miss waits for its key's build and a build slot, together,
+/// before it answers 503.
+const BUILD_QUEUE_WAIT: Duration = Duration::from_secs(10);
+
+const BUILDS_BUSY: CounterFamily<0> = CounterFamily::new(
+    "dcl_map_tile_builds_busy_total",
+    "Tile body misses refused because no build could start in time.",
+    None,
+    &[],
+);
+pub const FAMILIES: &[Descriptor] = &[BUILDS_BUSY.descriptor];
+
+fn builder_busy() -> Response {
+    BUILDS_BUSY.handle([]).increment(1);
+    super::busy("tile builder busy")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -340,7 +363,7 @@ fn cached_json(body: Arc<Vec<u8>>, last: i64, key: &str) -> Response {
     let mut resp = (
         StatusCode::OK,
         [(header::CONTENT_TYPE, "application/json")],
-        body.as_ref().clone(),
+        super::shared_body(body),
     )
         .into_response();
     let etag = http_cache::etag_for(last, key);
@@ -385,12 +408,21 @@ async fn serve_tiles(
     if let Some(body) = state.map.cached_tiles(&key) {
         return cached_json(body, last, &key);
     }
-    // Concurrent misses on one key build it once.
+    // Concurrent misses on one key build it once. One deadline covers the
+    // wait behind that build and the wait for a slot: the misses queued
+    // behind a build that gives up answer with it, not one wait later each.
+    let deadline = tokio::time::Instant::now() + BUILD_QUEUE_WAIT;
     let flight = state.map.tiles_flight(&key);
-    let _building = flight.lock().await;
+    let Ok(_building) = tokio::time::timeout_at(deadline, flight.lock()).await else {
+        return builder_busy();
+    };
     if let Some(body) = state.map.cached_tiles(&key) {
         return cached_json(body, last, &key);
     }
+    let Ok(Ok(_slot)) = tokio::time::timeout_at(deadline, state.map.tile_builds().acquire()).await
+    else {
+        return builder_busy();
+    };
     state.map.count_tiles_build();
     let mut map = Map::new();
     for (id, value) in filter_tiles(&grid.tiles, q) {
@@ -704,5 +736,44 @@ mod tests {
             assert_eq!(call.await.unwrap(), StatusCode::OK);
         }
         assert_eq!(state.map.tiles_builds(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn misses_with_every_build_slot_taken_answer_503_at_one_deadline() {
+        let state = crate::api::tests_support::state_without_db().await;
+        state.map.set(super::super::Grid::from_tiles(
+            HashMap::from([(coords_to_id(0, 0), owned_tile())]),
+            1,
+            chrono::Utc::now().naive_utc(),
+        ));
+        let recorder = dcl_metrics::PrometheusBuilder::new().build_recorder();
+        let _recording = dcl_metrics::set_default_local_recorder(&recorder);
+        let _taken = state
+            .map
+            .tile_builds()
+            .acquire_many(u32::try_from(MAX_CONCURRENT_BUILDS).unwrap())
+            .await
+            .unwrap();
+        let started = tokio::time::Instant::now();
+        // Three misses on one key: two wait behind the first one's flight.
+        let (headers, q) = (HeaderMap::new(), HashMap::new());
+        let misses =
+            futures::future::join_all((0..3).map(|_| serve_tiles(&state, &headers, &q, false)))
+                .await;
+        assert_eq!(started.elapsed(), BUILD_QUEUE_WAIT);
+        for resp in misses {
+            assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-store");
+            assert_eq!(resp.headers()[header::RETRY_AFTER], "5");
+        }
+        assert_eq!(state.map.tiles_builds(), 0);
+        let scrape = recorder.handle().render();
+        assert!(
+            scrape
+                .lines()
+                .any(|line| line.starts_with("dcl_map_tile_builds_busy_total")
+                    && line.ends_with(" 3")),
+            "{scrape}"
+        );
     }
 }

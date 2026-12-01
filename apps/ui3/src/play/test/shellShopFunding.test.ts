@@ -51,7 +51,7 @@ function memoryStorage(): Storage {
 }
 
 /** The shell's purchase with its live links, loaded on a page Sites serves at `search`, the balance short. */
-async function shortOnSites(search: string) {
+async function shortOnSites(search: string, buyCredits?: (purchaseDialogOpen: boolean) => boolean): Promise<URL | null> {
   vi.resetModules()
   window.__DCL_PUBLIC__ = {}
   window.history.replaceState(null, '', search)
@@ -67,6 +67,7 @@ async function shortOnSites(search: string) {
     ui: { show: (view, handlers) => void shown.push({ view, handlers }), hide: () => {} },
     post: () => {},
     openExternal,
+    buyCredits: buyCredits && (() => buyCredits(shell.dialogOpen())),
     signIn: vi.fn(),
     // Everything but the links, which stay the live ones under test.
     services: {
@@ -88,6 +89,7 @@ async function shortOnSites(search: string) {
   await shell.request('shop.buy', { v: SHOP_PROTOCOL, items: [{ contract: CONTRACT, itemId: String(ITEM), quantity: 1 }], method: 'credits' })
   await vi.waitFor(() => expect(shown.at(-1)?.view.step).toBe('insufficient'), { timeout: 3000 })
   shown.at(-1)!.handlers.onBuyCredits?.()
+  if (openExternal.mock.calls.length === 0) return null
   expect(openExternal).toHaveBeenCalledOnce()
   return new URL(openExternal.mock.calls[0][0] as string)
 }
@@ -100,13 +102,28 @@ afterEach(() => {
 
 describe('BUY CREDITS from the in-world Shop', () => {
   it('opens this site’s Credits page while the Explorer runs against another deployment', async () => {
-    const opened = await shortOnSites('/?baseDomain=decentraland.org')
+    const opened = (await shortOnSites('/?baseDomain=decentraland.org'))!
     expect(opened.origin).toBe(window.location.origin)
     expect(opened.pathname).toBe('/shop/credits')
   })
 
+  it('opens the shell’s own Buy Credits where it opens, once the purchase dialog is closed, and no page', async () => {
+    const dialogWasOpen: boolean[] = []
+    const opened = await shortOnSites('/', (open) => {
+      dialogWasOpen.push(open)
+      return true
+    })
+    expect(opened).toBeNull()
+    expect(dialogWasOpen).toEqual([false])
+  })
+
+  it('opens the Credits page when the shell’s Buy Credits can’t open', async () => {
+    const opened = await shortOnSites('/', () => false)
+    expect(opened?.pathname).toBe('/shop/credits')
+  })
+
   it('opens this site’s Credits page with no other deployment selected', async () => {
-    const opened = await shortOnSites('/')
+    const opened = (await shortOnSites('/'))!
     expect(`${opened.origin}${opened.pathname}`).toBe(`${window.location.origin}/shop/credits`)
   })
 })

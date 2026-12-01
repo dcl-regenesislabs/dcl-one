@@ -68,6 +68,12 @@ fragment, and startup refuses any other value, naming the variable.
 - Empty, the island posture, answers `/entities/active` and `/entities/versions`
   with `200 []`, `/denylist` with the node's own rows, and the other reads with 503.
 
+`GET /worlds/{world_name}/manifest` is answered from the node's own scenes: for a world whose scenes this node publishes (an active `explore.world_scene_place`
+row bound to a local deployment, not a mirrored copy) it returns the union of their
+parcels, in x then y order, with the world's spawn, as the Registry's own answer is
+shaped. Any other world, and a name the Registry refuses, is forwarded. A source is
+not needed for the local answer.
+
 ## Local denylist
 
 `GET /denylist` merges the source's list with the node's `content.denylist` rows,

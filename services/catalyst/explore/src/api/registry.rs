@@ -13,6 +13,14 @@
 //! `GET /denylist` merges the source's list with this node's
 //! `content.denylist` rows ([`denylist`]), cached briefly in [`LocalDenylist`].
 //!
+//! `GET /worlds/{world_name}/manifest` ([`world_manifest`]) answers from this
+//! node's own scenes when the node publishes the world itself: the union of
+//! the parcels of the world's active `explore.world_scene_place` rows whose
+//! scene and world row are local (not a mirrored copy), with the world's
+//! stored spawn. Any other world, a name the Registry would refuse and a
+//! node without a local scene is forwarded as every other read. The local
+//! answer needs no source; a database failure is the `502` of a failed source.
+//!
 //! The boot reads check the Registry's request rule first, with every source
 //! ([`pointers_rule`]): a body without a non-empty `pointers` answers the
 //! Registry's `400 {"ok":false,"message":"No pointers provided"}` (`ids` is
@@ -33,11 +41,12 @@
 //! `/health/startup`) and holds the prefix's fallback, so a path neither half
 //! routes still gets the Registry's CORS and its `404 Not found`.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use crate::shared::routing::{erase, get, post};
-use axum::extract::{DefaultBodyLimit, OriginalUri, State};
+use axum::extract::{DefaultBodyLimit, OriginalUri, Path, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
@@ -90,7 +99,7 @@ pub fn routes(state: Shared) -> Router {
         )
         .route("/entities/status", get(read))
         .route("/entities/status/{id}", get(read))
-        .route("/worlds/{world_name}/manifest", get(read))
+        .route("/worlds/{world_name}/manifest", get(world_manifest))
         .route("/denylist", get(denylist))
         .route("/queues/status", get(read))
         .route("/status", get(status))
@@ -416,6 +425,106 @@ async fn read(
         Ok(answer) => answer.into_response(),
         Err(response) => response,
     }
+}
+
+/// `GET /worlds/{world_name}/manifest`: this node's layout for a world it
+/// publishes, else the source's answer. The occupied parcels and the spawn
+/// are what a client reads to ask for the world's scenes, so a forwarded
+/// layout of other scenes would send it to the wrong parcels. The answer is
+/// never cached: a publish changes it.
+async fn world_manifest(
+    State(state): State<Shared>,
+    Path(name): Path<String>,
+    OriginalUri(original_uri): OriginalUri,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let scenes = match world_key(&name) {
+        Some(key) => match local_scenes(&state.pool, &key).await {
+            Ok(scenes) => scenes,
+            Err(error) => {
+                tracing::warn!(%error, "world manifest read failed");
+                return message(StatusCode::BAD_GATEWAY, "Registry service unavailable");
+            }
+        },
+        None => Vec::new(),
+    };
+    if let Some(manifest) = local_manifest(&scenes) {
+        return ([(header::CACHE_CONTROL, "no-store")], Json(manifest)).into_response();
+    }
+    read(State(state), OriginalUri(original_uri), method, uri, headers, body).await
+}
+
+/// The key `explore.world_scene_place` stores for a name the Registry
+/// accepts (`^[a-zA-Z0-9-]+(\.dcl)?\.eth$`): the name in lower case. Any other
+/// name is the source's to answer.
+fn world_key(name: &str) -> Option<String> {
+    let label = name.strip_suffix(".eth")?;
+    let label = label.strip_suffix(".dcl").unwrap_or(label);
+    (!label.is_empty() && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        .then(|| name.to_ascii_lowercase())
+}
+
+/// The parcels and the world's stored spawn of each active scene this node
+/// publishes in the world: the identity bound to its live deployment, and
+/// neither the scene nor the world a mirrored copy.
+async fn local_scenes(
+    pool: &sqlx::PgPool,
+    key: &str,
+) -> sqlx::Result<Vec<(Vec<String>, Option<String>)>> {
+    use crate::places::scene_identity::{BOUND_WORLD_SCENE_FROM, LOCAL_WORLD_SCENE};
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT p.parcels, w.spawn_coordinates {BOUND_WORLD_SCENE_FROM} \
+         WHERE p.world_name = $1 AND {LOCAL_WORLD_SCENE}"
+    )))
+    .bind(key)
+    .fetch_all(pool)
+    .await
+}
+
+/// A parcel or spawn as `x,y` integers.
+fn coordinate(text: &str) -> Option<(i32, i32)> {
+    let (x, y) = text.split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
+/// The Registry's manifest of a world from its scenes' parcels (each parcel
+/// once, by x then y) and its stored spawn. The spawn is the stored one when
+/// it lies inside the bounds of the occupied parcels, else the occupied parcel
+/// nearest their centroid (the first of equals). `None` without a parcel.
+fn local_manifest(scenes: &[(Vec<String>, Option<String>)]) -> Option<Value> {
+    let occupied: BTreeSet<(i32, i32)> = scenes
+        .iter()
+        .flat_map(|(parcels, _)| parcels)
+        .filter_map(|parcel| coordinate(parcel))
+        .collect();
+    let (x0, x1) = (occupied.first()?.0, occupied.last()?.0);
+    let ys = || occupied.iter().map(|&(_, y)| y);
+    let (y0, y1) = (ys().min()?, ys().max()?);
+    let count = i128::try_from(occupied.len()).ok()?;
+    let (mut sum_x, mut sum_y) = (0i128, 0i128);
+    for &(x, y) in &occupied {
+        sum_x += i128::from(x);
+        sum_y += i128::from(y);
+    }
+    // The squared distance to the centroid, scaled by the parcel count.
+    let off_centre = |&(x, y): &(i32, i32)| {
+        (count * i128::from(x) - sum_x).pow(2) + (count * i128::from(y) - sum_y).pow(2)
+    };
+    let nearest = *occupied.iter().min_by_key(|&p| off_centre(p))?;
+    let stored = scenes
+        .first()
+        .and_then(|(_, spawn)| spawn.as_deref())
+        .and_then(coordinate)
+        .filter(|&(x, y)| (x0..=x1).contains(&x) && (y0..=y1).contains(&y));
+    let (x, y) = stored.unwrap_or(nearest);
+    Some(json!({
+        "occupied": occupied.iter().map(|(x, y)| format!("{x},{y}")).collect::<Vec<_>>(),
+        "spawn_coordinate": {"x": x, "y": y},
+        "total": occupied.len(),
+    }))
 }
 
 /// How long [`LocalDenylist`] serves one read of `content.denylist`: the
@@ -1310,5 +1419,276 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    fn scenes_of(scenes: &[&[&str]], spawn: Option<&str>) -> Vec<(Vec<String>, Option<String>)> {
+        scenes
+            .iter()
+            .map(|parcels| {
+                (
+                    parcels.iter().map(|parcel| parcel.to_string()).collect(),
+                    spawn.map(str::to_string),
+                )
+            })
+            .collect()
+    }
+
+    fn manifest_of(scenes: &[&[&str]], spawn: Option<&str>) -> Value {
+        super::local_manifest(&scenes_of(scenes, spawn)).unwrap()
+    }
+
+    /// The union of the scenes' parcels, each once and ordered by x then y;
+    /// the spawn is the stored one inside the occupied bounds, else the
+    /// occupied parcel nearest their centroid, the first of equals.
+    #[test]
+    fn local_manifest_is_the_sorted_union_with_the_registrys_spawn() {
+        assert_eq!(
+            manifest_of(
+                &[
+                    &["-10,-8", "-9,-7"],
+                    &["-9,-8", "-9,-11", "-10,-7", "-9,-7"],
+                ],
+                Some("-10,-8"),
+            ),
+            json!({
+                "occupied": ["-10,-8", "-10,-7", "-9,-11", "-9,-8", "-9,-7"],
+                "spawn_coordinate": {"x": -10, "y": -8},
+                "total": 5,
+            })
+        );
+        let row: &[&[&str]] = &[&["0,0", "1,0", "2,0"]];
+        for (spawn, at) in [
+            (None, 1),
+            (Some("2,0"), 2),
+            (Some("9,9"), 1),
+            (Some("nowhere"), 1),
+        ] {
+            assert_eq!(
+                manifest_of(row, spawn)["spawn_coordinate"],
+                json!({"x": at, "y": 0}),
+                "{spawn:?}"
+            );
+        }
+        // Inside the bounds of the occupied parcels, though not occupied.
+        assert_eq!(
+            manifest_of(&[&["0,0", "2,0", "0,2"]], Some("2,2"))["spawn_coordinate"],
+            json!({"x": 2, "y": 2})
+        );
+        assert_eq!(
+            manifest_of(&[&["10,10", "0,0"]], None)["spawn_coordinate"],
+            json!({"x": 0, "y": 0})
+        );
+        assert!(super::local_manifest(&[]).is_none());
+        assert!(super::local_manifest(&scenes_of(&[&["bad"]], None)).is_none());
+    }
+
+    /// The names the Registry accepts (`^[a-zA-Z0-9-]+(\.dcl)?\.eth$`), in
+    /// lower case; anything else is left to the source.
+    #[test]
+    fn world_key_is_the_lowercase_of_a_name_the_registry_accepts() {
+        for (name, key) in [
+            ("Example.dcl.eth", "example.dcl.eth"),
+            ("example.eth", "example.eth"),
+            ("EX-1.dcl.eth", "ex-1.dcl.eth"),
+        ] {
+            assert_eq!(super::world_key(name).as_deref(), Some(key), "{name}");
+        }
+        for name in [
+            "not_a_world",
+            "example",
+            "a.b.dcl.eth",
+            ".dcl.eth",
+            ".eth",
+            "..",
+            "ex ample.dcl.eth",
+        ] {
+            assert_eq!(super::world_key(name), None, "{name}");
+        }
+    }
+
+    /// Without a database the local read fails as a failed source does, and a
+    /// name the Registry refuses never reaches the database.
+    #[tokio::test]
+    async fn world_manifest_database_failure_is_the_source_failure() {
+        let (app, _) = denylist_app(String::new()).await;
+        let (status, _, bytes) =
+            denylist_request(&app, "GET", "/worlds/example.dcl.eth/manifest", false).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({"ok":false,"message":"Registry service unavailable"})
+        );
+        let (status, _, _) =
+            denylist_request(&app, "GET", "/worlds/not_a_world/manifest", false).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    const SOURCE_MANIFEST: &str =
+        r#"{"occupied":["7,7"],"spawn_coordinate":{"x":7,"y":7},"total":1}"#;
+
+    /// A Registry source that counts its reads and answers one fixed layout.
+    async fn counting_source() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::future::IntoFuture;
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = hits.clone();
+        let source = axum::Router::new().fallback(move || {
+            let counted = counted.clone();
+            async move {
+                counted.fetch_add(1, Ordering::Relaxed);
+                (
+                    [(axum::http::header::CONTENT_TYPE, "application/json")],
+                    SOURCE_MANIFEST,
+                )
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(axum::serve(listener, source).into_future());
+        (format!("http://{addr}"), hits)
+    }
+
+    /// One scene standing in `world`, with its place identity, as a publish
+    /// (or, with a `mirror` source, a mirror pass) leaves them.
+    async fn host_scene(
+        pool: &sqlx::PgPool,
+        world: &str,
+        entity: &str,
+        parcels: &[&str],
+        mirror: Option<&str>,
+    ) {
+        let parcels: Vec<String> = parcels.iter().map(|parcel| parcel.to_string()).collect();
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO worlds.worlds (name, mirror_source) VALUES ($1, $2) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(world)
+        .bind(mirror)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO worlds.world_scenes \
+             (world_name, entity_id, deployment_auth_chain, entity, deployer, parcels, size, \
+              mirror_source) \
+             VALUES ($1, $2, '[]', '{}', '0xaa', $3, 1, $4)",
+        )
+        .bind(world)
+        .bind(entity)
+        .bind(&parcels)
+        .bind(mirror)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        crate::places::scene_identity::assign(&mut tx, world, entity, &parcels)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// An undeploy: the scene row goes and its identity retires.
+    async fn retire_scene(pool: &sqlx::PgPool, world: &str, entity: &str) {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("DELETE FROM worlds.world_scenes WHERE world_name = $1 AND entity_id = $2")
+            .bind(world)
+            .bind(entity)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        crate::places::scene_identity::retire_orphans(&mut tx, &[world.to_string()])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// A world published here is answered from its active scenes, whatever
+    /// the case of the name, without asking the source; a world without one,
+    /// one this node only mirrors and a name the Registry refuses are
+    /// forwarded and answered as the source answers.
+    #[tokio::test]
+    async fn world_manifest_is_local_for_worlds_published_here_and_forwarded_otherwise() {
+        let Some(db) = super::super::tests_support::scratch_database().await else {
+            return;
+        };
+        let pool = db.pool.clone();
+        let (source, hits) = counting_source().await;
+        let mut settings = super::super::Settings::for_tests(super::super::Sources::defaults());
+        settings.sources.registry = source;
+        let state = super::super::tests::node_on_pool_state(settings, pool.clone()).await;
+        let app = super::routes(state);
+
+        host_scene(&pool, "example.dcl.eth", "scene-a", &["0,0", "1,0"], None).await;
+        host_scene(&pool, "example.dcl.eth", "scene-b", &["5,5"], None).await;
+        host_scene(&pool, "example.dcl.eth", "scene-gone", &["9,9"], None).await;
+        retire_scene(&pool, "example.dcl.eth", "scene-gone").await;
+        sqlx::query("UPDATE worlds.worlds SET spawn_coordinates = '1,0' WHERE name = $1")
+            .bind("example.dcl.eth")
+            .execute(&pool)
+            .await
+            .unwrap();
+        host_scene(
+            &pool,
+            "plain.dcl.eth",
+            "scene-c",
+            &["0,0", "1,0", "2,0"],
+            None,
+        )
+        .await;
+
+        for name in ["Example.dcl.eth", "example.dcl.eth"] {
+            let path = format!("/worlds/{name}/manifest");
+            let (status, headers, bytes) = denylist_request(&app, "GET", &path, false).await;
+            assert_eq!(status, StatusCode::OK, "{name}");
+            assert_eq!(headers["content-type"], "application/json");
+            assert_eq!(headers["cache-control"], "no-store");
+            assert_eq!(
+                serde_json::from_slice::<Value>(&bytes).unwrap(),
+                json!({
+                    "occupied": ["0,0", "1,0", "5,5"],
+                    "spawn_coordinate": {"x": 1, "y": 0},
+                    "total": 3,
+                }),
+                "{name}"
+            );
+        }
+        let (status, _, bytes) =
+            denylist_request(&app, "HEAD", "/worlds/example.dcl.eth/manifest", false).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(bytes.is_empty());
+        let (_, _, bytes) =
+            denylist_request(&app, "GET", "/worlds/plain.dcl.eth/manifest", false).await;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap()["spawn_coordinate"],
+            json!({"x": 1, "y": 0}),
+            "no stored spawn: the occupied parcel nearest the centroid"
+        );
+        assert_eq!(hits.load(Ordering::Relaxed), 0);
+
+        host_scene(&pool, "retired.dcl.eth", "scene-d", &["3,3"], None).await;
+        retire_scene(&pool, "retired.dcl.eth", "scene-d").await;
+        host_scene(
+            &pool,
+            "mirrored.dcl.eth",
+            "scene-e",
+            &["4,4"],
+            Some("https://worlds.example"),
+        )
+        .await;
+        for (read, name) in [
+            "retired.dcl.eth",
+            "unknown.dcl.eth",
+            "mirrored.dcl.eth",
+            "not_a_world",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = format!("/worlds/{name}/manifest");
+            let (status, _, bytes) = denylist_request(&app, "GET", &path, false).await;
+            assert_eq!(status, StatusCode::OK, "{name}");
+            assert_eq!(bytes, SOURCE_MANIFEST.as_bytes(), "{name}");
+            assert_eq!(hits.load(Ordering::Relaxed), read + 1, "{name}");
+        }
+        db.teardown().await;
     }
 }

@@ -4236,7 +4236,8 @@ async fn registry_native_routes_preserve_wire_contract_and_replace_untrusted_ori
         ("POST", "/entities/versions"),
         ("GET", "/entities/status"),
         ("GET", "/entities/status/bafytest"),
-        ("GET", "/worlds/Test.dcl.eth/manifest"),
+        // A name the Registry refuses is forwarded; a hosted world is answered here.
+        ("GET", "/worlds/not_a_world/manifest"),
         ("GET", "/denylist"),
         ("GET", "/queues/status"),
     ] {

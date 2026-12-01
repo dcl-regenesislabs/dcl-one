@@ -2257,6 +2257,21 @@ so changes to scene eligibility may remain cached until expiry. GET and batch
 POST use the same resolver; photo privacy, review and deletion filters apply
 after resolution. Production lookup rates and latency have not been measured.
 
+## Registry world manifest
+
+`GET /asset-bundle-registry/worlds/{world_name}/manifest` answers from this
+node's own scenes when the node publishes the world, and is forwarded to the
+Registry source otherwise. One read through the existing explore pool takes, for
+the lower-cased name, each active `explore.world_scene_place` row bound to its
+live `worlds.world_scenes` deployment and parent `worlds.worlds` row
+(`places::scene_identity::BOUND_WORLD_SCENE_FROM`) where neither scene nor world
+is a mirrored copy (`mirror_source IS NULL`). It returns the row's `parcels` and
+the world's `spawn_coordinates`. No rows means the request is forwarded. The
+route runs once when a client enters a world; the unique `(world_name,
+entity_id)` index of active identities bounds the read to the world's scenes,
+so no table, index, cache or setting is added. The answer carries
+`Cache-Control: no-store`. A read error answers `502`, never another layout.
+
 ## Wallet rental reads
 
 `GET /v1/rentals/{address}` reads `shop.chain_cursor` and

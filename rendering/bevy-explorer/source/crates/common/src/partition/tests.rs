@@ -34,6 +34,15 @@ fn distance_is_to_the_nearest_edge_not_the_corner() {
 }
 
 #[test]
+fn the_behind_test_applies_only_to_a_near_level_camera() {
+    assert!(behind_test_applies(Vec3::NEG_Z));
+    assert!(behind_test_applies(Vec3::new(0.0, -0.4, -0.9).normalize()));
+    // a ground-plane behind test misses what is on screen beneath or above the camera
+    assert!(!behind_test_applies(Vec3::new(0.0, -0.8, -0.6)));
+    assert!(!behind_test_applies(Vec3::new(0.0, 0.8, 0.6)));
+}
+
+#[test]
 fn nothing_is_behind_a_steeply_pitched_camera() {
     let origin = Vec3::new(40.0, 0.0, -8.0);
     let level = Vec3::new(1.0, -0.4, 0.0).normalize();

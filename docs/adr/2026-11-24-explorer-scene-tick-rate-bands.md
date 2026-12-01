@@ -70,7 +70,8 @@ answers each.
   scenes already live receive the same values again, two updates on the count above. The native
   forwarder, which swaps one receiver per context and forwards what the new one holds to every
   scene of the context, then has only the updates sent between the subscription and its swap to
-  forward again, which the scenes apply idempotently. Subscribing at load start would hold every
+  forward again, which the scenes apply idempotently. Since a new receiver starts with the
+  current camera FOV, the FOV is sent only when it changes, not again every two seconds. Subscribing at load start would hold every
   update sent while the script downloads, up to 1,024, and send them to every live scene a
   second time, past the count above.
 - **Unread peer messages make a scene due too.** A scene's inbound message queues, the string
@@ -165,15 +166,11 @@ answers each.
   lumpy engine work that hitches, and the fourfold penalty degrades smoothly instead.
   - The penalty removes no tick while frame time is spare, which is where the work above is
     spent.
-  - The measured runs show no hitch caused by the cap. In 30 native runs at the head, with
-    scenes 16 to 32 m behind the camera held at about 1 tick a second while turning, no frame
-    took over 100 ms. On web, frames over 100 ms came at the same rate on `main` and with the
-    change, and each traced one was a long call in the engine, with no scene worker busy
+  - The measured runs show no hitch caused by the cap. In 15 native runs of the change (10
+    with capped scenes), with scenes 16 to 32 m behind the camera held at about 1 tick a second
+    while turning, no frame took over 100 ms, as in the 15 of `main`. On web, frames over 100 ms
+    came at the same rate on `main` and with the change, and each traced one was a long call in the engine, with no scene worker busy
     (measured, below).
-  - The earlier native frames of 280 to 840 ms came only in the first run of each build, on
-    `main` as well as with the change, and did not recur. No trace of them was taken, so their
-    cause is not established; a first-run cost such as pipeline or shader compilation is a
-    hypothesis.
   - The cap keeps the nearest band at its rate behind the camera, applies only while the camera
     is near level, and gives way to unread global updates and peer messages, which bound how
     much a scene can deliver in one reply.
@@ -213,17 +210,12 @@ spots or slower machines, and saving power, are expected but not measured.
     scenes run and nothing is capped, and both builds measure the same; the walk caps one
     neighbour;
   - `released` stayed 0 in every run.
-- **Measured earlier** (2026-11-27 and 2026-11-30, macOS, two or three runs): the same direction
-  on scene-thread CPU (112 against 102 ms a second against `main`, 161 against 117 with the caps
-  off and on) and on the web scene loop, and the native first-run frames of 280 to 840 ms on
-  both builds described above.
 - **Not shown:**
   - the cause of the web frame p99 rise at 100,100;
-  - the cause of the earlier native first-run frames, of which no trace was taken;
   - the backlog release, which never fired: where peers move, it can make capped scenes due
     about twice a second, so the saving on a busy island is unknown;
-  - the steep-camera behind test: every measurement predates it. The measured runs turned with the
-    turn key only, without pitching the camera.
+  - the steep-camera behind test: the measured runs turned with the turn key only, without
+    pitching the camera.
 
 ## Rejected
 

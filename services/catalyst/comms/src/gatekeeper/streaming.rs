@@ -1342,45 +1342,6 @@ async fn remove_access(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-pub(super) enum IngressEvent {
-    Started,
-    Ended,
-}
-
-/// The LiveKit webhook's ingress events: the active row of that ingress
-/// starts streaming (keeping the first start time) or stops. The events are
-/// not ordered, so an `ingress_ended` stops it only when LiveKit does not
-/// report the ingress live now: one from before the latest start is ignored.
-pub(super) async fn ingress_event(
-    state: &CommsState,
-    event: IngressEvent,
-    ingress_id: Option<&str>,
-) -> Result<(), ApiError> {
-    let Some(ingress_id) = ingress_id.filter(|id| !id.is_empty()) else {
-        return Ok(());
-    };
-    match event {
-        IngressEvent::Started => {
-            sqlx::query(
-                "UPDATE social.scene_stream_access SET streaming = true, streaming_start_time = CASE WHEN streaming THEN COALESCE(streaming_start_time,$2) ELSE $2 END, streaming_state_version=streaming_state_version+1 \
-                 WHERE ingress_id = $1 AND active",
-            )
-            .bind(ingress_id)
-            .bind(now_utc())
-            .execute(&state.pool)
-            .await?;
-        }
-        IngressEvent::Ended => {
-            let live = state.ingress().is_ingress_streaming(ingress_id).await;
-            if matches!(live, Ok(Some(true))) {
-                return Ok(());
-            }
-            sqlx::query("UPDATE social.scene_stream_access SET streaming = false, streaming_state_version=streaming_state_version+1 WHERE ingress_id = $1 AND active").bind(ingress_id).execute(&state.pool).await?;
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

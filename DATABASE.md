@@ -1294,6 +1294,58 @@ workflows. Trigger-injected regressions cover one affected member, like and
 request, plus place replacement; they do not measure concurrent cutover or
 large-community workloads.
 
+## LiveKit webhook authority and recovery workload
+
+Comms owns `social.livekit_webhook_events`, `livekit_webhook_effects`,
+`livekit_webhook_rooms`, `livekit_webhook_sessions`,
+`livekit_webhook_participants`, `livekit_webhook_ingress` and
+`livekit_webhook_budget`. Every serve reads and writes them through its existing
+pool. The workload is verified events per second, short per-room admission
+transactions, independent effect checkpoints, and bounded due-work/retention
+passes. No SQL checkout is retained across a media request.
+
+The event ID primary key protects the immutable normalized payload while its
+receipt remains. Room and identity keys serialize participant ordering. The
+`retry_at,event_id` partial index selects eight unfinished receipts per recovery
+pass; the completed `retain_until,event_id` index selects at most 256 expired
+receipts for cleanup. Recovery runs every five seconds after its preceding work,
+independently of fleet leases. Claims last 60 seconds; an attempt runs for at most
+40 seconds. SQL uses a two-second statement bound, one-second lock bound and
+three-second idle-transaction bound, with bounded pool acquisition. Duplicate
+HTTP delivery briefly waits for an existing attempt, otherwise remains retryable.
+
+The budget admits at most one million retained receipts and one GiB of accounted
+serialized payloads and effect plans. This is a configured logical payload budget,
+not measured PostgreSQL disk or memory consumption: tuple/index/WAL overhead and
+retained watermarks are additional. Replanning conservatively charges each saved
+plan. A full budget refuses new intake and further payload allocation; completed
+receipt cleanup releases its accounted bytes. Long-running provider or consumer
+failure can fill that budget and cause visible unavailability.
+
+Completed receipts expire only after their greatest observed authentication
+deadline; pending work never does. The cleanup batch and workload must sustain
+terminal event arrival at deployment scale. For example, a five-minute receipt
+window at 20 events/second holds about 6,000 ordinary terminal receipts before
+cleanup lag and pending work (an estimate, not measured production traffic).
+Room/identity/ingress watermarks persist independently of that window. A displaced
+SID fact strictly older than its identity's retained current timestamp is
+redundant and is removed during admission; equal-time/newer facts remain.
+
+`community_voice_chat_users.webhook_version` and
+`private_voice_chat_participants.webhook_version` change on every SQL update,
+including token preparation. Deferred teardown/finalization compares captured
+stamps and the required room/session generation in one transaction. Direct
+writers and new membership inserts cannot silently inherit an older stamp.
+These live voice membership tables are excluded by the TS Comms import; none of
+its load steps reads or writes the new stamp or operational webhook tables.
+
+Required receiver delivery saves its canonical event bytes once, then retries the
+existing stable event ID until every enabled receiver accepts. An ingress end
+reads the provider without a checkout and conditionally updates exactly the
+saved `scene_stream_access.id,streaming_state_version` pairs. Provider errors do
+not clear streaming. Event/table size, oldest `created_at` of unfinished work,
+`retry_at`, effect `attempts`, and budget usage are durable diagnostic facts.
+
 ## Private voice pending and media workload
 
 `social.private_voice_chats` records call identity and both parties. Absence of
@@ -3044,7 +3096,7 @@ a place a badge could count now are kept: a 5 s snapshot of the published badges
 scene entities deployed on them (one GIN-indexed `entity_pointers &&` read),
 with the engine's lookahead and lookback. A scene entity the snapshot does not
 know (a redeploy since) is looked up by `entity_id` in the webhook that carries
-it, under the webhook's lock stripes, and dropped
+it, as the webhook's durable handoff, and dropped
 only when it is deployed off every badge parcel; one the node has not synced
 is kept for the engine, which leaves it queued (and the wallet's later events
 behind it) until the scene syncs, trying it again after 5 s, doubling up to

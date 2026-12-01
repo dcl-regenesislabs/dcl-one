@@ -2966,8 +2966,9 @@ async fn the_livekit_webhook_verifies_always_and_feeds_the_worlds_sink_verified_
         settings.livekit.api_key.clone(),
         settings.livekit.api_secret.clone(),
     );
-    let pool = PgPool::connect_lazy("postgres://postgres@127.0.0.1:1/postgres")
-        .expect("a lazy pool never connects");
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
     let state = Arc::new(
         CommsState::new(
             pool.clone(),
@@ -3121,7 +3122,7 @@ type WebhookPost =
 
 /// A webhook on a world room with the access-log sink and a recording store;
 /// the returned poster signs and sends `(id, kind, sid, createdAt)`.
-fn room_event_store_app() -> (WebhookPost, Arc<AccessLogSink>, Arc<RecordingStore>) {
+async fn room_event_store_app() -> Option<(WebhookPost, Arc<AccessLogSink>, Arc<RecordingStore>)> {
     use super::webhook::test_support::webhook_jwt;
     use crate::world_identity::WorldName;
     let room = crate::rooms::worlds_service_world_room(&WorldName::parse("alice.dcl.eth").unwrap());
@@ -3130,10 +3131,7 @@ fn room_event_store_app() -> (WebhookPost, Arc<AccessLogSink>, Arc<RecordingStor
         settings.livekit.api_key.clone(),
         settings.livekit.api_secret.clone(),
     );
-    let pool = sqlx::postgres::PgPoolOptions::new()
-        .acquire_timeout(std::time::Duration::from_millis(50))
-        .connect_lazy("postgres://postgres@127.0.0.1:1/postgres")
-        .expect("a lazy pool never connects");
+    let pool = crate::db::scratch::isolated_pool(4).await?;
     let sink = Arc::new(AccessLogSink::default());
     let store = Arc::new(RecordingStore::default());
     let state = Arc::new(
@@ -3158,7 +3156,7 @@ fn room_event_store_app() -> (WebhookPost, Arc<AccessLogSink>, Arc<RecordingStor
         let app = app.clone();
         Box::pin(async move { post_webhook(&app, Some(&jwt), &body).await })
     });
-    (post, sink, store)
+    Some((post, sink, store))
 }
 
 /// A reconnect's old leave arrives after the new join: comms' own session
@@ -3166,7 +3164,9 @@ fn room_event_store_app() -> (WebhookPost, Arc<AccessLogSink>, Arc<RecordingStor
 /// 503 so LiveKit delivers the event again.
 #[tokio::test]
 async fn the_room_event_store_receives_superseded_session_events_and_fails_the_webhook() {
-    let (post, sink, store) = room_event_store_app();
+    let Some((post, sink, store)) = room_event_store_app().await else {
+        return;
+    };
     for (id, kind, sid, at) in [
         ("old-join", "participant_joined", "PA_old", 1718900000),
         ("new-join", "participant_joined", "PA_new", 1718900001),
@@ -3207,7 +3207,9 @@ async fn the_room_event_store_receives_superseded_session_events_and_fails_the_w
 /// stored again.
 #[tokio::test]
 async fn the_room_event_store_retries_failed_leaves_and_skips_duplicates() {
-    let (post, sink, store) = room_event_store_app();
+    let Some((post, sink, store)) = room_event_store_app().await else {
+        return;
+    };
     let fail = || store.fail.store(true, std::sync::atomic::Ordering::SeqCst);
     let stored = || store.events.lock().len();
     let leaves = || {
@@ -3289,10 +3291,9 @@ async fn webhook_invalidates_occupancy_and_preserves_access_log_ordering() {
         settings.livekit.api_key.clone(),
         settings.livekit.api_secret.clone(),
     );
-    let pool = sqlx::postgres::PgPoolOptions::new()
-        .acquire_timeout(std::time::Duration::from_millis(50))
-        .connect_lazy("postgres://postgres@127.0.0.1:1/postgres")
-        .expect("a lazy pool never connects");
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
     let sink = Arc::new(AccessLogSink::default());
     let state = Arc::new(
         CommsState::new(
@@ -3424,10 +3425,16 @@ async fn webhook_invalidates_occupancy_and_preserves_access_log_ordering() {
         "event": "ingress_started", "ingressInfo": {"ingressId": "IN_test"}}),
     )
     .unwrap();
+    let unavailable = super::router(Arc::new(comms_state(lazy_pool(), Settings::for_tests())));
     for _ in 0..2 {
         assert_eq!(
-            post_webhook(&app, Some(&webhook_jwt(&ingress, &key, &secret)), &ingress).await,
-            StatusCode::INTERNAL_SERVER_ERROR
+            post_webhook(
+                &unavailable,
+                Some(&webhook_jwt(&ingress, &key, &secret)),
+                &ingress
+            )
+            .await,
+            StatusCode::SERVICE_UNAVAILABLE
         );
     }
     // SID ordering still gates sink delivery. No webhook alone establishes

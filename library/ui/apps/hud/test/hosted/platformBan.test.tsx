@@ -10,6 +10,7 @@ import type { SessionPhase } from '../../features/session/useEngineSession'
 import { PopupHost, closeTopPopup, resetPopups } from '../../design'
 import { PLATFORM_BANNED_REFUSAL } from '@explorer-core/engine/protocol'
 import type { PlatformBanNotice } from '@explorer-core/engine/generated'
+import { pending } from '@explorer-core/lib/analytics'
 
 const BAN: PlatformBanNotice = { banned: true, reason: 'spam', customMessage: 'go away', expiresAt: null }
 const NOW = Date.parse('2026-11-13T00:00:00.000Z')
@@ -212,6 +213,23 @@ describe('the ban notices', () => {
       expect(open).not.toHaveBeenCalled()
     } finally {
       open.mockRestore()
+      isNative = false
+    }
+  })
+
+  it('marks support from a blocking ban as pre-auth and keeps in-world support attributable', async () => {
+    isNative = true
+    try {
+      const from = pending().length
+      const h = mount({ phase: 'lobby', notice: BAN, travelRefused: false })
+      await userEvent.click(await screen.findByRole('button', { name: 'Contact Support' }))
+      h.rerender({ phase: 'world', notice: null, travelRefused: true })
+      await waitFor(() => expect(blocking()).toBe(false))
+      await userEvent.click(await screen.findByRole('button', { name: 'Contact Support' }))
+
+      const support = pending().slice(from).filter((event) => event.event === 'open_support')
+      expect(support.map((event) => event.preAuth)).toEqual([true, undefined])
+    } finally {
       isNative = false
     }
   })

@@ -46,7 +46,7 @@ function setup(over: Partial<ShellTopUpServices> = {}, opts: { login?: StoredLog
     checkout: vi.fn(async () => ({ orderId: 'ord_1', url: PAY, mock: false })),
     // Each watch takes the whole of its time, then answers with the next status given (the last one, once they run out).
     poll: async (_order, phase) => {
-      polls.push(phase)
+      polls.push({ intervalMs: phase.intervalMs, timeoutMs: phase.timeoutMs })
       now += phase.timeoutMs
       const next = statuses.length > 1 ? statuses.shift()! : statuses[0]!
       if (next instanceof Error) throw next
@@ -302,6 +302,21 @@ describe('the watch of an order', () => {
     await t.settled()
     expect(t.analytics.mock.calls.at(-1)).toEqual([
       BUYER, 'Shop Buy Credits Pending', { step: 'grant', pack_usd: 5.99 }
+    ])
+  })
+
+  it('attributes failure to the grant when the same watch observed payment confirmation', async () => {
+    const t = setup({
+      poll: async (_order, { onPaymentConfirmed }) => {
+        onPaymentConfirmed?.()
+        return { status: 'failed' }
+      }
+    })
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(t.analytics.mock.calls.at(-1)).toEqual([
+      BUYER, 'Shop Buy Credits Failed', { step: 'grant', error_code: 'grant_failed', pack_usd: 5.99 }
     ])
   })
 

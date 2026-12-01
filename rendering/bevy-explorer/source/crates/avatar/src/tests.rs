@@ -1211,6 +1211,7 @@ fn exercise_gltf_fallback(
         .unwrap();
     let mut reports = take_load_reports(app.world(), &mut cursor);
     let first_build = avatar_build(app.world_mut(), owner);
+    assert!(app.world().get::<AvatarResolutionStart>(owner).is_none());
     app.world_mut().run_system_once(spawn_scenes).unwrap();
     assert!(app.world().get_entity(first_build).is_err(), "{failure:?}");
     assert!(
@@ -1229,6 +1230,7 @@ fn exercise_gltf_fallback(
         .run_system_once(update_render_avatar)
         .unwrap();
     let fallback_build = avatar_build(app.world_mut(), owner);
+    assert!(app.world().get::<AvatarResolutionStart>(owner).is_none());
     assert_eq!(
         app.world()
             .get::<AvatarDefinition>(fallback_build)

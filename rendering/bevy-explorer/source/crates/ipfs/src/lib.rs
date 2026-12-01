@@ -982,11 +982,15 @@ pub fn change_realm(
                 realm: request.new_realm.clone(),
                 report: request.report,
                 result: rx,
-                travel: analytics.as_ref().and_then(|_| {
-                    players.single().ok().map(|(entity, transform)| {
-                        (entity, TravelTiming::from_position(transform.translation))
-                    })
-                }),
+                // The realm change that enters the world from the lobby belongs to startup.
+                travel: analytics
+                    .as_ref()
+                    .filter(|_| world_hold.is_none())
+                    .and_then(|_| {
+                        players.single().ok().map(|(entity, transform)| {
+                            (entity, TravelTiming::from_position(transform.translation))
+                        })
+                    }),
             });
             // A world is entered only once it says the player may (see world_access). Not on a
             // server (it hosts, it never enters) and not without an identity (nothing to check
@@ -2726,6 +2730,94 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     const NOT_MODIFIED: &str =
         "HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n";
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn startup_realm_does_not_start_teleport_timing() {
+        use super::*;
+        use bevy::asset::io::memory::{Dir, MemoryAssetReader};
+
+        let (realm, server) = scene_list_server(4, |i, _| {
+            if i.is_multiple_of(2) {
+                ok_with_tag(r#"{"configurations":{"map":{"sizes":[]}}}"#)
+            } else {
+                // This realm has no upfront scene list.
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .to_owned()
+            }
+        });
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_event::<ChangeRealmEvent>()
+            .add_event::<PrintConsoleLine>()
+            .add_event::<RuntimeAnalytics>()
+            .init_resource::<CurrentRealm>()
+            .init_resource::<PreviewMode>()
+            .init_resource::<WorldCommsSecret>()
+            .insert_resource(RealmInitialLocation::None)
+            .insert_resource(WorldHold)
+            .insert_resource(IpfsResource {
+                inner: Arc::new(IpfsIo::new(
+                    false,
+                    Box::new(MemoryAssetReader {
+                        root: Dir::default(),
+                    }),
+                    None,
+                    Default::default(),
+                    1,
+                    #[cfg(feature = "ipfs_debug")]
+                    tokio::sync::mpsc::unbounded_channel().0,
+                )),
+            })
+            .add_systems(Update, change_realm);
+        let player = app
+            .world_mut()
+            .spawn((PrimaryUser::default(), Transform::default()))
+            .id();
+
+        for expected_travel in [false, true] {
+            let (response, mut result) = RpcResultSender::channel();
+            app.world_mut().send_event(ChangeRealmEvent {
+                new_realm: realm.clone(),
+                content_server_override: None,
+                response,
+                report: false,
+            });
+            let start = std::time::Instant::now();
+            loop {
+                app.update();
+                if let Some(result) = result.poll_once().expect("realm reply channel closed") {
+                    result.expect("realm accepted the change");
+                    break;
+                }
+                assert!(
+                    start.elapsed() < std::time::Duration::from_secs(10),
+                    "realm did not reply"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            // The public reply precedes the internal completion, which the next world update
+            // applies before it clears the hold or attaches the active travel measurement.
+            loop {
+                app.update();
+                if !app.world().contains_resource::<WorldHold>()
+                    && (!expected_travel || app.world().get::<TravelTiming>(player).is_some())
+                {
+                    break;
+                }
+                assert!(
+                    start.elapsed() < std::time::Duration::from_secs(10),
+                    "realm completion did not advance the world"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(
+                app.world().get::<TravelTiming>(player).is_some(),
+                expected_travel
+            );
+        }
+        server.join().unwrap();
+    }
 
     /// An `IpfsIo` caching under a fresh folder, and that folder.
     #[cfg(not(target_arch = "wasm32"))]

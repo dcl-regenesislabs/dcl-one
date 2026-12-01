@@ -11,23 +11,15 @@ import { MapPage } from '../../features/map/MapPage'
 import { PlacesPage } from '../../features/places/PlacesPage'
 import { SessionProvider } from '../../features/session/SessionContext'
 import { useEngineSession, type EngineSession } from '../../features/session/useEngineSession'
-import type { DiscoverPlace } from '@explorer-core/features/places/placesApi'
+import { clearPlacesCache, type DiscoverPlace } from '@explorer-core/features/places/placesApi'
+import * as analytics from '@explorer-core/lib/analytics'
 import { fixMapPublicReads, receiveMapReply, setMapTransport } from '@explorer-core/features/map/mapApi'
 import { placeOf } from '@explorer-core/test/mapFixtures'
 import { GENESIS_SATELLITE_VIEW } from '@explorer-core/features/map/atlas'
 import { eventAt } from './eventFixtures'
 import { FakeDriver } from '../harness'
 
-const PLACE: DiscoverPlace = { id: 'p1', title: 'Plaza', description: 'd', image: '', positions: ['10,-5'], base_position: '10,-5', owner: null }
-
-// the browser's grid is not under test: one card, picked the way a card click picks it
-vi.mock('../../features/places/PlacesBrowser', () => ({
-  PlacesBrowser: ({ onPick }: { onPick: (place: DiscoverPlace) => void }) => (
-    <button type="button" onClick={() => onPick(PLACE)}>
-      Plaza card
-    </button>
-  )
-}))
+const PLACE: DiscoverPlace = { id: 'p1', title: 'Plaza', description: 'd', image: 'https://img.test/plaza.png', positions: ['10,-5'], base_position: '10,-5', owner: null, contact_name: 'Creator' }
 
 interface Hud {
   driver: FakeDriver
@@ -111,7 +103,8 @@ async function jumpInFromMap(): Promise<void> {
 }
 
 async function placeJumpIn(): Promise<HTMLElement> {
-  await userEvent.click(screen.getByRole('button', { name: 'Plaza card' }))
+  const results = screen.getByRole('region', { name: 'Places results' })
+  await userEvent.click(await within(results).findByRole('button', { name: /Plaza/ }))
   return screen.findByRole('button', { name: 'Jump in to Plaza' })
 }
 
@@ -119,10 +112,12 @@ const REFUSED = 'Still signing in. Try again in a moment.'
 
 describe('travel from a page over the startup lobby', () => {
   beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: [{ ...PLACE, user_count: 1, like_rate: null }] }) }))
+    clearPlacesCache()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true, total: 1, data: [{ ...PLACE, user_count: 1, like_rate: null }] }) }))
     fixMapPublicReads({ pois: [], peers: [] })
   })
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
     resetPopups()
     setMapTransport(null)
@@ -142,14 +137,19 @@ describe('travel from a page over the startup lobby', () => {
   })
 
   it('the Places page: a card\'s jump in leaves the lobby and closes the page once', async () => {
+    const track = vi.spyOn(analytics, 'track')
     const hud = renderHud()
     await inLobby(hud)
     act(() => hud.session().places.toggle())
+    await userEvent.click(screen.getByRole('tab', { name: 'Recent' }))
     await userEvent.click(await placeJumpIn())
     expect(hud.driver.last('teleport')).toMatchObject({ x: 10, y: -5 })
     expect(hud.session().phase).toBe('entering')
     expect(hud.session().places.open).toBe(false)
     expect(hud.flips.places).toBe(2)
+    const origin = { place_id: PLACE.id, source: 'explore', from_section: 'recent', is_startup: true }
+    expect(track).toHaveBeenCalledWith('place_card_clicked', expect.objectContaining(origin))
+    expect(track).toHaveBeenCalledWith('place_jumped_in', expect.objectContaining(origin))
   })
 
   it('an event\'s jump in leaves the lobby and closes the Events page once', async () => {

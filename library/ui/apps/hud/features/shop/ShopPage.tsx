@@ -46,6 +46,7 @@ export function ShopPage({
   const [attempt, setAttempt] = useState(0)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const viewed = useRef<ShopCategory | null>(null)
+  const reportedCriteria = useRef({ search: '', sortBy: 'recently_listed' as ShopSort })
   useEffect(() => {
     if (shop.open && viewed.current !== category) trackShop('Shop Viewed Page', { page: category === 'emote' ? 'emotes' : 'wearables' })
     viewed.current = shop.open ? category : null
@@ -72,9 +73,14 @@ export function ShopPage({
     fetchShop({ category, sortBy, search, skip }, ctrl.signal).then(
       (page) => {
         if (ctrl.signal.aborted) return
-        if (skip === 0 && search.trim()) trackShop('Shop Searched', { result_count: page.total })
-        if (skip === 0 && sortBy !== 'recently_listed') {
-          trackShop('Shop Applied Filter', { filters: { category, sort: sortBy }, result_count: page.total })
+        if (skip === 0) {
+          const query = search.trim()
+          const previous = reportedCriteria.current
+          reportedCriteria.current = { search: query, sortBy }
+          if (query && query !== previous.search) trackShop('Shop Searched', { result_count: page.total })
+          if (sortBy !== 'recently_listed' && sortBy !== previous.sortBy) {
+            trackShop('Shop Applied Filter', { filters: { category, sort: sortBy }, result_count: page.total })
+          }
         }
         setResults((prev) => {
           const kept = skip === 0 ? [] : (prev.get(key)?.items ?? [])

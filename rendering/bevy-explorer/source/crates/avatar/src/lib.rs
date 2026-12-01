@@ -958,6 +958,9 @@ fn update_render_avatar(
         let Some(body_urn) = AvatarLoadFailures::body(maybe_failures, requested_body.clone())
         else {
             warn!("no body to build {requested_body} with: it and the default body failed");
+            commands
+                .entity(entity)
+                .try_remove::<AvatarResolutionStart>();
             reports.write(AvatarLoadReport {
                 owner: entity,
                 body_shape: requested_body.as_str().to_owned(),
@@ -1278,6 +1281,9 @@ fn update_render_avatar(
                 } else {
                     debug!("avatar definition unchanged");
                 }
+                commands
+                    .entity(entity)
+                    .try_remove::<AvatarResolutionStart>();
                 continue;
             }
         }
@@ -1298,7 +1304,9 @@ fn update_render_avatar(
             state: LoadingState::Loading,
         });
         let assembly_started = Instant::now();
-        commands.entity(entity).try_with_children(|commands| {
+        let mut owner = commands.entity(entity);
+        owner.try_remove::<AvatarResolutionStart>();
+        owner.try_with_children(|commands| {
             commands.spawn((
                 Transform::from_rotation(Quat::from_rotation_y(PI)),
                 Visibility::default(),

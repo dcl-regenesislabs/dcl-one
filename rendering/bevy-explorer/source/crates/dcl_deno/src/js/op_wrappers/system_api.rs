@@ -493,7 +493,14 @@ pub fn op_send_chat_reaction(
     remove: bool,
     participation: i32,
 ) {
-    dcl_js::system_api::op_send_chat_reaction(state, channel, message_id, emoji, remove, participation)
+    dcl_js::system_api::op_send_chat_reaction(
+        state,
+        channel,
+        message_id,
+        emoji,
+        remove,
+        participation,
+    )
 }
 
 #[op2]

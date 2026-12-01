@@ -101,6 +101,16 @@ export type CheckoutSession = {
 /** `pending` follows confirmed payment, `poll_timeout` has no such confirmation, and `missing` means the node has no order for this signer. */
 export type OrderStatus = { status: PackOrderStatus["status"] | "initiated" | "crediting" | "abandoned" | "pending" | "poll_timeout" | "missing"; creditsGranted?: number; newBalance?: number; error?: string };
 
+export interface CreditGrantPollOptions {
+  intervalMs?: number;
+  timeoutMs?: number;
+  missingGraceMs?: number;
+  signal?: AbortSignal;
+  now?: () => number;
+  /** Called on the first confirmed payment, even if a later read fails before the poll returns. */
+  onPaymentConfirmed?: () => void;
+}
+
 export const MOCK_ORDER_PREFIX = "mock_cs_";
 
 type PaymentsWindow = Window & typeof globalThis & { __SHOP_PAYMENTS__?: string };
@@ -130,7 +140,7 @@ export async function createPackCheckout(packId: string, client: ShopClient = sh
  */
 export async function pollCreditGrant(
   orderId: string,
-  opts: { intervalMs?: number; timeoutMs?: number; missingGraceMs?: number; signal?: AbortSignal; now?: () => number; packs?: CreditPack[] } = {},
+  opts: CreditGrantPollOptions & { packs?: CreditPack[] } = {},
   client: ShopClient = shopClient(),
 ): Promise<OrderStatus> {
   if (isMockPayments() && orderId.startsWith(MOCK_ORDER_PREFIX)) {

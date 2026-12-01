@@ -1295,7 +1295,7 @@ export interface EngineSession {
   /** Private calls and community streams. */
   voiceChat: VoiceChatSession
   /** Trigger a sidebar nav action in the scene (open menu/popup, emotes, mic). */
-  nav: (action: NavAction) => void
+  nav: (action: NavAction, options?: { preAuth?: true }) => void
   /** `preset` is a LOBBY_STAGE_PRESETS id; `idleEmotes` applies to the lobby page alone. */
   lobbyStage: { preset: string; set: (options: { preset?: string; idleEmotes?: boolean }) => void }
   /** Open an `https:` url in the user's browser through the engine; resolves whether it opened. */
@@ -1656,6 +1656,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const trackedFriendActions = useRef(new Set<string>())
   const [mutualFriends, setMutualFriends] = useState<Record<string, MutualFriend[]>>({})
   const [settings, setSettings] = useState<Setting[]>([])
+  const settingsRef = useRef(settings)
   const reportedQualitySettings = useRef<string | undefined>(undefined)
   const [settingsOpen, setSettingsOpen] = useState(false)
   // The binding table lives in the bindingLabels external store (leaf components — menu bar,
@@ -2243,7 +2244,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
               block: 'block_user',
               unblock: 'unblock_user'
             }[msg.op]
-            track(event)
+            track(event, msg.op === 'block' ? { action_confirmed: true } : undefined)
           }
           setFriendPending((prev) => {
             const next = new Set(prev)
@@ -2274,6 +2275,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           seedProfiles([...msg.friends, ...msg.received, ...msg.sent])
           break
         case 'settings': {
+          settingsRef.current = msg.settings
           setSettings(msg.settings)
           applyLanguageSetting(msg.settings)
           const quality = qualitySettingsReport(msg.settings)
@@ -4640,7 +4642,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     driver.send({ kind: 'equipEmote', slot, urn })
     const emote = emotes.find((e) => e.urn === urn)
     if (emote != null && emote.slot !== slot) {
-      track('used_emote', {
+      track('equipped_emote', {
         item_id: urn,
         is_base: !urn.startsWith('urn:') || urn.startsWith('urn:decentraland:off-chain:'),
         name: emote.name,
@@ -4752,13 +4754,12 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     const driver = driverRef.current
     if (driver == null) return
     driver.send({ kind: 'setSetting', name, value })
-    const setting = settings.find((s) => s.name === name)
+    if (name !== 'Language') return
+    const setting = settingsRef.current.find((s) => s.name === name)
     if (setting == null || setting.value === value) return
-    if (name === 'Language') {
-      const language = setting.namedVariants[value]?.name
-      if (language != null) track('choose_preferred_language', { language_chosen: language })
-    }
-  }, [settings])
+    const language = setting.namedVariants[value]?.name
+    if (language != null) track('choose_preferred_language', { language_chosen: language })
+  }, [])
   const bindingsSet = useCallback((entries: BindingEntry[]) => {
     driverRef.current?.send({ kind: 'setBindings', bindings: entries })
   }, [])
@@ -4779,10 +4780,10 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     }
   }, [])
 
-  const nav = useCallback((action: NavAction) => {
+  const nav = useCallback((action: NavAction, options?: { preAuth?: true }) => {
     // Opening another panel closes the React panels (single active panel).
     closeAllPanels()
-    if (action === 'support') track('open_support')
+    if (action === 'support') track('open_support', {}, options)
     driverRef.current?.send({ kind: 'navAction', action })
   }, [closeAllPanels])
 

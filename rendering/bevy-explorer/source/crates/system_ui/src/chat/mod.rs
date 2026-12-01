@@ -977,7 +977,10 @@ fn emit_user_reactions(
                 picked_emoji_tile(&emoji),
             ) {
                 metrics.add_event(
-                    SegmentEvent::ReactChatMessage { emoji_id, participated: *participated },
+                    SegmentEvent::ReactChatMessage {
+                        emoji_id,
+                        participated: *participated,
+                    },
                     config.common(),
                 );
             }

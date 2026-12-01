@@ -194,6 +194,15 @@ describe("packs", () => {
     expect(shop.log.length).toBe(asked);
   });
 
+  it("reports explicit payment confirmation before the same poll returns a failure", async () => {
+    let reads = 0;
+    const shop = createFakeShop({ packOrder: () => (++reads === 1 ? { status: "crediting" } : { status: "failed" }) });
+    const onPaymentConfirmed = vi.fn();
+    const result = await pollCreditGrantReal("o", { intervalMs: 1, onPaymentConfirmed }, shop.client);
+    expect(result).toEqual({ status: "failed" });
+    expect(onPaymentConfirmed).toHaveBeenCalledOnce();
+  });
+
   it("an order the server never finds is missing past the grace a lagging replica needs; one it saw stays pending at the deadline", async () => {
     let t = 0;
     const now = () => (t += 1000);

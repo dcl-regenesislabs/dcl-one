@@ -123,7 +123,7 @@ Two events answer the funnel's in-world questions (`in_world.rs`):
 | `feature_flags` | `featureFlags` is the enabled runtime flag list, with active variants where available. `Feature Flags Resolved` continues to provide replay overrides and provenance. |
 | `chat-bubbles-visibility-changed` | The saved engine value changed to `all`, `nearby` or `none`. The start value generates no change event. |
 | `quality_settings_report` | The HUD's received engine settings identify the applied graphics preset and comparable saved properties. Reported on the first snapshot and again when a reported value changes. |
-| `media_stream_opened` | The first ready, playing or paused state of an SDK audio or video source, once per source installation across backend retries. Only the media kind and source category are included. LiveKit tracks have a separate path. |
+| `media_stream_opened` | The first ready, playing or paused state for each SDK media kind and source category in a loaded scene. Recreating player entities and retrying an open cannot increase that scene's sample count. Only the kind and category are included. LiveKit tracks have a separate path. |
 
 Use the system scene's analytics event stream to observe engine queued measurements, and the
 analytics debug panel to inspect consent and delivery. Keep its process inspection and benchmark

@@ -8,7 +8,7 @@
 
 import { isShopApiError } from "@shop/api/client";
 import type { ShopClient } from "@shop/api/shop";
-import type { CheckoutSession, OrderStatus, PackOrderSource } from "./payments";
+import type { CheckoutSession, CreditGrantPollOptions, OrderStatus, PackOrderSource } from "./payments";
 
 function buyerTimezone(): string | undefined {
   try {
@@ -73,7 +73,7 @@ async function fetchOrderStatus(orderId: string, client: ShopClient, signal?: Ab
 
 export async function pollCreditGrantReal(
   orderId: string,
-  opts: { intervalMs?: number; timeoutMs?: number; missingGraceMs?: number; signal?: AbortSignal; now?: () => number } = {},
+  opts: CreditGrantPollOptions = {},
   client: ShopClient,
 ): Promise<OrderStatus> {
   const { intervalMs = 1500, timeoutMs = 60_000, missingGraceMs = 15_000, signal } = opts;
@@ -93,7 +93,10 @@ export async function pollCreditGrantReal(
     else if (polled.heard) {
       heard = true;
       // The node also reports "processing" for unpaid orders. Only explicit "crediting" confirms payment.
-      if (status.status === "crediting") paymentConfirmed = true;
+      if (status.status === "crediting" && !paymentConfirmed) {
+        paymentConfirmed = true;
+        opts.onPaymentConfirmed?.();
+      }
     }
     const missing = notFound && !heard;
     if (!stillWaiting(status.status)) return status;

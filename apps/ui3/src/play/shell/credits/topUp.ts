@@ -60,7 +60,7 @@ export interface ShellTopUpServices {
   /** The account's whole Credits. */
   balance(account: string, client: ShopClient): Promise<number>
   checkout(packId: string, client: ShopClient): Promise<CheckoutSession>
-  poll(orderId: string, opts: { intervalMs: number; timeoutMs: number }, client: ShopClient): Promise<OrderStatus>
+  poll(orderId: string, opts: { intervalMs: number; timeoutMs: number; onPaymentConfirmed: () => void }, client: ShopClient): Promise<OrderStatus>
   sleep(ms: number): Promise<void>
   now(): number
 }
@@ -242,11 +242,11 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
   }
 
   /** One watch of the order, going on through the node's own failures until its time is up. */
-  async function poll(orderId: string, phase: { intervalMs: number; timeoutMs: number }, c: ShopClient): Promise<OrderStatus> {
+  async function poll(orderId: string, phase: { intervalMs: number; timeoutMs: number }, c: ShopClient, onPaymentConfirmed: () => void): Promise<OrderStatus> {
     const deadline = svc.now() + phase.timeoutMs
     for (;;) {
       try {
-        return await svc.poll(orderId, { intervalMs: phase.intervalMs, timeoutMs: Math.max(0, deadline - svc.now()) }, c)
+        return await svc.poll(orderId, { intervalMs: phase.intervalMs, timeoutMs: Math.max(0, deadline - svc.now()), onPaymentConfirmed }, c)
       } catch (e) {
         console.warn('[credits] the order could not be read:', e)
         if (svc.now() >= deadline) return { status: 'poll_timeout' }
@@ -266,10 +266,12 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
       close(s)
     }
     show(s, { step: 'waiting', pack, ...(order.url ? { url: order.url } : {}) }, { onClose })
-    const first = await poll(order.orderId, WATCH_FIRST, c)
+    let paymentConfirmed = false
+    const confirmPayment = (): void => { paymentConfirmed = true }
+    const first = await poll(order.orderId, WATCH_FIRST, c, confirmPayment)
     const shouldKeepWatching = first.status === 'pending' || first.status === 'poll_timeout' || first.status === 'initiated'
-    const status = shouldKeepWatching ? await poll(order.orderId, WATCH_THEN, c) : first
-    const paymentConfirmed = first.status === 'pending' || status.status === 'pending'
+    const status = shouldKeepWatching ? await poll(order.orderId, WATCH_THEN, c, confirmPayment) : first
+    paymentConfirmed ||= first.status === 'pending' || status.status === 'pending'
     switch (status.status) {
       case 'credited': {
         if (!order.mock) report(s.buyer, 'Shop Completed Buy Credits', {

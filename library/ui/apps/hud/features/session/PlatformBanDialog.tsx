@@ -77,7 +77,7 @@ export function openPlatformBanDialog(
         actions={
           <>
             <Button appearance="hud" variant="secondary" onClick={() => {
-              track('open_support')
+              track('open_support', {}, signOut != null ? { preAuth: true } : undefined)
               openSupport()
             }}>
               Contact Support

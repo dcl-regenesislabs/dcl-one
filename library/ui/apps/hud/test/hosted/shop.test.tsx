@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { ShopPage } from '../../features/shop/ShopPage'
 import { formatMana, shopItemPrice, type ShopItem } from '@explorer-core/features/shop/shopApi'
 import { fakeProfileState } from '../harness'
+import * as commerce from '@explorer-core/features/shop/commerceAnalytics'
 
 const item = (over: Partial<ShopItem> = {}): ShopItem => ({
   id: '0xabc-1',
@@ -25,7 +26,10 @@ function serve(...responses: (ShopItem[] | 'down')[]): ReturnType<typeof vi.fn> 
   return f
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 // Unity ExploreSections.Shop — the in-client shop; purchases complete on the web marketplace.
 describe('shop', () => {
@@ -86,5 +90,29 @@ describe('shop', () => {
     expect(await screen.findByText("Couldn't load the shop")).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText('Neon Tiara')).toBeInTheDocument()
+  })
+
+  it('tracks changed search and sort criteria only once across a reopen, retry and tab change', async () => {
+    const track = vi.spyOn(commerce, 'trackShop')
+    const f = serve([item()], [item()], [item()], 'down', [item({ name: 'Retry result' })], [item({ name: 'Emote result' })])
+    const profile = fakeProfileState()
+    const tree = (open: boolean) => <ShopPage shop={{ open, toggle: vi.fn() }} profile={profile} onNavigate={vi.fn()} />
+    const view = render(tree(true))
+    await screen.findByText('Neon Tiara')
+    await userEvent.click(screen.getByRole('button', { name: 'Recently listed' }))
+    await userEvent.click(screen.getByRole('option', { name: 'Cheapest' }))
+    await waitFor(() => expect(track).toHaveBeenCalledWith('Shop Applied Filter', expect.objectContaining({ result_count: 1 })))
+    fireEvent.change(screen.getByPlaceholderText('Search the shop'), { target: { value: 'wave' } })
+    await waitFor(() => expect(track).toHaveBeenCalledWith('Shop Searched', { result_count: 1 }))
+
+    view.rerender(tree(false))
+    view.rerender(tree(true))
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    await screen.findByText('Retry result')
+    await userEvent.click(screen.getByRole('tab', { name: 'Emotes' }))
+    await screen.findByText('Emote result')
+    expect(f).toHaveBeenCalledTimes(6)
+    expect(track.mock.calls.filter(([name]) => name === 'Shop Searched' || name === 'Shop Applied Filter').map(([name]) => name))
+      .toEqual(['Shop Applied Filter', 'Shop Searched'])
   })
 })

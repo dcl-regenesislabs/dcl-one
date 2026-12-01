@@ -9,6 +9,7 @@ import { defaultFilters, pageCount, readsListings, serverSort, SHOP_PAGE_SIZE, s
 import { PopupHost, resetPopups } from '@hud/design'
 import type { Wearable } from '@explorer-core/engine/protocol'
 import { fakeProfileState } from '@hud/test/harness'
+import * as commerce from '@explorer-core/features/shop/commerceAnalytics'
 
 const CONTRACT = '0x1111111111111111111111111111111111111111'
 const CREATOR = '0x2222222222222222222222222222222222222222'
@@ -508,6 +509,31 @@ describe('in-world shop', () => {
     expect(await screen.findByText('Results for ‘armor’ (1)')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Exit search' }))
     await waitFor(() => expect(screen.queryByText(/Results for/)).toBeNull())
+  })
+
+  it('tracks one filter and search for the same criteria across reopen and tab changes', async () => {
+    const track = vi.spyOn(commerce, 'trackShop')
+    const f = serve({ listings: [[listingRow()]], catalogue: [[catalogueRow()]] })
+    const { props, rerender } = renderShop()
+    await findCard()
+    const setOpen = (open: boolean): void => rerender({ shop: { ...props.shop, open } })
+    await userEvent.click(screen.getByRole('button', { name: 'Sort by: Newest' }))
+    await userEvent.click(screen.getByText('Cheapest'))
+    await waitFor(() => expect(track).toHaveBeenCalledWith('Shop Applied Filter', expect.objectContaining({ result_count: 1 })))
+    setOpen(false)
+    setOpen(true)
+    await findCard()
+
+    fireEvent.change(screen.getByPlaceholderText('Search'), { target: { value: 'armor' } })
+    await screen.findByText('Results for ‘armor’ (1)')
+    setOpen(false)
+    setOpen(true)
+    await screen.findByText('Results for ‘armor’ (1)')
+    await openTab('Emotes')
+    await waitFor(() => expect(calls(f, '/v3/catalog/items').at(-1)?.searchParams.get('category')).toBe('emote'))
+    await screen.findByText('Results for ‘armor’ (1)')
+    expect(track.mock.calls.filter(([name]) => name === 'Shop Searched' || name === 'Shop Applied Filter').map(([name]) => name))
+      .toEqual(['Shop Applied Filter', 'Shop Searched'])
   })
 
   it('offers to explore every wearable when a narrowed list is empty', async () => {

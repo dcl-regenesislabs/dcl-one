@@ -1,7 +1,7 @@
 // The Places browser: the 68px header band the menu pages share (title,
 // section pills, Filter & Sort, search), a row of category chips, and a five-column grid of cards.
 // Shared by the in-world PlacesPage and the post-jump-in PlacesPicker; the host supplies an
-// `onPick(place)` action.
+// pick action.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckBold, ChevronDown, Heart, Pin, Search } from '../../design'
@@ -16,6 +16,14 @@ import styles from './PlacesPage.module.css'
 import { BrowseLoading, Button, EmptyState } from '@dcl/one-ui'
 
 type Pill = 'explore' | 'recent' | 'favourites' | 'my'
+const CARD_SECTION = { explore: 'browse', recent: 'recent', favourites: 'favorites', my: 'myplaces' } as const
+
+export interface PlaceCardOrigin {
+  source: 'explore' | 'lobby'
+  from_section: (typeof CARD_SECTION)[Pill]
+  is_startup: boolean
+}
+
 // Recent is the public feed, newest first: the HUD keeps no visit history.
 const PILLS: { id: Pill; label: string; icon: React.JSX.Element; section: PlacesSection }[] = [
   { id: 'explore', label: 'Explore', icon: <CompassGlyph />, section: 'all' },
@@ -80,6 +88,7 @@ export function PlacesBrowser({
   headExtra,
   columns,
   analyticsSource,
+  isStartup = false,
   onPick
 }: {
   account?: string | null
@@ -87,8 +96,9 @@ export function PlacesBrowser({
   headExtra?: React.ReactNode
   /** The results grid's column count; unset, the page's five. */
   columns?: number
-  analyticsSource?: 'explore' | 'lobby'
-  onPick: (place: DiscoverPlace) => void
+  analyticsSource?: PlaceCardOrigin['source']
+  isStartup?: boolean
+  onPick: (place: DiscoverPlace, origin?: PlaceCardOrigin) => void
 }): React.JSX.Element {
   const { places: list, total, loading, loadingMore, hasMore, loadMore, retry, error, signedOut, search, setSearch, category, setCategory, sort, setSort, section, setSection } = usePlaces(account, analyticsSource != null)
   // Local input value, debounced into the hook's `search` so we don't refetch on every keystroke.
@@ -122,11 +132,13 @@ export function PlacesBrowser({
   const filtered = search.trim() !== '' || section !== 'all'
   const mainList = useMemo(() => (filtered ? list : list.filter((p) => !isHiddenPlace(p))), [list, filtered])
   const openPlace = (place: DiscoverPlace, index: number): void => {
-    if (analyticsSource != null) {
-      const fromSection = { explore: 'browse', recent: 'recent', favourites: 'favorites', my: 'myplaces' }[pill]
-      track('place_card_clicked', { ...placeAnalytics(place), from_section: fromSection, results_count: total, result_position: index + 1, source: analyticsSource })
+    if (analyticsSource == null) {
+      onPick(place)
+      return
     }
-    onPick(place)
+    const origin: PlaceCardOrigin = { source: analyticsSource, from_section: CARD_SECTION[pill], is_startup: isStartup }
+    track('place_card_clicked', { ...placeAnalytics(place), ...origin, results_count: total, result_position: index + 1 })
+    onPick(place, origin)
   }
 
   return (

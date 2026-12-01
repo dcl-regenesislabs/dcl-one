@@ -73,6 +73,23 @@ describe('session analytics', () => {
     expect(events('friend_request_sent', from).map((e) => e.properties)).toEqual([{ session_id: sessionId() }])
   })
 
+  it('marks a confirmed block without changing the historical click payload', async () => {
+    const h = renderSession({ userId: null })
+    await waitFor(() => expect(h.session().login.status).toBe('sign-in-or-guest'))
+    const from = pending().length
+
+    act(() => h.session().friends.act('block', '0xFRIEND'))
+    expect(events('Block User', from).map((e) => e.properties)).toEqual([
+      { receiver_id: '0xfriend', is_friend: false, session_id: sessionId() }
+    ])
+    expect(events('block_user', from)).toEqual([])
+
+    h.driver.emit({ kind: 'friendActionDone', op: 'block', address: '0xFRIEND' })
+    expect(events('block_user', from).map((e) => e.properties)).toEqual([
+      { action_confirmed: true, session_id: sessionId() }
+    ])
+  })
+
   it('distinguishes a new conversation from reopening a tab', async () => {
     const h = renderSession({ userId: null })
     await waitFor(() => expect(h.session().login.status).toBe('sign-in-or-guest'))
@@ -85,6 +102,56 @@ describe('session analytics', () => {
 
     expect(events('chat_conversation_opened', from).map((e) => e.properties.was_already_open)).toEqual([false, true])
     expect(events('chat_conversation_closed', from)).toHaveLength(1)
+  })
+
+  it('records support opened from startup as pre-auth at the time of the click', async () => {
+    const h = renderSession({ userId: null })
+    await waitFor(() => expect(h.session().login.status).toBe('sign-in-or-guest'))
+    const from = pending().length
+
+    act(() => h.session().nav('support', { preAuth: true }))
+    expect(h.driver.last('navAction')).toEqual({ kind: 'navAction', action: 'support' })
+    expect(events('open_support', from)[0]).toMatchObject({ preAuth: true, properties: { session_id: sessionId() } })
+  })
+
+  it('reports an emote wheel assignment without reporting playback', async () => {
+    const h = renderSession({ userId: null })
+    await waitFor(() => expect(h.session().login.status).toBe('sign-in-or-guest'))
+    const urn = 'urn:decentraland:off-chain:base-emotes:wave'
+    h.driver.emit({ kind: 'emotes', emotes: [{ slot: 0, urn, name: 'Wave' }] })
+    const from = pending().length
+
+    act(() => h.session().emotes.equip(3, urn))
+    act(() => h.session().emotes.equip(3, urn))
+    expect(h.driver.last('equipEmote')).toEqual({ kind: 'equipEmote', slot: 3, urn })
+    expect(h.session().emotes.list[0].slot).toBe(3)
+    expect(events('used_emote', from)).toEqual([])
+    expect(events('equipped_emote', from).map((e) => e.properties)).toEqual([
+      { item_id: urn, is_base: true, name: 'Wave', emote_index: 3, source: 'backpack', session_id: sessionId() }
+    ])
+  })
+
+  it('keeps the settings setter stable and checks the latest language snapshot', async () => {
+    const h = renderSession({ userId: null })
+    await waitFor(() => expect(h.session().login.status).toBe('sign-in-or-guest'))
+    const set = h.session().settings.set
+    const language: Setting = {
+      name: 'Language', value: 0, default: 0, category: 'General', description: '',
+      minValue: 0, maxValue: 2, stepSize: 1, disabled: false,
+      namedVariants: ['System', 'English', 'Spanish'].map((name) => ({ name, description: '' }))
+    }
+    const from = pending().length
+
+    h.driver.emit({ kind: 'settings', settings: [language] })
+    expect(h.session().settings.set).toBe(set)
+    act(() => set('Language', 1))
+    h.driver.emit({ kind: 'settings', settings: [{ ...language, value: 1 }] })
+    expect(h.session().settings.set).toBe(set)
+    act(() => set('Language', 1))
+    act(() => set('Language', 2))
+
+    expect(h.driver.last('setSetting')).toEqual({ kind: 'setSetting', name: 'Language', value: 2 })
+    expect(events('choose_preferred_language', from).map((e) => e.properties.language_chosen)).toEqual(['English', 'Spanish'])
   })
 
   it('reports the confirmed graphics settings once per measured change', async () => {

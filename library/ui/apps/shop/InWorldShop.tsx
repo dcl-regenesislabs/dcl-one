@@ -213,11 +213,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
   }, [shop.open, section])
   const browseReport = useRef<{ kind: CatalogueKind; search: string; filters: string } | null>(null)
   useEffect(() => {
-    if (!shop.open) {
-      browseReport.current = null
-      return
-    }
-    if (!isCatalogue(section) || page !== 0 || !flagsKnown || grid.isPlaceholderData || grid.data == null) return
+    if (!shop.open || !isCatalogue(section) || page !== 0 || !flagsKnown || grid.isPlaceholderData || grid.data == null) return
     const fields = {
       category: filters.kind,
       sub_category: filters.category,
@@ -232,7 +228,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
     const key = JSON.stringify(fields)
     const previous = browseReport.current
     browseReport.current = { kind: filters.kind, search: filters.search, filters: key }
-    if (filters.search && (previous?.search !== filters.search || previous.kind !== filters.kind)) {
+    if (filters.search && previous?.search !== filters.search) {
       trackShop('Shop Searched', { result_count: grid.data.total })
     }
     const changed = filters.category !== 'all' || fields.rarities.length > 0 || fields.min_price_credits != null ||

@@ -1,6 +1,6 @@
 //! `/track <base64>`: the host page's analytics events, queued into the engine's Segment batch
 //! with the common fields. The payload is one base64 token (the console splits on whitespace) of
-//! a JSON array of `{ event, properties, timestamp, messageId }`, stamped by the page when each
+//! a JSON array of `{ event, properties, timestamp, messageId, preAuth? }`, stamped by the page when each
 //! happened.
 
 use base64::Engine;
@@ -29,7 +29,7 @@ impl Plugin for PageEventsPlugin {
 }
 
 /// Queue analytics events from the host page: base64 of a JSON array of
-/// `{event, properties, timestamp, messageId}`
+/// `{event, properties, timestamp, messageId, preAuth?}`
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/track")]
 struct TrackCommand {
@@ -44,6 +44,9 @@ struct TrackItem {
     /// The page's, so a batch it sends again after a failed hand-over keeps its ids.
     #[serde(rename = "messageId", default)]
     message_id: Option<String>,
+    /// The page captured this action before sign-in. This flag stays off the Segment wire.
+    #[serde(rename = "preAuth", default)]
+    pre_auth: bool,
 }
 
 // Always an ok reply: the page takes a failed command as "the engine never got it" and re-sends
@@ -90,6 +93,10 @@ fn queue_item(
     item: TrackItem,
     common: &SegmentEventCommonExplorerFields,
 ) {
+    if item.event.eq_ignore_ascii_case("used_emote") {
+        // Only engine-observed playback can emit this badge event. Discard old HUD equip events.
+        return;
+    }
     let message_id = if payment_event(&item.event).is_some() {
         payment_message_id(item.message_id.as_deref())
     } else {
@@ -124,16 +131,18 @@ fn attribute_page_event(item: &TrackItem, common: &mut SegmentEventCommonExplore
         if let Some(session) = item.properties["session_id"].as_str() {
             common.session_id = session.to_owned();
         }
-    } else if matches!(
-        item.event.as_str(),
-        "entry_screen"
-            | "login_selection_screen"
-            | "login_requested"
-            | "verification_requested"
-            | "otp_verification_success"
-            | "otp_verification_failure"
-            | "otp_resend"
-    ) {
+    } else if item.pre_auth
+        || matches!(
+            item.event.as_str(),
+            "entry_screen"
+                | "login_selection_screen"
+                | "login_requested"
+                | "verification_requested"
+                | "otp_verification_success"
+                | "otp_verification_failure"
+                | "otp_resend"
+        )
+    {
         // These screens/actions happened before the engine knew who would sign in.
         common.reset_identity();
     }
@@ -173,6 +182,7 @@ mod tests {
                         .clone(),
                     timestamp: now.to_rfc3339(),
                     message_id: Some(id.into()),
+                    pre_auth: false,
                 },
                 &common,
             );
@@ -212,6 +222,7 @@ mod tests {
             properties: Default::default(),
             timestamp: String::new(),
             message_id: None,
+            pre_auth: false,
         };
         let mut otp = common.clone();
         attribute_page_event(&item, &mut otp);
@@ -228,6 +239,69 @@ mod tests {
         assert_eq!(common.position, "no-position");
         assert!(common.auth_chain.is_none());
         assert!(common.campaign_anon_user_id.is_none());
+    }
+
+    #[test]
+    fn delayed_startup_support_does_not_inherit_the_next_wallet() {
+        let payload = base64::engine::general_purpose::STANDARD.encode(
+            r#"[{"event":"open_support","preAuth":true,"properties":{"session_id":"engine"},"timestamp":"2026-07-02T13:38:08.243Z"},{"event":"open_support","properties":{"session_id":"engine"},"timestamp":"2026-07-02T13:38:09.243Z"}]"#,
+        );
+        let mut common =
+            SegmentEventCommonExplorerFields::new("engine".into(), "build".into(), None);
+        common.dcl_eth_address = "signed-in-later".into();
+        common.auth_chain = Some("later-delegation".into());
+        let mut metrics = SegmentMetricsEvents::default();
+        for item in decode(&payload).unwrap() {
+            let mut attributed = common.clone();
+            attribute_page_event(&item, &mut attributed);
+            queue_item(&mut metrics, item, &attributed);
+        }
+
+        let that_day = chrono::DateTime::parse_from_rfc3339("2026-07-02T14:00:00Z")
+            .unwrap()
+            .to_utc();
+        let events: Vec<serde_json::Value> = metrics
+            .next_batch("user", that_day)
+            .iter()
+            .map(|wire| serde_json::from_str(wire).unwrap())
+            .collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(
+            events[0]["properties"]["dcl_eth_address"],
+            crate::data_definition::UNAUTHENTICATED
+        );
+        assert_eq!(
+            events[1]["properties"]["dcl_eth_address"],
+            "signed-in-later"
+        );
+        for event in events {
+            assert_eq!(event["event"], "open_support");
+            assert!(event.get("preAuth").is_none());
+            assert!(event["properties"].get("preAuth").is_none());
+            assert!(event["context"].get("auth_chain").is_none());
+        }
+    }
+
+    #[test]
+    fn stale_hud_emote_events_cannot_be_queued_as_badge_playback() {
+        let mut common =
+            SegmentEventCommonExplorerFields::new("engine".into(), "build".into(), None);
+        common.dcl_eth_address = "signed-in".into();
+        common.auth_chain = Some("delegation".into());
+        let mut metrics = SegmentMetricsEvents::default();
+        let now = chrono::Utc::now();
+        queue_item(
+            &mut metrics,
+            TrackItem {
+                event: "used_emote".into(),
+                properties: Default::default(),
+                timestamp: now.to_rfc3339(),
+                message_id: None,
+                pre_auth: false,
+            },
+            &common,
+        );
+        assert!(metrics.next_batch("user", now).is_empty());
     }
 
     // The payload exactly as react-web/src/lib/analytics.ts encodes it, and the batch item

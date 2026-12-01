@@ -15,6 +15,8 @@ export interface QueuedEvent {
   // Minted here, so a batch re-sent after a failed hand-over keeps its ids and Segment drops the
   // duplicates; a queue persisted before it had one leaves the engine to mint.
   messageId?: string
+  // Transport-only. The engine cannot assign a wallet to a click made before sign-in.
+  preAuth?: true
 }
 
 export type EngineConsole = (line: string) => Promise<string>
@@ -62,7 +64,8 @@ function isQueuedEvent(value: unknown): value is QueuedEvent {
     !Number.isNaN(Date.parse(e.timestamp)) &&
     e.properties != null &&
     typeof e.properties === 'object' &&
-    (e.messageId === undefined || typeof e.messageId === 'string')
+    (e.messageId === undefined || typeof e.messageId === 'string') &&
+    (e.preAuth === undefined || e.preAuth === true)
   )
 }
 
@@ -83,9 +86,15 @@ async function flush(): Promise<void> {
 
 // The session is the load's own: a persisted event the next load sends keeps it, over the one
 // the engine would stamp.
-export function track(event: string, properties: Record<string, unknown> = {}): void {
+export function track(event: string, properties: Record<string, unknown> = {}, options?: { preAuth?: true }): void {
   const list = items()
-  list.push({ event, properties: { ...properties, session_id: session }, timestamp: new Date().toISOString(), messageId: crypto.randomUUID() })
+  list.push({
+    event,
+    properties: { ...properties, session_id: session },
+    timestamp: new Date().toISOString(),
+    messageId: crypto.randomUUID(),
+    ...(options?.preAuth === true ? { preAuth: true } : {})
+  })
   if (list.length > QUEUE_CAP) list.splice(0, list.length - QUEUE_CAP)
   persist()
   void flush()

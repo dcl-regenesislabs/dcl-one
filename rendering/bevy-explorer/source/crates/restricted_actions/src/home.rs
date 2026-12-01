@@ -1,6 +1,6 @@
 use bevy::prelude::*;
-use common::structs::{default_home_realm, home_account, AppConfig, PinnedHome};
 use common::runtime_analytics::RuntimeAnalytics;
+use common::structs::{default_home_realm, home_account, AppConfig, PinnedHome};
 use system_bridge::{HomeScene, SystemApi};
 use wallet::Wallet;
 
@@ -50,8 +50,12 @@ fn handle_home_scene(
         if apply(ev, config.bypass_change_detection(), account.as_deref()) {
             if is_write {
                 config.set_changed();
-                if let (Some(account), Some(analytics)) = (account.as_ref(), analytics.as_deref_mut()) {
-                    let home = config.pinned_home(Some(account)).map(|home| (home.realm, home.location));
+                if let (Some(account), Some(analytics)) =
+                    (account.as_ref(), analytics.as_deref_mut())
+                {
+                    let home = config
+                        .pinned_home(Some(account))
+                        .map(|home| (home.realm, home.location));
                     if before != home {
                         analytics.send(RuntimeAnalytics::HomePositionSet { home });
                     }

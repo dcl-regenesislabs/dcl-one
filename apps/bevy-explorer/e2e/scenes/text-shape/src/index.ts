@@ -35,6 +35,8 @@ import { setupVisualTest } from './visual-test-setup'
  *   y≈2.4  textColor        · 5 cells incl. alpha
  *   y≈3.3  font             · F_SANS_SERIF / F_SERIF / F_MONOSPACE
  *   y≈4.1..5.1  textAlign   · 3×3 TAM_ matrix on visible bounding rectangles
+ *               rich text   · beside the grid: <color>, <size>, text that is
+ *                             not a tag, tags not drawn yet
  *   y≈5.8  shadow           · shadowBlur × shadowOffset × shadowColor
  *   y≈6.5  outline          · outlineWidth × outlineColor
  *   y≈7.2  padding & line   · paddingLeft/Right vs lineSpacing on multi-line
@@ -194,6 +196,48 @@ export function main() {
       height: alignCellSize,
       textAlign: a.mode,
       hint: `textAlign=TAM_${a.label}`,
+    })
+  }
+
+  // ── rich text (y=4.1..5.1, beside the align grid) ────────────────────────
+  // TextMeshPro's markup, read in the text itself. Left: colour forms and
+  // sizes. Right: text that is not a tag stays as written, and tags the
+  // explorer doesn't draw yet hide without their effect.
+  const richHigh = 5.05
+  const richLow = 4.15
+  const richTexts: { x: number; y: number; text: string; hint: string }[] = [
+    {
+      x: 3.8,
+      y: richHigh,
+      text: '<color=red>red</color> <#00A000>green</color> <color=#00F8>blue</color> <color="orange">orange</color>',
+      hint: 'rich text · <color> name, <#RRGGBB>, #RGBA (half alpha), quoted name',
+    },
+    {
+      x: 3.8,
+      y: richLow,
+      text: 'base <size=2em>2em</size> <size=50%>half</size> <size=+1>+1</size>',
+      hint: 'rich text · <size> in em, % and +n',
+    },
+    {
+      x: 12.2,
+      y: richHigh,
+      text: 'I <3 DCL <foo> <color=pink>x</color>',
+      hint: 'rich text · not tags: shown as written',
+    },
+    {
+      x: 12.2,
+      y: richLow,
+      text: 'hidden <align=center>align</align> <sup>2</sup>',
+      hint: 'rich text · tags not drawn yet: hidden, no effect',
+    },
+  ]
+  for (const r of richTexts) {
+    makeText({
+      pos: Vector3.create(r.x, r.y, zRow),
+      text: r.text,
+      fontSize: 1.5,
+      textColor: TEXT_DARK,
+      hint: r.hint,
     })
   }
 

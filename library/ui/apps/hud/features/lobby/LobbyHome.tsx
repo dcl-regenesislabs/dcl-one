@@ -402,7 +402,7 @@ export function LobbyHome({
           if (where.kind === 'genesis') {
             if (pick({ kind: 'parcel', x: where.parcel.x, y: where.parcel.y })) lobbyAnalytics.friendJoined(f.address, where.parcel)
           } else if (where.kind === 'world') {
-            if (pick({ kind: 'world', realm: where.world })) lobbyAnalytics.friendJoined(f.address, where.parcel ?? { x: 0, y: 0 })
+            if (pick({ kind: 'world', realm: where.world })) lobbyAnalytics.friendJoined(f.address, where.parcel)
           } else showToast(FRIEND_UNKNOWN)
         })
         .catch(() => showToast(FRIEND_UNKNOWN))

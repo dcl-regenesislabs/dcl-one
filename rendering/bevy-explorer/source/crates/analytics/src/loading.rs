@@ -168,7 +168,6 @@ mod tests {
             arrival_events(arrival, result)
                 .iter()
                 .filter_map(SegmentEvent::name_and_properties)
-                .map(|(name, props)| (name, props))
                 .collect::<Vec<_>>()
         };
         assert_eq!(

@@ -776,9 +776,9 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     Object.assign(op, extra, { state })
     publish(op)
     if (TERMINAL_STATES.includes(state)) {
-      analytics.finish(op)
       op.release?.()
       op.release = undefined
+      analytics.finish(op)
     }
   }
   const show = (op: Operation, view: ShellPurchaseView, handlers: ShellPurchaseHandlers): void => slot.show(op, view, handlers, { pointer: op.input === 'pointer' })
@@ -1469,12 +1469,12 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
   // ---- Reading the terms and confirming ---------------------------------------------------------
 
   /** A new operation (for `items`: the request's, or one group of it), held by this page before anything of it is stored. */
-  const create = async (req: ShopBuyRequest, buyer: string | null, items: ShopLine[] = req.items): Promise<Operation> => {
+  const create = async (req: ShopBuyRequest, buyer: string | null, items: ShopLine[] = req.items, retryOf?: Operation): Promise<Operation> => {
     const id = svc.newId()
     const release = (await svc.claim(id)) ?? undefined
     const at = svc.now()
     const op: Operation = { id, buyer, items, ...(req.cart ? { cart: true as const } : {}), state: 'reviewing', createdAt: at, updatedAt: at, release, input: req.input }
-    analytics.open(op, req)
+    analytics.open(op, req, retryOf)
     operations.set(op.id, op)
     publish(op)
     return op
@@ -1491,7 +1491,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     op.unwatchWallet = undefined
     move(op, ended)
     starting = true
-    void create(req, signedIn()?.buyer ?? null)
+    void create(req, signedIn()?.buyer ?? null, req.items, op)
       .then((fresh) => {
         fresh.input = op.input
         slot.hand(fresh)

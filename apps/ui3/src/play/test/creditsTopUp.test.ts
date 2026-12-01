@@ -392,6 +392,34 @@ describe('the watch of an order', () => {
     expect(t.topUp.open('keyboard')).toBe(true)
   })
 
+  it.each(['failed', 'poll_timeout'] as const)('reports no second terminal outcome after handing off an order that ends %s', async (status) => {
+    let settle: (status: OrderStatus) => void = () => undefined
+    const outcome = new Promise<OrderStatus>((resolve) => (settle = resolve))
+    const t = setup({ poll: () => outcome })
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    const close = t.handlers().onClose
+    close()
+    close()
+    settle({ status })
+    await t.settled()
+    expect(t.analytics.mock.calls.map((call) => call[1])).toEqual([
+      'credits_topup_opened', 'Shop Started Buy Credits', 'Shop Redirected To Stripe', 'Shop Buy Credits Cancelled'
+    ])
+    expect(t.posts).toEqual([])
+  })
+
+  it('handles a confirmed grant even when analytics reporting throws', async () => {
+    const t = setup()
+    t.analytics.mockImplementation(() => { throw new Error('analytics unavailable') })
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(t.posts).toEqual([{ type: CREDITS_EVENT, v: 1, state: 'credited' }])
+    expect(t.views.at(-1)).toMatchObject({ step: 'credited' })
+  })
+
   it('closed while the payment page is asked for, opens none and watches nothing', async () => {
     let answer: (session: { orderId: string; url: string; mock: boolean }) => void = () => undefined
     const t = setup({ checkout: () => new Promise((resolve) => (answer = resolve)) })

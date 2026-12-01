@@ -217,7 +217,7 @@ describe('the ban notices', () => {
     }
   })
 
-  it('marks support from a blocking ban as pre-auth and keeps in-world support attributable', async () => {
+  it('keeps support attributable from both the post-login blocking ban and an in-world refusal', async () => {
     isNative = true
     try {
       const from = pending().length
@@ -228,7 +228,7 @@ describe('the ban notices', () => {
       await userEvent.click(await screen.findByRole('button', { name: 'Contact Support' }))
 
       const support = pending().slice(from).filter((event) => event.event === 'open_support')
-      expect(support.map((event) => event.preAuth)).toEqual([true, undefined])
+      expect(support.map((event) => event.preAuth)).toEqual([undefined, undefined])
     } finally {
       isNative = false
     }

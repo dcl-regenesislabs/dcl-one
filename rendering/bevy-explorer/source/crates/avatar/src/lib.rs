@@ -1729,6 +1729,7 @@ fn process_avatar(
         local_transforms,
         previous_avatar,
         previous_animator,
+        local_player,
         mut reports,
         mut analytics,
     ): (
@@ -1744,6 +1745,7 @@ fn process_avatar(
                 With<AnimationTransitions>,
             ),
         >,
+        Query<(), With<PrimaryUser>>,
         EventWriter<AvatarLoadReport>,
         Option<ResMut<Events<common::runtime_analytics::RuntimeAnalytics>>>,
     ),
@@ -2373,7 +2375,8 @@ fn process_avatar(
                 .remove::<PreviousAvatar>();
         }
 
-        if let (Some(analytics), Some(timing)) = (analytics.as_deref_mut(), timing) {
+        let local_timing = timing.filter(|_| local_player.contains(root_player_entity.parent()));
+        if let (Some(analytics), Some(timing)) = (analytics.as_deref_mut(), local_timing) {
             analytics.send(
                 common::runtime_analytics::RuntimeAnalytics::AvatarResolved {
                     wearables_count: timing.wearables_count,

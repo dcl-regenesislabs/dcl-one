@@ -248,6 +248,17 @@ describe('sending a tip', () => {
     expect(s.w.calls).toContain('eth_signTypedData_v4')
   })
 
+  it('sends the donation and releases its lock when analytics throws', async () => {
+    const s = setup()
+    s.analytics.mockImplementation(() => { throw new Error('analytics unavailable') })
+    await open(s.donate)
+    s.handlers().onSend?.('166')
+    await flush()
+    expect(s.last()?.step).toBe('sent')
+    expect(s.locks.held.size).toBe(0)
+    expect(s.services.forward).toHaveBeenCalledWith(HASH, LOGIN)
+  })
+
   it('refuses, and says why, an amount below 1 MANA, one it can’t read, or above the balance read before signing', async () => {
     const s = setup({ balance: vi.fn().mockResolvedValueOnce(parseUnits('1000', 18)).mockResolvedValue(parseUnits('100', 18)) })
     await open(s.donate)

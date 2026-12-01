@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { screen, act, fireEvent } from '@testing-library/react'
+import { screen, act, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Passport, openPassport } from '../../features/profile/Passport'
 import { SessionProvider } from '../../features/session/SessionContext'
@@ -64,6 +64,33 @@ describe('Passport container', () => {
     })
     expect(s.friends.loadMutuals).not.toHaveBeenCalled()
     expect(screen.queryByText(/Mutual/)).toBeNull()
+  })
+
+  it('records a name claim only when leaving the editor for the marketplace', async () => {
+    const profile = { ...RICH, address: '0xme', name: 'Me#1234', hasClaimedName: false }
+    receiveProfile(profile.address, profile)
+    await renderWithSession(
+      <>
+        <Passport userId={profile.address} onClose={vi.fn()} />
+        <PopupHost />
+      </>,
+      (session) => { session.profile = fakeProfileState({ data: profile }) }
+    )
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const from = pending().length
+    const nameClaims = () => pending().slice(from).filter((event) => event.event === 'name_claim_requested')
+    try {
+      await userEvent.click(screen.getByRole('button', { name: 'CLAIM NAME' }))
+      expect(nameClaims()).toEqual([])
+      const editor = await screen.findByRole('dialog')
+      expect(within(editor).getByText('Edit Username')).toBeInTheDocument()
+      await userEvent.click(within(editor).getByRole('button', { name: 'CLAIM NAME' }))
+
+      expect(nameClaims()).toHaveLength(1)
+      expect(open).toHaveBeenCalledWith('https://decentraland.org/marketplace/names/claim', '_blank', 'noopener')
+    } finally {
+      open.mockRestore()
+    }
   })
 
   it('renders identity-only from a roster seed while the fetch is in flight', async () => {

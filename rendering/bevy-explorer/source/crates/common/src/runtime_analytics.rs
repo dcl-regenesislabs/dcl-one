@@ -29,7 +29,7 @@ impl TravelTiming {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaSourceType {
     Http,
     Https,

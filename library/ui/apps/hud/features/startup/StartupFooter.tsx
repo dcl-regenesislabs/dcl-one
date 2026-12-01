@@ -17,9 +17,10 @@ export function StartupFooter({ music }: { music: LoginMusic }): React.JSX.Eleme
   const session = useSession()
   const native = isNativeHud()
   const openHelp = (): void => {
-    if (native) session.nav('support', { preAuth: true })
+    const options = session.login.authenticated ? undefined : { preAuth: true } as const
+    if (native) session.nav('support', options)
     else {
-      track('open_support', {}, { preAuth: true })
+      track('open_support', {}, options)
       window.open(bugReportUrl(), '_blank', 'noopener')
     }
   }

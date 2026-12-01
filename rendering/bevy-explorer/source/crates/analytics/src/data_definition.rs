@@ -529,7 +529,7 @@ pub(crate) fn payment_event(event: &str) -> Option<(&'static str, &'static [&'st
             &["stage", "step", "cart_size", "payment_type"],
         ),
         ("credits_purchase_nav_clicked", &["destination", "stage"]),
-        ("credits_purchase_retry_clicked", &[]),
+        ("credits_purchase_retry_clicked", &["checkout_source"]),
         ("credits_buy_fallback_web", &["source", "reason"]),
         ("donation_started", &[]),
         ("donation_ended", &["outcome", "success"]),
@@ -964,6 +964,10 @@ mod tests {
             (
                 "credits_topup_retry_clicked",
                 serde_json::json!({ "pack_usd": null }),
+            ),
+            (
+                "credits_purchase_retry_clicked",
+                serde_json::json!({ "checkout_source": "cart" }),
             ),
             (
                 "donation_ended",

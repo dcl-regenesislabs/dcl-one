@@ -278,6 +278,7 @@ export function fakeSession(): EngineSession {
     login: {
       status: 'sign-in-or-guest',
       account: null,
+      authenticated: false,
       signedInAs: null,
       busy: false,
       error: null,

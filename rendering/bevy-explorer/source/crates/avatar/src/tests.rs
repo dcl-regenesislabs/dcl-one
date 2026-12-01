@@ -1133,6 +1133,49 @@ fn take_load_reports(
         .collect()
 }
 
+#[test]
+fn avatar_resolution_events_only_measure_the_local_player() {
+    use common::runtime_analytics::RuntimeAnalytics;
+
+    let mut app = app_with_avatar_scenes();
+    app.add_event::<RuntimeAnalytics>();
+    let world = app.world_mut();
+    let model = usable_body_gltf(world);
+    register_test_body(world, base_wearables::default_bodyshape_urn(), model);
+    let owners = [false, true].map(|local| {
+        let mut owner = world.spawn((
+            Transform::default(),
+            AvatarSelection {
+                scene: None,
+                shape: AvatarShape(PbAvatarShape::default()),
+                automatic_delete: true,
+                disable_dither: false,
+            },
+        ));
+        if local {
+            owner.insert(PrimaryUser::default());
+        }
+        owner.id()
+    });
+    world.run_system_once(update_render_avatar).unwrap();
+    let builds = owners.map(|owner| avatar_build(world, owner));
+    world.run_system_once(spawn_scenes).unwrap();
+    app.update();
+    let world = app.world_mut();
+    world.run_system_once(process_avatar).unwrap();
+    assert!(builds
+        .iter()
+        .all(|build| world.get::<AvatarProcessed>(*build).is_some()));
+    assert_eq!(
+        world
+            .resource_mut::<Events<RuntimeAnalytics>>()
+            .drain()
+            .filter(|event| matches!(event, RuntimeAnalytics::AvatarResolved { .. }))
+            .count(),
+        1
+    );
+}
+
 fn exercise_gltf_fallback(
     failure: BodyGltfFailure,
     exhaust_fallback: bool,

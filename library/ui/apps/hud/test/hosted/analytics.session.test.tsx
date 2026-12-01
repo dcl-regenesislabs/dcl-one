@@ -23,9 +23,11 @@ describe('session analytics', () => {
     const from = pending().length
     const h = renderSession({ userId: null })
     await waitFor(() => expect(h.session().login.status).toBe('sign-in-or-guest'))
+    expect(h.session().login.authenticated).toBe(false)
     act(() => h.session().login.exploreAsGuest())
     await waitFor(() => expect(h.session().phase).toBe('lobby'))
     await waitFor(() => expect(h.session().login.busy).toBe(false))
+    expect(h.session().login.authenticated).toBe(true)
 
     expect(names(from)).toEqual(['Screen Viewed:ACCOUNT_HOME', 'Click Button:PLAY_GUEST', 'Screen Viewed:AUTH_SUCCESS', 'Screen Viewed:LOBBY'])
     expect(events('Screen Viewed', from).find((e) => e.properties.screen_name === 'AUTH_SUCCESS')?.properties).toEqual({ screen_name: 'AUTH_SUCCESS', extra_properties: '{"login_type":"guest"}', session_id: sessionId() })

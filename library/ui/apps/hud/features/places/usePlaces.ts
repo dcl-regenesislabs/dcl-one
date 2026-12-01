@@ -67,7 +67,7 @@ export function usePlaces(account?: string | null, report = false): UsePlaces {
   // render that changes the query (the fetch starts in an effect after it).
   const [resultKey, setResultKey] = useState<string | null>(null)
   const rowsKey = useRef(key)
-  const reportedQuery = useRef<string | null>(null)
+  const reportedQuery = useRef(key)
   const [hasMore, setHasMore] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const setSearch = useCallback((value: string) => updateSearch(value.trim()), [])

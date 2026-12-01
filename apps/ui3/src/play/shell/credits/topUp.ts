@@ -24,7 +24,7 @@ import {
   type CreditsCapabilities,
   type CreditsEvent
 } from '@dcl/one-ui/apps/shop/creditsProtocol'
-import type { ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
+import { bestEffortCommerceAnalytics, type ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
 import type { CreditsTopUpHandlers, CreditsTopUpView, TopUpPack } from '@hud/features/credits/topUpTypes'
 import { hostApiOptions } from '../../../shop/api/host'
 import { createPackCheckout, fetchCreditPacks, pollCreditGrant, type CheckoutSession, type CreditPack, type OrderStatus } from '../../../shop/credits/payments'
@@ -156,9 +156,9 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
   }
 
   const live = (s: Session): boolean => session === s
-  const report: ShellCommerceAnalytics = (buyer, event, properties) => {
+  const report = bestEffortCommerceAnalytics((buyer, event, properties) => {
     if (buyerNow() === buyer) deps.analytics?.(buyer, event, properties)
-  }
+  })
   const show = (s: Session, view: CreditsTopUpView, handlers: CreditsTopUpHandlers): void => {
     if (live(s)) deps.ui.show(view, handlers, s.opening)
   }
@@ -257,12 +257,15 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
 
   async function watch(s: Session, pack: TopUpPack, order: CheckoutSession, redirected: boolean): Promise<void> {
     const c = client(s.buyer)
+    let handedOff = false
+    let watching = true
     const onClose = (): void => {
       if (!live(s)) return
       // Closing the waiting dialog hands off to the payment tab. A later grant can still succeed.
-      if (redirected) report(s.buyer, 'Shop Buy Credits Cancelled', {
-        pack_usd: pack.usd, credits: pack.credits, provider: 'stripe', mode: 'background_handoff'
-      })
+      if (redirected && watching && !handedOff) {
+        handedOff = true
+        report(s.buyer, 'Shop Buy Credits Cancelled', { pack_usd: pack.usd, credits: pack.credits, provider: 'stripe', mode: 'background_handoff' })
+      }
       close(s)
     }
     show(s, { step: 'waiting', pack, ...(order.url ? { url: order.url } : {}) }, { onClose })
@@ -272,6 +275,8 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
     const shouldKeepWatching = first.status === 'pending' || first.status === 'poll_timeout' || first.status === 'initiated'
     const status = shouldKeepWatching ? await poll(order.orderId, WATCH_THEN, c, confirmPayment) : first
     paymentConfirmed ||= first.status === 'pending' || status.status === 'pending'
+    watching = false
+    if (handedOff && status.status !== 'credited') return
     switch (status.status) {
       case 'credited': {
         if (!order.mock) report(s.buyer, 'Shop Completed Buy Credits', {

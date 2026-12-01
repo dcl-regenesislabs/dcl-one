@@ -1095,6 +1095,8 @@ export interface LoginFlow {
   status: LoginStatus
   /** Root wallet address of the stored SSO identity (shown on the "welcome back" screen). */
   account: string | null
+  /** The current login was accepted by the engine. */
+  authenticated: boolean
   /** The kind of the sign-in that landed, for the player to end with Sign Out: null before one,
    *  after a sign-out, for a sign-in the scene owns, and for one the boot made (?guest=1, an
    *  unattended run), which a reload would only make again. */
@@ -1376,6 +1378,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   }, [reportLogin])
   const lastLoginType = useRef<LoginType | null>(null)
   const [signedInAs, setSignedInAs] = useState<LoginType | null>(null)
+  const [authenticated, setAuthenticated] = useState(false)
   // the terms accepted on this install, as the welcome flow reported it (the engine knows otherwise)
   const termsOk = useRef(false)
   // The Google Ads conversion, once per page load (shell/googleTag.ts dedupes per tab session).
@@ -4014,8 +4017,11 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
             resolveLogin({ cached: type === 'stored' && !fresh, method }, welcomeShown())
           }
         }
-        // the lobby asked for the home before the engine knew the account: ask again for its own
-        if (login != null) driver.send({ kind: 'getHomeScene' })
+        if (login != null) {
+          setAuthenticated(true)
+          // the lobby asked for the home before the engine knew the account: ask again for its own
+          driver.send({ kind: 'getHomeScene' })
+        }
         welcomeLink.current = urlDestination.current
         urlDestination.current = null
         // only a sign-in that ran lands it: a run with nothing pending answers no /hud_login, and
@@ -4814,6 +4820,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     onboardingReported.current = false
     lastLoginType.current = null
     setSignedInAs(null)
+    setAuthenticated(false)
     setHome(null)
     setCanPinHome(false)
     welcomeRef.current = null
@@ -5228,6 +5235,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
         setBusy(false)
         pendingLogin.current = null
         setSubmitted(true)
+        setAuthenticated(true)
         resolveLogin({ cached: false, method: 'ANY' }, welcomeShown())
         // at once: the welcome page's answer may come before the next render
         submittedRef.current = true
@@ -5904,6 +5912,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     login: {
       status,
       account,
+      authenticated,
       signedInAs,
       busy,
       error,

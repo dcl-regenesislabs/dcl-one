@@ -8,6 +8,7 @@ import { StartupFlow } from '../../features/startup/StartupFlow'
 import { PRESETS } from '../../features/startup/presets'
 import { VERIFY_TIMED_OUT, type EngineSession, type WelcomeFlow } from '../../features/session/useEngineSession'
 import { FakeDriver, fakeSession, renderSession, renderSettled } from '../harness'
+import { pending } from '@explorer-core/lib/analytics'
 
 function welcomeSession(welcome: Partial<WelcomeFlow>, over: Partial<EngineSession> = {}): EngineSession {
   const session = fakeSession()
@@ -25,6 +26,41 @@ async function show(session: EngineSession): Promise<void> {
 
 describe('after sign-in', () => {
   afterEach(() => resetPopups())
+
+  it.each([false, true])('attribution for support during Verifying follows accepted login (%s)', async (authenticated) => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const session = welcomeSession({ pending: true })
+    session.login.authenticated = authenticated
+    await show(session)
+    const from = pending().length
+    try {
+      await userEvent.click(screen.getByRole('button', { name: 'Help' }))
+
+      const support = pending().slice(from).filter((event) => event.event === 'open_support')
+      expect(support.map((event) => event.preAuth)).toEqual([authenticated ? undefined : true])
+      expect(open).toHaveBeenCalledOnce()
+    } finally {
+      open.mockRestore()
+    }
+  })
+
+  it('keeps support attributable on a signed-in new account’s look and name screens', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const session = welcomeSession({ pending: false, newProfile: true })
+    session.login.authenticated = true
+    await show(session)
+    const from = pending().length
+    try {
+      await userEvent.click(screen.getByRole('button', { name: 'Help' }))
+      await userEvent.click(screen.getByRole('button', { name: /CONTINUE/i }))
+      await userEvent.click(screen.getByRole('button', { name: 'Help' }))
+
+      const support = pending().slice(from).filter((event) => event.event === 'open_support')
+      expect(support.map((event) => event.preAuth)).toEqual([undefined, undefined])
+    } finally {
+      open.mockRestore()
+    }
+  })
 
   it('shows Verifying while the account loads, and an existing account too (its terms answered for it); Cancel stops it', async () => {
     const session = welcomeSession({ pending: true })

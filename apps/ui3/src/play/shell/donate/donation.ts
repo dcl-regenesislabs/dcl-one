@@ -25,7 +25,7 @@ import { rpc } from '../../../shop/market/lib/rpc'
 import { isTxReverted, waitForReceipt } from '../../../shop/market/lib/tx'
 import type { ChainId } from '@shop/model/chain'
 import { loginExpired, rootAddress, type StoredLogin } from '@explorer-core/features/auth/sso'
-import type { ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
+import { bestEffortCommerceAnalytics, type ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
 import { forwardUntil } from '@explorer-core/features/donate/tip'
 import { siteUrl } from '../../lib/baseDomain'
 import {
@@ -340,6 +340,7 @@ const storeKey = (account: string): string => `dcl:donate:pending:v2:${account}`
 
 export function createShellDonate(deps: ShellDonateDeps): ShellDonate {
   const svc: ShellDonateServices = { ...LIVE, ...deps.services }
+  const analytics = deps.analytics && bestEffortCommerceAnalytics(deps.analytics)
   /**
    * The open panel, or null. Each opening is its own session: a late answer for an older one draws nothing. It is
    * claimed before the first read, so the Shop (and a second Donate) see the dialog as taken from the start.
@@ -746,9 +747,9 @@ export function createShellDonate(deps: ShellDonateDeps): ShellDonate {
       owned: { lock: (() => void) | null },
       pin: bigint | undefined
     ): Promise<void> {
-      deps.analytics?.(who, 'donation_started', {})
+      analytics?.(who, 'donation_started', {})
       const reportOutcome = (outcome: Outcome | 'cancelled'): void => {
-        deps.analytics?.(who, 'donation_ended', { outcome, ...(outcome === 'unknown' ? {} : { success: outcome === 'sent' }) })
+        analytics?.(who, 'donation_ended', { outcome, ...(outcome === 'unknown' ? {} : { success: outcome === 'sent' }) })
       }
       // What left the wallet decides what a failure means: before the signature did, nothing can have reached the
       // chain. Tracked on the real wallet, under the guard: a request the guard refused never reached it. The tip is

@@ -640,10 +640,7 @@ export function ProfilePassport({
               {/* CLAIM NAME shows beside an unclaimed name; it opens the name
                   editor, which is where a claimed name is picked. */}
               {canEdit && !claimed && (
-                <button type="button" className={styles.claimBtn} onClick={() => {
-                  track('name_claim_requested')
-                  editing.editName()
-                }}>
+                <button type="button" className={styles.claimBtn} onClick={editing.editName}>
                   <NameSeal />
                   CLAIM NAME
                 </button>

@@ -350,6 +350,22 @@ describe('lobby widgets', () => {
     await waitFor(() => expect(session.pickDestination).toHaveBeenCalledWith({ kind: 'parcel', x: 4, y: 5 }))
   })
 
+  it('reports the lobby jump without a parcel when only a friend’s World is known', async () => {
+    const session = fakeSession()
+    session.friends.loading = false
+    session.friends.list = [{ address: '0xf1', name: 'Mojito', status: 'online' }]
+    vi.mocked(fetchWhereabouts).mockResolvedValue(new Map([['0xf1', { kind: 'world', world: 'mojito.dcl.eth', parcel: null }]]))
+    const from = analytics.pending().length
+    render(lobby(session))
+    fireEvent.click(await screen.findByRole('button', { name: 'Join Mojito' }))
+
+    await waitFor(() => expect(session.pickDestination).toHaveBeenCalledWith({ kind: 'world', realm: 'mojito.dcl.eth' }))
+    const jumps = analytics.pending().slice(from).filter((event) => event.event === 'jump_to_friend_clicked')
+    expect(jumps.map((event) => event.properties)).toEqual([
+      { source: 'lobby', is_startup: true, receiver_id: '0xf1', session_id: analytics.sessionId() }
+    ])
+  })
+
   it('lists live and upcoming events and marks one interested', async () => {
     const session = fakeSession()
     const soon = new Date(Date.now() + 40 * 60_000)

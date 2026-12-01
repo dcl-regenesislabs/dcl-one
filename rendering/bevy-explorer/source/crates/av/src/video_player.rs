@@ -1,7 +1,6 @@
 use bevy::{
     asset::RenderAssetTransferPriority,
     color::palettes::basic,
-    platform::collections::HashSet,
     prelude::*,
     render::{
         render_asset::RenderAssetUsages,
@@ -37,7 +36,7 @@ pub struct VideoPlayerPlugin;
 
 impl Plugin for VideoPlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_event::<RuntimeAnalytics>();
+        app.register_required_components::<RendererSceneContext, SceneMediaOpenSamples>();
         app.add_systems(Update, play_videos.before(update_materials));
         app.add_systems(
             Update,
@@ -454,6 +453,22 @@ fn play_videos(
 
 const EVENT_REPORT_FREQUENCY: f64 = 1.0;
 
+/// One sample per source category for audio and for video in this loaded scene.
+#[derive(Component, Default)]
+struct SceneMediaOpenSamples([[bool; 4]; 2]);
+
+impl SceneMediaOpenSamples {
+    fn record(&mut self, video: bool, source: MediaSourceType) -> bool {
+        let category = match source {
+            MediaSourceType::Http => 0,
+            MediaSourceType::Https => 1,
+            MediaSourceType::SceneContent => 2,
+            MediaSourceType::Other => 3,
+        };
+        !std::mem::replace(&mut self.0[usize::from(video)][category], true)
+    }
+}
+
 fn newly_opened_source(
     reported_open: &mut bool,
     state: VideoState,
@@ -480,15 +495,12 @@ fn newly_opened_source(
 
 fn publish_av_player_state<T: AVPlayer>(
     mut q: Query<(&mut AVSinks<T>, &T::Source, &ContainerEntity)>,
-    mut scenes: Query<&mut RendererSceneContext>,
+    mut scenes: Query<(&mut RendererSceneContext, &mut SceneMediaOpenSamples)>,
     time: Res<Time>,
     audio_timestamp: Res<MonotonicTimestamp<PbAudioEvent>>,
     video_timestamp: Res<MonotonicTimestamp<PbVideoEvent>>,
-    mut analytics: EventWriter<RuntimeAnalytics>,
-    mut sampled_scenes: Local<HashSet<(Entity, MediaSourceType)>>,
+    mut analytics: Option<ResMut<Events<RuntimeAnalytics>>>,
 ) {
-    // Each player kind has its own system and samples each category once per loaded scene.
-    sampled_scenes.retain(|(root, _)| scenes.contains(*root));
     for (mut video_player_sinks, source, container) in q.iter_mut() {
         let AVSinks {
             #[cfg(feature = "ffmpeg")]
@@ -506,18 +518,20 @@ fn publish_av_player_state<T: AVPlayer>(
             _phantom,
         } = video_player_sinks.as_mut();
 
-        let Ok(mut context) = scenes.get_mut(container.root) else {
+        let Ok((mut context, mut samples)) = scenes.get_mut(container.root) else {
             continue;
         };
 
         let new_state = *state.borrow_and_update();
-        if let Some(source_type) = newly_opened_source(reported_open, new_state, source)
-            .filter(|&source_type| sampled_scenes.insert((container.root, source_type)))
-        {
-            analytics.write(RuntimeAnalytics::MediaStreamOpened {
-                video: T::HAS_VIDEO,
-                source_type,
-            });
+        if let Some(analytics) = analytics.as_deref_mut() {
+            if let Some(source_type) = newly_opened_source(reported_open, new_state, source)
+                .filter(|&source_type| samples.record(T::HAS_VIDEO, source_type))
+            {
+                analytics.send(RuntimeAnalytics::MediaStreamOpened {
+                    video: T::HAS_VIDEO,
+                    source_type,
+                });
+            }
         }
         if &new_state != sent_state
             || time.elapsed_secs_f64() >= *sent_event + EVENT_REPORT_FREQUENCY
@@ -654,6 +668,7 @@ mod snapshot_tests {
             .init_resource::<MonotonicTimestamp<PbAudioEvent>>()
             .init_resource::<MonotonicTimestamp<PbVideoEvent>>()
             .add_event::<RuntimeAnalytics>()
+            .register_required_components::<RendererSceneContext, SceneMediaOpenSamples>()
             .add_systems(
                 Update,
                 (
@@ -666,6 +681,11 @@ mod snapshot_tests {
             app.world_mut(),
             root,
             crate::VideoPlayerSource("https://example.net/original".to_owned()),
+        );
+        ready::<VideoPlayer>(
+            app.world_mut(),
+            root,
+            crate::VideoPlayerSource("https://example.net/another-first-open".to_owned()),
         );
         app.update();
         assert_eq!(

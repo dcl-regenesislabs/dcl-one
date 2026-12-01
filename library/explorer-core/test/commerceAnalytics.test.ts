@@ -48,6 +48,11 @@ describe('hosted commerce analytics', () => {
         step: 'poll_timeout', pack_usd: 5.99, provider: 'pi_example_id'
       }))
       expect(pending().at(-1)?.properties).toEqual({ step: 'poll_timeout', pack_usd: 5.99, platform: 'explorer', session_id: sessionId() })
+
+      post(shellCommerceMessage(ACCOUNT, 'credits_purchase_retry_clicked', {
+        checkout_source: 'cart', order_id: 'example order', wallet: ACCOUNT
+      }))
+      expect(pending().at(-1)?.properties).toEqual({ checkout_source: 'cart', platform: 'explorer', session_id: sessionId() })
     } finally {
       dispose?.()
     }

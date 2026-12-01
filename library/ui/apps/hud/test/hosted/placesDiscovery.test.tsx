@@ -13,6 +13,7 @@ describe('when browsing additional destinations', () => {
   let filteredPlace: DiscoverPlace
   let hook: { result: { current: UsePlaces }; rerender: (props: { account: string | null }) => void }
   let resolveLatePage: (response: Response) => void
+  let firstEvent: number
 
   beforeEach(() => {
     firstPage = Array.from({ length: 48 }, (_, index) => ({
@@ -27,6 +28,7 @@ describe('when browsing additional destinations', () => {
       const data = filtered ? [filteredPlace] : url.searchParams.get('offset') === '48' ? [lastPlace] : firstPage
       return Promise.resolve(new Response(JSON.stringify({ ok: true, total: filtered ? 1 : 49, data })))
     }))
+    firstEvent = pending().length
     hook = renderHook(({ account }) => usePlaces(account, true), { initialProps: { account: null as string | null } })
   })
 
@@ -50,6 +52,15 @@ describe('when browsing additional destinations', () => {
     expect(pending().slice(first).filter((event) => event.event === 'places_searched').map((event) => event.properties)).toEqual([
       { session_id: sessionId(), results_count: 1 }
     ])
+  })
+
+  it('reports filter changes without treating an initial Places load as a filter', async () => {
+    await waitFor(() => expect(hook.result.current.hasMore).toBe(true))
+    expect(pending().slice(firstEvent).filter((event) => event.event === 'places_filtered')).toEqual([])
+    act(() => hook.result.current.setCategory('music'))
+    await waitFor(() => expect(pending().slice(firstEvent).filter((event) => event.event === 'places_filtered').map((event) => event.properties)).toEqual([
+      { session_id: sessionId(), section: 'browse', category: 'music', sortBy: 'mostactive' }
+    ]))
   })
 
   it('should stop offering more pages after reaching the total', async () => {

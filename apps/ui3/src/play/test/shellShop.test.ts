@@ -288,10 +288,20 @@ describe('the shell purchase', () => {
       'Shop Started Checkout',
       'Shop Started Purchase',
       'Shop Purchase Failed',
-      'credits_purchase_retry_clicked',
-      'Shop Started Checkout'
+      'credits_purchase_retry_clicked'
     ])
     expect(new Set(t.events.filter((event) => event.state === 'reviewing').map((event) => event.operation)).size).toBe(2)
+  })
+
+  it('settles the purchase and frees its lock even when analytics throws', async () => {
+    const release = vi.fn()
+    const t = setup({ claim: async () => release })
+    t.deps.analytics.mockImplementation(() => { throw new Error('analytics unavailable') })
+    await t.buy()
+    ;(await t.until('confirm')).handlers.onConfirm?.()
+    await t.until('success')
+    expect(release).toHaveBeenCalledOnce()
+    expect(t.events.at(-1)).toMatchObject({ state: 'succeeded' })
   })
 
   it('reports a settled cart once and includes the number of bought units', async () => {
@@ -1762,7 +1772,12 @@ describe('a purchase of several items (the cart)', () => {
     ;(await t.until('confirm')).handlers.onConfirm?.()
     const done = await t.until('success')
     expect(done.view.step === 'success' && done.view.items).toHaveLength(2)
-    expect(t.deps.analytics.mock.calls.filter((call) => call[1] === 'Shop Started Checkout')).toHaveLength(2)
+    expect(t.deps.analytics.mock.calls).toEqual([
+      [BUYER, 'Shop Started Checkout', { checkout_source: 'cart', cart_size: 2, has_sufficient_credits: true }],
+      [BUYER, 'Shop Purchase Failed', { step: 'purchase', payment_type: 'credits', cart_size: 2 }],
+      [BUYER, 'credits_purchase_retry_clicked', { checkout_source: 'cart' }],
+      [BUYER, 'Shop Completed Purchase', { items_count: 2, payment_type: 'credits', partial: false, no_crypto_step: true }]
+    ])
   })
 
   /** Groups whose run hands off and answers pending; each one's watch answers what `watched` says for its call. */

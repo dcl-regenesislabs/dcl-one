@@ -20,7 +20,7 @@ const shellEventFields = {
   'Shop Purchase Failed': ['step', 'payment_type', 'cart_size'],
   'Shop Purchase Cancelled': ['stage', 'step', 'cart_size', 'payment_type'],
   credits_purchase_nav_clicked: ['destination', 'stage'],
-  credits_purchase_retry_clicked: [],
+  credits_purchase_retry_clicked: ['checkout_source'],
   donation_started: [],
   donation_ended: ['outcome', 'success']
 } as const
@@ -64,6 +64,16 @@ type ShopDiscoveryEvent =
   | 'credits_buy_fallback_web'
 
 export type ShellCommerceAnalytics = (account: string, event: ShellEvent, properties: Record<string, unknown>) => void
+
+export function bestEffortCommerceAnalytics(analytics: ShellCommerceAnalytics): ShellCommerceAnalytics {
+  return (...receipt) => {
+    try {
+      analytics(...receipt)
+    } catch {
+      // Payment and lock handling must continue if telemetry is unavailable.
+    }
+  }
+}
 
 export function trackShop(event: ShopDiscoveryEvent, properties: Record<string, unknown>): void {
   track(event, { ...properties, platform: 'explorer' })

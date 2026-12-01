@@ -1,4 +1,4 @@
-import type { ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
+import { bestEffortCommerceAnalytics, type ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
 import { unitsOf, type ShopBuyRequest } from '@dcl/one-ui/apps/shop/shopProtocol'
 import type { ShopPaymentMethod } from '@dcl/one-ui/apps/shop/ui'
 import type { Operation, Quote } from './purchase'
@@ -19,9 +19,10 @@ const isInProgress = (part: Operation): boolean => part.state === 'processing' |
 const paymentType = (method: ShopPaymentMethod | undefined): string | null => method === 'split' ? 'credits_and_mana' : (method ?? null)
 const stageOf = (attempt: Attempt): 'checkout' | 'purchase' => attempt.method == null ? 'checkout' : 'purchase'
 
-export function createPurchaseAnalytics(report: ShellCommerceAnalytics | undefined, now: () => number) {
+export function createPurchaseAnalytics(send: ShellCommerceAnalytics | undefined, now: () => number) {
   const attempts = new WeakMap<Operation, Attempt>()
   const activeCarts = new WeakMap<ShopBuyRequest, Attempt>()
+  const report = send && bestEffortCommerceAnalytics(send)
 
   const emit = (op: Operation, event: Parameters<ShellCommerceAnalytics>[1], properties: Record<string, unknown>): void => {
     if (op.buyer) report?.(op.buyer, event, properties)
@@ -55,16 +56,17 @@ export function createPurchaseAnalytics(report: ShellCommerceAnalytics | undefin
   }
 
   return {
-    open(op: Operation, request: ShopBuyRequest): void {
+    open(op: Operation, request: ShopBuyRequest, retryOf?: Operation): void {
       if (!report || !op.buyer) return
-      const current = activeCarts.get(request)
+      const current = retryOf == null ? activeCarts.get(request) : undefined
       if (current) {
         current.operations.push(op)
         attempts.set(op, current)
         return
       }
-      attempts.set(op, { request, operations: [op], cartSize: unitsOf(request.items), reviewed: false, prompted: false, running: false, finished: false })
-      if (!request.cart) emit(op, 'Shop Started Checkout', { source: 'in_world' })
+      const previous = retryOf?.buyer === op.buyer ? attempts.get(retryOf) : undefined
+      attempts.set(op, { request, operations: [op], cartSize: unitsOf(request.items), reviewed: previous?.reviewed ?? false, prompted: false, running: false, finished: false })
+      if (!request.cart && !previous) emit(op, 'Shop Started Checkout', { source: 'in_world' })
     },
     reviewed(op: Operation, quote: Quote): void {
       const attempt = attempts.get(op)
@@ -112,7 +114,7 @@ export function createPurchaseAnalytics(report: ShellCommerceAnalytics | undefin
     },
     retry(op: Operation): void {
       const attempt = attempts.get(op)
-      if (attempt && !attempt.request.cart) emit(op, 'credits_purchase_retry_clicked', {})
+      if (attempt) emit(op, 'credits_purchase_retry_clicked', attempt.request.cart ? { checkout_source: 'cart' } : {})
     }
   }
 }

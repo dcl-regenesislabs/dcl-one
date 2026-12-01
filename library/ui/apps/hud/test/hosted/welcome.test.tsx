@@ -119,9 +119,11 @@ describe('welcome page', () => {
     await waitFor(() => expect(h.session().login.status).toBe('sign-in-or-guest'))
     act(() => h.session().login.exploreAsGuest())
     await waitFor(() => expect(h.session().login.error).toBe('guest wallet unavailable'))
+    expect(h.session().login.authenticated).toBe(false)
 
     act(() => h.session().login.startWithAccount())
     await waitFor(() => expect(h.driver.sentOf('getWelcome')).toHaveLength(1))
+    expect(h.session().login.authenticated).toBe(true)
     h.driver.emit({ kind: 'welcome', terms: true, newProfile: true })
     await waitFor(() => expect(h.session().welcome.pending).toBe(false))
     expect(h.driver.sentOf('acceptWelcome')).toEqual([])

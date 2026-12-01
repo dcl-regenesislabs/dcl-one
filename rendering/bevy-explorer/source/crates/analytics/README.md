@@ -3,7 +3,7 @@
 [Unity parity event map, consumer contracts and intentional differences](parity.md)
 
 The explorer's Segment events, one sender: the engine. Its own events (Performance Metrics,
-Explorer Error, Explorer Scene Load Times, Explorer Move To Parcel, System Info Report, Chat
+Explorer Error, Explorer Scene Load Times, Explorer Move To Parcel, system_info_report, Chat
 Message Sent, First Move In World, time_spent_in_world, Feature Flags Resolved, Settings
 Snapshot; `data_definition.rs`) and, on the web, the page's screens and clicks, which reach it
 through the `/track` console command (`page_events.rs`: a base64 JSON array of
@@ -119,7 +119,7 @@ Two events answer the funnel's in-world questions (`in_world.rs`):
 | `scene_entities_retrieved` | Completed parcel-pointer requests. `count` is requested parcel pointers, `failed_count` is the number without usable scene metadata (including empty parcels), and `success` is the request outcome. `duration` is milliseconds. Full scene lists and explicit URN loads have separate diagnostic paths. |
 | `avatar_attachment_retrieved` | Completed collectible pointer requests for wearables and emotes. Counts refer to requested and unresolved server pointers. `success` is the request outcome, and `duration` is milliseconds. Cached resolutions need no request. |
 | `profile_retrieved`, `profile_retrieval_failed` | Completed Catalyst profile resolution per requested entry, with `tier` and elapsed `duration` in milliseconds. Errors initiating a transparent compact-to-full fallback are excluded from the compact outcomes. The target profile is not included in the event. |
-| `avatar_resolved` | Successfully assembled avatar. Counts include resolved default and equipped wearable categories before and after hides. The wearable resolution, instantiation and total wall times are in milliseconds. |
+| `avatar_resolved` | Successful assembly of the local player's in-world avatar, including outfit rebuilds. Counts include resolved default and equipped wearable categories before and after hides. The wearable resolution, instantiation and total wall times are in milliseconds. |
 | `feature_flags` | `featureFlags` is the enabled runtime flag list, with active variants where available. `Feature Flags Resolved` continues to provide replay overrides and provenance. |
 | `chat-bubbles-visibility-changed` | The saved engine value changed to `all`, `nearby` or `none`. The start value generates no change event. |
 | `quality_settings_report` | The HUD's received engine settings identify the applied graphics preset and comparable saved properties. Reported on the first snapshot and again when a reported value changes. |
@@ -128,6 +128,8 @@ Two events answer the funnel's in-world questions (`in_world.rs`):
 Use the system scene's analytics event stream to observe engine queued measurements, and the
 analytics debug panel to inspect consent and delivery. Keep its process inspection and benchmark
 data separate from player-session metrics.
+The interactive Explorer's metrics plugin installs the runtime event resource. Shared systems
+also run in standalone renderers and tests where that resource is absent.
 
 The app's own startup milestones do not enumerate engine plugins or synthesize desktop hardware
 requirements. Preview conversion and synthetic loading benchmarks have their own diagnostics. The

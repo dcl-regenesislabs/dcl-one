@@ -222,7 +222,13 @@ spots or slower machines, and saving power, are expected but not measured.
   - the backlog release, which never fired: where peers move, it can make capped scenes due
     about twice a second, so the saving on a busy island is unknown;
   - the steep-camera behind test: the measured runs turned with the turn key only, without
-    pitching the camera.
+    pitching the camera;
+  - the commits after the measured build (8bd691322), which were not measured: the behind test
+    moved into the partition with its near-level condition, which a level camera, as in the
+    runs, does not reach; one delivery function for the message buses and topic inbox, with the
+    same deliveries; the time and FOV sent once per context after a frame's spawns rather than
+    at each spawn, which sends fewer updates; and the FOV push back to `main`'s, on change and at
+    least every two seconds, where the measured build sent it on change only.
 
 ## Rejected
 
@@ -230,3 +236,7 @@ spots or slower machines, and saving power, are expected but not measured.
   ticks, so far scenes still take scene threads and main-thread receive and apply time.
 - **Capping the player's scene or portables.** They are what the player interacts with, and
   their tick rate is the input latency the player feels.
+- **The bands without the behind cap.** A scene 16 to 32 m away would then tick at its band's
+  30 a second while the camera faces away from it, though none of those ticks is on screen; the
+  behind cap holds it to once a second, and the backlog release bounds what it skips. The cap's
+  saving on its own is not measured: every comparison has the bands and the cap together.

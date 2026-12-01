@@ -804,7 +804,10 @@ pub(crate) fn initialize_scene(
         };
 
         // subscribed at spawn, the receiver holds only the updates sent from here on, starting
-        // with the time of day and camera fov sent once after this loop
+        // with the time of day and camera fov sent once after this loop. The context entity was
+        // found at load start, so its absence here means it was despawned, and a retry would
+        // wait forever; the load-start lookup retries because it can miss a context spawned that
+        // frame and not yet flushed.
         let Ok(global_scene) = crdt_contexts.get(crdt_context) else {
             fail("the scene's crdt context is gone");
             continue;

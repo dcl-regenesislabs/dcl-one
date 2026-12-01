@@ -17,7 +17,7 @@ export interface InputRef {
 
 export const FileInput = React.forwardRef<InputRef, React.PropsWithChildren<PropTypes>>(
   (props, parentRef) => {
-    const { disabled, onDrop } = props;
+    const { disabled, onDrop, dropTarget = 'children' } = props;
     const acceptExtensions = Object.values(props.accept ?? []).flat();
     const inputRef = useRef<HTMLInputElement>(null);
 
@@ -37,6 +37,17 @@ export const FileInput = React.forwardRef<InputRef, React.PropsWithChildren<Prop
       }),
       [props],
     );
+
+    // A document-wide target registers the root element, so every part of the page (canvas,
+    // hierarchy, inspector, any assets tab) accepts the files. It only accepts native file
+    // drags, so react-dnd drags between the page's own targets are unaffected.
+    useEffect(() => {
+      if (dropTarget !== 'document') return;
+      drop(document.documentElement);
+      return () => {
+        drop(null);
+      };
+    }, [drop, dropTarget]);
 
     const handleClick = useCallback(() => {
       inputRef?.current?.click();
@@ -66,7 +77,7 @@ export const FileInput = React.forwardRef<InputRef, React.PropsWithChildren<Prop
     );
 
     return (
-      <div ref={drop}>
+      <div ref={dropTarget === 'children' ? drop : undefined}>
         <input
           disabled={disabled}
           ref={inputRef}

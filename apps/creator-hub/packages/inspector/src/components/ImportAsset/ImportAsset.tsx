@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useDrop } from 'react-dnd';
 import { HiOutlineUpload } from 'react-icons/hi';
 import { VscFolderOpened as FolderIcon } from 'react-icons/vsc';
@@ -246,25 +247,33 @@ const WrapperMode = React.forwardRef<InputRef, WrapperModeInternalProps>(
 
     const showDropOverlay = pendingAssetsCount === 0 && isHover;
 
+    // Files dropped anywhere in the editor import, not only over this panel. The overlay
+    // covers the whole window while files are dragged, which also puts it above an
+    // out-of-process viewport iframe (Bevy) that would otherwise swallow the drop.
     return (
-      <div className={cx('ImportAsset', { ImportAssetHover: isHover })}>
+      <div className="ImportAsset">
         <FileInput
           ref={ref}
           disabled={isImportModalOpen || disabled}
           onDrop={onStartImport}
           onHover={setIsHover}
+          dropTarget="document"
           multiple
         >
-          {showDropOverlay && (
-            <>
-              <div className="upload-icon">
-                <HiOutlineUpload />
-              </div>
-              <span className="text">Drop {ACCEPTED_FILE_TYPES_STR} files</span>
-            </>
-          )}
-          <div className={cx('children', { hidden: showDropOverlay })}>{children}</div>
+          <div className="children">{children}</div>
         </FileInput>
+        {showDropOverlay &&
+          createPortal(
+            <div className="ImportAssetDropOverlay">
+              <div className="ImportAssetDropOverlayBox">
+                <div className="upload-icon">
+                  <HiOutlineUpload />
+                </div>
+                <span className="text">Drop {ACCEPTED_FILE_TYPES_STR} files to import them</span>
+              </div>
+            </div>,
+            document.body,
+          )}
       </div>
     );
   },

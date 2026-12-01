@@ -78,12 +78,10 @@ async fn the_reconcile_queues_only_active_local_entities_once() {
     let scene = id("bafyscene");
     deployment(&pool, "scene", &scene, None).await;
     local(&pool, &scene, false).await;
+    // A wearable with provenance is not a scene: not queued.
     let wearable = id("bafywearable");
     deployment(&pool, "wearable", &wearable, None).await;
     local(&pool, &wearable, false).await;
-    let emote = id("bafyemote");
-    deployment(&pool, "emote", &emote, None).await;
-    local(&pool, &emote, false).await;
 
     // Never queued: synced from a peer (no provenance row), a profile this
     // node accepted, a local scene a newer deployment overwrote, and one
@@ -110,14 +108,12 @@ async fn the_reconcile_queues_only_active_local_entities_once() {
     assert_eq!(
         first,
         Reconciled {
-            content: 3,
+            content: 1,
             worlds: 1
         }
     );
     let mut expected = vec![
         (scene, "content".to_string(), "queued".to_string()),
-        (wearable, "content".to_string(), "queued".to_string()),
-        (emote, "content".to_string(), "queued".to_string()),
         (world_entity, "world".to_string(), "queued".to_string()),
     ];
     expected.sort();
@@ -160,7 +156,7 @@ async fn a_pass_queues_at_most_its_bound() {
     assert_eq!(reconcile(&pool, 2).await.unwrap(), Reconciled::default());
 }
 
-fn worker(pool: &PgPool) -> Worker {
+fn worker(pool: &PgPool, origin: &str) -> Worker {
     let function =
         lambda::FunctionArn::parse("arn:aws:lambda:us-east-1:000000000000:function:example")
             .unwrap();
@@ -171,10 +167,14 @@ fn worker(pool: &PgPool) -> Worker {
     ));
     Worker {
         pool: pool.clone(),
-        invoker: lambda::Invoker::new(function, credentials).unwrap(),
+        invoker: lambda::Invoker::new(function, credentials)
+            .unwrap()
+            .with_origin(origin.to_string()),
         content_url: "https://node.example.org/content".into(),
         worlds_url: "https://node.example.org/worlds-content-server".into(),
         wake: Notify::new(),
+        send_gap: Duration::ZERO,
+        pause: Mutex::new(Pause::default()),
     }
 }
 
@@ -186,18 +186,23 @@ async fn row(pool: &PgPool, entity_id: &str) -> (String, i32, Option<String>) {
         .unwrap()
 }
 
+async fn queue(pool: &PgPool, entity_id: &str, kind: &str) {
+    sqlx::query("INSERT INTO ops.abgen_conversion (entity_id, kind) VALUES ($1, $2)")
+        .bind(entity_id)
+        .bind(kind)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
-async fn a_row_is_claimed_once_retried_with_a_delay_then_sent_or_failed() {
+async fn a_row_is_claimed_once_retried_with_a_delay_then_ends() {
     let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
         return;
     };
-    let worker = worker(&pool);
+    let worker = worker(&pool, "http://127.0.0.1:1");
     let entity = id("bafyqueue");
-    sqlx::query("INSERT INTO ops.abgen_conversion (entity_id, kind) VALUES ($1, 'content')")
-        .bind(&entity)
-        .execute(&pool)
-        .await
-        .unwrap();
+    queue(&pool, &entity, "content").await;
 
     let claimed = worker.claim().await.unwrap().unwrap();
     assert_eq!((claimed.entity_id.as_str(), claimed.attempts), (entity.as_str(), 1));
@@ -212,23 +217,25 @@ async fn a_row_is_claimed_once_retried_with_a_delay_then_sent_or_failed() {
         .finish(&claimed, &Outcome::Retry("status 503: busy".into()))
         .await
         .unwrap();
-    assert_eq!(state, "queued");
+    assert_eq!(state, Some("queued"));
     assert_eq!(
         row(&pool, &entity).await,
         ("queued".into(), 1, Some("status 503: busy".into()))
     );
     assert!(worker.claim().await.unwrap().is_none(), "the retry is not due yet");
 
-    // A shutdown gives the claim back due, its attempt uncounted.
+    // A refused configuration gives the claim back due, its attempt uncounted.
     sqlx::query("UPDATE ops.abgen_conversion SET next_attempt_at = timezone('UTC', now())")
         .execute(&pool)
         .await
         .unwrap();
     let claimed = worker.claim().await.unwrap().unwrap();
     assert_eq!(claimed.attempts, 2);
-    worker.release(&claimed).await.unwrap();
-    assert_eq!(row(&pool, &entity).await.0, "queued");
-    assert_eq!(row(&pool, &entity).await.1, 1);
+    worker.release(&claimed, "status 403").await.unwrap();
+    assert_eq!(
+        row(&pool, &entity).await,
+        ("queued".into(), 1, Some("status 403".into()))
+    );
 
     // The attempts spent, a retryable answer ends the row.
     let last = Claimed {
@@ -248,28 +255,159 @@ async fn a_row_is_claimed_once_retried_with_a_delay_then_sent_or_failed() {
         .finish(&last, &Outcome::Retry("status 429: slow".into()))
         .await
         .unwrap();
-    assert_eq!(state, "failed");
+    assert_eq!(state, Some("failed"));
     assert_eq!(row(&pool, &entity).await.0, "failed");
 
-    // 202 is sent; any other final answer keeps its body.
+    // 202 is sent.
     let sent = id("bafysent");
-    sqlx::query("INSERT INTO ops.abgen_conversion (entity_id, kind) VALUES ($1, 'world')")
-        .bind(&sent)
+    queue(&pool, &sent, "world").await;
+    let claimed = worker.claim().await.unwrap().unwrap();
+    assert_eq!(claimed.kind, "world");
+    assert_eq!(
+        worker.finish(&claimed, &Outcome::Sent).await.unwrap(),
+        Some("sent")
+    );
+    assert_eq!(row(&pool, &sent).await, ("sent".into(), 1, None));
+}
+
+#[tokio::test]
+async fn an_expired_claim_is_claimed_again_and_a_stale_finish_writes_nothing() {
+    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+        return;
+    };
+    let worker = worker(&pool, "http://127.0.0.1:1");
+    let entity = id("bafyexpired");
+    queue(&pool, &entity, "content").await;
+    let first = worker.claim().await.unwrap().unwrap();
+    assert_eq!(first.attempts, 1);
+
+    // The lease ran out: the next claim takes the row and counts again.
+    sqlx::query("UPDATE ops.abgen_conversion SET next_attempt_at = timezone('UTC', now()) - interval '1 second'")
         .execute(&pool)
         .await
         .unwrap();
-    let claimed = worker.claim().await.unwrap().unwrap();
-    assert_eq!(claimed.kind, "world");
-    assert_eq!(worker.finish(&claimed, &Outcome::Sent).await.unwrap(), "sent");
-    assert_eq!(row(&pool, &sent).await, ("sent".into(), 1, None));
+    let second = worker.claim().await.unwrap().unwrap();
+    assert_eq!(second.attempts, 2);
+
+    // The first worker's late outcome is fenced out.
+    assert_eq!(worker.finish(&first, &Outcome::Sent).await.unwrap(), None);
+    assert_eq!(row(&pool, &entity).await, ("sending".into(), 2, None));
+    assert_eq!(
+        worker.finish(&second, &Outcome::Sent).await.unwrap(),
+        Some("sent")
+    );
+}
+
+#[tokio::test]
+async fn a_202_ends_sent_and_resets_the_pause() {
+    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+        return;
+    };
+    let fake = lambda::fake::Fake::start(202).await;
+    let worker = worker(&pool, &fake.origin);
+    worker.pause.lock().delay = PAUSE_BASE;
+    let entity = id("bafyok");
+    queue(&pool, &entity, "content").await;
+    worker.send_due(&CancellationToken::new()).await.unwrap();
+    assert_eq!(row(&pool, &entity).await, ("sent".into(), 1, None));
+    assert_eq!(fake.hits(), 1);
+    assert!(worker.pause.lock().delay.is_zero());
+}
+
+#[tokio::test]
+async fn a_403_leaves_the_row_queued_and_pauses_sending() {
+    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+        return;
+    };
+    let fake = lambda::fake::Fake::start(403).await;
+    let worker = worker(&pool, &fake.origin);
+    let (first, second) = (id("bafyblocked"), id("bafyblocked"));
+    queue(&pool, &first, "content").await;
+    queue(&pool, &second, "content").await;
+    worker.send_due(&CancellationToken::new()).await.unwrap();
+    assert_eq!(fake.hits(), 1, "the pass ends at the first blocked send");
+    for entity in [&first, &second] {
+        let (status, attempts, error) = row(&pool, entity).await;
+        assert_eq!((status.as_str(), attempts), ("queued", 0), "{entity}");
+        if let Some(error) = error {
+            assert_eq!(error, "status 403: AccessDeniedException");
+            assert!(!error.contains(lambda::fake::BODY));
+        }
+    }
+    assert_eq!(worker.pause.lock().delay, PAUSE_BASE);
+    assert!(worker.pause.lock().until.is_some());
+
+    // Paused: nothing is sent, and the next pause is twice as long.
+    worker.send_due(&CancellationToken::new()).await.unwrap();
+    assert_eq!(fake.hits(), 1);
+    worker.pause.lock().until = None;
+    worker.send_due(&CancellationToken::new()).await.unwrap();
+    assert_eq!(fake.hits(), 2);
+    assert_eq!(worker.pause.lock().delay, PAUSE_BASE * 2);
+}
+
+#[tokio::test]
+async fn a_500_ends_the_pass_with_the_row_queued_for_later() {
+    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+        return;
+    };
+    let fake = lambda::fake::Fake::start(500).await;
+    let worker = worker(&pool, &fake.origin);
+    let (first, second) = (id("bafyretry"), id("bafyretry"));
+    queue(&pool, &first, "content").await;
+    queue(&pool, &second, "content").await;
+    worker.send_due(&CancellationToken::new()).await.unwrap();
+    assert_eq!(fake.hits(), 1, "an unreachable function costs one send a pass");
+    let later: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ops.abgen_conversion \
+         WHERE status = 'queued' AND attempts = 1 AND next_attempt_at > timezone('UTC', now())",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(later, 1);
+}
+
+#[tokio::test]
+async fn a_400_fails_the_entity_without_its_body_and_the_attempts_spent_fail_unsent() {
+    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+        return;
+    };
+    let fake = lambda::fake::Fake::start(400).await;
+    let worker = worker(&pool, &fake.origin);
+    let refused = id("bafyrefused");
+    queue(&pool, &refused, "content").await;
+    worker.send_due(&CancellationToken::new()).await.unwrap();
+    assert_eq!(
+        row(&pool, &refused).await,
+        (
+            "failed".into(),
+            1,
+            Some("status 400: AccessDeniedException".into())
+        )
+    );
+    assert_eq!(fake.hits(), 1);
+
+    // A claim past the attempt bound ends the row without a send.
+    let spent = id("bafyspent");
+    queue(&pool, &spent, "content").await;
+    sqlx::query("UPDATE ops.abgen_conversion SET attempts = $2 WHERE entity_id = $1")
+        .bind(&spent)
+        .bind(MAX_ATTEMPTS)
+        .execute(&pool)
+        .await
+        .unwrap();
+    worker.send_due(&CancellationToken::new()).await.unwrap();
+    assert_eq!(row(&pool, &spent).await.0, "failed");
+    assert_eq!(fake.hits(), 1, "no send for the spent row");
 }
 
 #[test]
 fn only_a_notice_of_a_local_kind_wakes_the_job() {
-    for wakes_it in ["scene:bafy", "wearable:bafy", "emote:bafy", "world:name.dcl.eth"] {
+    for wakes_it in ["scene:bafy", "world:name.dcl.eth"] {
         assert!(wakes(wakes_it), "{wakes_it}");
     }
-    for ignored in ["profile:bafy", "store:bafy", "outfits:bafy", "bafy", ""] {
+    for ignored in ["profile:bafy", "wearable:bafy", "emote:bafy", "store:bafy", "bafy", ""] {
         assert!(!wakes(ignored), "{ignored}");
     }
 }

@@ -774,13 +774,15 @@ CREATE TABLE credits.usage_index_cursor (
 -- keep them; both are process state today)
 
 -- The asset-bundle conversion queue (src/abgen.rs): one row per entity this
--- node published itself, handed once to the abgen function named by
+-- node published itself, handed at least once to the abgen function named by
 -- ABGEN_LAMBDA_FUNCTION. The leased `abgen-conversion` job inserts the rows
 -- (a reconcile over content.local_entities with content.deployments, and
 -- worlds.world_scenes; the publish path is untouched), claims one due row at
--- a time and invokes the function; `attempts` fences a late finish. `kind`
--- picks the content address the function receives: 'content' for a Genesis
--- entity, 'world' for a world scene. No FK: the entity lives in the content
+-- a time and invokes the function; `attempts` fences a late finish. A
+-- refused configuration (no credentials, 401, 403, 404) leaves a row 'queued'
+-- with its attempt uncounted and the reason in `last_error`. `kind` picks the
+-- content address the function receives: 'content' for a Genesis scene,
+-- 'world' for a world scene. No FK: the entity lives in the content
 -- or worlds schema and the row outlives its overwrite. A terminal row is
 -- kept, never swept: the reconcile inserts an entity only while it has no
 -- row, so deleting a sent row would send it again. A `failed` row waits for
@@ -806,6 +808,9 @@ CREATE TABLE ops.abgen_conversion (
 -- the size of the backlog while sent rows accumulate.
 CREATE INDEX abgen_conversion_due_idx ON ops.abgen_conversion USING btree (next_attempt_at, entity_id)
     WHERE status IN ('queued', 'sending');
+-- The failed-rows gauge (count(*) WHERE status = 'failed').
+CREATE INDEX abgen_conversion_failed_idx ON ops.abgen_conversion USING btree (entity_id)
+    WHERE status = 'failed';
 -- ==== end section: ops ====
 
 -- Seasonal goal rewards are MANA wei, independent of the paid USD ledger.

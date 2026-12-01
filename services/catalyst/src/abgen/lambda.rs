@@ -6,7 +6,9 @@
 //! Credentials, first match wins: the container credentials endpoint
 //! (`AWS_CONTAINER_CREDENTIALS_FULL_URI`, which EKS Pod Identity sets, with the
 //! bearer token read from the file `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`
-//! names on every refresh), then `AWS_ACCESS_KEY_ID` and
+//! names on every refresh; the endpoint must be `https`, or `http` at a loopback
+//! address or an ECS or EKS credentials address, and
+//! `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` is not read), then `AWS_ACCESS_KEY_ID` and
 //! `AWS_SECRET_ACCESS_KEY` with an optional `AWS_SESSION_TOKEN`. No value of
 //! either is ever logged or put in an error.
 
@@ -173,12 +175,7 @@ impl CredentialSource {
     pub fn from_env(env: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
         let set = |key: &str| env(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         if let Some(uri) = set("AWS_CONTAINER_CREDENTIALS_FULL_URI") {
-            let parsed = url::Url::parse(&uri)
-                .context("AWS_CONTAINER_CREDENTIALS_FULL_URI is not a URL")?;
-            anyhow::ensure!(
-                matches!(parsed.scheme(), "http" | "https"),
-                "AWS_CONTAINER_CREDENTIALS_FULL_URI is not an http(s) URL"
-            );
+            check_credentials_uri(&uri).map_err(anyhow::Error::msg)?;
             return Ok(Self::Container {
                 uri,
                 token_file: set("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE"),
@@ -219,6 +216,37 @@ impl CredentialSource {
                 Ok(fetched.0)
             }
         }
+    }
+}
+
+/// The container credentials endpoint's address rule, as the AWS SDKs apply
+/// it: `https`, or `http` at a loopback address, `169.254.170.2`,
+/// `169.254.170.23` or `fd00:ec2::23`. The message names no value.
+fn check_credentials_uri(uri: &str) -> Result<(), String> {
+    let refused = || {
+        "AWS_CONTAINER_CREDENTIALS_FULL_URI must be an https URL, or an http URL at a loopback \
+         address or a container credentials address (169.254.170.2, 169.254.170.23, fd00:ec2::23)"
+            .to_string()
+    };
+    let parsed = url::Url::parse(uri).map_err(|_| refused())?;
+    match (parsed.scheme(), parsed.host()) {
+        ("https", Some(_)) => Ok(()),
+        ("http", Some(url::Host::Ipv4(ip))) => {
+            let allowed = [
+                std::net::Ipv4Addr::new(169, 254, 170, 2),
+                std::net::Ipv4Addr::new(169, 254, 170, 23),
+            ];
+            (ip.is_loopback() || allowed.contains(&ip))
+                .then_some(())
+                .ok_or_else(refused)
+        }
+        ("http", Some(url::Host::Ipv6(ip))) => {
+            let allowed = std::net::Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x23);
+            (ip.is_loopback() || ip == allowed)
+                .then_some(())
+                .ok_or_else(refused)
+        }
+        _ => Err(refused()),
     }
 }
 
@@ -266,23 +294,50 @@ pub enum Outcome {
     Sent,
     /// Try again later: Lambda throttled or failed, or nothing answered.
     Retry(String),
-    /// Lambda refused the request; trying again changes nothing.
+    /// The configuration, not the entity, is refused (no credentials, or
+    /// 401, 403, 404): no send can succeed until it is fixed.
+    Blocked(String),
+    /// Lambda refused this entity's request; trying again changes nothing.
     Failed(String),
 }
 
-/// 202 is the only success; 429, 5xx are retried; any other status is final.
-pub fn classify(status: u16, body: &str) -> Outcome {
+/// 202 is the only success; 429 and 5xx are retried; 401, 403 and 404 block
+/// the node's sending; any other status is final for the entity. Only a
+/// retried answer keeps its body: the others keep the status and the error
+/// type Lambda names in `x-amzn-errortype`.
+pub fn classify(status: u16, error_type: Option<&str>, body: &str) -> Outcome {
+    let described = match error_type {
+        Some(kind) => format!("status {status}: {kind}"),
+        None => format!("status {status}"),
+    };
     match status {
         202 => Outcome::Sent,
         429 | 500..=599 => Outcome::Retry(format!("status {status}: {body}")),
-        _ => Outcome::Failed(format!("status {status}: {body}")),
+        401 | 403 | 404 => Outcome::Blocked(described),
+        _ => Outcome::Failed(described),
     }
+}
+
+/// The error type of a Lambda answer: the header's name before any `:`, short.
+fn error_type(response: &reqwest::Response) -> Option<String> {
+    let value = response.headers().get("x-amzn-errortype")?.to_str().ok()?;
+    let kind: String = value
+        .split(':')
+        .next()?
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '.')
+        .take(100)
+        .collect();
+    (!kind.is_empty()).then_some(kind)
 }
 
 pub struct Invoker {
     client: Outbound,
     function: FunctionArn,
     credentials: CredentialSource,
+    /// Tests send to a local server instead of Lambda.
+    #[cfg(test)]
+    origin: Option<String>,
 }
 
 impl Invoker {
@@ -298,14 +353,31 @@ impl Invoker {
             client,
             function,
             credentials,
+            #[cfg(test)]
+            origin: None,
         })
+    }
+
+    /// Tests only: sends to `origin` (`http://127.0.0.1:<port>`).
+    #[cfg(test)]
+    pub(super) fn with_origin(mut self, origin: String) -> Self {
+        self.origin = Some(origin);
+        self
+    }
+
+    fn origin(&self) -> String {
+        #[cfg(test)]
+        if let Some(origin) = &self.origin {
+            return origin.clone();
+        }
+        format!("https://{}", self.function.host())
     }
 
     /// Invokes the function asynchronously with `body`.
     pub async fn invoke(&self, body: String) -> Outcome {
         let credentials = match self.credentials.get(&self.client, Utc::now()).await {
             Ok(credentials) => credentials,
-            Err(e) => return Outcome::Retry(e),
+            Err(e) => return Outcome::Blocked(e),
         };
         let now = Utc::now();
         let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
@@ -331,7 +403,7 @@ impl Invoker {
             &signed,
             body.as_bytes(),
         );
-        let mut request = self.client.post(format!("https://{host}{path}"));
+        let mut request = self.client.post(format!("{}{path}", self.origin()));
         for (name, value) in headers.into_iter().filter(|(name, _)| *name != "host") {
             request = request.header(name, value);
         }
@@ -343,11 +415,12 @@ impl Invoker {
         match sent {
             Ok(response) => {
                 let status = response.status().as_u16();
+                let kind = error_type(&response);
                 let text = match http::read_body_capped(response, ANSWER_BODY_CAP).await {
                     Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
                     Err(e) => format!("(the answer's body was not read: {e})"),
                 };
-                classify(status, &text)
+                classify(status, kind.as_deref(), &text)
             }
             Err(e) => Outcome::Retry(format!("POST to Lambda: {e}")),
         }
@@ -416,6 +489,66 @@ fn authorization(
         "{ALGORITHM} Credential={}/{scope}, SignedHeaders={signed_headers}, Signature={signature}",
         credentials.access_key_id
     )
+}
+
+/// A local stand-in for Lambda: answers every request with the status last
+/// set, the error type `AccessDeniedException` and a body that must never
+/// reach a stored error.
+#[cfg(test)]
+pub(super) mod fake {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::http::StatusCode;
+    use parking_lot::Mutex;
+
+    pub const BODY: &str = "secret-body-example";
+
+    pub struct Fake {
+        pub origin: String,
+        status: Arc<Mutex<u16>>,
+        hits: Arc<AtomicUsize>,
+    }
+
+    impl Fake {
+        pub async fn start(status: u16) -> Self {
+            let current = Arc::new(Mutex::new(status));
+            let hits = Arc::new(AtomicUsize::new(0));
+            let app = axum::Router::new().fallback({
+                let (current, hits) = (current.clone(), hits.clone());
+                move || {
+                    let (current, hits) = (current.clone(), hits.clone());
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        let status = *current.lock();
+                        (
+                            StatusCode::from_u16(status).unwrap(),
+                            [("x-amzn-errortype", "AccessDeniedException")],
+                            BODY,
+                        )
+                    }
+                }
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move {
+                axum::serve(listener, app).await.unwrap();
+            });
+            Self {
+                origin,
+                status: current,
+                hits,
+            }
+        }
+
+        pub fn answer(&self, status: u16) {
+            *self.status.lock() = status;
+        }
+
+        pub fn hits(&self) -> usize {
+            self.hits.load(Ordering::SeqCst)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -553,16 +686,80 @@ mod tests {
     }
 
     #[test]
-    fn lambda_answers_are_sorted_into_sent_retry_and_failed() {
-        assert_eq!(classify(202, ""), Outcome::Sent);
+    fn lambda_answers_are_sorted_into_sent_retry_blocked_and_failed() {
+        assert_eq!(classify(202, None, ""), Outcome::Sent);
         for status in [429, 500, 502, 503] {
-            assert!(matches!(classify(status, "x"), Outcome::Retry(_)), "{status}");
-        }
-        for status in [200, 400, 403, 404, 413] {
             assert_eq!(
-                classify(status, "denied"),
-                Outcome::Failed(format!("status {status}: denied"))
+                classify(status, None, "busy"),
+                Outcome::Retry(format!("status {status}: busy"))
             );
+        }
+        for status in [401, 403, 404] {
+            assert_eq!(
+                classify(status, Some("AccessDeniedException"), "body"),
+                Outcome::Blocked(format!("status {status}: AccessDeniedException"))
+            );
+        }
+        for status in [200, 400, 413] {
+            assert_eq!(
+                classify(status, None, "body"),
+                Outcome::Failed(format!("status {status}"))
+            );
+        }
+    }
+
+    fn invoker(origin: &str) -> Invoker {
+        let function =
+            FunctionArn::parse("arn:aws:lambda:us-east-1:000000000000:function:example").unwrap();
+        Invoker::new(function, CredentialSource::Static(example_credentials()))
+            .unwrap()
+            .with_origin(origin.to_string())
+    }
+
+    #[tokio::test]
+    async fn the_invocation_is_sorted_by_the_answer_of_a_local_server() {
+        let fake = fake::Fake::start(202).await;
+        let invoker = invoker(&fake.origin);
+        assert_eq!(invoker.invoke("{}".into()).await, Outcome::Sent);
+        fake.answer(429);
+        assert!(matches!(invoker.invoke("{}".into()).await, Outcome::Retry(_)));
+        fake.answer(403);
+        assert_eq!(
+            invoker.invoke("{}".into()).await,
+            Outcome::Blocked("status 403: AccessDeniedException".into())
+        );
+        fake.answer(400);
+        assert_eq!(
+            invoker.invoke("{}".into()).await,
+            Outcome::Failed("status 400: AccessDeniedException".into())
+        );
+        assert_eq!(fake.hits(), 4);
+    }
+
+    #[test]
+    fn the_credentials_address_is_https_or_a_local_credentials_host() {
+        for ok in [
+            "https://credentials.example.org/path",
+            "http://127.0.0.1:1/credentials",
+            "http://[::1]:1/credentials",
+            "http://169.254.170.2/v2/credentials/id",
+            "http://169.254.170.23/v1/credentials",
+            "http://[fd00:ec2::23]/v1/credentials",
+        ] {
+            assert!(check_credentials_uri(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "http://credentials.example.org/path",
+            "http://localhost/path",
+            "http://192.0.2.7/path",
+            "http://169.254.169.254/latest",
+            "http://[fd00:ec2::254]/path",
+            "ftp://127.0.0.1/path",
+            "not a url",
+            "",
+        ] {
+            let error = check_credentials_uri(bad).unwrap_err();
+            assert!(!error.contains(bad) || bad.is_empty(), "{bad}");
         }
     }
 

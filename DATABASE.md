@@ -5471,8 +5471,8 @@ Invariants:
 
 A second listener holds one more connection of the serve pool on the same two
 channels: the asset-bundle conversion job (`abgen-conversion`, see
-"Asset-bundle conversion queue"), which wakes its reconcile for a `scene`,
-`wearable`, `emote` or `world` payload and ignores the others. Its notice is
+"Asset-bundle conversion queue"), which wakes its reconcile for a `scene` or
+`world` payload and ignores the others. Its notice is
 only a wake-up; its reconcile reads the tables.
 
 Not announced: a LAND owner or operator change, a NAME transfer until the
@@ -5544,7 +5544,7 @@ preserve creation times. Whether to bound it is open next work in the
 
 `ops.abgen_conversion` (`schemas/60_ops.sql`, owned by the root crate, since
 its job reads the content and worlds tables) is the queue of the hand-off of
-this node's own publishes to the abgen function named by
+this node's own scene publishes to the abgen function named by
 `ABGEN_LAMBDA_FUNCTION`. One row per entity (`entity_id` is the primary key),
 `kind` `content` or `world`, `status` `queued`, `sending` (leased), `sent` (the
 function answered 202) or `failed`, `attempts`, `next_attempt_at`, a capped
@@ -5558,22 +5558,23 @@ source that have no row yet, newest first:
 
 - Genesis: `content.local_entities` rows with `tombstoned_at IS NULL`, joined
   to `content.deployments` by `entity_id` with `deleter_deployment IS NULL` and
-  `entity_type` `scene`, `wearable` or `emote`. A deploy to this node's write
-  API records provenance for a scene only, so a wearable or emote reaches the
-  queue only once its deploy records provenance too. A synced entity has no
-  `local_entities` row and is never queued.
+  `entity_type = 'scene'`. A deploy to this node's write API records
+  provenance for a scene only. A synced entity has no `local_entities` row and
+  is never queued.
 - Worlds: `worlds.world_scenes` rows with `mirror_source IS NULL`: a replaced or
   undeployed scene has no row and a mirrored one has a source.
 
 Workload (expected, not measured): local publishes are tens a day; the first
 pass on a node with a backlog queues 100 entities a pass, a pass each five
 seconds while a source fills its bound, then one every 60 seconds and one soon
-after each wake-up (at most one every two seconds). Sends are serial, one
-Lambda request each, so the function sees at most the rate of one in-flight
-request. A pass reads `content.local_entities` and its deployments by primary
+after each wake-up (at most one every two seconds). Sends are serial and at
+most one a second, ten a pass, and a pass ends at its first retryable
+failure, so a node's history is sent over time and an unreachable function
+costs one request timeout each five seconds. A pass reads `content.local_entities` and its deployments by primary
 key and anti-joins the queue's primary key: a table of at most the node's local
 entity count. The claim reads `abgen_conversion_due_idx`, which holds only
-`queued` and `sending` rows, and the open-row gauges read the same rows.
+`queued` and `sending` rows, and the open-row gauges read the same rows; the
+failed-row gauge reads `abgen_conversion_failed_idx`.
 
 Invariants:
 
@@ -5582,11 +5583,20 @@ Invariants:
   `sent` row would send it again. The table grows with local entities.
 - A claim sets `sending`, counts the attempt and moves `next_attempt_at` to the
   lease end (five minutes); a worker that died is retried then. `attempts`
-  fences a late finish and a shutdown gives the claim back with its attempt
-  uncounted.
+  fences a late finish: a stale finish writes nothing. A send in flight
+  finishes before a shutdown is honored. Delivery is at least once: a `finish`
+  that fails after a 202 sends the entity again when its claim expires, and
+  the function treats a repeated entity as already converted.
 - 202 is `sent`; 429, 5xx, a timeout and a transport error are `queued` again
   with a delay of 5 s doubling to five minutes, until 12 attempts, then
-  `failed`; any other status is `failed` with the answer's body.
+  `failed`; any other status is `failed`. A retried answer
+  keeps a capped body; the other answers keep the status and the error type
+  (`x-amzn-errortype`) only.
+- A refused configuration (no credentials, 401, 403, 404) is the node's, not
+  the entity's: the row returns to `queued` with its attempt uncounted and the
+  reason in `last_error`, and all sending pauses, the pause doubling from 10 s
+  to five minutes and starting over after the next 202. The reconcile and the
+  gauges go on during a pause.
 - A `failed` row is not retried by itself. An operator requeues it with
   `UPDATE ops.abgen_conversion SET status = 'queued', attempts = 0,
   next_attempt_at = timezone('UTC', now()) WHERE entity_id = $1`.

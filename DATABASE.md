@@ -1456,9 +1456,14 @@ Invariants:
 The table, its three indexes, the two functions and the trigger are new objects: an existing
 database gains them from the object pass of `catalyst schema migrate`, so no step exists.
 Profiles deployed before that have no job until the backfill command queues them or a reader
-asks. Not measured: the trigger's cost on a sync flush of 500 profiles, and the job rows a first
-sync writes (one per profile entity stored, replaced ones included; the worker closes those
-`superseded` without a render).
+asks.
+
+Measured on a throwaway PostgreSQL 18 (data in memory, `fsync` off, a busy laptop): 500 profile
+rows inserted into `content.deployments` in one transaction took 70 ms without the trigger and
+146 ms with it (medians of 20 runs), about 0.15 ms a profile. That is the bare insert; a sync
+flush also writes each entity's content files and pointer rows, so the trigger's share of a real
+flush is smaller. Not measured: that share, and the job rows a first sync writes (one per profile
+entity stored, replaced ones included; the worker closes those `superseded` without a render).
 
 ## Native referral login workload
 

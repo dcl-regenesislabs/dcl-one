@@ -76,8 +76,9 @@ event bus and no separate service for social events.
 
 ## Consequences
 
-- Every profile insert pays one more insert and one function call in its transaction. The
-  cost on a sync flush of 500 profiles is not measured yet.
+- Every profile insert pays one more insert and one function call in its transaction:
+  about 0.15 ms a profile on a throwaway database (500 bare inserts in one transaction, 70 ms
+  without the trigger, 146 ms with it). Its share of a real sync flush is not measured.
 - A sync writes a job for every profile entity it stores, replaced ones included; the
   worker closes those `superseded` without a render.
 - On a database no worker serves, jobs accumulate until `serve`'s hourly retention pass

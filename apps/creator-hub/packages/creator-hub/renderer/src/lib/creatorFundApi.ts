@@ -3,7 +3,6 @@ import type {
   CreatorFundCycles,
   CreatorFundErrorBody,
   CreatorFundNews,
-  CreatorFundPayouts,
   CreatorFundTerms,
   Eligibility,
   EmailVerification,
@@ -11,7 +10,6 @@ import type {
   Enrollment,
   EnrollmentRequest,
   Leaderboard,
-  LeaderboardCycle,
   MyPlaces,
   PayoutWallet,
   PayoutWalletRequest,
@@ -68,7 +66,7 @@ async function send<T>(
   return response as CreatorFundResponse<T>;
 }
 
-const cycleQuery = (cycle?: number | 'all') =>
+const cycleQuery = (cycle?: number) =>
   cycle === undefined ? undefined : new URLSearchParams({ cycle: String(cycle) }).toString();
 
 /** `GET /v3/creator-fund/cycles` (public). */
@@ -94,15 +92,12 @@ export const putEnrollment = (enrollment: EnrollmentRequest) =>
 export const getPlaces = (cycle?: number) =>
   send<MyPlaces>('GET', '/places', { signed: true, query: cycleQuery(cycle) });
 
-/** `GET /v3/creator-fund/leaderboard` (public; served by the mock only in v0). */
-export const getLeaderboard = (cycle: LeaderboardCycle) =>
-  send<Leaderboard>('GET', '/leaderboard', { query: cycleQuery(cycle) });
+/** `GET /v3/creator-fund/cycles/{id}/leaderboard` (public). */
+export const getLeaderboard = (cycle: number) =>
+  send<Leaderboard>('GET', `/cycles/${cycle}/leaderboard`);
 
 /** `GET /v3/creator-fund/banner` (public; hidden in v0). `data` is `null` on its 204. */
 export const getBanner = () => send<CreatorFundBanner>('GET', '/banner');
-
-/** `GET /v3/creator-fund/payouts` (signed), newest cycle first. */
-export const getPayouts = () => send<CreatorFundPayouts>('GET', '/payouts', { signed: true });
 
 /** `GET /v3/creator-fund/payout-wallet` (signed); a 404 means none is set. */
 export const getPayoutWallet = () => send<PayoutWallet>('GET', '/payout-wallet', { signed: true });

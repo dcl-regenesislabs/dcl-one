@@ -110,6 +110,7 @@ describe('when a browser consumer imports the public foundation entries', () => 
     ).not.toMatch(/NavBar|figma-module-runtime/)
   })
 
+  // A whole library bundle, which can take longer than the default under the suite's other builds.
   it('should detect actual public-root component modules and Windows module paths as a negative control', async () => {
     let componentGraph: string[] = []
     await bundle(path.resolve(import.meta.dirname, 'consumer/entry.tsx'), (ids) => {

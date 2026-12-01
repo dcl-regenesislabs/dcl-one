@@ -23,6 +23,8 @@ on:
       - '.cargo/**'
       - 'apps/sites/**'
       - 'apps/ui3/**'
+      # the Sites /play web host, which Sites compiles
+      - 'apps/bevy-explorer/src/play/**'
       # the editor scene's install copies it (apps/ui3/editor-scene/pnpm-workspace.yaml)
       - 'apps/creator-hub/packages/zip-extract/**'
       - 'schemas/**'
@@ -362,7 +364,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.PNPM_STORE }}
-          key: foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/*/pnpm-lock.yaml') }}
+          key: foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/*/pnpm-lock.yaml', 'apps/bevy-explorer/src/play/pnpm-lock.yaml') }}
           restore-keys: |
             foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-
       - name: Start the API and web app without upstream data
@@ -483,7 +485,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.PNPM_STORE }}
-          key: foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/*/pnpm-lock.yaml') }}
+          key: foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/*/pnpm-lock.yaml', 'apps/bevy-explorer/src/play/pnpm-lock.yaml') }}
           restore-keys: |
             foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-
       - name: Install web dependencies

@@ -66,6 +66,7 @@ import PaymentPanel from "./components/PaymentPanel";
 import ResaleOffers from "./components/ResaleOffers";
 import { ItemOwners, LatestSales } from "./components/TradeHistory";
 import { itemIdFromTokenId } from "@shop/detail/lib/token-id";
+import { railIdentity } from "./lib/railIdentity";
 import { DialogBoundary, preloadable } from "./lib/preloadable";
 import { itemUrn } from "@shop/detail/lib/urn";
 import { fetchVrmExportBlocked } from "./lib/wearable-rules";
@@ -429,7 +430,30 @@ export default function ItemDetail() {
   const videoQ = useShopQuery(current.isSmart && pageItemId ? ["item-video", contractAddress, pageItemId] : null, (signal) => fetchItemVideoUrl(contractAddress, pageItemId!, signal), { staleMs: 30 * 60_000 });
   const permissionsQ = useShopQuery(current.isSmart && urnForTraits ? ["item-permissions", urnForTraits] : null, (signal) => fetchSmartWearableRequiredPermissions(urnForTraits!, signal), { staleMs: 30 * 60_000 });
 
-  const railAnchor = useMemo(() => ({ id: current.id, contractAddress, itemId: pageItemId, tokenId: routeTokenId ?? undefined }), [current.id, contractAddress, pageItemId, routeTokenId]);
+  // The anchor: the network and catalogue item ID of what the page shows, from the row that names it (lib/railIdentity).
+  // Ethereum and Polygon contracts can share an address, so the rail reads and leaves out this network's item only.
+  const passedItem = useMemo(() => {
+    const passed = (location.state as RouteState)?.item;
+    if (!passed || !sameAddress(passed.contractAddress, contractAddress)) return null;
+    return (isTokenRoute ? passed.tokenId === routeTokenId : passed.itemId === routeItemId) ? passed : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const { network: railNetwork, itemId: railItemId } = useMemo(
+    () =>
+      railIdentity({
+        routeItemId,
+        routeTokenId,
+        shown: isTokenRoute ? [token, tokenResale] : [listing],
+        passed: passedItem,
+        // Read by the item ID a token ID shifts to, which an Ethereum token's isn't.
+        meta: isTokenRoute ? null : meta,
+      }),
+    [routeItemId, routeTokenId, isTokenRoute, token, tokenResale, listing, passedItem, meta],
+  );
+  const railAnchor = useMemo(
+    () => ({ id: current.id, contractAddress, itemId: railItemId, tokenId: routeTokenId ?? undefined, network: railNetwork }),
+    [current.id, contractAddress, railItemId, routeTokenId, railNetwork],
+  );
   const collectionItemsQ = useShopQuery(validContract ? ["rail-collection", contractAddress] : null, (signal) => fetchCollectionItems(contractAddress, { first: 20 }, shopReads(signal)), { staleMs: 60_000 });
   const siblingsSettled = !!collectionItemsQ.data || !!collectionItemsQ.error;
   const collectionCount = useMemo(() => mergeSuggestions({ collection: collectionItemsQ.data?.items ?? [] }, railAnchor).items.length, [collectionItemsQ.data, railAnchor]);
@@ -442,9 +466,12 @@ export default function ItemDetail() {
     [collectionItemsQ.data, creatorItemsQ.data, railAnchor],
   );
   const relatedQ = useShopQuery(
-    needsPadding && creatorSettled && withCreatorCount < SUGGESTIONS_TARGET && validContract && pageItemId ? ["rail-related", contractAddress, pageItemId, SUGGESTIONS_TARGET, listingScope] : null,
+    // It waits for a row that names the network and the item: the page's placeholder names neither.
+    needsPadding && creatorSettled && withCreatorCount < SUGGESTIONS_TARGET && validContract && railItemId && railNetwork
+      ? ["rail-related", contractAddress, railItemId, railNetwork, SUGGESTIONS_TARGET, listingScope]
+      : null,
     // A resale card is the Marketplace's: without it the rail suggests primary sales only.
-    (signal) => fetchRelatedItems(contractAddress, pageItemId!, { first: SUGGESTIONS_TARGET, listingType: listingTypeFor(marketplace) }, shopReads(signal)),
+    (signal) => fetchRelatedItems(contractAddress, railItemId!, { first: SUGGESTIONS_TARGET, listingType: listingTypeFor(marketplace), network: railNetwork }, shopReads(signal)),
     { staleMs: 60_000 },
   );
   const rail = useMemo(

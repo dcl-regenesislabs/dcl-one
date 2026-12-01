@@ -276,7 +276,7 @@ describe('the Invite to Community submenu', () => {
     expect(vi.mocked(s.communities.invite)).toHaveBeenCalledWith('c8', '0xfriend')
   })
 
-  it('opens from the keyboard, Tab moves through it, and Cancel closes it before the card', async () => {
+  it('opens from the keyboard, Down moves through it, and Cancel closes it before the card', async () => {
     renderProfileCard((s) => {
       s.communities.invitable = { kind: 'invitableCommunities', address: '0xfriend', communities: [{ id: 'c8', name: 'Builders' }, { id: 'c9', name: 'Crafters' }] }
     })
@@ -284,7 +284,8 @@ describe('the Invite to Community submenu', () => {
     row.focus()
     await userEvent.keyboard('{Enter}')
     expect(screen.getByRole('menuitem', { name: 'Builders' })).toHaveFocus()
-    await userEvent.tab()
+    // the list is one Tab stop: the arrows move through it
+    await userEvent.keyboard('{ArrowDown}')
     expect(screen.getByRole('menuitem', { name: 'Crafters' })).toHaveFocus()
     // Cancel reaches the HUD through the cancel-layer stack: the submenu is the top layer
     act(() => {

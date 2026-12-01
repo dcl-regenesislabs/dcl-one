@@ -3,47 +3,11 @@ import path from 'node:path'
 import process from 'node:process'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
+import { HOST_PACKAGES, hudAliases, noHostPackages } from './hudBuild'
+
+export { HOST_PACKAGES, hudAliases, noHostPackages }
 
 const here = import.meta.dirname
-// The Explorer page's core, which the HUD imports.
-const explorerCore = path.resolve(here, '../../explorer-core')
-/**
- * The names the Explorer HUD (apps/hud) compiles under, as its hosts give them (react-web's vite.shared.ts, Sites'
- * vite.config.ts), with the library's own HUD test host as `@hud-host`: a web host on decentraland.org that shows
- * pictures as given and has no Shop of its own. The HUD canvas and the `hud` Vitest project both use them, and
- * tsconfig.hud.json maps the same paths.
- */
-export const hudAliases = {
-  '@hud-host': path.resolve(here, '../apps/hud/test/host.ts'),
-  '@hud': path.resolve(here, '../apps/hud'),
-  '@explorer-core': explorerCore
-}
-/**
- * The packages the Explorer page's core signs with. The HUD hosts install them and library/ui does not, as for the
- * hosted HUD tests (vitest.config.ts). The HUD code the gallery draws reaches the signer only on demand, in code the
- * gallery never runs, so the build leaves these packages out and `noHostPackages` fails it if a page would load one.
- */
-export const HOST_PACKAGES = /^@noble\/(curves|hashes)\//
-
-/** Fails the build when a chunk loads a host package, by import or on demand: the gallery signs nothing. */
-export function noHostPackages(): Plugin {
-  return {
-    name: 'gallery:no-host-packages',
-    generateBundle(_options, bundle) {
-      const loaded = Object.values(bundle).flatMap((file) =>
-        file.type === 'chunk'
-          ? [...file.imports, ...file.dynamicImports]
-              .filter((id) => HOST_PACKAGES.test(id))
-              .map((id) => `${file.fileName} loads ${id}`)
-          : []
-      )
-      if (loaded.length)
-        throw new Error(
-          `${loaded.join('; ')}: only the HUD hosts install it, and the gallery signs nothing`
-        )
-    }
-  }
-}
 const APP_UI = '\0gallery:app-ui'
 /** The gallery showcases shared components. App barrels re-exported by the package root stay out of its build. */
 export function withoutAppBarrels(): Plugin {
@@ -94,7 +58,7 @@ export default defineConfig(({ command, mode }) => {
     server: {
       host: '127.0.0.1',
       port: 6020,
-      fs: { strict: true, allow: [path.resolve(here, '..'), explorerCore] }
+      fs: { strict: true, allow: [path.resolve(here, '..'), hudAliases['@explorer-core']] }
     },
     resolve: { dedupe: ['react', 'react-dom'], alias: hudAliases },
     build: {

@@ -76,12 +76,17 @@ Exit codes: 0 every checked tool is installed, 1 a tool is missing or broken or 
 failed, 2 usage or manifest error, or not Windows.";
 
 fn main() -> ExitCode {
+    if !cfg!(windows) {
+        eprintln!(
+            "windoctor is for Windows; on Linux and macOS use nix develop (docs/development.md)"
+        );
+        return ExitCode::from(2);
+    }
     exit_code(run())
 }
 
 /// 0: every checked tool is installed (or the command had nothing to check); 1: a tool is
-/// missing or broken, or an install failed or was declined; 2: any error (usage, the manifest,
-/// not Windows).
+/// missing or broken, or an install failed or was declined; 2: any error (usage, the manifest).
 fn exit_code(result: Result<ExitCode>) -> ExitCode {
     result.unwrap_or_else(|error| {
         eprintln!("windoctor: {error:#}");
@@ -103,10 +108,6 @@ fn run() -> Result<ExitCode> {
         command.print_help()?;
         return Ok(ExitCode::SUCCESS);
     };
-    ensure!(
-        cfg!(windows),
-        "it is for Windows; on Linux and macOS use nix develop (docs/development.md)"
-    );
     let (Some(root), Some(manifest)) = (root, manifest) else {
         bail!("cannot find the repository root; run it from inside the checkout");
     };

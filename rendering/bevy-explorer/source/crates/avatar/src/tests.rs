@@ -2474,3 +2474,80 @@ fn a_prop_shows_on_the_frame_its_clip_starts() {
         "the prop of the clip before goes"
     );
 }
+
+/// a preload of a GLB that sorts before a scene's sixteenth prop copy takes that place: the
+/// sixteenth copy goes, and its clip spawns its prop when asked for
+#[cfg(feature = "explorer")]
+#[test]
+fn a_new_preload_that_sorts_before_the_sixteenth_takes_its_place() {
+    let (mut app, player, body) = app_with_prop_emote_player();
+    preload_props(
+        app.world_mut(),
+        (1..=16).map(|prop| format!("glider{prop:02}")),
+    );
+    for _ in 0..10 {
+        app.update();
+    }
+    let made = copy_wrappers(app.world_mut(), player);
+    assert_eq!(made.len(), 16);
+
+    preload_props(app.world_mut(), ["glider00".to_owned()]);
+    for _ in 0..10 {
+        app.update();
+    }
+
+    let now = copy_wrappers(app.world_mut(), player);
+    assert_eq!(now.len(), 16);
+    assert_eq!(
+        made.iter().filter(|copy| now.contains(copy)).count(),
+        15,
+        "one copy made goes"
+    );
+    let sixteenth = prop_scene_emote("glider16");
+    request_emote(&mut app, player, &sixteenth);
+    app.update();
+    assert!(
+        !body_plays(app.world(), body, &sixteenth),
+        "the sixteenth's copy went"
+    );
+    app.update();
+    request_emote(&mut app, player, &prop_scene_emote("glider00"));
+    app.update();
+    assert_starts_with_its_prop(app.world_mut(), body, &prop_scene_emote("glider00"));
+}
+
+/// a preloaded GLB that fails to load gives its place to the next: a scene with seventeen
+/// preloads, the first failing, keeps a copy of each of the sixteen others
+#[cfg(feature = "explorer")]
+#[test]
+fn a_preloaded_prop_that_fails_to_load_frees_its_place() {
+    let (mut app, player, _) = app_with_prop_emote_player();
+    let failing = app
+        .world()
+        .resource::<AssetServer>()
+        .load::<Gltf>("fake-missing-prop.gltf");
+    preload_prop(app.world_mut(), "glider00", failing.clone());
+    preload_props(
+        app.world_mut(),
+        (1..=16).map(|prop| format!("glider{prop:02}")),
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !matches!(
+        app.world()
+            .resource::<AssetServer>()
+            .get_load_state(&failing),
+        Some(bevy::asset::LoadState::Failed(_))
+    ) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the missing GLB never failed"
+        );
+        app.update();
+        std::thread::yield_now();
+    }
+    for _ in 0..10 {
+        app.update();
+    }
+
+    assert_eq!(hidden_copies(app.world_mut(), player), 16);
+}

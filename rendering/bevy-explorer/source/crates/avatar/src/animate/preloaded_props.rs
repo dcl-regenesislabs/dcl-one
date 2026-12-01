@@ -2,6 +2,7 @@
 //! start on the frame it is asked for.
 
 use bevy::{
+    asset::{AssetLoadFailedEvent, LoadState},
     ecs::system::SystemParam,
     gltf::Gltf,
     platform::collections::{HashMap, HashSet},
@@ -87,6 +88,7 @@ pub(super) fn take_preloaded_prop(
 pub(crate) struct ScenePreloads<'w, 's> {
     preloads: Query<'w, 's, &'static PreloadedGltf>,
     gltfs: Res<'w, Assets<Gltf>>,
+    asset_server: Res<'w, AssetServer>,
     contexts: Query<'w, 's, &'static RendererSceneContext>,
 }
 
@@ -100,11 +102,11 @@ impl ScenePreloads<'_, '_> {
         })
     }
 
-    /// Whether one of the GLBs `loaded` is preloaded by one of `scenes`.
-    fn loaded_in(&self, scenes: &HashSet<Entity>, loaded: &HashSet<AssetId<Gltf>>) -> bool {
-        !loaded.is_empty()
+    /// Whether one of the GLBs `settled` (loaded, or failed to) is preloaded by one of `scenes`.
+    fn settled_in(&self, scenes: &HashSet<Entity>, settled: &HashSet<AssetId<Gltf>>) -> bool {
+        !settled.is_empty()
             && self.preloads.iter().any(|preload| {
-                loaded.contains(&preload.handle.id()) && self.in_scenes(scenes, preload)
+                settled.contains(&preload.handle.id()) && self.in_scenes(scenes, preload)
             })
     }
 
@@ -113,7 +115,8 @@ impl ScenePreloads<'_, '_> {
     /// `resolve_playback` plays), the first `PRELOADED_PROPS_PER_SCENE` of each scene by content
     /// hash. A GLB still loading holds its place, and one preloaded twice takes one, so a load or
     /// a preload of a later GLB leaves the copies made as they are. An animated model with no prop
-    /// clip, a door or a character, gets none and holds no place once loaded.
+    /// clip, a door or a character, gets none and holds no place once loaded, nor does a GLB that
+    /// failed to load.
     fn props(&self, scenes: &HashSet<Entity>) -> HashMap<(String, String), Handle<Scene>> {
         // each scene's places by content hash: the prop, or `None` while the GLB loads
         let mut per_scene: HashMap<&str, std::collections::BTreeMap<&str, Option<Handle<Scene>>>> =
@@ -123,6 +126,13 @@ impl ScenePreloads<'_, '_> {
                 continue;
             }
             let prop = match self.gltfs.get(preload.handle.id()) {
+                None if matches!(
+                    self.asset_server.get_load_state(preload.handle.id()),
+                    Some(LoadState::Failed(_))
+                ) =>
+                {
+                    continue
+                }
                 None => None,
                 Some(gltf) => match (Emote::prop_scene_of(gltf), Emote::prop_anim_of(gltf)) {
                     (Some(scene), Some(_)) => Some(scene),
@@ -159,11 +169,11 @@ impl ScenePreloads<'_, '_> {
 
 /// Keep the player's `PreloadedProps` to the props the scenes it is in preload: a copy is made for
 /// a GLB that has none (a scene preloads it, it loads, the player comes into the scene, or a clip
-/// took the copy) and dropped once the player leaves the scene or the scene stops preloading the
-/// GLB. All go once the avatar is no longer the player, and with the avatar (`DespawnWith`).
-/// Despawning a wrapper drops its instance: the scene spawner forgets an instance whose parent is
-/// gone. The copies are rebuilt only on a frame one of those inputs changed; the other frames
-/// look up the player's scenes.
+/// took the copy), a GLB that fails to load gives its place to the next, and a copy is dropped
+/// once the player leaves the scene or the scene stops preloading the GLB. All go once the avatar
+/// is no longer the player, and with the avatar (`DespawnWith`). Despawning a wrapper drops its
+/// instance: the scene spawner forgets an instance whose parent is gone. The copies are rebuilt
+/// only on a frame one of those inputs changed; the other frames look up the player's scenes.
 pub(crate) fn keep_preloaded_props(
     mut commands: Commands,
     new_players: Query<
@@ -183,6 +193,7 @@ pub(crate) fn keep_preloaded_props(
     added_preloads: Query<(), Added<PreloadedGltf>>,
     mut removed_preloads: RemovedComponents<PreloadedGltf>,
     mut gltf_events: EventReader<AssetEvent<Gltf>>,
+    mut failed_gltfs: EventReader<AssetLoadFailedEvent<Gltf>>,
     containing: ContainingScene,
     mut scene_spawner: ResMut<SceneSpawner>,
 ) {
@@ -199,19 +210,20 @@ pub(crate) fn keep_preloaded_props(
     }
     // each read to the end, so the next frame sees only its own
     let preloads_changed = removed_preloads.read().count() > 0 || !added_preloads.is_empty();
-    let loaded: HashSet<AssetId<Gltf>> = gltf_events
+    let settled: HashSet<AssetId<Gltf>> = gltf_events
         .read()
         .filter_map(|event| match event {
             AssetEvent::Added { id } => Some(*id),
             _ => None,
         })
+        .chain(failed_gltfs.read().map(|failed| failed.id))
         .collect();
     for (avatar, mut props) in &mut players {
         let scenes = containing.get(avatar);
         let changed = preloads_changed
             || props.is_changed()
             || scenes != props.scenes
-            || preloads.loaded_in(&scenes, &loaded);
+            || preloads.settled_in(&scenes, &settled);
         if changed {
             let wanted = preloads.props(&scenes);
             props.keep(&mut commands, &mut scene_spawner, avatar, scenes, wanted);

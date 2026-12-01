@@ -20,23 +20,29 @@ export type RoundData = readonly [
 /** What a MANA/USD round says of its answer: usable (`fresh`), or why not. */
 export type ManaUsdRoundVerdict = 'fresh' | 'not_positive' | 'incomplete' | 'stale' | 'future'
 
+/** The round's verdict, and its age in seconds at `now` (negative for a round dated after it), as it was judged. */
+export type ManaUsdRoundCheck = { verdict: ManaUsdRoundVerdict; ageSeconds: number }
+
 /**
  * Whether a round's answer can be used: positive, answered in its own round, and dated no more than
  * `maxStalenessSeconds` before `now` nor more than a few minutes of clock skew after it. Each reader of the
  * feed keeps its own staleness limit.
  */
-export function manaUsdRoundVerdict(
+export function checkManaUsdRound(
   [roundId, answer, , updatedAt, answeredInRound]: RoundData,
   now: number,
   maxStalenessSeconds: number
-): ManaUsdRoundVerdict {
-  if (answer <= 0n) return 'not_positive'
-  // An answer carried over from an earlier round is not fresh data for this one.
-  if (answeredInRound < roundId) return 'incomplete'
-  const age = Math.floor(now / 1000) - Number(updatedAt)
-  if (updatedAt <= 0n || age > maxStalenessSeconds) return 'stale'
-  if (age < -MAX_CLOCK_SKEW_SECONDS) return 'future'
-  return 'fresh'
+): ManaUsdRoundCheck {
+  const ageSeconds = Math.floor(now / 1000) - Number(updatedAt)
+  const verdict = ((): ManaUsdRoundVerdict => {
+    if (answer <= 0n) return 'not_positive'
+    // An answer carried over from an earlier round is not fresh data for this one.
+    if (answeredInRound < roundId) return 'incomplete'
+    if (updatedAt <= 0n || ageSeconds > maxStalenessSeconds) return 'stale'
+    if (ageSeconds < -MAX_CLOCK_SKEW_SECONDS) return 'future'
+    return 'fresh'
+  })()
+  return { verdict, ageSeconds }
 }
 
 export type ReadContract = <T>(contract: ContractData, method: string, args?: unknown[]) => Promise<T>
@@ -64,7 +70,7 @@ export async function fetchManaUsdRate(
     read<number>(aggregator, 'decimals'),
     read<RoundData>(aggregator, 'latestRoundData')
   ])
-  const verdict = manaUsdRoundVerdict(round, now, MAX_STALENESS_SECONDS)
+  const { verdict } = checkManaUsdRound(round, now, MAX_STALENESS_SECONDS)
   if (verdict === 'not_positive') throw new ManaRateError('MANA rate unavailable')
   if (verdict === 'incomplete') throw new ManaRateError('MANA rate incomplete')
   if (verdict !== 'fresh') throw new ManaRateError('MANA rate stale')

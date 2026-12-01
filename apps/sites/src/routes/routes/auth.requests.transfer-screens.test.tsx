@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createRoutesStub, type LoaderFunction } from "react-router";
 import { encodeAbiParameters, encodeFunctionData } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -134,6 +134,22 @@ function signInWithEmail() {
 }
 
 const outcomes = (calls: Call[]) => calls.filter((c) => c.url.endsWith("/outcome")).map((c) => c.body);
+const signed = (calls: Call[]) => calls.filter((c) => c.url.endsWith("/internal/thirdweb-sign"));
+const relayed = (calls: Call[]) => calls.filter((c) => c.url === "/transactions-api/v1/transactions");
+
+/** Lets whatever a click started run: the wallet, the relay and the page's own updates all wait on a later tick. */
+async function settle() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+}
+
+/** Confirms a tip or gift screen once it can be confirmed. */
+async function confirmTransfer() {
+  const send = (await screen.findByRole("button", { name: "Confirm & send" })) as HTMLButtonElement;
+  await waitFor(() => expect(send.disabled).toBe(false));
+  fireEvent.click(send);
+}
 
 // The relay claims each answer under a Web Lock, which jsdom lacks.
 let locks: FakeLocks;
@@ -180,13 +196,21 @@ describe("the tip and gift screens", () => {
     const send = screen.getByRole("button", { name: "Confirm & send" }) as HTMLButtonElement;
     expect(send.disabled).toBe(true);
     fireEvent.click(send);
-    expect(calls.some((c) => c.url.endsWith("/internal/thirdweb-sign"))).toBe(false);
+    // Given time to run, the click before the code is confirmed still signs, relays and tells nothing.
+    await settle();
+    expect(signed(calls)).toHaveLength(0);
+    expect(relayed(calls)).toHaveLength(0);
+    expect(outcomes(calls)).toHaveLength(0);
+    expect(screen.getByText("Confirm 10 MANA Tip for")).toBeTruthy();
 
     fireEvent.click(code);
     await waitFor(() => expect(send.disabled).toBe(false));
     fireEvent.click(send);
     expect(await screen.findByText("Success! 10 MANA tip sent to")).toBeTruthy();
     expect(outcomes(calls)).toEqual([{ sender: ACCOUNT, result: TX_HASH }]);
+    // One signature and one relay, both after the code was confirmed.
+    expect(signed(calls)).toHaveLength(1);
+    expect(relayed(calls)).toHaveLength(1);
   });
 
   it("show no code to confirm when the app doesn't ask for it", async () => {
@@ -202,7 +226,7 @@ describe("the tip and gift screens", () => {
     signInWithEmail();
     const calls = serve(TIP, { outcomes: [503] });
     open();
-    fireEvent.click(await screen.findByRole("button", { name: "Confirm & send" }));
+    await confirmTransfer();
     expect(await screen.findByText("Success! 10 MANA tip sent to")).toBeTruthy();
     expect(await screen.findByText("The app that asked for this hasn’t been told yet.")).toBeTruthy();
 
@@ -212,7 +236,7 @@ describe("the tip and gift screens", () => {
       { sender: ACCOUNT, result: TX_HASH },
       { sender: ACCOUNT, result: TX_HASH },
     ]);
-    expect(calls.filter((c) => c.url.endsWith("/internal/thirdweb-sign"))).toHaveLength(1);
-    expect(calls.filter((c) => c.url === "/transactions-api/v1/transactions")).toHaveLength(1);
+    expect(signed(calls)).toHaveLength(1);
+    expect(relayed(calls)).toHaveLength(1);
   });
 });

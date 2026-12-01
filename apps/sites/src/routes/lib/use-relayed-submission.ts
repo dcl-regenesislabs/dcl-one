@@ -1,7 +1,8 @@
 // The request page's side of a relayed request's answer (auth-relayed-submissions.ts, auth-relayed-owner.ts): who in
 // this document owns the request's claim, how a request another page of this browser answered is followed, how an
 // answer that sends nothing is given through the request's lock and record, and how the app is told (again) what a
-// wallet answered. The page keeps its phases and its error; this hook moves them as the request's answer goes.
+// wallet answered. The page keeps its phases and its error, and the hook tells it where they go (`onPhase`); the hook
+// alone keeps what became of the answer's delivery.
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 
 import type { authApiClient } from "./auth-api-client";
@@ -76,8 +77,8 @@ type RelayedSubmissionInput = {
   route: TransactionRoute | null;
   /** Whether the page is still shown: nothing is set on a page that left. */
   mountedRef: MutableRefObject<boolean>;
-  setPhase: (phase: SubmissionPhase) => void;
-  setError: (error: string | null) => void;
+  /** Moves the page to `phase`, showing `error` with it when one is given; without one the page's error stays. */
+  onPhase: (phase: SubmissionPhase, error?: string) => void;
   /** Looks the request up again: another page sent nothing and let go of it. */
   onLookAgain: () => void;
 };
@@ -88,12 +89,18 @@ export function useRelayedSubmission({
   request,
   route,
   mountedRef,
-  setPhase,
-  setError,
+  onPhase,
   onLookAgain,
 }: RelayedSubmissionInput) {
   // What became of an executed request's answer: the purchase outcome says it, rather than claim more than it knows.
   const [delivery, setDelivery] = useState<SignatureDelivery>("delivering");
+
+  // The page's latest `onPhase`, so nothing here depends on the page handing over the same function each render.
+  const onPhaseRef = useRef(onPhase);
+  useEffect(() => {
+    onPhaseRef.current = onPhase;
+  }, [onPhase]);
+  const moveTo = useCallback((phase: SubmissionPhase, error?: string) => onPhaseRef.current(phase, error), []);
 
   // This document's owner of the request's relayed answer (auth-relayed-owner.ts): the one this page claimed, or one a
   // page shown earlier in this document claimed (`adopted`), whose outcome then decides what this page shows. The page
@@ -102,20 +109,19 @@ export function useRelayedSubmission({
   useEffect(() => {
     if (!owned) return;
     const { owner, adopted } = owned;
-    const show = (view: OwnerView) => {
+    const follow = (view: OwnerView) => {
       setDelivery(view.delivery === "delivered" ? "delivered" : view.delivery === "failed" ? "failed" : "delivering");
       if (!adopted) return;
       if (!view.settlement) {
-        setPhase("submitting_elsewhere");
+        moveTo("submitting_elsewhere");
         return;
       }
       const { outcome, ending } = view.settlement;
-      if (ending === "failed" && "error" in outcome) setError(outcome.error.message);
-      setPhase(ENDING_PHASE[ending]);
+      moveTo(ENDING_PHASE[ending], ending === "failed" && "error" in outcome ? outcome.error.message : undefined);
     };
-    show(owner.view());
-    return owner.subscribe(show);
-  }, [owned, setPhase, setError]);
+    follow(owner.view());
+    return owner.subscribe(follow);
+  }, [owned, moveTo]);
 
   // Hands a claim on the request to its owner for this document, and shows it here.
   const own = useCallback(
@@ -144,15 +150,14 @@ export function useRelayedSubmission({
   const showSubmission = useCallback(
     async (submission: SettledSubmission, fallbackSender: string) => {
       const { outcome, ending } = submission;
-      if (ending === "failed" && "error" in outcome) setError(outcome.error.message);
-      setPhase(ENDING_PHASE[ending]);
+      moveTo(ENDING_PHASE[ending], ending === "failed" && "error" in outcome ? outcome.error.message : undefined);
       if (submission.delivered) {
         setDelivery("delivered");
         return;
       }
       await deliverSubmission(submission.sender || fallbackSender, { outcome, ending });
     },
-    [deliverSubmission, setPhase, setError],
+    [deliverSubmission, moveTo],
   );
 
   // A relayed request another page of this browser answered, or is answering. One claimed in this document is shown
@@ -174,20 +179,20 @@ export function useRelayedSubmission({
         await showSubmission(known, fallbackSender);
         return;
       }
-      setPhase("submitting_elsewhere");
+      moveTo("submitting_elsewhere");
       const settled = await awaitRelayedSubmission(id, SUBMITTER_WAIT_MS, unconfirmedOutcome(null));
       if (!mountedRef.current) return;
       if (settled === "pending") {
-        setPhase("still_submitting");
+        moveTo("still_submitting");
         return;
       }
       // The page that held the request told the app an outcome this browser couldn't keep.
       if (settled === "delivered") {
-        setPhase("fulfilled");
+        moveTo("fulfilled");
         return;
       }
       if (settled === "unrecoverable") {
-        setPhase("recovery_unavailable");
+        moveTo("recovery_unavailable");
         return;
       }
       if (!settled) {
@@ -196,7 +201,7 @@ export function useRelayedSubmission({
       }
       await showSubmission(settled, fallbackSender);
     },
-    [showSubmission, onLookAgain, id, mountedRef, setPhase],
+    [showSubmission, onLookAgain, id, mountedRef, moveTo],
   );
 
   // A wallet's answer to a request that isn't relayed, kept once the wallet gave it: the app is told it, and told it
@@ -244,28 +249,32 @@ export function useRelayedSubmission({
       if (claim === "taken") {
         // Taken by a page that recorded nothing and held on past the wait: this answer isn't sent, and the reader is told.
         if (!readRelayedSubmission(id)) {
-          setError(ANSWER_NOT_SENT_BUSY);
-          setPhase("ready");
+          moveTo("ready", ANSWER_NOT_SENT_BUSY);
           return;
         }
         await followSubmission(sender);
         return;
       }
       if (claim === "unrecorded") {
-        setError(ANSWER_NOT_RECORDED);
-        setPhase("error");
+        moveTo("error", ANSWER_NOT_RECORDED);
         return;
       }
       const owner = own(claim, sender);
       show();
       owner.settle(answer);
     },
-    [route, request, authApi, id, followSubmission, own, setPhase, setError],
+    [route, request, authApi, id, followSubmission, own, moveTo],
   );
+
+  // The page's own answers' delivery: a wallet's answer about to be told, or one whose telling failed before the hook
+  // could deliver it.
+  const markDelivering = useCallback(() => setDelivery("delivering"), []);
+  const markDeliveryFailed = useCallback(() => setDelivery("failed"), []);
 
   return {
     delivery,
-    setDelivery,
+    markDelivering,
+    markDeliveryFailed,
     own,
     followSubmission,
     answerRequest,

@@ -31,7 +31,7 @@ MACOS = ('tooling/dev*', 'tooling/catalyst-test*', 'tooling/tests/test_catalyst_
          '**/rust-toolchain*', 'services/catalyst/.cargo/**', 'library/vendor/rusty_enet/**')
 # Inputs whose Rust-job behaviour the Linux leg covers: web apps, other Python tooling and Rust/SQL
 # source whose compiled code is the same on both platforms. Main pushes still run them on macOS.
-LINUX_ONLY = ('apps/sites/**', 'apps/ui3/**', 'apps/creator-hub/packages/zip-extract/**',
+LINUX_ONLY = ('apps/sites/**', 'apps/ui3/**', 'apps/bevy-explorer/src/play/**', 'apps/creator-hub/packages/zip-extract/**',
               'tooling/*.py', 'tooling/tests/**', 'tooling/migration/**', 'services/catalyst/**', 'library/**', 'schemas/**',
               '.github/workflows/closed-pr-cache.yml', '.github/workflows/creator-hub-ci.yml',
               '.github/workflows/bevy-explorer-benchmark.yml')

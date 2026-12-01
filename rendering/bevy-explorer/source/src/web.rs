@@ -582,7 +582,7 @@ pub fn engine_run(options: JsValue) -> Result<(), JsValue> {
     let options = parse_options(&options)?;
     let _ = LAUNCH_OPTIONS.set(options.clone());
     // the shared launch options' globals (src/launch.rs) — before anything composes a backend url
-    crate::launch::latch(&options.launch)
+    crate::launch::latch(&options.launch, None)
         .map_err(|e| JsValue::from_str(&format!("engine_run: {e}")))?;
     init_runtime();
 
@@ -914,6 +914,8 @@ fn update_url_params(
             .scenes
             .iter()
             .skip(ui_scene.is_some() as usize)
+            // the flag's portables stay out, so a reload or a shared link follows the flag again
+            .filter(|scene| !scene.flagged)
             .map(|scene| scene.source.clone())
             .collect::<Vec<_>>();
 

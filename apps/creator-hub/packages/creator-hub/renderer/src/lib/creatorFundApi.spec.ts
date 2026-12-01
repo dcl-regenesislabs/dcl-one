@@ -48,7 +48,7 @@ describe('creatorFundApi', () => {
       ['cycles', () => api.getCycles(), '/v3/creator-fund/cycles'],
       ['news', () => api.getNews(), '/v3/creator-fund/news'],
       ['banner', () => api.getBanner(), '/v3/creator-fund/banner'],
-      ['leaderboard', () => api.getLeaderboard('all'), '/v3/creator-fund/leaderboard?cycle=all'],
+      ['leaderboard', () => api.getLeaderboard(3), '/v3/creator-fund/cycles/3/leaderboard'],
     ])('should send %s unsigned', async (_name, call, path) => {
       await call();
 
@@ -75,7 +75,6 @@ describe('creatorFundApi', () => {
         '/v3/creator-fund/enrollment',
       ],
       ['places', () => api.getPlaces(), 'get', '/v3/creator-fund/places'],
-      ['payouts', () => api.getPayouts(), 'get', '/v3/creator-fund/payouts'],
       ['the payout wallet', () => api.getPayoutWallet(), 'get', '/v3/creator-fund/payout-wallet'],
       [
         'the payout wallet write',

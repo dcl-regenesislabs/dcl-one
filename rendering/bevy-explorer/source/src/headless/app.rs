@@ -1,6 +1,5 @@
-//! The render-free app: the plugin set proven by `scene_runner`'s integration tests
-//! (`TestPlugins` + `init_test_app`), plus the realm/preview loading and comms the real
-//! explorer uses. Each entry adds its own log, task pool and runner first.
+//! The render-free app with scene execution, realm/preview loading and comms.
+//! Each entry adds its own log, task pool and runner first.
 
 use avatar::AvatarCorePlugin;
 use bevy::{
@@ -137,7 +136,7 @@ pub fn assemble(
         common::structs::multi_tenant(),
     ));
 
-    // ---- render-free plugin set (mirrors scene_runner TestPlugins) ----
+    // ---- render-free plugin set ----
     app.add_plugins(FrameCountPlugin)
         .add_plugins(TimePlugin)
         .add_plugins((
@@ -148,7 +147,6 @@ pub fn assemble(
         .add_plugins(DiagnosticsPlugin)
         .add_plugins(IpfsIoPlugin {
             preview: launch.preview,
-            assets_root: None,
             starting_realm: Some(map_realm_name(realm)),
             content_server_override: launch.content_server.clone(),
             num_slots: config.max_concurrent_remotes,
@@ -183,7 +181,7 @@ pub fn assemble(
         .add_plugins(DuiPlugin)
         .add_plugins(SystemBridgePlugin { bare: true });
 
-    // manual asset inits the scene runtime needs (from init_test_app). The text stack
+    // manual asset inits the scene runtime needs. The text stack
     // (Font/TextPipeline/CosmicFontSystem) and StretchUvMaterial went with the scene-UI
     // and TextShape plugins below.
     app.init_asset::<Shader>()
@@ -211,6 +209,8 @@ pub fn assemble(
     crate::launch::apply(app, launch, &config, &map_realm_name(realm));
 
     scene_runtime_resources(app);
+    // no stand-ins here: the live ring alone
+    let ring = config.ring_range(false);
     app.insert_resource(config)
         .insert_resource(wallet)
         .insert_resource(TimeOfDay {
@@ -221,6 +221,8 @@ pub fn assemble(
             load: 100.0,
             unload: 0.0,
             load_imposter: 0.0,
+            ring,
+            stand_ins: false,
         })
         // servers must never join realm-wide comms (archipelago / world room) — they would
         // show up as a ghost participant. A non-server headless follows its realm about's

@@ -29,14 +29,19 @@
 // Partial, TestEmotesPagination: the pager shows only past 16 emotes (Unity's account has more).
 // The HUD lists the ten base emotes plus the owned ones, so a base-only account has no second page;
 // the scenario is then skipped with that reason, which the report counts apart from a pass.
+//
+// Beyond explorer-automation: selecting a slot that holds an emote plays it on the Backpack's own
+// avatar (`kind: "preview"` in `/avatar_state all`), and leaving the Emotes tab stops it. A wheel
+// the profile never filled shows the base emotes, so the emote expected is then the one the slot names.
 import assert from 'node:assert/strict'
-import { spec, until } from '../driver/index.ts'
+import { spec, until, type AvatarReport, type Explorer } from '../driver/index.ts'
 import {
   COMMIT_TIMEOUT_MS,
   EQUIP_TIMEOUT_MS,
   type Card,
   emoteCards,
   emoteSlot,
+  emoteSlots,
   equipEmoteIntoSlot,
   firstCard,
   flipPage,
@@ -46,6 +51,7 @@ import {
   pagerVisible,
   recordEmoteSlots,
   restoreEmoteSlots,
+  sameUrn,
   sameCards,
   searchFor,
   selectEmoteSlot,
@@ -181,6 +187,47 @@ scenario(
     assert.notEqual(second, first, 'First emote on page 2 should differ from first emote on page 1')
     const back = await flipPage(explorer, 'Previous page', emoteCards)
     assert.equal(back, first, "Navigating back should show page 1's first emote again")
+    await closePage(explorer, 'backpack')
+  },
+  { timeoutMs: 300_000 }
+)
+
+type EmoteState = NonNullable<AvatarReport['emote']>
+
+/** The emote a preview avatar plays now, if any does: not its idle pose, nor one that has ended. */
+async function previewEmote(explorer: Explorer): Promise<EmoteState | null> {
+  const previews = (await explorer.avatarState('all')).filter((avatar) => avatar.kind === 'preview')
+  return previews.map((avatar) => avatar.emote).find((emote) => emote != null && !emote.finished && emote.idle !== true) ?? null
+}
+
+scenario(
+  'selecting an emote slot plays its emote on the Backpack avatar, and leaving the Emotes tab stops it',
+  async ({ explorer }) => {
+    const selected = (await explorer.myAvatar()).selected.emotes
+    await openBackpack(explorer, 'emotes')
+    const held = (await emoteSlots(explorer)).find((candidate) => candidate.emote !== 'None')
+    assert.ok(held, 'a slot of the Emotes tab should hold an emote to play')
+    const urn = selected[held.slot] ?? ''
+    // a base emote is named in full or by its last word alone, which is also the HUD's name for it
+    const word = (emote: string): string => emote.split(':').at(-1)!.toLowerCase().replace(/[^a-z0-9]/g, '')
+    const base = (emote: string): boolean => !emote.includes(':') || emote.includes(':base-emotes:')
+    const isHeld = (emote: EmoteState): boolean =>
+      urn === '' ? word(emote.urn) === word(held.emote) : sameUrn(emote.urn, urn) || (base(emote.urn) && base(urn) && word(emote.urn) === word(urn))
+    assert.equal(await previewEmote(explorer), null, 'the Backpack avatar should play no emote before one is selected')
+
+    await explorer.hud.click(held.selector)
+    await until(() => previewEmote(explorer), (emote) => emote !== null && isHeld(emote), {
+      timeoutMs: 40_000,
+      intervalMs: 100,
+      what: `the Backpack avatar to play "${held.emote}" (slot ${held.slot}${urn !== '' ? `, ${urn}` : ''})`
+    })
+
+    await explorer.hud.click({ name: 'Wearables', role: 'tab' })
+    await until(() => previewEmote(explorer), (emote) => emote === null, {
+      timeoutMs: 20_000,
+      intervalMs: 100,
+      what: 'the Backpack avatar to stop its emote outside the Emotes tab'
+    })
     await closePage(explorer, 'backpack')
   },
   { timeoutMs: 300_000 }

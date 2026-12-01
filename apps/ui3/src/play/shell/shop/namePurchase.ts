@@ -101,6 +101,8 @@ export interface NamePurchaseContext {
   busy(): boolean
   post(event: ShopOperationEvent): void
   openExternal(url: string): void
+  /** Opens the shell's own Buy Credits dialog, once this one is closed; false when it can't open now. */
+  buyCredits?(): boolean
   services: NamePurchaseServices
 }
 
@@ -208,8 +210,8 @@ export function createNamePurchase(ctx: NamePurchaseContext): NamePurchase {
       show(op, { step: 'insufficient', items: [item], balance: have, need: credits - have, ...simulated(op) }, {
         onClose: () => close(op, 'cancelled'),
         onBuyCredits: () => {
-          ctx.openExternal(svc.creditsUrl())
           close(op, 'cancelled')
+          if (ctx.buyCredits?.() !== true) ctx.openExternal(svc.creditsUrl())
         }
       })
       return

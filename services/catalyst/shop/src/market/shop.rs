@@ -30,7 +30,7 @@ mod queries;
 use queries::ReferenceItem;
 pub(crate) use queries::coupon_pairings;
 pub use queries::{
-    FeedClock, build_importable_listings_sql, build_items_by_ids_sql, build_legacy_listings_sql,
+    FeedClock, build_importable_listings_sql, build_items_by_keys_sql, build_legacy_listings_sql,
     build_related_items_sql, build_shop_listings_sql, build_unified_items_sql,
     build_unified_listings_sql,
 };
@@ -1157,58 +1157,87 @@ pub async fn unified_items(
     Ok((rows.iter().map(map_unified_item).collect(), total))
 }
 
-pub async fn items_by_ids(
+/// The unified rows of `keys`, each item on its own network
+/// ([`build_items_by_keys_sql`]).
+pub async fn items_by_keys(
     state: &MarketplaceState,
     read: &mut CatalogueRead,
-    ids: &[String],
+    keys: &[trending_sales::ItemKey],
     f: &UnifiedCatalogFilters,
     rate: ManaUsdRate,
 ) -> Result<Vec<UnifiedItem>, ApiError> {
-    if ids.is_empty() {
+    if keys.is_empty() {
         return Ok(Vec::new());
     }
     let rows = fetch(
         &mut read.tx,
-        build_items_by_ids_sql(ids, f, rate, FeedClock::of(state, read.now)),
+        build_items_by_keys_sql(keys, f, rate, FeedClock::of(state, read.now)),
     )
     .await?;
     Ok(rows.iter().map(map_unified_item).collect())
 }
 
+/// The related rail's anchor: the item at `contract_address` and `item_id`
+/// on `network`, or, with no network named, Polygon's before Ethereum's (the
+/// two networks' contracts can share an address), with its network and its
+/// canonical item ID (`00` names item `0`).
 async fn reference_item(
     conn: &mut sqlx::PgConnection,
+    network: Option<Network>,
     contract_address: &str,
     item_id: &str,
-) -> Result<Option<ReferenceItem>, ApiError> {
-    let row: Option<(String, String, String)> = sqlx::query_as("SELECT rarity, item_type, category FROM shop.items WHERE contract_address = $1 AND item_id = $2::numeric LIMIT 1")
-        .bind(contract_address.to_lowercase())
-        .bind(item_id)
-        .fetch_optional(&mut *conn)
-        .await?;
-    Ok(row.map(|(rarity, item_type, category)| ReferenceItem {
-        category: top_level_category(Some(&item_type)),
-        wearable_category: Some(category),
-        rarity: Some(rarity),
-    }))
+) -> Result<Option<(Network, String, ReferenceItem)>, ApiError> {
+    let row: Option<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT network, item_id::text, rarity, item_type, category FROM shop.items \
+         WHERE contract_address = $1 AND item_id = $2::numeric AND ($3::text IS NULL OR network = $3) \
+         ORDER BY network DESC LIMIT 1",
+    )
+    .bind(contract_address.to_lowercase())
+    .bind(item_id)
+    .bind(network.map(Network::db_name))
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(
+        row.and_then(|(network, item_id, rarity, item_type, category)| {
+            Some((
+                Network::parse(&network)?,
+                item_id,
+                ReferenceItem {
+                    category: top_level_category(Some(&item_type)),
+                    wearable_category: Some(category),
+                    rarity: Some(rarity),
+                },
+            ))
+        }),
+    )
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the anchor's identity, the page, the rail's filters and the rate"
+)]
 pub async fn related_items(
     state: &MarketplaceState,
     read: &mut CatalogueRead,
+    network: Option<Network>,
     contract_address: &str,
     item_id: &str,
     first: Option<i64>,
     rail: &RelatedItemsFilters,
     rate: ManaUsdRate,
 ) -> Result<Vec<UnifiedItem>, ApiError> {
-    let Some(reference) = reference_item(&mut read.tx, contract_address, item_id).await? else {
+    let Some((network, item_id, reference)) =
+        reference_item(&mut read.tx, network, contract_address, item_id).await?
+    else {
         return Ok(Vec::new());
     };
+    // The anchor leaves the rail under its canonical item ID.
     let rows = fetch(
         &mut read.tx,
         build_related_items_sql(
+            network,
             contract_address,
-            item_id,
+            &item_id,
             reference.category,
             reference.wearable_category.as_deref(),
             reference.rarity.as_deref(),
@@ -1239,11 +1268,22 @@ pub async fn trending_items(
 ) -> Result<Vec<TrendingItem>, Response> {
     let first = trending_clamp_first(first);
     let signals = aggregate_sales(sales);
-    let ids: Vec<String> = signals.keys().cloned().collect();
-    let items = items_by_ids(state, read, &ids, filters, rate)
+    // Each sold item on its own network: a listing on the other network at
+    // the same contract and item ID neither shadows nor stands in for it.
+    let mut keys: Vec<trending_sales::ItemKey> = signals.keys().cloned().collect();
+    keys.sort_unstable();
+    let items = items_by_keys(state, read, &keys, filters, rate)
         .await
         .map_err(readers::index_api_error)?;
     Ok(rank_trending(items, &signals, first))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The creators ranking's reads of the native signal's window on this
+    /// thread (a test's runtime).
+    pub(crate) static CREATORS_WINDOW_READS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 
 /// Creators ranked by windowed revenue, attributing each sale to the item's
@@ -1252,59 +1292,129 @@ pub async fn trending_items(
 /// browse off the rail. The sales are the signal's over the clamped `days`
 /// ([`CreatorSales`]); the native ones are read on `held` when the ranking
 /// is not memoized.
+///
+/// A ranking keeps the route's largest page ([`TOP_CREATORS_MAX_LIMIT`]) and
+/// answers `first` from it, so every page size takes one ranking. It is
+/// shared (memoized, and a cold fill coalesced) only under the exact key of
+/// `top_creators_key`; without one it is ranked on `held` for this request.
 pub async fn top_creators(
     state: &MarketplaceState,
     held: &mut Option<CatalogueRead>,
     first: Option<i64>,
     days: Option<i64>,
+    from: i64,
     sales: CreatorSales<'_>,
 ) -> Result<Option<Vec<TopCreator>>, Response> {
-    let copy = held.as_ref().expect("a request holds its read").key();
     let published = match sales {
         CreatorSales::Published(published) => Some(published),
         CreatorSales::Fetched(_) => None,
     };
-    let key = top_creators_key(first, days, &copy, published);
-    let first = top_creators_clamp_first(first);
+    let read = held.as_ref().expect("a request holds its read");
+    let key = top_creators_key(days, from, read, published);
     let days = top_creators_clamp_days(days);
+    let ranked = match key {
+        Some(key) => {
+            let value = memoized_holding(
+                state,
+                Ttl::M15,
+                key,
+                held,
+                async move |read: &mut CatalogueRead| {
+                    let rows = rank_creators(read, days, from, sales).await?;
+                    serde_json::to_value(rows).map_err(|e| {
+                        readers::upstream_failed("/v3/catalog/creators", &e.to_string())
+                    })
+                },
+            )
+            .await?;
+            let Some(value) = value else {
+                return Ok(None);
+            };
+            creators_of(&value)?
+        }
+        None => {
+            let read = held.as_mut().expect("a request holds its read");
+            rank_creators(read, days, from, sales).await?
+        }
+    };
+    Ok(Some(first_creators(ranked, first)))
+}
+
+/// The ranking of [`top_creators`] over the clamped `days` from `from`, read
+/// on `read`: its first [`TOP_CREATORS_MAX_LIMIT`] creators, so a smaller
+/// `first` is a prefix of it (the floors depend on `days` alone).
+async fn rank_creators(
+    read: &mut CatalogueRead,
+    days: i64,
+    from: i64,
+    sales: CreatorSales<'_>,
+) -> Result<Vec<TopCreator>, Response> {
     let min_sales = top_creators_min_sales(days);
-    let value = memoized_holding(state, Ttl::M15, key, held, async move |read: &mut CatalogueRead| {
-        let sales = match sales {
-            CreatorSales::Published(published) => published.sales(&mut read.tx, days).await?,
-            CreatorSales::Fetched(sales) => sales.to_vec(),
-        };
-        let ranked = creator_tally(&sales);
-        let creators: Vec<String> = ranked.iter().filter(|(_, (_, sales))| *sales >= min_sales).map(|(c, _)| c.clone()).collect();
-        let catalogue: Vec<(String, i64, i64)> = sqlx::query_as(
-            "SELECT creator, COUNT(*)::int8 AS items, COUNT(DISTINCT contract_address)::int8 AS collections \
-             FROM shop.items WHERE search_is_collection_approved = true AND creator = ANY($1) GROUP BY creator",
-        )
-        .bind(&creators)
-        .fetch_all(&mut *read.tx)
-        .await
-        .map_err(|e| {
-            if super::nft_reads::cancelled(&e) {
-                readers::index_read_error(e)
-            } else {
-                readers::upstream_failed("/v3/catalog/creators", &e.to_string())
-            }
-        })?;
-        let catalogue: HashMap<String, (i64, i64)> = catalogue.into_iter().map(|(c, items, collections)| (c, (items, collections))).collect();
-        let mut rows: Vec<TopCreator> = creators
-            .into_iter()
-            .filter_map(|creator| {
-                let (volume, sales) = ranked.get(&creator).copied()?;
-                let (items, collections) = catalogue.get(&creator).copied().unwrap_or((0, 0));
-                (items >= TOP_CREATORS_MIN_ITEMS).then(|| TopCreator { id: creator, volume_wei: volume.to_string(), sales, total_sales: sales, collections, items, profile: None })
+    let sales = match sales {
+        CreatorSales::Published(published) => {
+            #[cfg(test)]
+            CREATORS_WINDOW_READS.with(|n| n.set(n.get() + 1));
+            published.sales_since(&mut read.tx, from).await?
+        }
+        CreatorSales::Fetched(sales) => sales.to_vec(),
+    };
+    let ranked = creator_tally(&sales);
+    let creators: Vec<String> = ranked
+        .iter()
+        .filter(|(_, (_, sales))| *sales >= min_sales)
+        .map(|(c, _)| c.clone())
+        .collect();
+    let catalogue: Vec<(String, i64, i64)> = sqlx::query_as(
+        // A collection is its network and contract: the two networks'
+        // contracts can share an address.
+        "SELECT creator, COUNT(*)::int8 AS items, COUNT(DISTINCT (network, contract_address))::int8 AS collections \
+         FROM shop.items WHERE search_is_collection_approved = true AND creator = ANY($1) GROUP BY creator",
+    )
+    .bind(&creators)
+    .fetch_all(&mut *read.tx)
+    .await
+    .map_err(|e| {
+        if super::nft_reads::cancelled(&e) {
+            readers::index_read_error(e)
+        } else {
+            readers::upstream_failed("/v3/catalog/creators", &e.to_string())
+        }
+    })?;
+    let catalogue: HashMap<String, (i64, i64)> = catalogue
+        .into_iter()
+        .map(|(c, items, collections)| (c, (items, collections)))
+        .collect();
+    let mut rows: Vec<TopCreator> = creators
+        .into_iter()
+        .filter_map(|creator| {
+            let (volume, sales) = ranked.get(&creator).copied()?;
+            let (items, collections) = catalogue.get(&creator).copied().unwrap_or((0, 0));
+            (items >= TOP_CREATORS_MIN_ITEMS).then(|| TopCreator {
+                id: creator,
+                volume_wei: volume.to_string(),
+                sales,
+                total_sales: sales,
+                collections,
+                items,
+                profile: None,
             })
-            .collect();
-        rows.sort_by(|a, b| b.volume_wei.parse::<u128>().unwrap_or(0).cmp(&a.volume_wei.parse::<u128>().unwrap_or(0)).then(a.id.cmp(&b.id)));
-        rows.truncate(crate::market::casts::page(first));
-        serde_json::to_value(rows)
-            .map_err(|e| readers::upstream_failed("/v3/catalog/creators", &e.to_string()))
-    })
-    .await?;
-    value.map(|value| creators_of(&value)).transpose()
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        b.volume_wei
+            .parse::<u128>()
+            .unwrap_or(0)
+            .cmp(&a.volume_wei.parse::<u128>().unwrap_or(0))
+            .then(a.id.cmp(&b.id))
+    });
+    rows.truncate(crate::market::casts::page(TOP_CREATORS_MAX_LIMIT));
+    Ok(rows)
+}
+
+/// A ranking's first `first` creators (clamped as the route clamps it).
+fn first_creators(mut rows: Vec<TopCreator>, first: Option<i64>) -> Vec<TopCreator> {
+    rows.truncate(crate::market::casts::page(top_creators_clamp_first(first)));
+    rows
 }
 
 /// Windowed revenue (wei) and sale count per creator, lowercased: each sale
@@ -1333,20 +1443,35 @@ pub enum CreatorSales<'a> {
     Fetched(&'a [SignalSale]),
 }
 
-/// The creators memo's key for a read of `copy` and, for the native
-/// signal, of the `sales` histories.
+/// The key a creators ranking is shared under: the clamped `days`, the
+/// window's start `from` (unix seconds), so a ranking never outlives its
+/// window's UTC day, the catalogue copy of `read` and each network's sales
+/// publication. Not `first`: a ranking answers every page size.
+///
+/// `None`, so the ranking is not shared, unless the key names exactly what
+/// the ranking reads:
+/// - the native signal: the subgraph's sales carry no identity;
+/// - a catalogue whose every network the collections index's projection
+///   owns, which commits its rows with the publication the copy names. A
+///   mirror commits its pages one by one under a copy that names only its
+///   completed passes ([`CatalogueRead::reads_mirrors`]), so a page
+///   committed between two requests would leave the copy unchanged.
 fn top_creators_key(
-    first: Option<i64>,
     days: Option<i64>,
-    copy: &str,
+    from: i64,
+    read: &CatalogueRead,
     sales: Option<&trending_sales::Published>,
-) -> String {
-    let sales = sales.map(|p| format!(":{}", p.key())).unwrap_or_default();
-    format!(
-        "creators:{}:{}:{copy}{sales}",
-        top_creators_clamp_first(first),
+) -> Option<String> {
+    let sales = sales?;
+    if read.reads_mirrors() {
+        return None;
+    }
+    Some(format!(
+        "creators:{}:{from}:{}:{}",
         top_creators_clamp_days(days),
-    )
+        read.key(),
+        sales.key(),
+    ))
 }
 
 fn creators_of(value: &Value) -> Result<Vec<TopCreator>, Response> {
@@ -1469,6 +1594,10 @@ pub async fn get_related_catalog(
     let p = Params::new(&pairs);
     let contract_address = p.get_address("contractAddress", true, None);
     let item_id = p.get_string("itemId", None);
+    // The anchor's network: Polygon's item first when none is named.
+    let network = p
+        .get_string("network", None)
+        .and_then(|s| Network::parse(&s));
     let first = finite_i64(p.get_number("first", None));
     let target = match (contract_address, item_id) {
         (Some(contract_address), Some(item_id)) if is_numeric_item_id(&item_id) => {
@@ -1490,6 +1619,7 @@ pub async fn get_related_catalog(
             match related_items(
                 &state,
                 &mut read,
+                network,
                 &contract_address,
                 &item_id,
                 first,
@@ -1623,21 +1753,6 @@ fn name_creators(body: &mut Value, directory: &Value, denylist: &Denylist) {
             }
         }
     }
-}
-
-/// The request lists the shop sends (`seeds`, `exclude`), comma-separated
-/// or repeated, bounded (catalyrst-market handlers/suggestions.rs).
-fn id_list(p: &Params, key: &str, cap: usize) -> Vec<String> {
-    p.get_list(key, &[])
-        .into_iter()
-        .flat_map(|v| {
-            v.split(',')
-                .map(|s| s.trim().to_ascii_lowercase())
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-        })
-        .take(cap)
-        .collect()
 }
 
 pub async fn get_suggested_catalog(
@@ -1796,22 +1911,21 @@ async fn suggested_personal(
 
 /// Fills `data` up to `limit` with the trending items it does not hold yet.
 fn fill_with_trending(data: &mut Vec<SuggestedItem>, trending: Vec<TrendingItem>, limit: usize) {
+    // An item is its network, contract and item ID: the two networks'
+    // contracts can share an address.
+    let key = |i: &UnifiedItem| {
+        (
+            i.network,
+            i.contract_address.clone(),
+            i.item_id.clone().unwrap_or_default(),
+        )
+    };
     for t in trending {
         if data.len() >= limit {
             break;
         }
-        let id = format!(
-            "{}-{}",
-            t.item.contract_address,
-            t.item.item_id.clone().unwrap_or_default()
-        );
-        if data.iter().any(|d| {
-            format!(
-                "{}-{}",
-                d.item.contract_address,
-                d.item.item_id.clone().unwrap_or_default()
-            ) == id
-        }) {
+        let id = key(&t.item);
+        if data.iter().any(|d| key(&d.item) == id) {
             continue;
         }
         data.push(SuggestedItem {
@@ -1836,10 +1950,14 @@ pub async fn get_top_creators(
         finite_i64(p.get_number("days", None)),
     );
     // The gate, the sales publications and the ranking memo on one read: a
-    // refusal or a warm ranking answers from it, and a miss ranks on it.
-    // Without the mainnet sales index a miss releases the read for the
-    // subgraph reader's call, then starts again on a new one.
+    // refusal or a warm ranking answers from it, and a miss ranks on it. A
+    // ranking is shared only under an exact key (`top_creators_key`), every
+    // `first` from one. Without the mainnet sales index a miss releases the
+    // read for the subgraph reader's call, then starts again on a new one.
     let native = trending_sales::native(&state);
+    // The window's start, taken once: the memo key and the sales read use
+    // the same one, so a ranking can't cross a UTC midnight.
+    let from = super::items::midnight_days_ago(top_creators_clamp_days(days));
     let mut fetched: Option<Vec<SignalSale>> = None;
     let (ranked, directory, published) = loop {
         let mut read = match priced_preflight(&state, None).await {
@@ -1854,15 +1972,15 @@ pub async fn get_top_creators(
         } else {
             None
         };
-        let key = top_creators_key(first, days, &read.key(), published.as_ref());
+        let key = top_creators_key(days, from, &read, published.as_ref());
         let (stamp, sources) = (read.stamp(), read.sources());
-        if let Some(value) = state.readers.fresh(Ttl::M15, &key) {
+        if let Some(value) = key.and_then(|key| state.readers.fresh(Ttl::M15, &key)) {
             // A warm ranking answers from this read's copy, so its stamp is
             // this one.
             drop(read);
             stamp.note(&state);
             break (
-                creators_of(&value),
+                creators_of(&value).map(|ranked| first_creators(ranked, first)),
                 directory_snapshot(&state, &sources).await,
                 published,
             );
@@ -1872,7 +1990,7 @@ pub async fn get_top_creators(
             (None, Some(sales)) => CreatorSales::Fetched(sales),
             (None, None) => {
                 drop(read);
-                match trending_sales::subgraph_sales(&state, top_creators_clamp_days(days)).await {
+                match trending_sales::subgraph_sales_since(&state, from).await {
                     Ok(sales) => {
                         fetched = Some(sales);
                         continue;
@@ -1890,7 +2008,7 @@ pub async fn get_top_creators(
         // it; one that waits drops it first, and starts again if that fetch
         // failed.
         let mut held = Some(read);
-        match top_creators(&state, &mut held, first, days, sales).await {
+        match top_creators(&state, &mut held, first, days, from, sales).await {
             Ok(Some(data)) => {
                 // Released before the directory, which may read the pool.
                 drop(held);
@@ -2035,6 +2153,36 @@ mod tests {
         }
     }
 
+    /// Equal scores keep the order the wire ids give, whatever order the
+    /// candidates came in; only the same wire id on two networks falls to
+    /// the network.
+    #[test]
+    fn a_tie_is_broken_by_the_wire_id_then_the_network() {
+        let tied = |id: &str, collection: &str| {
+            candidate(id, collection, collection, "hat", true, collection, 1.0)
+        };
+        let candidates = vec![
+            tied("matic:0x111-0", "a"),
+            tied("ethereum:0x999-0", "b"),
+            tied("matic:0xaaa-0", "c"),
+            tied("ethereum:0xaaa-0", "d"),
+        ];
+        let order = |input: Vec<RailCandidate>| {
+            rerank_for_diversity(input, 4, 1.0)
+                .into_iter()
+                .map(|c| c.id)
+                .collect::<Vec<_>>()
+        };
+        let expected = [
+            "matic:0x111-0",
+            "ethereum:0x999-0",
+            "ethereum:0xaaa-0",
+            "matic:0xaaa-0",
+        ];
+        assert_eq!(order(candidates.clone()), expected);
+        assert_eq!(order(candidates.into_iter().rev().collect()), expected);
+    }
+
     #[test]
     fn the_rail_is_re_ranked_for_variety_and_relaxes_in_tiers() {
         // Eight items from one drop by one creator outscore everything else.
@@ -2172,8 +2320,9 @@ mod tests {
         let p = Params::new(&pairs);
         assert_eq!(
             item_id_values(&p, "equipped", MAX_EQUIPPED),
-            vec![format!("{c}-1"), format!("{c}-2")],
-            "de-duplicated across spellings"
+            vec![format!("matic:{c}-1"), format!("{c}-1"), format!("{c}-2")],
+            "a URN names Polygon's item; a bare id names no network, until the \
+             profile resolves it (Polygon's first) and merges the two"
         );
         assert_eq!(item_id_values(&p, "equipped", 1).len(), 1);
         let profile = build_profile(
@@ -2318,26 +2467,32 @@ mod tests {
     }
 
     #[test]
-    fn items_by_ids_read_only_the_open_trades_of_the_ids_contracts() {
+    fn items_by_keys_read_only_the_open_trades_of_the_keys_contracts() {
         let ids = vec![
             "0xaa-1".to_string(),
             "0xAA-2".to_string(),
             "0xbb-3".to_string(),
         ];
         assert_eq!(id_contracts(&ids), vec!["0xaa", "0xbb"]);
+        let keys: Vec<trending_sales::ItemKey> =
+            [("matic", "0xaa", "1"), ("ethereum", "0xbb", "3")]
+                .map(|(n, c, i)| (n.into(), c.into(), i.into()))
+                .into();
         let rate = ManaUsdRate::parse_usd_per_mana("0.5").unwrap();
-        let by_ids = build_items_by_ids_sql(
-            &ids,
+        let by_keys = build_items_by_keys_sql(
+            &keys,
             &UnifiedCatalogFilters::default(),
             rate,
             FeedClock::unbounded(),
         )
         .sql;
         assert!(
-            by_ids.contains(
+            by_keys.contains(
                 "sent.direction = 'sent' AND sent.contract_address IN (SELECT unnest($3::text[]))"
-            ) && by_ids.contains("(d.contract_address || '-' || d.item_id) = ANY("),
-            "{by_ids}"
+            ) && by_keys.contains(
+                "(lower(d.network) || ':' || d.contract_address || '-' || d.item_id) = ANY("
+            ),
+            "{by_keys}"
         );
         let feed = build_unified_items_sql(
             &UnifiedCatalogFilters::default(),
@@ -2478,7 +2633,7 @@ mod tests {
             unified.sql.contains("search_is_store_minter = true")
                 && unified
                     .sql
-                    .contains("DISTINCT ON (f.contract_address, f.item_id)")
+                    .contains("DISTINCT ON (f.network, f.contract_address, f.item_id)")
                 && unified.sql.contains("listing_count"),
             "{}",
             unified.sql
@@ -2501,6 +2656,7 @@ mod tests {
             importable.sql
         );
         let related = build_related_items_sql(
+            Network::Matic,
             "0xabc",
             "7",
             "wearable",
@@ -2596,12 +2752,76 @@ mod tests {
         );
     }
 
+    /// Two networks' items at one contract and item ID, tied on sales and
+    /// volume, rank the same whichever order the lookup returns them in.
+    #[test]
+    fn rank_trending_breaks_a_tie_by_network() {
+        let first = |networks: [Network; 2]| {
+            let rows = networks.map(|network| {
+                let mut row = unified_item("0xa", "0");
+                row.network = network;
+                row
+            });
+            let signals = rows
+                .iter()
+                .map(|r| {
+                    (
+                        (r.network.db_name().to_string(), "0xa".into(), "0".into()),
+                        SaleSignal {
+                            sales: 1,
+                            volume: 1,
+                        },
+                    )
+                })
+                .collect();
+            rank_trending(Vec::from(rows), &signals, 1)[0].item.network
+        };
+        assert_eq!(
+            first([Network::Ethereum, Network::Matic]),
+            Network::Ethereum
+        );
+        assert_eq!(
+            first([Network::Matic, Network::Ethereum]),
+            Network::Ethereum
+        );
+    }
+
+    /// The suggested rail's trending fill takes an item by its network,
+    /// contract and item ID: a trending item on the other network at a
+    /// personal row's contract and item ID fills, the same item doesn't.
+    #[test]
+    fn the_trending_fill_keeps_the_other_networks_item() {
+        let mut ethereum = unified_item("0xa", "1");
+        ethereum.network = Network::Ethereum;
+        let row = |item: UnifiedItem| SuggestedItem {
+            item,
+            reason: SuggestionReason {
+                kind: "similar",
+                item_id: None,
+                creator: None,
+            },
+            score: 1.0,
+        };
+        let mut data = vec![row(unified_item("0xa", "1"))];
+        let trending = [unified_item("0xa", "1"), ethereum]
+            .into_iter()
+            .map(|item| TrendingItem {
+                item,
+                trending_sales: 1,
+            })
+            .collect();
+        fill_with_trending(&mut data, trending, 5);
+        let networks: Vec<Network> = data.iter().map(|d| d.item.network).collect();
+        assert_eq!(networks, [Network::Matic, Network::Ethereum]);
+    }
+
     #[test]
     fn trending_takes_the_sales_cut_then_volume() {
         let mk = unified_item;
-        let sales = |c: &str, i: &str, n: usize, price: &str| {
+        let on = |network: &str, c: &str, i: &str, n: usize, price: &str| {
             (0..n)
                 .map(|_| crate::market::trending_sales::SignalSale {
+                    network: network.into(),
                     contract_address: c.into(),
                     item_id: i.into(),
                     price: price.into(),
@@ -2609,17 +2829,29 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
+        let sales = |c: &str, i: &str, n: usize, price: &str| on("matic", c, i, n, price);
         let mut all = sales("0xa", "1", 5, "1");
         all.extend(sales("0xb", "2", 3, "1"));
         all.extend(sales("0xc", "3", 1, "1000"));
         all.extend(sales("0xd", "4", 2, "1"));
+        // Ethereum's item at a Polygon row's contract and item ID.
+        all.extend(on("ethereum", "0xe", "5", 9, "1"));
         let signals = aggregate_sales(&all);
         assert_eq!(
-            signals["0xc-3"],
+            signals[&("matic".into(), "0xc".into(), "3".into())],
             SaleSignal {
                 sales: 1,
                 volume: 1000
             }
+        );
+        let unsold = rank_trending(vec![mk("0xe", "5"), mk("0xa", "1")], &signals, 5);
+        assert_eq!(
+            unsold
+                .iter()
+                .map(|t| t.item.contract_address.as_str())
+                .collect::<Vec<_>>(),
+            ["0xa"],
+            "the Polygon row has no sales of its own"
         );
         let ranked = rank_trending(
             vec![

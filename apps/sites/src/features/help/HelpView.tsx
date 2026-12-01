@@ -11,7 +11,7 @@ import {
   CREATOR_FUND_FAQ,
 } from "../creator-fund/faq";
 import { FULL_FAQ_URL, HELP_COPY, HELP_FAQ, HELP_SUPPORT_UPDATES } from "./content";
-import { showIntercom, useIntercom, type IntercomSettings } from "./intercom";
+import { useIntercom, type IntercomSettings } from "./intercom";
 import { useServiceStatus } from "./useServiceStatus";
 
 export type HelpTabId = "faq" | "creator-fund" | "support-updates";
@@ -79,8 +79,8 @@ export function HelpView({
   // The signed-in account as the page knows it now, so signing in or out here reaches the chat.
   const { address } = useAuth();
   const [showContact, setShowContact] = useState(false);
-  const chatAvailable = useIntercom(intercomAppId, INTERCOM_SETTINGS, address);
-  const openChat = () => setShowContact(!(chatAvailable && showIntercom()));
+  const { chatAvailable, openMessenger } = useIntercom(intercomAppId, INTERCOM_SETTINGS, address);
+  const openChat = () => setShowContact(!openMessenger());
 
   return (
     <HelpPage

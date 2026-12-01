@@ -602,10 +602,13 @@ async fn the_creator_plane_end_to_end_against_a_running_node() {
         )
         .await;
     assert_eq!(curation.status, 200, "{}", curation.body);
+    // The creator plane reads both collections subgraphs: its queue is a
+    // list. `null` here would mean it lost its readers.
     assert!(
         curation.body["data"]["committee"].is_array()
             && curation.body["data"]["collections"].is_array(),
-        "empty lists without a collections subgraph"
+        "the committee and the queue: {}",
+        curation.body
     );
 
     // ── the prepared publication is the old vector ──────────────────────────

@@ -1771,6 +1771,7 @@ dependencies = [
  "dcl-metrics",
  "futures",
  "image 0.24.9",
+ "jpeg-decoder",
  "mime",
  "moka",
  "parking_lot",

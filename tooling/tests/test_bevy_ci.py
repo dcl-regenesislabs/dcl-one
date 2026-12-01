@@ -97,6 +97,18 @@ class WorkflowTest(unittest.TestCase):
             source,
         )
 
+    def test_the_play_web_host_starts_the_image_build_but_not_the_suite_or_the_scenes(self):
+        local = load_tool('ci-local')
+        host, sibling, suite = (ci.PLAY_HOST + 'App.tsx', 'apps/bevy-explorer/src/other.ts',
+                                'apps/bevy-explorer/e2e/specs/chat.test.ts')
+        for workflow, event, expected in (('bevy-explorer-e2e.yml', 'pull_request', [sibling, suite]),
+                                          ('bevy-explorer-scenes.yml', 'push', [sibling, suite]),
+                                          ('bevy-explorer-ci.yml', 'push', [host, sibling, suite]),
+                                          ('development.yml', 'push', [host])):
+            with self.subTest(workflow=workflow):
+                paths = local.workflow_paths(workflow, event, source=ci.ROOT)
+                self.assertEqual(local.matching_paths([host, sibling, suite], paths), expected)
+
     def test_preview_patches_match_the_explorer_pins(self):
         preview = tomllib.loads((ci.ROOT / 'rendering/avatar-preview/Cargo.toml').read_text())
         explorer = tomllib.loads((ci.ROOT / 'rendering/bevy-explorer/source/Cargo.toml').read_text())
@@ -873,6 +885,33 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
                                   if selected[lane]}, set())
 
+    def test_the_play_web_host_selects_images_but_no_lane_or_scene(self):
+        # Sites compiles the /play web host into its image; no Explorer lane, its web artifact or the scenes read it.
+        for name, packaging in (('App.tsx', False), ('shell/shop/purchase.ts', False), ('test/host.test.ts', False),
+                                ('package.json', True), ('pnpm-lock.yaml', True)):
+            with self.subTest(path=name):
+                before = self.git('rev-parse', 'HEAD')
+                self.write(ci.PLAY_HOST + name, 'changed')
+                head = self.commit()
+                selected = ci.select(before, head)
+                self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes', 'relay-wake')
+                                  if selected[lane]}, set())
+                self.assertFalse(ci.scenes_plan('pull_request', before, head)['scenes'])
+                self.assertTrue(ci.consumer_changed(before, head, 'images'))
+                self.assertEqual(ci.consumer_plan('pull_request', before, head, '')['images'], packaging)
+
+    def test_paths_beside_the_play_web_host_still_select_every_job(self):
+        # Only the host folder narrows: a sibling, a name that shares its prefix and an unknown app file stay
+        # conservative, and a host change cannot hide one of them.
+        for name in ('apps/bevy-explorer/src/other.ts', 'apps/bevy-explorer/src/playground/App.tsx',
+                     'apps/bevy-explorer/src/play.ts', 'apps/bevy-explorer/new-tool.py'):
+            with self.subTest(path=name):
+                before = self.git('rev-parse', 'HEAD')
+                self.write(ci.PLAY_HOST + 'App.tsx', 'host ' + name)
+                self.write(name, 'changed')
+                selected = ci.select(before, self.commit())
+                self.assertTrue(all(selected[lane] for lane in (*ci.LANES, 'native-matrix', 'scenes')))
+
     def test_web_change_cannot_hide_a_native_or_shared_input_change(self):
         self.write('rendering/bevy-explorer/source/react-web/src/App.tsx', 'web edit')
         self.write('rendering/bevy-explorer/source/crates/system_api_types/build.rs', 'build script edit')
@@ -1035,7 +1074,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_gateway_contract_inputs_select_only_the_linux_test_lane_on_prs(self):
         for name in ('infra/gateway/gateway.py', 'infra/gateway/routes.nix',
-                     'apps/ui3/src/play/lib/baseDomain.ts',
+                     'apps/ui3/src/play/lib/baseDomain.ts', ci.PLAY_HOST + 'lib/baseDomain.ts',
                      'library/explorer-core/engine/generated/serviceTable.ts'):
             with self.subTest(path=name):
                 before = self.git('rev-parse', 'HEAD')
@@ -1325,6 +1364,35 @@ class SelectionTest(unittest.TestCase):
                 baselines = {**dict.fromkeys(ci.LANES, self.base), 'web': web}
                 with patch.object(ci, 'main_baselines', return_value=baselines):
                     self.assertEqual(ci.plan('push', self.base, head, 'example/project')['relay-wake'], expected)
+
+    def test_the_movement_scene_checks_follow_the_scene_and_the_workflow(self):
+        cases = {
+            'rendering/bevy-explorer/source/movement-scene/src/vertical.ts': True,
+            'rendering/bevy-explorer/source/movement-scene/test/run.mjs': True,
+            'rendering/bevy-explorer/source/movement-scene/package.json': True,
+            'rendering/bevy-explorer/source/movement-scene/pnpm-lock.yaml': True,
+            ci.WORKFLOW: True,
+            'rendering/bevy-explorer/source/movement-scene/README.md': False,
+            'rendering/bevy-explorer/source/crates/avatar/src/animate.rs': False,
+            'rendering/bevy-explorer/source/react-web/bridge-scene/src/index.ts': False,
+        }
+        for path, expected in cases.items():
+            with self.subTest(path=path):
+                before = self.git('rev-parse', 'HEAD')
+                self.write(path, 'changed')
+                self.assertEqual(ci.select(before, self.commit())['movement-scene'], expected)
+        self.assertTrue(ci.full_selection('Manual full run')['movement-scene'])
+
+    def test_on_main_the_movement_scene_checks_follow_the_web_baseline(self):
+        self.write('rendering/bevy-explorer/source/movement-scene/src/index.ts', 'scene change')
+        changed = self.commit()
+        self.write('apps/bevy-explorer/nginx.conf', 'web change')
+        head = self.commit()
+        for web, expected in ((self.base, True), (changed, False)):
+            with self.subTest(web=web):
+                baselines = {**dict.fromkeys(ci.LANES, self.base), 'web': web}
+                with patch.object(ci, 'main_baselines', return_value=baselines):
+                    self.assertEqual(ci.plan('push', self.base, head, 'example/project')['movement-scene'], expected)
 
     def test_unknown_inputs_and_shared_protoc_changes_run_all_platforms_and_scenes(self):
         for path in ('apps/bevy-explorer/future-build-input', 'apps/bevy-explorer/install-protoc.py',
@@ -1749,7 +1817,9 @@ class PathListTest(unittest.TestCase):
     repository does not have watches nothing: a moved directory must fail here."""
     EXPLORER = 'rendering/bevy-explorer/'
     # Watched so that the file selects the builds when it is added; the repository has none today.
-    WATCH_ONLY = {'rust-toolchain*'}
+    # The /play web host's folder, lockfile and base domain resolver are watched before the host moves there.
+    WATCH_ONLY = {'rust-toolchain*', 'apps/bevy-explorer/src/play/**', 'apps/bevy-explorer/src/play/pnpm-lock.yaml',
+                  'apps/bevy-explorer/src/play/lib/baseDomain.ts'}
 
     def tracked(self, pattern):
         return bool(subprocess.run(['git', 'ls-files', '-z', '--', pattern], cwd=ci.ROOT, capture_output=True, check=True,

@@ -6,6 +6,10 @@ export type Cycle = {
   start_at: string;
   end_at: string;
   pool_usdc: number | null;
+  /** When the cycle is expected to be paid; `null` until announced. */
+  payout_at: string | null;
+  /** When its leaderboard was published, after every payment was recorded; `null` while hidden. */
+  leaderboard_published_at: string | null;
   status: CycleStatus;
 };
 
@@ -75,24 +79,34 @@ export type CreatorFundPlace = {
   role: 'owner' | 'collaborator';
   status: PlaceStatus;
   reasons: (PlaceReason | string)[];
+  /** What the place was paid for the card's cycle; `null` when nothing is recorded. */
+  payout: PlacePayout | null;
 };
+
+/** A recorded payment; `tx_url` links the transaction on a block explorer. */
+export type PlacePayout = { amount_usdc: number; tx_url: string; recorded_at: string };
 
 /** `GET /v3/creator-fund/places?cycle=`: the user's places for that cycle; `cycle` is `null` only when no cycle exists. */
 export type MyPlaces = { cycle: Cycle | null; places: CreatorFundPlace[] };
 
-export type LeaderboardCycle = number | 'all';
-
+/** One row of a cycle's public leaderboard; `world` is the World's name, `null` in Genesis City. */
 export type LeaderboardEntry = {
   rank: number;
-  place: CreatorFundPlace;
-  /** USDC as a decimal string, e.g. `"1842.50"`. */
-  earned_usdc: string;
+  title: string | null;
+  image: string | null;
+  world: string | null;
+  base_position: string;
+  amount_usdc: number;
 };
 
-/** `GET /v3/creator-fund/leaderboard?cycle=` (mock only in v0): the top 20; ties share a rank. */
-export type Leaderboard = { cycle_id: LeaderboardCycle; entries: LeaderboardEntry[] };
+/** `GET /v3/creator-fund/cycles/{id}/leaderboard`: the top 20; empty until published. */
+export type Leaderboard = {
+  cycle_id: number;
+  published_at: string | null;
+  places: LeaderboardEntry[];
+};
 
-/** `GET /v3/creator-fund/banner` (hidden in v0), or `null` for its 204. */
+/** `GET /v3/creator-fund/banner` (hidden in v0), or `null` for its 204 or 404. */
 export type CreatorFundBanner = { markdown: string } | null;
 
 /** Non-2xx body; a 403 carries `reasons` and no `message`; a 429 `too_soon` carries `resend_available_at`. */
@@ -102,31 +116,6 @@ export type CreatorFundErrorBody = {
   reasons?: string[];
   resend_available_at?: string;
 };
-
-export type PayoutStatus = 'pending' | 'paid';
-
-/** A place as a payout lists it. */
-export type PayoutPlaceRef = Pick<
-  CreatorFundPlace,
-  'id' | 'title' | 'image' | 'world' | 'world_name' | 'base_position'
->;
-
-/** One paid place of a payout; `amount_usdc` is a decimal string. */
-export type PayoutPlace = { place: PayoutPlaceRef; amount_usdc: string };
-
-/** A cycle's payout (mock only): `amount_usdc` sums `places`; `transaction_hash` is set once `paid`. */
-export type Payout = {
-  cycle: Pick<Cycle, 'id' | 'start_at' | 'end_at' | 'status'>;
-  status: PayoutStatus;
-  paid_places: number;
-  amount_usdc: string;
-  transaction_hash: string | null;
-  paid_at: string | null;
-  places: PayoutPlace[];
-};
-
-/** `GET /v3/creator-fund/payouts` (mock only), newest cycle first; empty before the first payout. */
-export type CreatorFundPayouts = { payouts: Payout[] };
 
 /** `GET /v3/creator-fund/payout-wallet` (404 when none is set) and the `PUT` response. */
 export type PayoutWallet = { address: string; updated_at: string };

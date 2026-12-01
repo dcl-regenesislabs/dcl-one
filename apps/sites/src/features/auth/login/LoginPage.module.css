@@ -103,6 +103,24 @@
   gap: 48px;
 }
 
+/* Under the connection on a link for someone without an account yet (upstream's NewUserInfo): the way back to the
+   plain sign-in title, in the theme's primary colour. */
+.newUserInfo {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.newUserInfo button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--ruby);
+  text-decoration: underline;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
 /* Connection */
 .connection {
   color: #fff;

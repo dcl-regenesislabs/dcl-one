@@ -545,6 +545,7 @@ fn spawn_demo(
         verified: claimed,
         official: false,
         name,
+        scale: 1.0,
     };
     let mut entity = commands.spawn((
         DemoAvatar,

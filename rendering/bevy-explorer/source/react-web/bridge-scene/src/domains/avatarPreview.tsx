@@ -19,12 +19,12 @@ import { Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { getPlayer } from '@dcl/sdk/players'
 import type { Entity } from '@dcl/ecs'
 import type { Ctx } from '../bridge'
-import { PREVIEW_MAX_ZOOM, type EngineViewportRequest, type PreviewFocus } from '@explorer-core/engine/protocol'
+import { PREVIEW_MAX_ZOOM, type EngineViewportRequest, type PreviewFocus, type PreviewNametag } from '@explorer-core/engine/protocol'
 import { currentLook } from './avatarDraft'
 import type { AvatarLook } from '@explorer-core/engine/avatarEquip'
 import { LOBBY_STAGE_PRESETS } from '@explorer-core/engine/lobbyStage'
 import { BevyApi } from '../bevy-api'
-import { SHOP_FRAMING, SHOP_NAMES_FRAMING, shiftWithin } from './previewView'
+import { SHOP_FRAMING, SHOP_NAMES_FRAMING, SHOP_NAMETAG_SCALE, shiftWithin } from './previewView'
 
 type Rect = { x: number; y: number; width: number; height: number }
 
@@ -149,6 +149,11 @@ let cameraEntity: Entity | null = null
 let podiumEntities: Entity[] = []
 // The Shop's stage image on screen (previewStage), in place of the backdrop bands and the podium.
 let shopStage: Rect | null = null
+// The nametag the Shop's page wants over its avatar (previewNametag) and its key (the tag as JSON, '' for none),
+// and what the engine was last told for which avatar.
+let shopNametag: PreviewNametag | null = null
+let shopNametagKey = ''
+let toldNametag: ToldNametag | null = null
 // The box the page shows the Backpack's preview in (its modal over the lobby): nothing of it is drawn outside.
 let previewClip: Rect | null = null
 // Bumped for every emote the Shop plays: the engine plays a trigger whose timestamp is new.
@@ -690,6 +695,31 @@ function pollStage(dt: number): void {
   loadOnStandby()
 }
 
+/** What the engine was last told of the Shop's nametag: on which avatar, and the tag (as JSON, '' for none). */
+export type ToldNametag = { avatar: Entity; tag: string }
+
+/** Tells the engine through `send` that `avatar` wears `wanted` (keyed `tag`, '' for none), given what it was last
+ *  `told`, and returns what it has been told now. The avatar before gives its tag back first: one swapped out keeps its
+ *  entity, and would show the tag again when swapped back in (the engine drops the call for an entity that is gone).
+ *  A new avatar has no tag to take away. */
+export function deliverNametag(
+  told: ToldNametag | null,
+  avatar: Entity,
+  wanted: PreviewNametag | null,
+  tag: string,
+  send: NonNullable<typeof BevyApi.setAvatarShapeNametag>
+): ToldNametag {
+  if (told?.avatar === avatar && told.tag === tag) return told
+  if (told != null && told.avatar !== avatar && told.tag !== '') send(told.avatar, null)
+  if (wanted != null) {
+    const { name, claimed, color } = wanted
+    send(avatar, color != null ? { name, claimed, color, scale: SHOP_NAMETAG_SCALE } : { name, claimed, scale: SHOP_NAMETAG_SCALE })
+  } else if (told?.avatar === avatar) {
+    send(avatar, null)
+  }
+  return { avatar, tag }
+}
+
 export function registerAvatarPreview(ctx: Ctx): void {
   // The lobby page under the Backpack keeps reporting its region: its latest report, for when the
   // Backpack closes and the lobby had no stage to set aside (it opened under the Backpack).
@@ -894,10 +924,28 @@ export function registerAvatarPreview(ctx: Ctx): void {
     applyFraming(framing)
   })
 
-  // The Shop's emote try-on: played once on the preview avatar, again for every ask; null stops it (an
-  // empty trigger on a scene's avatar is the engine's stop).
+  // The Shop's emote try-on and the Backpack's selected emote: played on the preview avatar, again for every
+  // ask; null stops it (an empty trigger on a scene's avatar is the engine's stop).
   ctx.on('previewEmote', (msg) => {
     playEmote(msg.urn ?? '')
+  })
+
+  // The Shop's nametag: the engine's own tag on the preview avatar, at the design's size, while the Shop's stage is
+  // up. Told again for a new avatar (the last one took its tag with it) and whenever it reads otherwise.
+  ctx.on('previewNametag', (msg) => {
+    shopNametag = msg.nametag
+    shopNametagKey = msg.nametag == null ? '' : JSON.stringify(msg.nametag)
+  })
+  ctx.push(() => {
+    const avatar = avatarEntity
+    if (avatar == null || BevyApi.setAvatarShapeNametag == null) {
+      toldNametag = null
+      return
+    }
+    const shown = shopStage != null && stage === 'backpack'
+    toldNametag = deliverNametag(toldNametag, avatar, shown ? shopNametag : null, shown ? shopNametagKey : '', (entity, nametag) => {
+      BevyApi.setAvatarShapeNametag?.(entity, nametag)
+    })
   })
 
   // Selecting an item in the Backpack previews it on the avatar without persisting (null reverts).

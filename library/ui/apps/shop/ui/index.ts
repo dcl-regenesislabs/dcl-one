@@ -3,7 +3,6 @@
 // data and wires them to the HUD (docs/ui-standards.md, App-specific UI). What it may import is checked by
 // apps/ui3/src/play/test/shopUiBoundary.test.ts, with the tests of /play, its host.
 
-export { AvatarNametag, NAMETAG_PLACEHOLDER } from './AvatarNametag'
 export { EmoteControls } from './EmoteControls'
 export { buyableInWorld, PriceTag } from './PriceTag'
 export { ShopFilters, type ShopFilterPatch, type ShopFilterStatus, type ShopFilterValues } from './ShopFilters'
@@ -11,6 +10,7 @@ export { ShopHome, type ShopHomeOutfit, type ShopHomeOutfitOffer, type ShopHomeR
 export { ShopCardActions } from './ShopCardActions'
 export { ShopItemPanel, type ShopItemHide, type ShopItemPanelProps } from './ShopItemPanel'
 export { CreditsPill } from './CreditsPill'
+export { ManaPill } from './ManaPill'
 export { ShopItemTile, type ShopItemTileProps } from './ShopItemTile'
 export { ShopModal, ShopModalHeader, type ShopModalProps } from './ShopModal'
 export { ShopItemCard, type ShopItemCardProps } from './ShopItemCard'

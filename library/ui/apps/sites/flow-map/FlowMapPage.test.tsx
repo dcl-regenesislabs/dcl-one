@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import FlowMapPage from './FlowMapPage'
+import type { FlowSection } from '../../../../web-core/flow-map'
 
 afterEach(() => {
   cleanup()
@@ -12,10 +13,40 @@ afterEach(() => {
 
 const ASCII = 'home -> /play'
 
-function renderPage() {
+const SECTIONS: FlowSection[] = [
+  {
+    id: 'entry',
+    num: '01',
+    title: 'Entry',
+    machines: ['Gate'],
+    blurb: 'How a visit starts.',
+    tracks: [
+      {
+        chain: 'arrive',
+        items: [
+          { t: 'node', kind: 'state', label: 'LOBBY' },
+          { t: 'edge', kind: 'click', label: 'Jump in' },
+          { t: 'node', kind: 'state', label: 'LOADING' }
+        ],
+        branches: [
+          {
+            chain: 'skip',
+            items: [
+              { t: 'edge', kind: 'auto', label: 'stored identity' },
+              { t: 'node', kind: 'outcome', label: 'WORLD' }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  { id: 'boot', num: '02', title: 'Boot', blurb: 'Loading.', tracks: [] }
+]
+
+function renderPage(sections: FlowSection[] = []) {
   render(
     <FlowMapPage
-      sections={[]}
+      sections={sections}
       stats={{ routes: 1, states: 0, clicks: 1, loads: 0 }}
       ascii={ASCII}
       copy={{
@@ -24,7 +55,8 @@ function renderPage() {
         crumb: 'Map',
         lede: 'The map.',
         asciiLabel: 'The map as text',
-        honesty: 'Measured by hand.'
+        honesty: 'Measured by hand.',
+        machineTitle: (m) => `library/${m}.tsx`
       }}
     />
   )
@@ -67,6 +99,82 @@ describe('FlowMapPage', () => {
       await user.click(screen.getByRole('button', { name: 'Copy' }))
       expect(writeText).toHaveBeenCalledOnce()
       expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
+    })
+  })
+
+  describe('when a section is listed', () => {
+    beforeEach(() => {
+      renderPage(SECTIONS)
+    })
+
+    it('should link each section from the section navigation', () => {
+      const nav = screen.getByRole('navigation', { name: 'Flow families' })
+      const links = within(nav).getAllByRole('link')
+      expect(links.map((link) => link.getAttribute('href'))).toEqual(['#entry', '#boot'])
+      expect(links[0]?.textContent).toBe('01 Entry')
+    })
+
+    it('should fade only the edges of the section links that have more links beyond them', () => {
+      const scroller = screen
+        .getByRole('navigation', { name: 'Flow families' })
+        .querySelector('a')!.parentElement!
+      expect(scroller.hasAttribute('data-fade-start')).toBe(false)
+      expect(scroller.hasAttribute('data-fade-end')).toBe(false)
+      Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 600 })
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 200 })
+      fireEvent.scroll(scroller)
+      expect(scroller.hasAttribute('data-fade-start')).toBe(false)
+      expect(scroller.hasAttribute('data-fade-end')).toBe(true)
+      scroller.scrollLeft = 400
+      fireEvent.scroll(scroller)
+      expect(scroller.hasAttribute('data-fade-start')).toBe(true)
+      expect(scroller.hasAttribute('data-fade-end')).toBe(false)
+    })
+
+    it('should light the hovered chain and no other', async () => {
+      const lobby = screen.getByLabelText('Machine state: LOBBY')
+      const world = screen.getByLabelText('Outcome: WORLD')
+      await user.hover(lobby)
+      expect(screen.getByLabelText('Click: Jump in').className).toMatch(/lit/)
+      expect(world.className).not.toMatch(/lit/)
+      await user.unhover(lobby)
+      expect(lobby.className).not.toMatch(/lit/)
+    })
+
+    it('should light a chain from the keyboard', async () => {
+      // Back link, the two section links and the source chip come first.
+      for (let i = 0; i < 5; i += 1) await user.tab()
+      expect(screen.getByLabelText('Machine state: LOBBY')).toBe(document.activeElement)
+      expect(screen.getByLabelText('Machine state: LOADING').className).toMatch(/lit/)
+    })
+
+    it('should show the source path of a section chip on focus', async () => {
+      // Back link and the two section links come before the chip.
+      for (let i = 0; i < 4; i += 1) await user.tab()
+      expect(screen.getByText('Gate')).toBe(document.activeElement)
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('library/Gate.tsx')
+    })
+  })
+
+  describe('when no source path is given for a chip', () => {
+    it('should show the chip name as its tip', async () => {
+      render(
+        <FlowMapPage
+          sections={SECTIONS}
+          stats={{ routes: 0, states: 2, clicks: 1, loads: 0 }}
+          ascii={ASCII}
+          copy={{
+            backHref: '/',
+            backLabel: 'Back',
+            crumb: 'Map',
+            lede: 'The map.',
+            asciiLabel: 'The map as text',
+            honesty: 'Measured by hand.'
+          }}
+        />
+      )
+      for (let i = 0; i < 4; i += 1) await user.tab()
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Gate')
     })
   })
 })

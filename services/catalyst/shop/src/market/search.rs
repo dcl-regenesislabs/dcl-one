@@ -535,6 +535,11 @@ pub async fn get_creator_search(
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "market/"))]
 pub struct SuggestedCollection {
+    /// `ethereum` or `matic`: the sales tiebreak counts a collection's own
+    /// network's sales, as the two networks' contracts can share an address.
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub network: String,
     #[cfg_attr(feature = "ts", ts(rename = "contractAddress"))]
     pub contract_address: String,
     pub name: String,
@@ -564,12 +569,12 @@ pub async fn collection_hits(
         .map(|t| format!("%{}%", escape_like(t)))
         .collect();
     let rows = sqlx::query(
-        "SELECT c.contract_address, c.name, lower(c.creator) AS creator, count(*)::int8 AS items \
+        "SELECT c.network, c.contract_address, c.name, lower(c.creator) AS creator, count(*)::int8 AS items \
          FROM shop.collections c \
          JOIN shop.items i ON i.network = c.network AND i.contract_address = c.contract_address AND i.search_is_collection_approved = true \
          WHERE c.is_approved = true \
            AND (SELECT bool_and(regexp_replace(lower(c.name), '[^[:alnum:]]+', '', 'g') LIKE p OR lower(c.name) LIKE p) FROM unnest($1::text[]) AS p) \
-         GROUP BY c.contract_address, c.name, c.creator",
+         GROUP BY c.network, c.contract_address, c.name, c.creator",
     )
     .bind(&patterns)
     .fetch_all(&mut *conn)
@@ -590,6 +595,7 @@ pub async fn collection_hits(
                         .iter()
                         .find(|c| c.address == creator)
                         .and_then(CreatorEntry::display_name),
+                    network: r.get("network"),
                     contract_address: contract,
                     name,
                     creator,
@@ -607,10 +613,11 @@ pub async fn collection_hits(
 pub fn rank_collections(
     mut hits: Vec<(u8, SuggestedCollection)>,
     first: usize,
-    sales: &HashMap<String, i64>,
+    sales: &HashMap<(String, String), i64>,
 ) -> Vec<SuggestedCollection> {
     for (_, hit) in &mut hits {
-        hit.sales = sales.get(&hit.contract_address).copied().unwrap_or(0);
+        let key = (hit.network.clone(), hit.contract_address.clone());
+        hit.sales = sales.get(&key).copied().unwrap_or(0);
     }
     hits.sort_by(|(ta, a), (tb, b)| {
         tb.cmp(ta)
@@ -618,18 +625,20 @@ pub fn rank_collections(
             .then(b.sales.cmp(&a.sales))
             .then(a.name.cmp(&b.name))
             .then(a.contract_address.cmp(&b.contract_address))
+            .then(a.network.cmp(&b.network))
     });
     hits.into_iter().take(first).map(|(_, c)| c).collect()
 }
 
-/// Sales per collection in the window, from the sales signal on `read`;
+/// Sales per collection, by network and contract, in the window, from the
+/// sales signal on `read`;
 /// an unavailable signal costs the tiebreak, not the answer. The window
 /// starts at midnight UTC [`COLLECTION_SALES_WINDOW_DAYS`] ago, taken once
 /// for the request ([`collection_sales_since`]).
 async fn collection_sales(
     state: &MarketplaceState,
     read: &mut CatalogueRead,
-) -> HashMap<String, i64> {
+) -> HashMap<(String, String), i64> {
     let from = super::items::midnight_days_ago(COLLECTION_SALES_WINDOW_DAYS);
     collection_sales_since(state, read, from).await
 }
@@ -637,18 +646,18 @@ async fn collection_sales(
 /// [`collection_sales`] for the sales after `from` (unix seconds), read on
 /// `read`'s own snapshot every time. Nothing is memoized, so the counts are
 /// exactly what that snapshot's sales publications and catalogue hold: the
-/// read costs 6 to 17 ms per network on a production-shaped year, and the
-/// suggest runs it only when it shows a collection. The sales publications
-/// are checked first, so a withdrawn or stale publication drops the
-/// tiebreak, and the same `from` bounds the read. A dropped tiebreak is
-/// logged unless its refusal was expected or already logged
-/// ([`dropped_tiebreak`]). It reads under a savepoint, so a failed read
-/// leaves the snapshot usable.
+/// read of both networks' whole 90 days costs about 19 ms at the past
+/// year's volume (about 40 ms in its busiest 90 days), and the suggest runs
+/// it only when it shows a collection. The sales publications are checked
+/// first, so a withdrawn or stale publication drops the tiebreak, and the
+/// same `from` bounds the read. A dropped tiebreak is logged unless its
+/// refusal was expected or already logged ([`dropped_tiebreak`]). It reads
+/// under a savepoint, so a failed read leaves the snapshot usable.
 pub(super) async fn collection_sales_since(
     state: &MarketplaceState,
     read: &mut CatalogueRead,
     from: i64,
-) -> HashMap<String, i64> {
+) -> HashMap<(String, String), i64> {
     let mut out = HashMap::new();
     let mut savepoint = match sqlx::Connection::begin(&mut *read.tx).await {
         Ok(savepoint) => savepoint,
@@ -668,7 +677,8 @@ pub(super) async fn collection_sales_since(
     match published.sales_since(&mut savepoint, from).await {
         Ok(sales) => {
             for sale in sales {
-                *out.entry(sale.contract_address).or_default() += 1;
+                *out.entry((sale.network, sale.contract_address))
+                    .or_default() += 1;
             }
             let _ = savepoint.commit().await;
         }
@@ -717,14 +727,15 @@ pub(super) async fn dropped_tiebreak(
 /// [`collection_sales`] on a node without the mainnet sales index: from the
 /// subgraph reader's sales, an external call made with no connection held;
 /// an unreachable reader costs the tiebreak, not the answer.
-async fn subgraph_collection_sales(state: &MarketplaceState) -> HashMap<String, i64> {
+async fn subgraph_collection_sales(state: &MarketplaceState) -> HashMap<(String, String), i64> {
     let mut out = HashMap::new();
     if let Ok(sales) =
         super::trending_sales::subgraph_sales(state, COLLECTION_SALES_WINDOW_DAYS).await
     {
         for sale in sales {
             if !sale.contract_address.is_empty() {
-                *out.entry(sale.contract_address).or_default() += 1;
+                *out.entry((sale.network, sale.contract_address))
+                    .or_default() += 1;
             }
         }
     }

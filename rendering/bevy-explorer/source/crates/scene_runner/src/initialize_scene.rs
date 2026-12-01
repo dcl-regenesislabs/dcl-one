@@ -2196,12 +2196,12 @@ pub fn process_scene_lifecycle(
 
         // the startup set (system/super-user scenes and startup portables) is highest
         // priority and exempt from the deferrals below; track its load so the world and
-        // imposters wait on it.
+        // imposters wait on it. The flag's global portables load beside the world instead.
         let startup_portable = startup_scenes.as_ref().is_some_and(|startup| {
             startup
                 .scenes
                 .iter()
-                .any(|scene| scene.hash.as_ref() == Some(&scene_hash.0))
+                .any(|scene| !scene.flagged && scene.hash.as_ref() == Some(&scene_hash.0))
         });
         if (is_super || startup_portable) && still_loading {
             startup_loading = true;
@@ -2214,12 +2214,16 @@ pub fn process_scene_lifecycle(
     }
 
     // a startup scene still resolving (a failed one is never coming) or not yet spawned is
-    // loading too
+    // loading too; the flag's global portables don't hold the world
     startup_loading |= startup_scenes.as_ref().is_some_and(|startup| {
-        startup.scenes.iter().any(|scene| match &scene.hash {
-            None => !scene.failed,
-            Some(hash) => portables.contains_key(hash) && !existing_ids.contains(hash),
-        })
+        startup
+            .scenes
+            .iter()
+            .filter(|scene| !scene.flagged)
+            .any(|scene| match &scene.hash {
+                None => !scene.failed,
+                Some(hash) => portables.contains_key(hash) && !existing_ids.contains(hash),
+            })
     });
     // hold the world until the startup set has come up: its requests (a movement
     // controller's animation preloads above all) must be queued ahead of the world's, which

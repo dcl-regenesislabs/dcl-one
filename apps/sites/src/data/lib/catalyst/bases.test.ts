@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { blogCmsUrl, playUrl, publicPageUrl, siteUrl } from "./bases";
+import { blogCmsUrl, playUrl, publicPageUrl, siteBase, siteUrl } from "./bases";
+
+describe("siteBase (server side: no window)", () => {
+  describe("when the server reads the catalyst at an address of its own", () => {
+    it("should be empty without PUBLIC_CATALYST_URL, never that address", () => {
+      expect(siteBase({ CATALYST_URL: "http://catalyst.internal:5210" })).toBe("");
+      expect(siteBase({ CATALYST_URL: "http://catalyst.internal:5210", PUBLIC_CATALYST_URL: "  " })).toBe("");
+    });
+
+    it("should be PUBLIC_CATALYST_URL without its trailing slash when set", () => {
+      expect(siteBase({ CATALYST_URL: "http://catalyst.internal:5210", PUBLIC_CATALYST_URL: "https://dcl.example/" })).toBe("https://dcl.example");
+    });
+  });
+});
 
 describe("siteUrl + playUrl (server side: no window)", () => {
   it("links stay on this origin: relative without PUBLIC_CATALYST_URL, absolute under it", () => {

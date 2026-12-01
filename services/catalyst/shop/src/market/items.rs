@@ -668,7 +668,9 @@ pub fn build_items_query(
         .to_string(),
     };
     let where_clause = super::wire::where_from(&wheres);
-    const TRADE_LATERAL: &str = "LEFT JOIN LATERAL (SELECT * FROM unified_trades u WHERE u.type = 'public_item_order' AND u.contract_address_sent = items.contract_address AND u.item_id = items.item_id ORDER BY u.id::text DESC LIMIT 1) ut ON TRUE";
+    // An item's open listing is on the item's own network: the two networks'
+    // contracts can share an address.
+    const TRADE_LATERAL: &str = "LEFT JOIN LATERAL (SELECT * FROM unified_trades u WHERE u.type = 'public_item_order' AND u.contract_address_sent = items.contract_address AND u.item_id = items.item_id AND lower(u.network) = items.network ORDER BY u.id::text DESC LIMIT 1) ut ON TRUE";
     if count_only {
         // The count carries no window and joins the open trade only when a
         // predicate reads it: the approved default page is then one
@@ -1088,14 +1090,14 @@ fn volume_of(item: &Item, sales_count: i64) -> u128 {
 /// The old selection: 60% of the slots to the most sold, 40% to the biggest
 /// current-price volume among the rest, only items still on sale, then the
 /// V8-compatible deterministic shuffle.
-pub fn select_trending(
-    order: &[(String, String)],
-    counts: &HashMap<(String, String), i64>,
-    mut fetched: HashMap<(String, String), Item>,
+pub fn select_trending<K: std::hash::Hash + Eq + Clone>(
+    order: &[K],
+    counts: &HashMap<K, i64>,
+    mut fetched: HashMap<K, Item>,
     size: i64,
 ) -> Vec<Item> {
     let mut owned: Vec<Item> = Vec::new();
-    let mut index: HashMap<(String, String), usize> = HashMap::new();
+    let mut index: HashMap<K, usize> = HashMap::new();
     for key in order {
         if let Some(it) = fetched.remove(key) {
             index.insert(key.clone(), owned.len());
@@ -1174,6 +1176,46 @@ pub fn select_trending(
     out
 }
 
+/// The catalogue rows of `sold`, each item on its own network, all of them
+/// before the selection ranks. The catalogue's ids name no network, so each
+/// network's ids are read with that network's filter, in batches the item
+/// reader returns whole (it caps a page at [`super::wire::MAX_PAGE_LIMIT`]
+/// rows).
+async fn sold_items(
+    state: &MarketplaceState,
+    read: &mut CatalogueRead,
+    sold: &[super::trending_sales::ItemKey],
+    include_social_emotes: bool,
+) -> Result<HashMap<super::trending_sales::ItemKey, Item>, ApiError> {
+    let mut fetched = HashMap::new();
+    for network in [Network::Ethereum, Network::Matic] {
+        let ids: Vec<String> = sold
+            .iter()
+            .filter(|(n, _, _)| n == network.db_name())
+            .map(|(_, c, i)| format!("{c}-{i}"))
+            .collect();
+        for batch in ids.chunks(usize::try_from(super::wire::MAX_PAGE_LIMIT).unwrap_or(1)) {
+            let filters = ItemFilters {
+                first: Some(crate::market::casts::len_i64(batch.len())),
+                ids: batch.to_vec(),
+                network: Some(network),
+                include_social_emotes,
+                ..Default::default()
+            };
+            let (items, _) = list_items(state, read, &filters).await?;
+            for it in items {
+                let key = (
+                    it.network.db_name().to_string(),
+                    it.contract_address.clone(),
+                    it.item_id.clone(),
+                );
+                fetched.insert(key, it);
+            }
+        }
+    }
+    Ok(fetched)
+}
+
 pub async fn get_trendings(
     State(state): State<SharedState>,
     _headers: HeaderMap,
@@ -1218,13 +1260,15 @@ pub async fn get_trendings(
             }
         }
     };
-    let mut counts: HashMap<(String, String), i64> = HashMap::new();
-    let mut order: Vec<(String, String)> = Vec::new();
+    let mut counts: HashMap<super::trending_sales::ItemKey, i64> = HashMap::new();
+    let mut order: Vec<super::trending_sales::ItemKey> = Vec::new();
     for sale in sales {
         if sale.contract_address.is_empty() || sale.item_id.is_empty() {
             continue;
         }
-        let key = (sale.contract_address, sale.item_id);
+        // Each item on its own network: the two networks' contracts can
+        // share an address.
+        let key = sale.item();
         if !counts.contains_key(&key) {
             order.push(key.clone());
         }
@@ -1236,20 +1280,10 @@ pub async fn get_trendings(
         }
         return (cache_control, Json(json!({ "data": [] }))).into_response();
     }
-    let filters = ItemFilters {
-        ids: order.iter().map(|(c, i)| format!("{c}-{i}")).collect(),
-        first: Some(crate::market::casts::len_i64(order.len())),
-        include_social_emotes,
-        ..Default::default()
-    };
-    let got = match list_items(&state, &mut read, &filters).await {
-        Ok((items, _)) => items,
+    let fetched = match sold_items(&state, &mut read, &order, include_social_emotes).await {
+        Ok(fetched) => fetched,
         Err(e) => return readers::index_api_error(e),
     };
-    let fetched: HashMap<(String, String), Item> = got
-        .into_iter()
-        .map(|it| ((it.contract_address.clone(), it.item_id.clone()), it))
-        .collect();
     let data = select_trending(&order, &counts, fetched, size);
     let _ = int_of;
     // The page answers only while the sales it ranked are still published.

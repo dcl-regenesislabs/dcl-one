@@ -3,20 +3,27 @@ import { Quaternion, Vector3 } from '@dcl/sdk/math';
 import {
   AIR_JUMP_IMPULSE, ACCEL_CURVE_END, ACCEL_CURVE_START, AIR_ACCEL, AIR_DRAG, AIR_MAX_ACCEL, EXTERNAL_ENV_DRAG, EXTERNAL_GROUND_FRICTION,
   GROUND_ACCEL, GROUND_MAX_ACCEL, MAX_EXTERNAL_SPEED,
-  SLOPE_SPEED_FACTOR, SLOPE_SPEED_MAX_ANGLE, TURN_FULL_TIME, TURN_MAX_DEGREES_SEC, VEC3_FORWARD, VEC3_HORIZONTAL_MASK, VEC3_RIGHT,
+  SLOPE_SPEED_FACTOR, SLOPE_SPEED_MAX_ANGLE, VEC3_FORWARD, VEC3_HORIZONTAL_MASK, VEC3_RIGHT,
   VEC3_UP, VEC3_ZERO,
 } from './constants';
 import { horizontalResync, playerRotation, prevActualVelocity, prevExternalVelocity, tickTime, velocity } from '.';
 import { grounded, GROUNDED_ANGLE_Y_LEN, groundNormal, groundRayNormal } from './ground';
-import { disableOrientation, glidingSpeed, jogSpeed, sprintSpeed, walkSpeed } from './parameters';
+import { disableOrientation, GaitKey, glidingSpeed, jogSpeed, keyGait, sprintSpeed, walkSpeed } from './parameters';
+import type { Gait } from './animation-parameters';
 import { airLaunchTime, isGliding, leftEdge, steepAhead, stunEndTime, stunned, wallContact } from './vertical';
 import { getWalkAxis } from './walk';
 import { oneStep, stepsFor, tickAdvance } from './clock';
 import { settings } from './settings';
+import { turnToward } from './turn';
 
 export var orientation = 0;
+// Gait the keys ask for once the input modifier has had its say (the animation's movement blend).
+export var gait: Gait = 'idle';
 // World-space unit direction of the movement input (zero when there is none).
 export var movementAxis = Vector3.Zero();
+// Horizontal speed of the move alone, without the scene's pushes, cut by a steep slope or a wall as the velocity is
+// (the animation's movement blend).
+export var moveSpeed = 0;
 var horizontalVelocity = Vector3.Zero();
 
 // ---------------------------------------------------------------- input
@@ -59,12 +66,13 @@ function readInput() {
     input.x = Math.sign(input.x);
     input.z = Math.sign(input.z);
   }
-  input.limit = isGliding ? glidingSpeed
-    : inputSystem.isPressed(InputAction.IA_MODIFIER) ? sprintSpeed
-    : inputSystem.isPressed(InputAction.IA_WALK) ? walkSpeed
-    : jogSpeed;
+  const key: GaitKey = inputSystem.isPressed(InputAction.IA_MODIFIER) ? 'run'
+    : inputSystem.isPressed(InputAction.IA_WALK) ? 'walk'
+    : 'none';
+  input.limit = isGliding ? glidingSpeed : key === 'run' ? sprintSpeed : key === 'walk' ? walkSpeed : jogSpeed;
   input.grounded = grounded;
   if (!isGliding) input.limit *= slopeSpeedFactor();
+  gait = input.x === 0 && input.z === 0 ? 'idle' : keyGait(key);
 }
 
 // The slope comes from the capsule's walkable contact (on a step edge, the edge), else from the ground under the centre.
@@ -240,34 +248,56 @@ export function updateHorizontalVelocity() {
   if (leftEdge) prevInput.grounded = false;
   advance(state, prevInput, tickAdvance);
 
-  let ox = state.vx + state.ex, oz = state.vz + state.ez;
+  const out = replyVelocity(state.vx, state.vz, state.ex, state.ez,
+    input.grounded ? steepAhead() : null, input.grounded ? wallContact() : null);
+  velocity.x = out.x;
+  velocity.z = out.z;
+  moveSpeed = out.moveSpeed;
+
+  copyInput(input, prevInput);
+
+  Vector3.multiplyToRef(velocity, VEC3_HORIZONTAL_MASK, horizontalVelocity);
+  // the move velocity alone, without pushes and before the cuts: the avatar faces its heading
+  setOrientation(state.vx, state.vz, stunned());
+}
+
+export type SteepAhead = { x: number, z: number, distance: number };
+export type WallContact = { x: number, z: number };
+const reply = { x: 0, z: 0, moveSpeed: 0 };
+const cut = { x: 0, z: 0 };
+
+// The reply's horizontal velocity from the move velocity (vx, vz) and the scene's pushes (ex, ez), and the speed of the
+// move alone, which the animation's movement blend reads. Both are cut by a steep slope ahead and a wall on the ground.
+export function replyVelocity(
+  vx: number, vz: number, ex: number, ez: number, steep: SteepAhead | null, wall: WallContact | null,
+): { x: number, z: number, moveSpeed: number } {
+  cutMove(vx + ex, vz + ez, steep, wall);
+  reply.x = cut.x;
+  reply.z = cut.z;
+  cutMove(vx, vz, steep, wall);
+  reply.moveSpeed = Math.hypot(cut.x, cut.z);
+  return reply;
+}
+
+function cutMove(x: number, z: number, steep: SteepAhead | null, wall: WallContact | null) {
   // Slope limit: on the ground, cut the speed into a steep slope ahead so that the avatar reaches it no sooner than the
   // next reply lands.
-  const steep = input.grounded ? steepAhead() : null;
   if (steep !== null) {
-    const into = -(ox * steep.x + oz * steep.z);
+    const into = -(x * steep.x + z * steep.z);
     const allowed = steep.distance / oneStep();
     if (into > allowed) {
-      ox += (into - allowed) * steep.x;
-      oz += (into - allowed) * steep.z;
+      x += (into - allowed) * steep.x;
+      z += (into - allowed) * steep.z;
     }
   }
   // Against a wall on the ground the move scales by 1 - cos of its angle to the wall's normal, so head-on it stops. In
   // the air the wall only blocks the move.
-  const wall = input.grounded ? wallContact() : null;
   if (wall !== null) {
-    const speed = Math.hypot(ox, oz);
-    const into = speed > 0 ? -(ox * wall.x + oz * wall.z) / speed : 0;
-    if (into > 0) { ox *= 1 - into; oz *= 1 - into; }
+    const speed = Math.hypot(x, z);
+    const into = speed > 0 ? -(x * wall.x + z * wall.z) / speed : 0;
+    if (into > 0) { x *= 1 - into; z *= 1 - into; }
   }
-
-  copyInput(input, prevInput);
-
-  velocity.x = ox;
-  velocity.z = oz;
-  Vector3.multiplyToRef(velocity, VEC3_HORIZONTAL_MASK, horizontalVelocity);
-  // the move velocity alone, without pushes and before the cuts above: the avatar faces its heading
-  setOrientation(state.vx, state.vz, stunned());
+  cut.x = x; cut.z = z;
 }
 
 // ---------------------------------------------------------------- orientation
@@ -312,8 +342,7 @@ function setOrientation(moveX: number, moveZ: number, stun: boolean) {
   }
   targetOrientation = heading === null || stun ? orientation : heading;
 
-  // A slow glide lets a key spiral turn the heading fast. A lower TURN_MAX_DEGREES_SEC falls further behind on every lap
-  // until the avatar flies backwards.
+  // the facing eases toward the heading at the same pace at every frame rate (turnToward)
   if (targetOrientation != orientation) {
     if (Math.abs(targetOrientation - orientation) < 1) {
       orientation = targetOrientation;
@@ -321,13 +350,7 @@ function setOrientation(moveX: number, moveZ: number, stun: boolean) {
       orientation = relativeDegrees(targetOrientation, orientation);
       // an about-turn (W to S) turns left, whichever way rounding puts the heading
       if (targetOrientation - orientation > 179.9) orientation += 360;
-      let perc = Math.min(tickTime / TURN_FULL_TIME, 1);
-      orientation = Math.max(
-        orientation - TURN_MAX_DEGREES_SEC * tickTime,
-        Math.min(
-          orientation + TURN_MAX_DEGREES_SEC * tickTime,
-          targetOrientation * perc + orientation * (1 - perc)
-        ));
+      orientation = turnToward(orientation, targetOrientation, tickTime);
       orientation = relativeDegrees(180, orientation);
     }
   }

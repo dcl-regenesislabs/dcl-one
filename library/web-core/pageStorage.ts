@@ -5,3 +5,11 @@ export function pageLocalStorage(): Storage | null {
     return null;
   }
 }
+
+export function pageSessionStorage(): Storage | null {
+  try {
+    return typeof sessionStorage !== "undefined" ? sessionStorage : null;
+  } catch {
+    return null;
+  }
+}

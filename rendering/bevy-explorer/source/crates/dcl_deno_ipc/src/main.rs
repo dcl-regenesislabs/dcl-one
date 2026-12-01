@@ -244,6 +244,15 @@ async fn fail_scene(
     .await
 }
 
+async fn fail_scene_reply_limit(
+    stream: &mut (impl AsyncWrite + Unpin),
+    id: SceneId,
+) -> std::io::Result<()> {
+    let limit = SCENE_CHANNELS.with_borrow(|channels| channels.scene_limit());
+    let reason = format!("scene ended: more than {limit} open reply channels");
+    fail_scene(stream, id, reason).await
+}
+
 async fn prepare_scene_frame(
     stream: &mut (impl AsyncWrite + Unpin),
     id: SceneId,
@@ -381,9 +390,7 @@ async fn submit_call(
     });
     if exceeds_scene {
         remove_endpoints(call.channels, true);
-        let limit = SCENE_CHANNELS.with_borrow(|channels| channels.scene_limit());
-        let reason = format!("scene ended: more than {limit} open reply channels");
-        fail_scene(stream, scene_id, reason).await?;
+        fail_scene_reply_limit(stream, scene_id).await?;
     } else if !pending.contains(scene)
         && (count == 0 || (fits_host && !pending.has_waiters(system)))
     {
@@ -525,7 +532,16 @@ async fn scene_ipc_out(
             }
             SceneResponse::Ok(_, _, _, _, rpc_calls) => {
                 let active = is_scene_active(scene);
-                if !active {
+                if active {
+                    let replies = rpc_calls.iter().filter(|call| call.carries_reply()).count();
+                    let exceeds_scene = SCENE_CHANNELS.with_borrow(|channels| {
+                        channels.exceeds_scene_limit(scene, system, replies)
+                    });
+                    if exceeds_scene {
+                        fail_scene_reply_limit(&mut stream, scene_id).await?;
+                        continue;
+                    }
+                } else {
                     rpc_calls.clear();
                 }
                 let earlier_waiting = pending.contains(scene) || pending.has_waiters(system);

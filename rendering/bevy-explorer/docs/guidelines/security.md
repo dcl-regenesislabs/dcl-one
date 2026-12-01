@@ -80,8 +80,9 @@ The host reclaims capacity when the renderer acknowledges dropping the sender.
 
 The byte and call bounds cover deferred calls. The ordinary and system registration queues
 hold up to 1,024 and 64 registrations respectively. Each scene can have at most 32
-registrations waiting in ingress. A scene at its limit leaves room for other scenes, and
-tick queues use separate capacity. System API submissions and channel-close notices use
+registrations waiting in ingress. The writer releases the ingress permit when it takes the
+registration. A scene at its limit leaves room for other scenes, and tick queues use separate
+capacity. System API submissions and channel-close notices use
 separate unbounded ingress queues.
 The host serves queued scenes in turn and preserves each scene's deferred RPC order. Tick
 frames retain their channel-free RPCs in order and can carry the earliest reply-bearing RPCs
@@ -95,8 +96,10 @@ the per-scene reply limit while it waits. Trusted system streams report overload
 
 A native subscription receipt confirms the host wrote the registration to the renderer
 pipe. The engine validates and delivers that frame separately. Its response channel uses
-the shared or per-scene delivery policy above. Permission checks, subscription installation,
-and stream delivery follow those steps.
+the shared or per-scene delivery policy above. Registrations after the pipe write share that
+downstream response queue and the ordinary reply-channel accounting. There is no separate
+registration pacing budget between pipe write and renderer dequeue. Permission checks,
+subscription installation, and stream delivery follow those steps.
 
 **On web, the HUD never touches `localStorage`.** The app page and the sandbox workers share an
 origin with the shell page that holds the key. The first `localStorage` read loads the origin's

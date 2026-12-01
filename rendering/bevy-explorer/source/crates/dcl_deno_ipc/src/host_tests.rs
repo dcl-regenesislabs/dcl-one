@@ -451,6 +451,85 @@ async fn outbound_size_limit_ends_only_the_scene() {
 }
 
 #[tokio::test]
+async fn a_tick_over_the_scene_reply_limit_ends_only_its_source() {
+    let (close_sender, close_rx) = tokio::sync::mpsc::unbounded_channel();
+    SCENE_IPC_CONTEXT.set(Some(RequestContext {
+        registry: Default::default(),
+        close_sender,
+        next_id: 1,
+    }));
+    SCENE_CHANNELS.set(SceneChannels::with_limits(3, 2, 1));
+    let first = SceneId(bevy::ecs::entity::Entity::from_raw(1));
+    let neighbor = SceneId(bevy::ecs::entity::Entity::from_raw(2));
+    assert!(SCENE_CHANNELS.with_borrow_mut(|channels| channels.open(first.0.to_bits(), 1..2)));
+    let _runtimes: Vec<_> = ACTIVE_SCENES.with_borrow_mut(|scenes| {
+        [first, neighbor]
+            .into_iter()
+            .map(|id| {
+                let (scene, release) = active_scene();
+                scenes.insert(id.0.to_bits(), scene);
+                release
+            })
+            .collect()
+    });
+    let (writer, mut reader) = tokio::io::duplex(1024);
+    let (scene_sx, scene_rx) = tokio::sync::mpsc::channel(2);
+    let (_hud_sx, hud_rx) = tokio::sync::mpsc::channel(1);
+    let (_registration_sx, registration_rx) = tokio::sync::mpsc::channel(1);
+    let (_hud_registration_sx, hud_registration_rx) = tokio::sync::mpsc::channel(1);
+    let (_api_sx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+    let output = scene_ipc_out(
+        writer,
+        scene_rx,
+        hud_rx,
+        close_rx,
+        RpcIngress {
+            registrations: RegistrationLanes {
+                ordinary: registration_rx,
+                system: hud_registration_rx,
+            },
+            system_api: api_rx,
+        },
+        Arc::new(tokio::sync::Notify::new()),
+        MAX_FRAME_BYTES,
+    );
+    let client = async move {
+        let (response, _reply) = RpcResultSender::channel();
+        let mut calls = dcl_types::RpcCalls::default();
+        calls
+            .push(RpcCall::GetConnectedPlayers { response })
+            .unwrap();
+        scene_sx.send((first, tick(calls))).await.unwrap();
+        scene_sx
+            .send((neighbor, tick(Default::default())))
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            read_message(&mut reader).await,
+            SceneToEngine::IpcMessage(1, IpcMessage::Closed)
+        ));
+        assert!(matches!(
+            read_message(&mut reader).await,
+            SceneToEngine::SceneResponse(id, SceneResponse::Error(reason))
+                if id == first && reason.contains("open reply channels")
+        ));
+        assert!(matches!(
+            read_message(&mut reader).await,
+            SceneToEngine::SceneResponse(id, SceneResponse::Ok(..)) if id == neighbor
+        ));
+    };
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let (outcome, ()) = tokio::join!(output, client);
+        outcome.unwrap();
+    })
+    .await
+    .unwrap();
+    SCENE_IPC_CONTEXT.set(None);
+    ACTIVE_SCENES.with_borrow_mut(|scenes| scenes.clear());
+}
+
+#[tokio::test]
 async fn reply_limit_closes_published_endpoints_and_leaves_other_scenes_running() {
     set_test_registry();
     SCENE_CHANNELS.set(SceneChannels::with_limits(3, 2, 1));

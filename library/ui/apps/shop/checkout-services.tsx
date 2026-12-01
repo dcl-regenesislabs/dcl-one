@@ -77,10 +77,18 @@ export function useCheckoutServices(getClient: () => ShopClient): ShopServices {
 }
 
 /** Use the host's query client, or scope a private client to this standalone mount. */
-export function standaloneShopQueries<Client>(context: Context<Client | undefined>, Provider: ComponentType<{ client: Client; children?: ReactNode }>, createClient: () => Client) {
-  return function EnsureQueryClient({ children }: { children: ReactNode }) {
-    const existing = useContext(context);
-    const [own] = useState(() => existing ? null : createClient());
-    return existing || !own ? <>{children}</> : <Provider client={own}>{children}</Provider>;
-  };
+export function StandaloneShopQueries<Client>({
+  context,
+  provider: Provider,
+  createClient,
+  children,
+}: {
+  context: Context<Client | undefined>;
+  provider: ComponentType<{ client: Client; children?: ReactNode }>;
+  createClient: () => Client;
+  children: ReactNode;
+}) {
+  const existing = useContext(context);
+  const [own] = useState(() => existing ? null : createClient());
+  return existing || !own ? <>{children}</> : <Provider client={own}>{children}</Provider>;
 }

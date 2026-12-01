@@ -19,7 +19,6 @@
     "css-modules.d.ts",
     "components",
     "foundations",
-    "hooks",
     "templates",
     "test",
     "vitest.config.ts"

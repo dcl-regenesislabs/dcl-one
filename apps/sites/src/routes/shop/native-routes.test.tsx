@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LAND_NETWORKS } from "@shop/land/contracts";
 import { CHAIN } from "@shop/model/chain";
+import { SHOP_ALIASES } from "@shop/route-aliases";
+import { SHOP_ROUTES } from "@shop/route-pages";
 
 import type { ShopHost } from "./native-contract";
 
@@ -36,6 +38,26 @@ async function landsOn(path: string): Promise<string> {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("the Explorer's native Shop routes", () => {
+  it("registers each canonical Shop page exactly once", () => {
+    const pages = nativeShopRoutes(host)[0].children![0].children!;
+    const aliases = new Set(SHOP_ALIASES.map((alias) => alias.from));
+    const canonical = pages.map(({ path }) => path).filter((path): path is string => path != null && !aliases.has(path));
+    expect(canonical.sort()).toEqual(SHOP_ROUTES.map(({ path }) => path).sort());
+  });
+
+  it("offers a link back to Collectibles for an invalid estate alias", async () => {
+    const pages = nativeShopRoutes(host)[0].children![0].children!;
+    const alias = pages.find((page) => page.path === "estates/:estateId")!;
+    const router = createMemoryRouter([{ path: "/shop", children: [alias] }], { initialEntries: ["/shop/estates/abc"] });
+    const view = render(<RouterProvider router={router} />);
+    try {
+      const link = await view.findByRole("link", { name: "Browse Collectibles" });
+      expect(link.getAttribute("href")).toBe("/shop/items");
+    } finally {
+      view.unmount();
+      router.dispose();
+    }
+  });
   describe("when the deployment settles LAND on Sepolia", () => {
     it("should build the parcel and estate aliases on that network's registries", async () => {
       vi.stubEnv("VITE_SHOP_ETHEREUM_CHAIN_ID", String(CHAIN.SEPOLIA));

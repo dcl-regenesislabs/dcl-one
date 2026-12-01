@@ -45,7 +45,7 @@ export function ShopLandCard({
       linkLabel={linkLabel}
       data-testid="land-card"
       artwork={
-        image && (
+        image ? (
           <img
             className={styles.map}
             src={image}
@@ -54,7 +54,7 @@ export function ShopLandCard({
             decoding="async"
             fetchPriority={position !== undefined && position < 3 ? 'high' : undefined}
           />
-        )
+        ) : undefined
       }
       mediaBadges={rent !== undefined && <span className={styles.rental}>Listed for rent</span>}
       subtitle={network === 'polygon' ? 'Polygon' : 'Ethereum'}

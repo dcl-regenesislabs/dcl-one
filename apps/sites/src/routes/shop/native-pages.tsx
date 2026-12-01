@@ -5,6 +5,8 @@ import { SHOP_ALIASES, resolveShopAliasTarget, type ShopAlias } from "@shop/rout
 
 import { landAliasOptions } from "@/core/lib/shop/land-redirects";
 
+import ShopNotFound from "./ShopNotFound";
+
 const modules = import.meta.glob<ComponentType>(["../routes/shop.*.tsx", "!../routes/shop._index.tsx", "!../routes/*.test.*"], { import: "default" });
 
 /** Flat route names use a trailing underscore to escape layout nesting and a dollar sign for params. */
@@ -19,7 +21,7 @@ function NativeAlias({ alias }: { alias: ShopAlias }) {
   const { search, hash } = useLocation();
   const params = useParams();
   const target = resolveShopAliasTarget(alias, params as Record<string, string>, search, hash, landAliasOptions());
-  return target ? <Navigate to={target} replace /> : <section className="shop-placeholder" role="status" aria-label="Not found"><h1>Not found</h1><p>This page is moving into the Shop.</p></section>;
+  return target ? <Navigate to={target} replace /> : <ShopNotFound />;
 }
 
 const loading = <div className="page-loading" aria-busy="true"><Spinner variant="light" size={24} /></div>;

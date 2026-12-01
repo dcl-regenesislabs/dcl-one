@@ -1,4 +1,4 @@
-// from: shop@94584a5c:app/src/lib/collections.ts (fetchCollectionSaleState, fetchCreatorSaleState, sanitizeCollectionName),
+// from: shop@94584a5c:app/src/lib/collections.ts (fetchCollectionSaleState, fetchCreatorSaleState),
 //       app/src/lib/api.ts (fetchPeggedPrimaryPrices, fetchCreatorPeggedPrimaryPrices)
 // Whether each of a creator's items is on sale in the Shop and at what price. These are PRIMARY items (the
 // creator's own mints), so a credit price is the Shop's price for them: a USD-pegged listing's exact

@@ -106,7 +106,10 @@ function isSysLink(value: unknown): value is SysLink<"Entry" | "Asset"> {
 
 async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error(`contentful ${res.status}`);
+  if (!res.ok) {
+    void res.body?.cancel().catch(() => undefined);
+    throw new Error(`contentful ${res.status}`);
+  }
   return (await res.json()) as T;
 }
 
@@ -227,6 +230,17 @@ export const shopCampaignQuery = [["campaign"], fetchCampaign, { staleMs: 5 * 60
 
 export type CampaignHero = { title: string; desktopImage: string; mobileImage: string; cta: { label: string; href: string } | null; bannerId: string; campaignName: string | null };
 
+function campaignLink(value: string | undefined): string | undefined {
+  const href = value?.trim();
+  if (!href) return undefined;
+  try {
+    const protocol = new URL(href, "https://decentraland.org").protocol;
+    return protocol === "http:" || protocol === "https:" ? href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function campaignHero(campaign: Campaign | null, slot: string, locale: ContentfulLocale = "en-US"): CampaignHero | null {
   const banner = campaign?.banners[slot];
   if (!campaign || !banner) return null;
@@ -235,7 +249,7 @@ export function campaignHero(campaign: Campaign | null, slot: string, locale: Co
   const mobileImage = assetUrl(campaign.assets, localized(banner.mobileBackground, locale)) || desktopImage;
   if (!title && !desktopImage) return null;
   const show = localized(banner.showButton, locale) === true;
-  const href = localized(banner.buttonLink, locale);
+  const href = campaignLink(localized(banner.buttonLink, locale));
   const label = localized(banner.buttonsText, locale);
   return { title, desktopImage, mobileImage, cta: show && href && label ? { href, label } : null, bannerId: banner.id, campaignName: campaign.name };
 }

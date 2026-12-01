@@ -15,7 +15,7 @@ import { sendAndConfirm, TxPendingError, TxRevertedError } from "../chain/wallet
 import { activeChainId } from "./network";
 import { pageLocalStorage } from "@web-core/pageStorage";
 import { createPendingGrantStore, PENDING_GRANT_HOLD_MS, type PendingGrant } from "@shop/checkout/pendingGrant";
-export { PENDING_GRANT_HOLD_MS, type PendingGrant } from "@shop/checkout/pendingGrant";
+export { PENDING_GRANT_HOLD_MS } from "@shop/checkout/pendingGrant";
 import { exactGrantLock } from "@shop/checkout/persistenceKeys";
 export { exactGrantLock } from "@shop/checkout/persistenceKeys";
 import { newAttemptId, pageLocks, webLock } from "@web-core/web-lock";

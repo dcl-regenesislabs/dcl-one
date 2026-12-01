@@ -17,7 +17,7 @@ import { fetchUserPurchases, type PurchaseRecord } from "@shop/credits/credits";
 import { createSplitHoldStore } from "@shop/checkout/purchase/splitStore";
 import { pageLocalStorage } from "@web-core/pageStorage";
 import { SPLIT_EXPIRY_CONFIRM_MS, splitHoldFresh, splitHoldKeeps, type SplitHold } from "@shop/checkout/purchase/splitRecord";
-export { SPLIT_HOLD_MS, SPLIT_EXPIRY_CONFIRM_MS, splitHoldLine, splitHoldFresh, splitHoldKeeps, splitHoldCreditOver, splitHoldReleasableAt, splitHoldCheckable, type SplitHold } from "@shop/checkout/purchase/splitRecord";
+export { SPLIT_HOLD_MS, SPLIT_EXPIRY_CONFIRM_MS, splitHoldLine, splitHoldReleasableAt, splitHoldCheckable, type SplitHold } from "@shop/checkout/purchase/splitRecord";
 import type { ChainReader } from "../chain/rpc";
 import { splitHoldLockName } from "@shop/checkout/persistenceKeys";
 export { splitHoldKey, splitHoldLockName } from "@shop/checkout/persistenceKeys";

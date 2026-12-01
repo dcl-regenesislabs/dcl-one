@@ -23,11 +23,13 @@ describe("the campaign shown in Shop navigation", () => {
 
   it("passes the cancellation signal to both localized requests and reports a service failure", async () => {
     Object.assign(window, { __SHOP_CMS__: config });
-    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 503 }));
+    const cancel = vi.fn();
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response(new ReadableStream({ cancel }), { status: 503 })));
     vi.stubGlobal("fetch", fetch);
     const { signal } = new AbortController();
 
     await expect(fetchCampaign(signal)).rejects.toThrow("contentful 503");
+    expect(cancel).toHaveBeenCalledTimes(2);
     for (const locale of ["en-US", "es"]) {
       expect(fetch).toHaveBeenCalledWith(`https://cms.example/spaces/shop/environments/live/entries/home/?locale=${locale}`, { signal });
     }
@@ -49,6 +51,11 @@ describe("a seasonal campaign banner", () => {
       title: "Winter", desktopImage: "https://images.example/art", mobileImage: "https://images.example/art",
       cta: { href: "/shop/items", label: "Browse" }
     });
+  });
+
+  it("omits a campaign CTA with an unsupported link scheme", () => {
+    const hero = { ...campaign.banners.hero!, buttonLink: { "en-US": "mailto:hello@example.com" } };
+    expect(campaignHero({ ...campaign, banners: { hero } }, "hero")?.cta).toBeNull();
   });
 
   it("omits slots that have neither a title nor usable art", () => {

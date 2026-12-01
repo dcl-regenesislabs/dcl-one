@@ -1,6 +1,6 @@
 // from: shop@94584a5c:app/src/lib/api.ts (usdWeiToCents, TradeNotFoundError, fetchTrade, resolveLiveTrade,
 //       resolveLiveCoupon, fetchTradeDisplay, fetchTradeForItem, fetchAssetDisplay, fetchStoreMintState,
-//       pickItemListing, SaleRecord/fetchUserSales, fetchOwnsItem);
+//       pickItemListing);
 //       marketplace@f3956826:webapp/src/modules/activity/actions.ts (FETCH_USER_ACTIVITY_REQUEST),
 //       webapp/src/modules/sagas.ts (the Transak and Wert gateway calls). Marketplace UI: Apache-2.0,
 //       Copyright 2020 Metaverse Holdings Ltd.

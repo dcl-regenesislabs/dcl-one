@@ -3,7 +3,13 @@ import type { ReactElement } from 'react'
 import { join } from 'node:path'
 import { fireEvent, render, screen, within, type RenderResult } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { ShopCard, ShopCardPrice, ShopCardSkeleton, type ShopCardLinkProps } from './ShopCard'
+import {
+  ShopCard,
+  ShopCardFavorite,
+  ShopCardPrice,
+  ShopCardSkeleton,
+  type ShopCardLinkProps
+} from './ShopCard'
 
 const item = { name: 'Golden Armor', image: 'https://example.org/armor.png', rarity: 'epic' }
 const setup = (props: Partial<Parameters<typeof ShopCard>[0]> = {}) =>
@@ -681,5 +687,17 @@ describe('ShopCard motion', () => {
       expect(blockOf(css, '.name')).toContain('pointer-events: none')
       expect(blockOf(css, '.control')).toContain('pointer-events: auto')
     })
+  })
+})
+
+describe('ShopCardFavorite', () => {
+  it('shows the saved state and count and invokes the supplied action', () => {
+    const onClick = vi.fn()
+    render(<ShopCardFavorite saved label="Remove from favorites" count={1234} onClick={onClick} />)
+
+    const favorite = screen.getByRole('button', { name: 'Remove from favorites', pressed: true })
+    expect(within(favorite).getByText('1,234')).toBeVisible()
+    fireEvent.click(favorite)
+    expect(onClick).toHaveBeenCalledTimes(1)
   })
 })

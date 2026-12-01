@@ -70,8 +70,8 @@ use perf_output::{
     gpu::GpuTimePlugin,
 };
 use platform::default_camera_components;
-use restricted_actions::process_startup_scenes;
 use restricted_actions::RestrictedActionsPlugin;
+use restricted_actions::{add_flagged_portables, process_startup_scenes};
 use scene_inspector::SceneInspectorPlugin;
 use scene_material::SceneBoundPlugin;
 use scene_runner::{
@@ -389,6 +389,7 @@ impl DecentralandArguments {
                 hot_reload: None,
                 hash: None,
                 failed: false,
+                flagged: false,
             })
             .collect()
     }
@@ -587,6 +588,7 @@ impl DecentralandApp {
                     hot_reload: None,
                     hash: None,
                     failed: false,
+                    flagged: false,
                 },
             );
         } else {
@@ -617,6 +619,20 @@ impl DecentralandApp {
                 chat: false,
                 loading_scene: false,
             });
+        }
+
+        // the global portables the flag lists join a session that names no portables of its own,
+        // outside the editor and a preview, so no quest runs while building a scene, and outside
+        // tests and the autopilot, so their runs don't change with the flag
+        let arguments = &decentraland_app_config.arguments;
+        if arguments.launch.portables.is_none()
+            && !arguments.client.editor
+            && !arguments.launch.preview
+            && !arguments.test_mode()
+            && !arguments.client.autopilot
+            && !startup_scenes.is_empty()
+        {
+            app.add_systems(Update, add_flagged_portables);
         }
 
         if !startup_scenes.is_empty() {

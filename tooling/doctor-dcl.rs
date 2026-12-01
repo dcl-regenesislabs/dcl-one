@@ -143,11 +143,10 @@ impl Copy {
             None => value.to_string(),
         };
         match self.part.as_deref() {
-            Some("suffix") => {
-                version == value
-                    || version.ends_with(&format!("-{value}"))
-                    || version.ends_with(&format!("+{value}"))
-            }
+            // The version after its first '-' or '+', whole.
+            Some("suffix") => version
+                .split_once(['-', '+'])
+                .is_some_and(|(_, suffix)| suffix == value),
             _ if exact => value == version,
             _ => agrees(&value, version),
         }
@@ -287,18 +286,34 @@ fn parse_toml(text: &str) -> Result<Vec<Table>, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if let Some(name) = line
-            .strip_prefix("[[")
-            .and_then(|rest| rest.split("]]").next())
-        {
-            tables.push((format!("[{}]", name.trim()), vec![]));
-            continue;
-        }
-        if let Some(name) = line
-            .strip_prefix('[')
-            .and_then(|rest| rest.split(']').next())
-        {
-            tables.push((name.trim().to_string(), vec![]));
+        if line.starts_with('[') {
+            // A header holds nothing after its bracket but a comment, and a [table] is defined
+            // once; only an [[array]] table repeats.
+            let (array, rest) = match line.strip_prefix("[[") {
+                Some(rest) => (true, rest.split_once("]]")),
+                None => (
+                    false,
+                    line.strip_prefix('[').and_then(|rest| rest.split_once(']')),
+                ),
+            };
+            let Some((name, trailing)) = rest else {
+                return Err(at("unclosed table header".into()));
+            };
+            let trailing = trailing.trim();
+            if !trailing.is_empty() && !trailing.starts_with('#') {
+                return Err(at(format!(
+                    "unexpected `{trailing}` after the table header"
+                )));
+            }
+            let name = if array {
+                format!("[{}]", name.trim())
+            } else {
+                name.trim().to_string()
+            };
+            if !array && tables.iter().any(|(existing, _)| *existing == name) {
+                return Err(at(format!("[{name}] is defined twice")));
+            }
+            tables.push((name, vec![]));
             continue;
         }
         let (key, value) = line
@@ -1298,6 +1313,9 @@ mod tests {
         );
         assert!(parse_toml("[t]\nkey = 1\n").is_err());
         assert!(parse_toml("[t]\nkey = 'a'\nkey = 'b'\n").is_err());
+        assert!(parse_toml("[t]\n[t]\n").is_err());
+        assert!(parse_toml("[t])\n").is_err());
+        assert!(parse_toml("[[c]]\n[[c]] # again\n").is_ok());
     }
 
     #[test]
@@ -1379,6 +1397,12 @@ mod tests {
         };
         assert!(copy(Some("suffix"), None).agrees("2026-04-15", "nightly-2026-04-15", true));
         assert!(!copy(Some("suffix"), None).agrees("2026-05-01", "nightly-2026-04-15", true));
+        assert!(!copy(Some("suffix"), None).agrees("04-15", "nightly-2026-04-15", true));
+        assert!(!copy(Some("suffix"), None).agrees(
+            "chromium-139.0.7258.139",
+            "139.0.40+g465474a+chromium-139.0.7258.139",
+            true
+        ));
         assert!(copy(Some("suffix"), None).agrees(
             "g465474a+chromium-139.0.7258.139",
             "139.0.40+g465474a+chromium-139.0.7258.139",

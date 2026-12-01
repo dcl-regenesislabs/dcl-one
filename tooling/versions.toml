@@ -30,35 +30,9 @@
 #   agreeing   a copy writes an exact pin whole; for a tool compared by major version or as a
 #              minimum, a shorter copy agrees when the version extends it by dotted parts
 #              (24 and 24.16.0)
-#   part       "suffix": the copy holds the end of the version after a '-' or '+'
+#   part       "suffix": the copy holds the version after its first '-' or '+'
 #   separator  the character the copy writes between the version's parts instead of '.'
 #   loose      true: skip the places the leading text appears without a version after it
-
-[areas])
-#   version    the pinned version, or "any"
-#   match      how a found version is compared: "exact" (default), "at-least" or "major"
-#   probe      the command that prints the version; probe_windows overrides it on Windows,
-#              probe_dir names the directory it runs in. `kind` replaces the command for a tool
-#              found another way: rustup (with components and targets), cef, chrome,
-#              pkg-config (with modules), git-bash.
-#   os         the platforms that need the tool (default: all)
-#   install    the command per platform (macos, linux, windows, or any), run by sh -c, or by
-#              cmd /C on Windows; {version}, {major}, {components}, {targets}, {packages}
-#              and {cef_dir} are replaced
-#   hint       shown when no install command fits, or beside it
-#
-# [[copies]] lists the files that still repeat a version. `pins` reads every occurrence of
-# `pattern` in the tracked files matching `files` (`*` within a path segment, `**` across
-# segments) and fails when the text at {version} is no version of `tools` or no version at all,
-# when a file named without a wildcard holds no match, or when a glob matches nothing. A
-# pattern starting with `^` matches at the start of a line only, after its indentation; one
-# quote after the text before {version} is skipped. With no text after {version}, the version
-# ends at the first character outside letters, digits, '.', '_' and '-'. A version and a
-# shorter one agree when one extends the other by dotted parts (24 and 24.16.0), for a tool
-# compared by major version or as a minimum only; an exact pin is written whole. A copy with
-# `loose = true` skips the places its leading text appears without a version after it. A copy with
-# `part = "suffix"` holds the end of the version after a '-' or '+'; `separator` names the
-# character a copy writes between the version's parts instead of '.'.
 
 [areas]
 core = "every area: Git, Python, Node, pnpm, rustup"
@@ -143,8 +117,8 @@ install.any = "cargo install rust-script --version {version} --locked"
 areas = ["core"]
 version = "any"
 probe = "rustup --version"
-install.macos = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
-install.linux = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+install.macos = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y"
+install.linux = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y"
 install.windows = "winget install --id Rustlang.Rustup -e"
 hint = "see https://rustup.rs"
 
@@ -303,6 +277,12 @@ tools = ["rust"]
 files = ["rendering/bevy-explorer/docs/guidelines/bevy-fork.md"]
 pattern = "The native builds pin {version}"
 
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["rendering/bevy-explorer/source/Cargo.toml"]
+pattern = "(tested with {version})"
+part = "suffix"
+
 # The Nix development shells.
 [[copies]]
 tools = ["rust-nightly-wasm"]
@@ -376,6 +356,17 @@ pattern = "Node version\n    required: false\n    default: {version}"
 tools = ["node"]
 files = [".github/actions/creator-hub-npm-publish/action.yml"]
 pattern = "version to use'\n    required: false\n    default: {version}"
+
+# A minimum Node in package.json engines.
+[[copies]]
+tools = ["node"]
+files = ["apps/bevy-explorer/e2e/package.json", "apps/creator-hub/package.json", "library/js-sdk-toolchain/package.json"]
+pattern = '"node": ">={version}"'
+
+[[copies]]
+tools = ["node"]
+files = ["apps/bevy-explorer/README.md"]
+pattern = "Node {version}, pnpm"
 
 [[copies]]
 tools = ["node"]

@@ -49,7 +49,7 @@ jobs:
       - name: Stamp the snapshot version
         # 1.0.0-<run>.commit-<sha>, as the package's versions on npm are. Fork PRs publish nothing.
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: decentraland/oddish-action@a4e98664bf53d4aae1f6d20d1a43ff2c79b555b3 # v1.0.1
+        uses: decentraland/oddish-action@9c6485d7f0cef927f7485cf01726b98c5ff773f5 # v1.1.0
         with:
           cwd: ./library/protocol
           deterministic-snapshot: true

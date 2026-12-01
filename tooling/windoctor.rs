@@ -420,8 +420,16 @@ failed, 2 usage or manifest error.";
         }
     }
 
-    /// The tools `names` selects, in manifest order; `all` selects every tool.
+    /// The tools `names` selects, in manifest order; `all` selects every tool. No names selects
+    /// none and prints the names to choose from.
     fn selected_tools<'a>(manifest: &'a Manifest, names: &[String]) -> Result<Vec<&'a Tool>> {
+        if names.is_empty() {
+            println!("Nothing installed. Name the tools to install, or `all` for every missing or broken one:");
+            for tool in &manifest.tools {
+                println!("  {:<18} {}", tool.name, tool.areas.join(", "));
+            }
+            return Ok(vec![]);
+        }
         if names.iter().any(|name| name == "all") {
             return Ok(manifest.tools.iter().collect());
         }
@@ -439,13 +447,6 @@ failed, 2 usage or manifest error.";
     }
 
     fn install(root_path: &Path, manifest: &Manifest, names: &[String]) -> Result<ExitCode> {
-        if names.is_empty() {
-            println!("Nothing installed. Name the tools to install, or `all` for every missing or broken one:");
-            for tool in &manifest.tools {
-                println!("  {:<18} {}", tool.name, tool.areas.join(", "));
-            }
-            return Ok(ExitCode::SUCCESS);
-        }
         let mut failed = false;
         for tool in selected_tools(manifest, names)? {
             add_cargo_bin_to_path();
@@ -980,6 +981,7 @@ failed, 2 usage or manifest error.";
             };
             assert_eq!(names(&["b", "a"]), ["a", "b"]);
             assert_eq!(names(&["all"]), ["a", "b"]);
+            assert!(names(&[]).is_empty());
             assert!(selected_tools(&manifest, &["c".to_string()]).is_err());
         }
 

@@ -313,8 +313,10 @@ export interface ShellShopDeps {
   ui: ShellShopUi
   /** To the app frame. */
   post(event: ShopOperationEvent): void
-  /** Opens a page in a new tab (BUY CREDITS). */
+  /** Opens a page in a new tab (BUY CREDITS, where `buyCredits` opens nothing). */
   openExternal(url: string): void
+  /** Opens the shell's own Buy Credits dialog, once the purchase's is closed; false when it can't open now. */
+  buyCredits?(): boolean
   /** Leaves for the sign-in, as the HUD's own sign-in does. */
   signIn(): void
   /** Whether another dialog (Donate's) is up over the app: a purchase waits its turn. */
@@ -941,6 +943,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     busy: () => starting || running || deps.otherDialogOpen?.() === true,
     post: deps.post,
     openExternal: deps.openExternal,
+    buyCredits: deps.buyCredits,
     services: {
       balance: svc.balance,
       price: svc.namePrice,
@@ -1706,8 +1709,9 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       show(op, { step: 'insufficient', items: quote.items, balance: quote.balance, need: short, ...(neither ? { mana: { price: mana.price, balance: mana.balance } } : {}) }, {
         onClose: () => close(op, 'cancelled'),
         onBuyCredits: () => {
-          deps.openExternal(svc.creditsUrl())
+          // This dialog goes first: the shell's Buy Credits opens only with no other dialog up.
           close(op, 'cancelled')
+          if (deps.buyCredits?.() !== true) deps.openExternal(svc.creditsUrl())
         }
       })
       return
@@ -2457,7 +2461,17 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       flagsRead = null
     }))
 
-  const balance = (): Promise<ShopBalance | null> => readShellBalance(deps.login, { client: svc.client, balance: svc.balance })
+  const balance = async (): Promise<ShopBalance | null> => {
+    const who = signedIn()
+    if (!who) return null
+    // The MANA rule reads the flags file, as capabilities does; a MANA read that fails or is late shows none.
+    await readFlagsOnce()
+    const [credits, mana] = await Promise.all([
+      readShellBalance(deps.login, { client: svc.client, balance: svc.balance }),
+      capabilities().mana ? manaFlow.readManaInTime(who.buyer) : null
+    ])
+    return credits != null && mana != null ? { ...credits, mana: mana.toString() } : credits
+  }
 
   /** One operation by id; with no id, the signed-in buyer's, newest first. */
   const status = async (params: unknown): Promise<ShopOperation | ShopOperation[] | null> => {

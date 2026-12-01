@@ -4,7 +4,7 @@
 // Such an account holds no gas, so it signs messages and typed data and sends nothing here: Decentraland's own
 // transactions reach it as relayed (meta-transaction) signatures.
 
-import { toHex } from "viem";
+import { isHex, recoverMessageAddress, recoverTypedDataAddress, toHex, type Hex } from "viem";
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 
@@ -355,6 +355,200 @@ export function magicRequestProvider(
           if (current !== self) throw ended();
           beforeSign();
           return magic.rpcProvider.request({ method, params });
+        }
+        case "eth_sendTransaction":
+          return unsupported("This account can't send this transaction from here.");
+        default:
+          return unsupported(`This account does not support ${method}.`);
+      }
+    },
+  };
+}
+
+/** The methods a phone wallet paired through WalletConnect answers for an approval: signatures, as the email and social
+ * accounts do. A transaction would run on a chain the card doesn't name, so it isn't sent from here. */
+export const WALLETCONNECT_METHODS: ReadonlySet<string> = new Set(["personal_sign", "eth_signTypedData_v3", "eth_signTypedData_v4"]);
+
+/** The chains a phone wallet is paired on for an approval: the networks Decentraland signs for, mainnets and testnets. */
+const WALLETCONNECT_CHAINS: ReadonlySet<number> = new Set([1, 137, 11155111, 80002]);
+
+/**
+ * The chain a WalletConnect approval pairs and sends on: the reviewed typed data's domain chain, which a wallet checks
+ * the session's chain against (EIP-712's domainSeparator), or Ethereum mainnet for a message, or for typed data whose
+ * domain names no chain. Null for a chain the pairing isn't made on, or typed data that can't be read: refused before
+ * any pairing code is shown.
+ */
+export function walletConnectChainFor(method: string, params: unknown[]): number | null {
+  if (method === "personal_sign") return 1;
+  let typedData: unknown = params[1];
+  if (typeof typedData === "string") {
+    try {
+      typedData = JSON.parse(typedData);
+    } catch {
+      return null;
+    }
+  }
+  if (!typedData || typeof typedData !== "object") return null;
+  const domain = (typedData as { domain?: unknown }).domain;
+  const raw = domain && typeof domain === "object" ? (domain as { chainId?: unknown }).chainId : undefined;
+  if (raw === undefined) return 1;
+  const chainId = chainIdNumber(raw);
+  return chainId !== null && WALLETCONNECT_CHAINS.has(chainId) ? chainId : null;
+}
+
+/**
+ * The chain a phone wallet's approval pairs on and is asked on, so the wallet's own check of the typed data's domain
+ * holds: a relayed call's MetaTransaction on the relay's chain; a credits purchase on the chain it was validated for,
+ * which its typed data names only in its domain's salt; any other signature as walletConnectChainFor reads it. Null for
+ * what a phone wallet can't sign from here (a plain transaction), or for a chain it isn't paired on.
+ */
+export function walletConnectApprovalChain(approval: {
+  method: string;
+  params: unknown[];
+  /** The relay's chain, for a relayed call. */
+  relayedChainId: number | null;
+  /** The chain a credits purchase was validated for. */
+  purchaseChainId: number | null;
+}): number | null {
+  if (approval.relayedChainId !== null) return approval.relayedChainId;
+  if (approval.purchaseChainId !== null) return approval.purchaseChainId;
+  return WALLETCONNECT_METHODS.has(approval.method) ? walletConnectChainFor(approval.method, approval.params) : null;
+}
+
+/** Whether the app asked for WalletConnect (`?loginMethod=`), in any of the spellings upstream accepts. */
+export function isWalletConnectMethod(loginMethod: string): boolean {
+  return ["walletconnect", "wallet-connect", "wallet_connect"].includes(loginMethod.toLowerCase());
+}
+
+/**
+ * Whether a wallet account's approval pairs a phone wallet through WalletConnect: the site offers it, and the app asked
+ * for it or this browser has no wallet of its own; and what is asked can go over it (a signature, or a relayed call's
+ * MetaTransaction), or there is no browser wallet to ask instead, in which case the page says why it can't approve it.
+ * `method` is null while the request is still being read. The approval button's label and the approval itself both
+ * follow this rule.
+ */
+export function pairsPhoneWallet(facts: {
+  offered: boolean;
+  loginMethod: string;
+  browserWallet: boolean;
+  relayed: boolean;
+  method: string | null;
+}): boolean {
+  const { offered, loginMethod, browserWallet, relayed, method } = facts;
+  return (
+    offered &&
+    (isWalletConnectMethod(loginMethod) || !browserWallet) &&
+    (relayed || method === null || WALLETCONNECT_METHODS.has(method) || !browserWallet)
+  );
+}
+
+/**
+ * A phone wallet's answer that wasn't signed by the account it paired as, or isn't a signature at all. Anyone who scans
+ * the pairing code can pair a wallet that claims the request's account, so an answer is used only once the account it
+ * recovers to is that one. Nothing is told for it: the request stays open.
+ */
+export class SignedByAnotherAccount extends Error {
+  constructor() {
+    super(
+      "The phone wallet's answer wasn't signed by this request's account, so it wasn't used and nothing was sent. The request is still open: approve it again with that account.",
+    );
+  }
+}
+
+/**
+ * A phone wallet's answer that isn't a signature: a refusal, or an error. Whoever scans the pairing code can pair as the
+ * request's account, so nothing a wallet answers without a signature can be tied to that account: it ends nothing, and
+ * the request stays open. `walletError` is the wallet's own error, a session timeout included.
+ */
+export class PhoneWalletDidNotSign extends Error {
+  constructor(readonly walletError: unknown) {
+    super("The phone wallet didn't sign the request.");
+  }
+}
+
+/** A signature as `personal_sign` and EIP-712 give one: exactly 65 bytes (r, s, v), hex-encoded. */
+const SIGNATURE_RE = /^0x[0-9a-fA-F]{130}$/;
+
+/**
+ * The typed data a phone wallet's signature is checked against, or null for data this page can't bind to what the
+ * wallet shows: the same checks a page-signed account's typed data passes (its domain and message cover exactly what
+ * is shown), with the domain's chain id read as a number. A wallet hashes a chain id given as a string as the number it
+ * names, and so does this check; left a string, it would drop out of the domain viem infers.
+ */
+function verifiableTypedData(data: unknown): Eip712TypedData | null {
+  try {
+    return inAppTypedData(data).typedData;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a phone wallet's answer to this request can be checked against the request's account: a message, or typed
+ * data that passes verifiableTypedData. Anything else isn't asked of a phone at all.
+ */
+export function walletConnectVerifiable(method: string, params: unknown[]): boolean {
+  if (method === "personal_sign") return typeof params[0] === "string";
+  return verifiableTypedData(params[1]) !== null;
+}
+
+/** The account that signed `signature` for the request `method` and `args` asked for, or null when none can be read. */
+async function recoveredSigner(method: string, args: unknown[], signature: unknown): Promise<string | null> {
+  if (typeof signature !== "string" || !SIGNATURE_RE.test(signature)) return null;
+  try {
+    if (method === "personal_sign") {
+      const message = args[0];
+      if (typeof message !== "string") return null;
+      return await recoverMessageAddress({ message: isHex(message) ? { raw: message } : message, signature: signature as Hex });
+    }
+    const typedData = verifiableTypedData(args[1]);
+    if (!typedData) return null;
+    const { domain, types, primaryType, message } = typedData;
+    return await recoverTypedDataAddress({
+      domain,
+      types,
+      primaryType,
+      message,
+      signature: signature as Hex,
+    } as Parameters<typeof recoverTypedDataAddress>[0]);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A phone wallet paired through WalletConnect as the approval's wallet. It answers for the paired account only, and
+ * forwards exactly the reviewed request to the wallet, which shows it in its own prompt; `beforeSign` runs right before
+ * (the review still holds, the request hasn't expired). Its answer is used only when it is a signature by that account
+ * (SignedByAnotherAccount); a refusal or an error from the wallet is PhoneWalletDidNotSign. A transaction is refused,
+ * as for the email and social accounts.
+ */
+export function walletConnectRequestProvider(
+  account: string,
+  send: (method: string, params: unknown[]) => Promise<unknown>,
+  beforeSign: SignGuard = () => {},
+): Eip1193Provider {
+  const self = account.toLowerCase();
+  return {
+    async request({ method, params }) {
+      const args = (params ?? []) as unknown[];
+      switch (method) {
+        case "eth_accounts":
+        case "eth_requestAccounts":
+          return [self];
+        case "personal_sign":
+        case "eth_signTypedData_v3":
+        case "eth_signTypedData_v4": {
+          ownAccount(method === "personal_sign" ? args[1] : args[0], self);
+          beforeSign();
+          let signature: unknown;
+          try {
+            signature = await send(method, args);
+          } catch (err) {
+            throw new PhoneWalletDidNotSign(err);
+          }
+          if ((await recoveredSigner(method, args, signature))?.toLowerCase() !== self) throw new SignedByAnotherAccount();
+          return signature;
         }
         case "eth_sendTransaction":
           return unsupported("This account can't send this transaction from here.");

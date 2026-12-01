@@ -126,6 +126,8 @@ pub struct ContentValidator<'a, E: ExternalCalls, B: BlockchainChecker> {
     /// item's equivalent pointers count as one, as the reference does.
     /// A new deploy also needs integer emote and outfit slots, stricter than
     /// the reference's number; a synced entity keeps the numeric reading.
+    /// A new wearable's `data.useVertexColor` is a boolean; the reference
+    /// takes any value, and so does a synced entity.
     pub synced: bool,
     /// The access step already passed for this entity and chain (the
     /// read-through's check before its content was in): not asked again.
@@ -283,6 +285,15 @@ impl<E: ExternalCalls, B: BlockchainChecker> ContentValidator<'_, E, B> {
         if !result.is_ok() {
             debug!("Validation failed at metadata schema");
             return result;
+        }
+
+        if !self.synced {
+            let result =
+                super::metadata_schema::validate_new_deployment_metadata(deployment.entity);
+            if !result.is_ok() {
+                debug!("Validation failed at new deployment metadata");
+                return result;
+            }
         }
 
         let result = self.validate_adr45(deployment);

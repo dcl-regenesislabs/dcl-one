@@ -12,7 +12,7 @@ import { recordSignIn } from "@/data/lib/auth/signin-kind";
 import { magicClient, markMagicSession } from "@/data/lib/auth/magic-session";
 import type { AuthIdentity } from "@/data/lib/auth/types";
 
-import type { ConnectionOption } from "./options";
+import { SOCIAL_OPTIONS, type ConnectionOption } from "./options";
 import { mobileCustomData, mobileSignInFromCustomData, type MobileSignIn } from "../mobile/mobile-flow";
 import { MAGIC_USER_EMAIL_KEY, SESSION_MS, THIRDWEB_USER_EMAIL_KEY } from "./remember";
 
@@ -57,14 +57,14 @@ export async function startMagicSignIn(
   await client.oauth2.loginWithRedirect({
     provider: option === "x" ? "twitter" : option,
     redirectURI: `${window.location.origin}/auth/callback`,
-    customData: JSON.stringify({ redirectTo: returnTo, nonce, ...(mobile ? mobileCustomData(mobile) : {}) }),
+    customData: JSON.stringify({ redirectTo: returnTo, nonce, loginMethod: option, ...(mobile ? mobileCustomData(mobile) : {}) }),
     // On a phone the provider asks which account, as upstream does: the app's session is for the one the player picks.
     ...(mobile ? { loginHint: "" } : {}),
   });
 }
 
 /** The customData Magic carried through the provider, from the callback's `state` (base64 JSON, then customData). */
-function customData(state: string | null): { redirectTo?: unknown; nonce?: unknown } | null {
+function customData(state: string | null): { redirectTo?: unknown; nonce?: unknown; loginMethod?: unknown } | null {
   if (!state) return null;
   try {
     const decoded = JSON.parse(atob(state)) as { customData?: unknown };
@@ -77,6 +77,12 @@ function customData(state: string | null): { redirectTo?: unknown; nonce?: unkno
 /** The mobile app's sign-in a Magic return carries, "malformed" for a damaged one, or null for the website's own. */
 export function mobileSignInFromState(state: string | null): MobileSignIn | "malformed" | null {
   return mobileSignInFromCustomData(customData(state));
+}
+
+/** The social method the sign-in was started with, as Magic carried it through the provider; null for any other value. */
+export function socialMethodFromState(state: string | null): ConnectionOption | null {
+  const method = customData(state)?.loginMethod;
+  return SOCIAL_OPTIONS.find((option) => option === method) ?? null;
 }
 
 /** The return target Magic carried through the provider. */

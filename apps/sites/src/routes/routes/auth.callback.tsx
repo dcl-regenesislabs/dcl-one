@@ -113,12 +113,13 @@ export default function AuthCallbackRoute() {
   ) : (
     <MagicCallback
       magicApiKey={magicApiKey}
-      mobileHandoff={(identity, signIn) => (
+      mobileHandoff={(identity, signIn, onHandedOff) => (
         <MobileHandoff
           identity={identity}
           signIn={signIn}
           authApiUrl={authApiUrl}
           onStartOver={() => window.location.assign(mobilePath(signIn))}
+          onHandedOff={onHandedOff}
         />
       )}
     />

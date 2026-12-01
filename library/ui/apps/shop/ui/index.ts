@@ -10,6 +10,7 @@ export { ShopHome, type ShopHomeOutfit, type ShopHomeOutfitOffer, type ShopHomeR
 export { ShopCardActions } from './ShopCardActions'
 export { ShopItemPanel, type ShopItemHide, type ShopItemPanelProps } from './ShopItemPanel'
 export { CreditsPill } from './CreditsPill'
+export { ManaPill } from './ManaPill'
 export { ShopItemTile, type ShopItemTileProps } from './ShopItemTile'
 export { ShopModal, ShopModalHeader, type ShopModalProps } from './ShopModal'
 export { ShopItemCard, type ShopItemCardProps } from './ShopItemCard'

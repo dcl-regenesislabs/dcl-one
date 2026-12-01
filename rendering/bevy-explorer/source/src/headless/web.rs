@@ -81,7 +81,8 @@ pub fn headless_run(options: JsValue) -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
 
     let launch = launch_options(&options)?;
-    crate::launch::latch(&launch).map_err(|e| JsValue::from_str(&format!("headless_run: {e}")))?;
+    crate::launch::latch(&launch, None)
+        .map_err(|e| JsValue::from_str(&format!("headless_run: {e}")))?;
     let realm = launch
         .realm
         .clone()

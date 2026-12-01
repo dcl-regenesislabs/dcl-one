@@ -204,7 +204,11 @@ async fn fail_scene(
     dcl_deno::terminate_scene(id);
 
     for channel in published {
-        write_msg(stream, &SceneToEngine::IpcMessage(channel, IpcMessage::Closed)).await?;
+        write_msg(
+            stream,
+            &SceneToEngine::IpcMessage(channel, IpcMessage::Closed),
+        )
+        .await?;
     }
     write_msg(
         stream,
@@ -332,7 +336,8 @@ async fn submit_call(
     max_bytes: u64,
 ) -> std::io::Result<()> {
     let scene = scene_id.0.to_bits();
-    let Some(call) = prepare_scene_frame(stream, scene_id, system, message, max_bytes).await? else {
+    let Some(call) = prepare_scene_frame(stream, scene_id, system, message, max_bytes).await?
+    else {
         return Ok(());
     };
     if !is_scene_active(scene) || caller_cancelled(&call) {

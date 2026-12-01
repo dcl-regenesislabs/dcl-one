@@ -16,10 +16,16 @@ async fn unexpected_channel_charge_failure_fails_the_writer() {
     set_test_registry();
     SCENE_CHANNELS.set(SceneChannels::with_host_limit(0, 0));
     let scene = SceneId::DUMMY;
-    let (sender, reply) = RpcResultSender::channel();
+    let (connected, connected_reply) = RpcResultSender::channel();
+    let (nearby, nearby_reply) = RpcResultSender::channel();
     let mut calls = dcl_types::RpcCalls::default();
     calls
-        .push(RpcCall::GetConnectedPlayers { response: sender })
+        .push(RpcCall::GetConnectedPlayers {
+            response: connected,
+        })
+        .unwrap();
+    calls
+        .push(RpcCall::GetPlayersInScene { response: nearby })
         .unwrap();
     let call = encode_call(
         scene.0.to_bits(),
@@ -30,7 +36,8 @@ async fn unexpected_channel_charge_failure_fails_the_writer() {
     let (mut writer, _reader) = tokio::io::duplex(128);
 
     let result = publish_call(&mut writer, call).await;
-    assert_eq!(reply.recv_checked().await, Err(RpcOverloaded));
+    assert_eq!(connected_reply.recv_checked().await, Err(RpcOverloaded));
+    assert_eq!(nearby_reply.recv_checked().await, Err(RpcOverloaded));
     SCENE_IPC_CONTEXT.set(None);
     assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
 }

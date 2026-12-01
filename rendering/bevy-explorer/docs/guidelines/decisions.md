@@ -1468,9 +1468,11 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   tile identity and sets the per-mesh color tag. Session-only forward wrappers delegate
   sampling, lighting and depth to boimp, keeping its render and bake shaders general-purpose.
   Turning the tint off restores the original shaders.
-- **Native host reply-channel overload rejects the new RPC.** A scene with a full shared host
-  waits up to two seconds for capacity to return. If the host cannot hold the request, or its
-  deadline expires, the native call rejects with `scene host RPC capacity exhausted; retry later`.
+- **Native host reply-channel overload rejects the new RPC.** A full shared host can defer a
+  reply-bearing RPC for two seconds of queue eligibility. If the host cannot queue it or the
+  deadline has expired when the writer checks it, the call rejects with
+  `scene host RPC capacity exhausted; retry later`. The deadline governs dispatch eligibility.
+  A blocked pipe can delay when the writer checks it and when the caller receives the error.
   Admitted calls keep running. The affected reads and actions include player queries, movement,
   realm and external URL requests, portable listing, active video streams, and the legacy texture
   size request. An unrelated closed channel keeps its existing return value, such as an empty

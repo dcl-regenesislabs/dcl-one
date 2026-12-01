@@ -30,7 +30,7 @@ each is baked by the explorer's own impostor library, boimp (git revision
 `dd1953bf0ccb1cbf692b75b000b940fbfeb34f72`, MIT or Apache-2.0), from the model of the same name
 under `src/assets/landscape/trees/` dressed in its textures, so it carries that model's licence.
 The bake photographs the model, held still, from 8 by 8 directions over the upper hemisphere,
-64 by 64 texels each (a 512 by 512 atlas before boimp trims the empty edges), with 8 by 8 samples
+128 by 128 texels each (a 1024 by 1024 atlas before boimp trims the empty edges), with 8 by 8 samples
 per texel, framing a sphere around the model's bounds, and stores it with boimp's palette format
 at an RGB error budget of 10. It runs as a test in a renderer with no window, from
 `rendering/bevy-explorer/source` on a machine with a GPU:

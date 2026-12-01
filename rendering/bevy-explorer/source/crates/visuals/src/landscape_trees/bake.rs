@@ -26,9 +26,10 @@ use super::{
 };
 
 pub(crate) const GRID_MODE: GridMode = GridMode::Hemispherical;
-/// 8 by 8 views of 64 by 64 texels: a 512 by 512 atlas.
+/// 8 by 8 views of 128 by 128 texels: a 1024 by 1024 atlas. A view frames the model's bounding
+/// sphere, so a tree spans about 80 texels of it, near the reference's 128 per view.
 pub(crate) const GRID_SIZE: u32 = 8;
-pub(crate) const TILE_SIZE: u32 = 64;
+pub(crate) const TILE_SIZE: u32 = 128;
 /// Samples per texel along each axis.
 pub(crate) const MULTISAMPLE: u32 = 8;
 /// The palette's quality budget (RGB error on a 0 to 255 scale), as the scene impostors save

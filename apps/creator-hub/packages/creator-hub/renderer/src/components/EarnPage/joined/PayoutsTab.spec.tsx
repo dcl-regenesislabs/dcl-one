@@ -317,7 +317,7 @@ describe('PayoutsTab', () => {
         within(table)
           .getAllByRole('columnheader')
           .map(header => header.textContent),
-      ).toEqual(['Cycle', 'Status', 'Paid Places', 'Amount', 'Transaction']);
+      ).toEqual(['Cycle', 'Status', 'Places', 'Amount', 'Transaction']);
       expect(cycleButton(table, 'Oct 16 - Oct 31, 2026').getAttribute('aria-expanded')).toBe(
         'true',
       );
@@ -372,7 +372,7 @@ describe('PayoutsTab', () => {
       await renderTab();
       const table = await screen.findByRole('table', { name: 'Payouts' });
       const rowOf = (status: string) =>
-        within(within(table).getByText(status).closest('[role="row"]') as HTMLElement);
+        within(within(table).getAllByText(status)[0].closest('[role="row"]') as HTMLElement);
       const etherscan = { name: 'View transaction on Etherscan' };
 
       expect(within(table).getAllByRole('button', etherscan)).toHaveLength(1);
@@ -388,9 +388,81 @@ describe('PayoutsTab', () => {
     });
   });
 
+  describe('when a place joined the cycle with several scenes', () => {
+    it('should show how many of its scenes joined in its Places cell', async () => {
+      const paid = payout(LATEST_CLOSED, 'paid', [[place('a', { title: 'Example Place A' }), 9]]);
+      paid.places[0].scenes = 3;
+      vi.mocked(api.getPayouts).mockResolvedValue(ok({ payouts: [paid] }));
+
+      await renderTab();
+
+      const table = await screen.findByRole('table', { name: 'Payouts' });
+      const row = within(table).getByText('Example Place A').closest('[role="row"]') as HTMLElement;
+      expect(within(row).getAllByRole('cell')[2].textContent).toBe('3');
+    });
+  });
+
+  describe('when a cycle is being paid', () => {
+    it('should mark the cycle and each of its places as Processing', async () => {
+      vi.mocked(api.getPayouts).mockResolvedValue(
+        ok({
+          payouts: [
+            payout(LATEST_CLOSED, 'processing', [
+              [place('a', { title: 'Example Place A' }), 9],
+              [place('c', { title: 'Example Place C' }), 4],
+            ]),
+          ],
+        }),
+      );
+
+      await renderTab();
+
+      const table = await screen.findByRole('table', { name: 'Payouts' });
+      expect(within(table).getAllByText('Processing')).toHaveLength(3);
+      expect(
+        within(table).queryByRole('button', { name: 'View transaction on Etherscan' }),
+      ).toBeNull();
+    });
+  });
+
+  describe('when a place did not reach the minimum payout', () => {
+    it('should mark it Not Eligible and explain why in a tooltip', async () => {
+      vi.mocked(api.getPayouts).mockResolvedValue(
+        ok({
+          payouts: [
+            payout(LATEST_CLOSED, 'paid', [
+              [place('a', { title: 'Example Place A' }), 0],
+              [place('c', { title: 'Example Place C' }), 4],
+            ]),
+          ],
+        }),
+      );
+
+      await renderTab();
+
+      const table = await screen.findByRole('table', { name: 'Payouts' });
+      const placeRow = (title: string) =>
+        within(within(table).getByText(title).closest('[role="row"]') as HTMLElement);
+      expect(placeRow('Example Place C').getByText('Paid')).toBeTruthy();
+      fireEvent.mouseEnter(placeRow('Example Place A').getByText('Not Eligible'));
+
+      expect((await screen.findByRole('tooltip')).textContent).toBe(
+        'Not enough activity in the cycle to reach the 5 USDC minimum payout.',
+      );
+    });
+  });
+
   describe('when there are no payouts yet', () => {
-    it('should say the first one comes after the running cycle', async () => {
+    beforeEach(() => {
       vi.mocked(api.getPayouts).mockResolvedValue(ok({ payouts: [] }));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should say the first payout comes after the first eligible cycle ends', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-20T00:00:00Z') });
 
       await renderTab();
 
@@ -398,9 +470,22 @@ describe('PayoutsTab', () => {
         await screen.findByRole('heading', { level: 2, name: 'Your rewards journey starts here!' }),
       ).toBeTruthy();
       expect(
-        screen.getByText('Your first payout is coming after the Nov 1 - Nov 15 cycle ends.'),
+        screen.getByText('Your first payout will be made after your first eligible cycle ends.'),
       ).toBeTruthy();
+      expect(screen.queryByText(/Payouts are being processed/)).toBeNull();
       expect(screen.queryByRole('table')).toBeNull();
+    });
+
+    describe('and the last closed cycle is still being paid', () => {
+      it('should say when its payouts will be paid by', async () => {
+        vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-05T00:00:00Z') });
+
+        await renderTab();
+
+        expect(
+          await screen.findByText('Payouts are being processed and will be paid by Nov 15, 2026.'),
+        ).toBeTruthy();
+      });
     });
   });
 
@@ -1578,7 +1663,7 @@ describe('PayoutsTab', () => {
   });
 
   describe('when a cycle row is closed', () => {
-    it('should point its disclosure at no rows, and span the place cell over three columns', async () => {
+    it('should point its disclosure at no rows, and give each place row every column', async () => {
       await renderTab();
       const table = await screen.findByRole('table', { name: 'Payouts' });
 
@@ -1586,10 +1671,8 @@ describe('PayoutsTab', () => {
       const controls = cycleButton(table, 'Oct 16 - Oct 31, 2026').getAttribute('aria-controls')!;
       expect(controls.split(' ').every(id => document.getElementById(id))).toBe(true);
       expect(
-        within(document.getElementById(controls.split(' ')[0])!)
-          .getAllByRole('cell')[0]
-          .getAttribute('aria-colspan'),
-      ).toBe('3');
+        within(document.getElementById(controls.split(' ')[0])!).getAllByRole('cell'),
+      ).toHaveLength(5);
     });
   });
 

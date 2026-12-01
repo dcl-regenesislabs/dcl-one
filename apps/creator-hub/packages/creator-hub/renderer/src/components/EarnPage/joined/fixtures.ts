@@ -141,7 +141,7 @@ export const metricsBatch = (
   })),
 });
 
-/** A payout for `forCycle`, one place per amount; paid ones carry an obviously fake hash. */
+/** A payout for `forCycle`, one place per amount (0 is not eligible); paid ones carry an obviously fake hash. */
 export const payout = (
   forCycle: Cycle,
   status: Payout['status'],
@@ -153,7 +153,12 @@ export const payout = (
   amount_usdc: places.reduce((total, [, amount]) => total + amount, 0).toFixed(2),
   transaction_hash: status === 'paid' ? `0x${String(forCycle.id).padStart(64, '0')}` : null,
   paid_at: status === 'paid' ? forCycle.end_at : null,
-  places: places.map(([entry, amount]) => ({ place: entry, amount_usdc: amount.toFixed(2) })),
+  places: places.map(([entry, amount]) => ({
+    place: entry,
+    status: amount === 0 ? 'not_eligible' : status,
+    scenes: 1,
+    amount_usdc: amount.toFixed(2),
+  })),
 });
 
 export const ok = <T>(data: T, status = 200) => ({ ok: true as const, status, data });

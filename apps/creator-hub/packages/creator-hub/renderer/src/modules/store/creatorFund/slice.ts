@@ -399,15 +399,6 @@ const getDefaultPlacesCycle = createSelector(
   (cycles): Cycle | null => cycles[0] ?? null,
 );
 
-/** The cycle the first payout follows: the running one, else the next upcoming, else none. */
-const getFirstPayoutCycle = createSelector(
-  getSortedCycles,
-  (cycles): Cycle | null =>
-    cycles.find(cycle => cycle.status === 'running') ??
-    cycles.filter(cycle => cycle.status === 'upcoming').at(-1) ??
-    null,
-);
-
 /** A cycle's label in the app's locale, or `null` for an unknown id. */
 const getCycleLabel = createSelector(
   [getCycles, (state: AppState) => state.translation.locale, (_: AppState, id: number) => id],
@@ -450,7 +441,6 @@ export const selectors = {
   getFirstCycle,
   getMyPlacesCycles,
   getDefaultPlacesCycle,
-  getFirstPayoutCycle,
   getCycleLabel,
   isPayoutSetupLocked,
   getPayoutSetupStep,

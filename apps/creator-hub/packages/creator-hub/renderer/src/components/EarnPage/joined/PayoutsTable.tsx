@@ -1,20 +1,23 @@
 import { useId, useState } from 'react';
 
-import type { Payout } from '/shared/types/creator-fund';
+import { Tooltip } from '@dcl/one-ui';
+
+import type { Payout, PayoutPlaceStatus } from '/shared/types/creator-fund';
 
 import { analytics, misc } from '#preload';
 import { useSelector } from '#store';
-import { formatCycleLabel } from '/@/modules/store/creatorFund/utils';
+import { MIN_PAYOUT_USDC, formatCycleLabel } from '/@/modules/store/creatorFund/utils';
 import { t } from '/@/modules/store/translation/utils';
 
 import { CollapseIcon, ExpandIcon, MapPinIcon, TransactionIcon } from '../icons';
 
 import { formatCount, formatUsdc, placeLocation, placeTitle } from './format';
+import { EARN_TOOLTIP } from './parts';
 import { useWorldSceneCounts } from './useWorldSceneCounts';
 import leaderboard from './LeaderboardTab.module.css';
 import styles from './PayoutsTab.module.css';
 
-const COLUMNS = ['cycle', 'status', 'paid_places', 'amount', 'transaction'] as const;
+const COLUMNS = ['cycle', 'status', 'places', 'amount', 'transaction'] as const;
 
 const ETHERSCAN_TX = 'https://etherscan.io/tx/';
 
@@ -26,6 +29,43 @@ function Usdc({ amount }: { amount: string }) {
       role="cell"
     >
       {t('earn.joined.payouts.table.usdc', { amount: formatUsdc(amount, locale) })}
+    </span>
+  );
+}
+
+function NotEligiblePill() {
+  const [pill, setPill] = useState<HTMLSpanElement | null>(null);
+  return (
+    <Tooltip
+      {...EARN_TOOLTIP}
+      content={t('earn.joined.payouts.table.not_eligible_tooltip', { amount: MIN_PAYOUT_USDC })}
+      anchor={pill}
+    >
+      <span
+        ref={setPill}
+        className={styles.statusPill}
+        data-status="not_eligible"
+        tabIndex={0}
+      >
+        {t('earn.joined.payouts.table.not_eligible')}
+      </span>
+    </Tooltip>
+  );
+}
+
+function StatusPill({ status }: { status: PayoutPlaceStatus }) {
+  return (
+    <span role="cell">
+      {status === 'not_eligible' ? (
+        <NotEligiblePill />
+      ) : (
+        <span
+          className={styles.statusPill}
+          data-status={status}
+        >
+          {t(`earn.joined.payouts.table.${status}`)}
+        </span>
+      )}
     </span>
   );
 }
@@ -88,14 +128,7 @@ function PayoutRows({
             <span className={styles.disclosureLabel}>{formatCycleLabel(payout.cycle, locale)}</span>
           </button>
         </span>
-        <span role="cell">
-          <span
-            className={styles.statusPill}
-            data-status={payout.status}
-          >
-            {t(`earn.joined.payouts.table.${payout.status}`)}
-          </span>
-        </span>
+        <StatusPill status={payout.status} />
         <span
           className={styles.figure}
           role="cell"
@@ -106,7 +139,7 @@ function PayoutRows({
         <TransactionLink hash={payout.transaction_hash} />
       </div>
       {open &&
-        payout.places.map(({ place, amount_usdc }, index) => (
+        payout.places.map(({ place, status, scenes, amount_usdc }, index) => (
           <div
             key={place.id}
             className={styles.placeRow}
@@ -116,7 +149,6 @@ function PayoutRows({
             <div
               className={styles.placeSpan}
               role="cell"
-              aria-colspan={3}
             >
               <div className={leaderboard.placeCell}>
                 <img
@@ -146,6 +178,13 @@ function PayoutRows({
                 </div>
               </div>
             </div>
+            <StatusPill status={status} />
+            <span
+              className={styles.figure}
+              role="cell"
+            >
+              {formatCount(scenes, locale)}
+            </span>
             <Usdc amount={amount_usdc} />
             <span role="cell" />
           </div>
@@ -154,7 +193,7 @@ function PayoutRows({
   );
 }
 
-/** The payouts, one disclosure row per cycle with its paid places; the newest starts open. */
+/** The payouts, one disclosure row per cycle with its places; the newest starts open. */
 export function PayoutsTable({ payouts }: { payouts: Payout[] }) {
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set([payouts[0]?.cycle.id]));
   const sceneCounts = useWorldSceneCounts(

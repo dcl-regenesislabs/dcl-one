@@ -368,9 +368,21 @@
   padding: 4px 8px 4px 6px;
 }
 
-.statusPill[data-status="pending"] {
-  color: var(--danger);
+.statusPill[data-status="pending"],
+.statusPill[data-status="processing"] {
+  color: var(--warning);
   background-color: var(--warning-bg);
+}
+
+.statusPill[data-status="not_eligible"] {
+  color: var(--gray);
+  background-color: var(--palette-whiteTransparent-subtle);
+  cursor: default;
+}
+
+.statusPill:focus-visible {
+  outline: 2px solid var(--palette-info-light);
+  outline-offset: 2px;
 }
 
 .statusPill[data-status="paid"] {
@@ -432,9 +444,8 @@
 }
 
 .placeSpan {
-  grid-column: 1 / 4;
   padding-left: 26px;
-  padding-right: 100px;
+  padding-right: 24px;
 }
 
 .emptyPanel {

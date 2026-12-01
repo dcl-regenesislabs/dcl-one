@@ -103,7 +103,10 @@ export type CreatorFundErrorBody = {
   resend_available_at?: string;
 };
 
-export type PayoutStatus = 'pending' | 'paid';
+export type PayoutStatus = 'pending' | 'processing' | 'paid';
+
+/** A place's share of a payout; `not_eligible` places stayed under the minimum payout. */
+export type PayoutPlaceStatus = PayoutStatus | 'not_eligible';
 
 /** A place as a payout lists it. */
 export type PayoutPlaceRef = Pick<
@@ -111,8 +114,13 @@ export type PayoutPlaceRef = Pick<
   'id' | 'title' | 'image' | 'world' | 'world_name' | 'base_position'
 >;
 
-/** One paid place of a payout; `amount_usdc` is a decimal string. */
-export type PayoutPlace = { place: PayoutPlaceRef; amount_usdc: string };
+/** One place of a payout: `scenes` of it joined the cycle; `amount_usdc` is a decimal string. */
+export type PayoutPlace = {
+  place: PayoutPlaceRef;
+  status: PayoutPlaceStatus;
+  scenes: number;
+  amount_usdc: string;
+};
 
 /** A cycle's payout (mock only): `amount_usdc` sums `places`; `transaction_hash` is set once `paid`. */
 export type Payout = {

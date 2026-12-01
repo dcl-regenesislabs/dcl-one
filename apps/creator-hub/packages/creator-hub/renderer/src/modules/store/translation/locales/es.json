@@ -15,7 +15,7 @@
     },
     "creator_fund_banner": {
       "title": "Creator Fund: Gana en Decentraland",
-      "description": "Atrae jugadores, haz que sigan jugando y cobra.",
+      "description": "Atrae jugadores, haz que sigan jugando y cobra en USDC.",
       "cta": "Más información",
       "close": "Cerrar"
     },
@@ -2006,19 +2006,22 @@
           "label": "Pagos",
           "cycle": "Ciclo",
           "status": "Estado",
-          "paid_places": "Lugares pagados",
+          "places": "Lugares",
           "amount": "Monto",
           "transaction": "Transacción",
           "pending": "Pendiente",
           "paid": "Pagado",
+          "processing": "Procesando",
+          "not_eligible": "No elegible",
+          "not_eligible_tooltip": "No hubo suficiente actividad en el ciclo para alcanzar el pago mínimo de {amount} USDC.",
           "usdc": "{amount} USDC",
           "view_transaction": "Ver la transacción en Etherscan"
         },
         "locked": "La configuración de la billetera de pagos se habilita el 25 de noviembre",
         "empty": {
           "title": "¡Tu camino de recompensas empieza aquí!",
-          "first_payout": "Tu primer pago llegará cuando termine el ciclo {cycle}.",
-          "body": "¡Sigue construyendo, reúne a los jugadores y crea experiencias a las que quieran volver!"
+          "first_payout": "Tu primer pago se hará cuando termine tu primer ciclo elegible.",
+          "processing": "Los pagos se están procesando y se pagarán antes del {date}."
         },
         "add": {
           "title": "Agregar billetera de pagos",

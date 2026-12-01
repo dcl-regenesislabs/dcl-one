@@ -337,7 +337,6 @@ describe('creatorFund slice', () => {
         expect(selectors.getLatestClosedCycle(state)).toBeNull();
         expect(selectors.getMyPlacesCycles(state)).toEqual([]);
         expect(selectors.getFirstCycle(state)?.id).toBe(1);
-        expect(selectors.getFirstPayoutCycle(state)?.id).toBe(1);
       });
     });
 
@@ -658,24 +657,6 @@ describe('creatorFund slice', () => {
       await pending;
 
       expect(store.getState().creatorFund.payoutWallet.data).toBeNull();
-    });
-  });
-
-  describe('when naming the cycle of the first payout', () => {
-    it.each([
-      ['the running cycle', [CLOSED_OLD, RUNNING, UPCOMING], RUNNING],
-      [
-        'the next upcoming cycle when none runs',
-        [cycle(6, '2026-12-01', '2026-12-16', 'upcoming'), UPCOMING],
-        UPCOMING,
-      ],
-      ['nothing when there is neither', [CLOSED_OLD], null],
-    ])('should pick %s', async (_name, cycles, expected) => {
-      vi.mocked(api.getCycles).mockResolvedValue(ok({ cycles }));
-
-      await store.dispatch(actions.fetchCycles());
-
-      expect(selectors.getFirstPayoutCycle(store.getState())).toEqual(expected);
     });
   });
 

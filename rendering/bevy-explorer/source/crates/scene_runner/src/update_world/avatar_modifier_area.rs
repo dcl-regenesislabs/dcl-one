@@ -11,7 +11,7 @@ use common::{
         PlayerModifiers, PrimaryPlayerRes, PrimaryUser,
     },
 };
-use comms::{global_crdt::ForeignPlayer, BlockedOrBanned, Transport};
+use comms::{global_crdt::ForeignPlayer, BlockedOrBanned, InRefusedScene, Transport};
 use dcl_component::{
     proto_components::sdk::components::{
         pb_input_modifier, AvatarControlType, AvatarModifierType, PbAvatarModifierArea,
@@ -434,18 +434,23 @@ pub(crate) fn update_avatar_modifier_area(
 
 // The primary user's visibility is managed by user_input::manage_player_visibility.
 // Pulse supplies the avatar pose. Other transports can keep the player in their rosters
-// for voice and room messages while the avatar and its nametag are hidden.
+// for voice and room messages while the avatar and its nametag are hidden. A player in a scene
+// that refuses the local user is hidden with the place, though still heard.
 fn manage_foreign_player_visibility(
     mut players: Query<(
         &mut Visibility,
         &ForeignPlayer,
         &PlayerModifiers,
         Has<BlockedOrBanned>,
+        Has<InRefusedScene>,
     )>,
     transports: Query<&Transport>,
 ) {
-    for (mut visibility, player, modifiers, moderated) in &mut players {
-        let visible = !moderated && !modifiers.hide && player.has_pulse_transport(&transports);
+    for (mut visibility, player, modifiers, moderated, in_refused_scene) in &mut players {
+        let visible = !moderated
+            && !in_refused_scene
+            && !modifiers.hide
+            && player.has_pulse_transport(&transports);
         visibility.set_if_neq(if visible {
             Visibility::Inherited
         } else {
@@ -613,6 +618,13 @@ mod tests {
         app.world_mut()
             .entity_mut(player)
             .remove::<BlockedOrBanned>();
+        app.world_mut().entity_mut(player).insert(InRefusedScene);
+        app.update();
+        assert_eq!(visibility(&app), Visibility::Hidden);
+
+        app.world_mut()
+            .entity_mut(player)
+            .remove::<InRefusedScene>();
         app.world_mut()
             .get_mut::<PlayerModifiers>(player)
             .unwrap()

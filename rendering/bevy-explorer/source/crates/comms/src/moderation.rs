@@ -256,9 +256,8 @@ pub struct SceneRoomModeration {
     pub scene_admins: HashSet<Address>,
 }
 
-/// Marks a remote player the local user must neither see nor hear: blocked either way, banned
-/// from the current scene's room, or standing in a scene that refuses the local user
-/// ([`InRefusedScene`]). `ban_block` keeps it current. While it is present the player's
+/// Marks a remote player the local user must neither see nor hear: blocked either way, or banned
+/// from the current scene's room. `ban_block` keeps it current. While it is present the player's
 /// avatar, nametag and attachments are hidden and their nearby voice is not subscribed (a call
 /// still carries them); anything else that must leave the player out reads this marker rather
 /// than deciding again.
@@ -266,9 +265,10 @@ pub struct SceneRoomModeration {
 pub struct BlockedOrBanned;
 
 /// Marks a remote player standing on a parcel of a scene that refuses the local user as banned.
-/// The scene runner keeps it current, since it knows which scene holds a parcel; `ban_block`
-/// hides such a player with [`BlockedOrBanned`], so a banned user sees neither the place nor the
-/// people in it.
+/// The scene runner keeps it current, since it knows which scene holds a parcel. Their avatar,
+/// and with it what shows over their head, is hidden, so a banned user sees neither the place nor
+/// the people in it. Unlike [`BlockedOrBanned`] it leaves voice and Nearby chat alone: the ban is
+/// the scene's, and the island still carries the player both ways, as in Unity Explorer.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct InRefusedScene;
 

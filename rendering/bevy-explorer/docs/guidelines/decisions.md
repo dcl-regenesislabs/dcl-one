@@ -624,10 +624,13 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   divergence: an owner who bans a player keeps the place from them, and refused scene scripts
   do not run while the player is nearby. The place goes whole: a refused scene has no near or
   far stand-in (`scene_lod`), which would otherwise show its models and block the player for as
-  long as the ban stands, and the remote players standing on its parcels are hidden
-  (`InRefusedScene`, read into `BlockedOrBanned`), since they reach the client through the
-  island and not through the room that refused it; Unity Explorer shows both. A player who
-  walks out of the scene shows again. Imposter tiles, drawn from 100 m, still include a refused
+  long as the ban stands, and the avatars of the remote players standing on its parcels are
+  hidden (`InRefusedScene`), since they reach the client through the island and not through
+  the room that refused it; Unity Explorer shows both. A player who walks out of the scene
+  shows again. Comms follow Unity Explorer: the gatekeeper keeps the banned player out of the
+  scene room, and the island carries them both ways, so they still hear and read the Nearby
+  voice and chat of the players in the scene, while the clients in the scene drop theirs by
+  the room's ban list (`is_addr_banned_in_scene`, `BlockedOrBanned`). Imposter tiles, drawn from 100 m, still include a refused
   scene: they are baked across scenes. The ban is learnt only from the refusal of the scene
   the player stands on, so a banned player still sees the scene from a neighbouring parcel until
   they first step onto it in each wallet and realm session. A later platform refusal is

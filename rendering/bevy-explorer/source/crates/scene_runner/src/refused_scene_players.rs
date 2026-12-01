@@ -2,8 +2,9 @@
 //!
 //! A scene or world ban unloads the scene for the banned player (`process_scene_lifecycle`), and
 //! the people in it go with the place: they reach this client through the island, not through the
-//! scene room that refused it, so nothing else would hide them. This marks them; `ban_block`
-//! hides whoever carries the mark (`comms::BlockedOrBanned`).
+//! scene room that refused it, so nothing else would hide them. This marks them; their avatar is
+//! hidden while the mark stands (`update_world::avatar_modifier_area`), their voice and Nearby
+//! chat are not.
 
 use bevy::prelude::*;
 use common::structs::{PlayerAddress, PrimaryUser};

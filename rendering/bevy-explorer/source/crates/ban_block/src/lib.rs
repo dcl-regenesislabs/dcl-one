@@ -22,7 +22,7 @@ use bevy::{
     },
     platform::collections::HashSet,
 };
-use comms::{global_crdt::ForeignPlayer, BlockedOrBanned, InRefusedScene};
+use comms::{global_crdt::ForeignPlayer, BlockedOrBanned};
 use serde::Serialize;
 use social::SocialClient;
 use wallet::Wallet;
@@ -49,23 +49,17 @@ fn hides_player(blocks: &Blocks, room: &SceneRoomView, addr: Address) -> bool {
     blocks.is_blocked_either_way(addr) || room.is_addr_banned_in_scene(addr)
 }
 
-/// Keeps [`BlockedOrBanned`] on exactly the remote players [`hides_player`] answers for and
-/// those standing in a scene that refuses the local user ([`InRefusedScene`], which the scene
-/// runner keeps), so they disappear on a block or ban and come back when it is lifted.
+/// Keeps [`BlockedOrBanned`] on exactly the remote players [`hides_player`] answers for, so they
+/// disappear on a block or ban and come back when it is lifted.
 fn mark_hidden_players(
     mut commands: Commands,
     ban_block: BanBlock,
-    players: Query<(
-        Entity,
-        &ForeignPlayer,
-        Has<InRefusedScene>,
-        Has<BlockedOrBanned>,
-    )>,
+    players: Query<(Entity, &ForeignPlayer, Has<BlockedOrBanned>)>,
 ) {
     let blocks = ban_block.blocks();
     let room = ban_block.scene_room();
-    for (entity, player, in_refused_scene, hidden) in &players {
-        let hide = in_refused_scene || hides_player(&blocks, &room, player.address);
+    for (entity, player, hidden) in &players {
+        let hide = hides_player(&blocks, &room, player.address);
         match (hide, hidden) {
             (true, false) => {
                 commands.entity(entity).try_insert(BlockedOrBanned);

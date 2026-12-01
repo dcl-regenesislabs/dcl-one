@@ -93,3 +93,6 @@ library/ui/assets/**/*.webp filter=lfs diff=lfs merge=lfs -text
 rendering/bevy-explorer/source/movement-scene/**/*.[gG][lL][bB] filter=lfs diff=lfs merge=lfs -text
 rendering/bevy-explorer/source/movement-scene/**/*.[pP][nN][gG] filter=lfs diff=lfs merge=lfs -text
 rendering/bevy-explorer/source/movement-scene/**/*.[wW][aA][vV] filter=lfs diff=lfs merge=lfs -text
+# Read by sh and awk, including Git Bash on Windows, so they keep LF line endings.
+tooling/doctor-dcl.sh text eol=lf
+tooling/versions.toml text eol=lf

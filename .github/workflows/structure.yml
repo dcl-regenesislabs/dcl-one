@@ -48,6 +48,7 @@ jobs:
           rustc +1.99.1 --edition 2021 -o "$RUNNER_TEMP/doctor-dcl" tooling/doctor-dcl.rs
           "$RUNNER_TEMP/doctor-dcl" pins
       - name: Validate backend module layers
+        if: success() || failure()
         run: bash services/catalyst/scripts/check-module-dag.sh
       - name: Check UI standards
         if: success() || failure()

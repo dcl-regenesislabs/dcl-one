@@ -24,7 +24,7 @@ case ":$PATH:" in
 esac
 
 # The rust-script version tooling/versions.toml pins.
-rust_script_version=$(awk '/^\[/ { in_tool = ($0 == "[tools.rust-script]") }
+rust_script_version=$(awk '{ sub(/\r$/, "") } /^\[/ { in_tool = ($0 == "[tools.rust-script]") }
   in_tool && $1 == "version" { gsub(/"/, "", $3); print $3; exit }' "$DCL_ONE_ROOT/tooling/versions.toml")
 
 if ! command -v rust-script > /dev/null 2>&1; then
@@ -47,6 +47,16 @@ if ! command -v rust-script > /dev/null 2>&1; then
       echo "doctor-dcl: cargo is still not on PATH; open a new shell and run this again" >&2
       exit 1
     }
+  fi
+  if [ -z "$rust_script_version" ]; then
+    echo 'doctor-dcl: tooling/versions.toml names no rust-script version' >&2
+    exit 1
+  fi
+  if ! command -v cc > /dev/null 2>&1; then
+    case $(uname -s) in
+      Darwin) echo 'cargo install links with a C compiler, which is not installed: run xcode-select --install first.' ;;
+      Linux) echo 'cargo install links with a C compiler, which is not installed: install build-essential (or your distribution'"'"'s gcc) first.' ;;
+    esac
   fi
   rust_script_install="cargo install rust-script --version $rust_script_version --locked"
   if ! ask 'doctor-dcl needs rust-script, which is not installed.' "$rust_script_install"; then

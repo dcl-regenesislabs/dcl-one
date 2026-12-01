@@ -6,6 +6,11 @@
 //! Run it through `tooling/doctor-dcl.sh` (or `tooling/doctor-dcl.ps1`), which installs
 //! rust-script first when it is missing, or with `make doctor`. It uses only the standard
 //! library, so CI compiles it with `rustc` alone.
+//!
+//! ```cargo
+//! [package]
+//! edition = "2021"
+//! ```
 
 use std::collections::BTreeMap;
 use std::env;
@@ -121,6 +126,27 @@ struct Copy {
     files: Vec<String>,
     exclude: Vec<String>,
     pattern: String,
+    /// `suffix`: the copy holds the end of the version (`2026-04-15` of `nightly-2026-04-15`).
+    part: Option<String>,
+    /// The character the copy writes between the version's parts instead of '.'.
+    separator: Option<String>,
+}
+
+impl Copy {
+    fn agrees(&self, value: &str, version: &str) -> bool {
+        let value = match &self.separator {
+            Some(separator) => value.replace(separator.as_str(), "."),
+            None => value.to_string(),
+        };
+        match self.part.as_deref() {
+            Some("suffix") => {
+                version == value
+                    || version.ends_with(&format!("-{value}"))
+                    || version.ends_with(&format!("+{value}"))
+            }
+            _ => agrees(&value, version),
+        }
+    }
 }
 
 /// How a found version is compared with the pin.
@@ -167,6 +193,8 @@ impl Manifest {
                     files: list("files")?,
                     exclude: list("exclude")?,
                     pattern: string("pattern")?.ok_or("a [[copies]] entry has no pattern")?,
+                    part: string("part")?,
+                    separator: string("separator")?,
                 });
             } else if let Some(name) = header.strip_prefix("tools.") {
                 let version = string("version")?.ok_or(format!("[{header}] has no version"))?;
@@ -462,12 +490,20 @@ impl Tool {
         }
     }
 
-    /// The install command for this platform, with its placeholders filled.
+    /// The install command for this platform, with its placeholders filled. None when there is
+    /// none, or when the CEF directory it would name holds a character a shell reads.
     fn install_command(&self) -> Option<String> {
         let command = self
             .install
             .get(env::consts::OS)
             .or(self.install.get("any"))?;
+        let cef_dir = cef_directory()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if command.contains("{cef_dir}") && cef_dir.contains(['"', '\'', '$', '`', '%', '!', '\n'])
+        {
+            return None;
+        }
         Some(self.fill(command))
     }
 
@@ -492,8 +528,17 @@ impl Tool {
 // ---------------------------------------------------------------------------------------------
 // Commands
 
+/// Inside a Nix development shell the flake supplies the tools, so its versions, not the
+/// manifest's installs, decide what is found.
+fn in_nix_shell() -> bool {
+    env::var_os("IN_NIX_SHELL").is_some()
+}
+
 fn check(root: &Path, manifest: &Manifest, selection: &[String]) -> ExitCode {
     let here = manifest.here();
+    if in_nix_shell() {
+        println!("Inside a Nix shell: its flake supplies these tools; leave the shell to check this machine's.\n");
+    }
     if let Some(name) = selection
         .iter()
         .find(|name| !manifest.is_area(name) && !here.iter().any(|t| &t.name == *name))
@@ -554,6 +599,10 @@ fn install(root: &Path, manifest: &Manifest, names: &[String]) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+    if in_nix_shell() {
+        eprintln!("doctor-dcl: inside a Nix shell the flake supplies the tools; leave the shell to install on this machine");
+        return ExitCode::from(2);
+    }
     let everything = names.iter().any(|name| name == "all");
     let unknown: Vec<&String> = names
         .iter()
@@ -601,17 +650,7 @@ fn install(root: &Path, manifest: &Manifest, names: &[String]) -> ExitCode {
             failed = true;
             continue;
         }
-        let shell = if env::consts::OS == "windows" {
-            ["cmd", "/C"]
-        } else {
-            ["sh", "-c"]
-        };
-        match Command::new(shell[0])
-            .arg(shell[1])
-            .arg(&command)
-            .current_dir(root)
-            .status()
-        {
+        match shell(&command).current_dir(root).status() {
             Ok(exit) if exit.success() => {
                 add_cargo_bin_to_path();
                 let (after, found) = tool.status(root);
@@ -686,7 +725,7 @@ fn pins(root: &Path, manifest: &Manifest) -> ExitCode {
                 *found_in.entry(path).or_default() += 1;
                 let line = text[..offset].matches('\n').count() + 1;
                 match value {
-                    Some(value) if versions.iter().any(|version| agrees(&value, version)) => {
+                    Some(value) if versions.iter().any(|version| copy.agrees(&value, version)) => {
                         agreeing += 1
                     }
                     Some(value) => {
@@ -1020,7 +1059,7 @@ fn cef_build() -> Found {
 
 /// The build in archive.json's distribution name: cef_binary_<build>_<platform>_minimal.tar.bz2.
 fn cef_archive_build(archive: &str) -> Option<&str> {
-    let marker = "\"name\": \"cef_binary_";
+    let marker = "\"cef_binary_";
     let name = archive[archive.find(marker)? + marker.len()..]
         .split('"')
         .next()?;
@@ -1121,6 +1160,24 @@ fn repository_root() -> Option<PathBuf> {
         .ancestors()
         .find(|dir| is_root(dir))
         .map(Path::to_path_buf)
+}
+
+/// The platform shell running `command` as written: sh, or cmd.exe, which gets the line
+/// unescaped because it does not read `\"` escapes.
+fn shell(command: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut shell = Command::new("cmd");
+        shell.arg("/C").raw_arg(command);
+        shell
+    }
+    #[cfg(not(windows))]
+    {
+        let mut shell = Command::new("sh");
+        shell.arg("-c").arg(command);
+        shell
+    }
 }
 
 /// Puts cargo's bin directory on this process's PATH when it exists, so tools that a rustup or
@@ -1281,6 +1338,26 @@ mod tests {
     }
 
     #[test]
+    fn compares_partial_copies() {
+        let copy = |part: Option<&str>, separator: Option<&str>| Copy {
+            tools: vec![],
+            files: vec![],
+            exclude: vec![],
+            pattern: String::new(),
+            part: part.map(str::to_string),
+            separator: separator.map(str::to_string),
+        };
+        assert!(copy(Some("suffix"), None).agrees("2026-04-15", "nightly-2026-04-15"));
+        assert!(!copy(Some("suffix"), None).agrees("2026-05-01", "nightly-2026-04-15"));
+        assert!(copy(Some("suffix"), None).agrees(
+            "g465474a+chromium-139.0.7258.139",
+            "139.0.40+g465474a+chromium-139.0.7258.139"
+        ));
+        assert!(copy(None, Some("_")).agrees("0_2_114", "0.2.114"));
+        assert!(!copy(None, Some("_")).agrees("0_2_113", "0.2.114"));
+    }
+
+    #[test]
     fn compares_versions() {
         assert!(agrees("24", "24.16.0") && agrees("24.16.0", "24") && agrees("1.99.1", "1.99.1"));
         assert!(
@@ -1300,6 +1377,11 @@ mod tests {
             Some("139.0.40+g465474a+chromium-139.0.7258.139")
         );
         assert_eq!(cef_archive_build("{}"), None);
+        let nix = r#"{"name":"cef_binary_139.0.40+g465474a+chromium-139.0.7258.139_linux64_minimal.tar.bz2","type":"minimal"}"#;
+        assert_eq!(
+            cef_archive_build(nix),
+            Some("139.0.40+g465474a+chromium-139.0.7258.139")
+        );
     }
 
     #[test]

@@ -26,7 +26,9 @@
 # pattern starting with `^` matches at the start of a line only, after its indentation; one
 # quote after the text before {version} is skipped. With no text after {version}, the version
 # ends at the first character outside letters, digits, '.', '_' and '-'. A version and a
-# shorter one agree when one extends the other by dotted parts (24 and 24.16.0).
+# shorter one agree when one extends the other by dotted parts (24 and 24.16.0). A copy with
+# `part = "suffix"` holds the end of the version after a '-' or '+'; `separator` names the
+# character a copy writes between the version's parts instead of '.'.
 
 [areas]
 core = "every area: Git, Python, Node, pnpm, rustup"
@@ -256,6 +258,40 @@ files = ["apps/bevy-explorer/README.md"]
 pattern = "Web also needs `{version}`"
 
 [[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["rendering/avatar-preview/README.md"]
+pattern = "Explorer's toolchain (`{version}`)"
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["rendering/bevy-explorer/docs/guidelines/bevy-fork.md"]
+pattern = "web build pins `{version}`"
+
+[[copies]]
+tools = ["rust"]
+files = ["rendering/bevy-explorer/docs/guidelines/bevy-fork.md"]
+pattern = "The native builds pin {version}"
+
+# The Nix development shells.
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["flake.nix"]
+pattern = 'rust-bin.nightly."{version}"'
+part = "suffix"
+
+[[copies]]
+tools = ["wasm-bindgen"]
+files = ["flake.nix"]
+pattern = "wasm-bindgen-cli_{version}"
+separator = "_"
+
+[[copies]]
+tools = ["cef"]
+files = ["infra/packages/bevy-explorer-native.nix"]
+pattern = "cef_binary_${cefVersion}+{version}_linux64"
+part = "suffix"
+
+[[copies]]
 tools = ["pnpm"]
 files = ["**/package.json"]
 # Test fixtures hold the versions their tests need.
@@ -270,6 +306,8 @@ files = [
   "rendering/bevy-explorer/source/justfile",
   "library/js-sdk-toolchain/scripts/helpers.ts",
   "rendering/bevy-explorer/docs/guidelines/running.md",
+  "rendering/bevy-explorer/source/readme.md",
+  "rendering/bevy-explorer/source/movement-scene/README.md",
 ]
 pattern = "corepack pnpm@{version}"
 
@@ -278,6 +316,7 @@ tools = ["pnpm"]
 files = ["apps/bevy-explorer/build-web.py"]
 pattern = "'pnpm@{version}'"
 
+# package-manager-check.py also checks the pin's integrity (PNPM_SHA512) in every project.
 [[copies]]
 tools = ["pnpm"]
 files = ["tooling/package-manager-check.py"]
@@ -338,7 +377,7 @@ pattern = "BUILD = '{version}'"
 
 [[copies]]
 tools = ["wasm-bindgen"]
-files = ["rendering/bevy-explorer/source/Cargo.lock"]
+files = ["rendering/bevy-explorer/source/Cargo.lock", "rendering/avatar-preview/Cargo.lock"]
 pattern = "name = \"wasm-bindgen\"\nversion = \"{version}\""
 
 [[copies]]

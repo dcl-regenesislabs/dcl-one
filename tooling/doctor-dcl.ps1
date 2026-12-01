@@ -26,7 +26,11 @@ if ((Test-Path $cargoBin) -and -not (($env:PATH -split [regex]::Escape($separato
 
 # The rust-script version tooling/versions.toml pins.
 $manifest = Get-Content -Raw (Join-Path $here 'versions.toml')
-$rustScriptVersion = [regex]::Match($manifest, '(?ms)^\[tools\.rust-script\].*?^version = "([^"]+)"').Groups[1].Value
+$rustScriptVersion = [regex]::Match($manifest, '(?ms)^\[tools\.rust-script\]\r?$.*?^version = "([^"]+)"').Groups[1].Value
+if (-not $rustScriptVersion) {
+    [Console]::Error.WriteLine('doctor-dcl: tooling/versions.toml names no rust-script version')
+    exit 1
+}
 
 if (-not (Test-Command 'rust-script')) {
     if (-not (Test-Command 'cargo')) {

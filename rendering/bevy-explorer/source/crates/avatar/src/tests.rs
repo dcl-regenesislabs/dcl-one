@@ -1650,6 +1650,10 @@ fn silent_sound() -> bevy_kira_audio::AudioSource {
 #[cfg(feature = "explorer")]
 const PROP_SCENE: &str = "bafyscene";
 
+/// Another scene the prop tests' player can be in.
+#[cfg(feature = "explorer")]
+const OTHER_SCENE: &str = "bafyother";
+
 /// The emote of `PROP_SCENE`'s file with content hash `content`.
 #[cfg(feature = "explorer")]
 fn prop_scene_emote(content: &str) -> EmoteUrn {
@@ -1677,15 +1681,55 @@ fn preload_prop(world: &mut World, content: &str, gltf: Handle<Gltf>) -> Entity 
 /// out.
 #[cfg(feature = "explorer")]
 fn set_in_prop_scene(world: &mut World, inside: bool) {
+    set_in_scene(world, PROP_SCENE, inside);
+}
+
+/// Put the player in the portable experience `hash` (so in it wherever it is), or take it out.
+#[cfg(feature = "explorer")]
+fn set_in_scene(world: &mut World, hash: &str, inside: bool) {
     use scene_runner::initialize_scene::{PortableScenes, PortableSource};
 
     let mut portables = world.resource_mut::<PortableScenes>();
     if inside {
-        let source = PortableSource::new(PROP_SCENE.to_owned(), None, None, false);
-        portables.insert(PROP_SCENE.to_owned(), source);
+        let source = PortableSource::new(hash.to_owned(), None, None, false);
+        portables.insert(hash.to_owned(), source);
     } else {
-        portables.remove(PROP_SCENE);
+        portables.remove(hash);
     }
+}
+
+/// A live scene `hash`, the player not in it yet.
+#[cfg(feature = "explorer")]
+fn spawn_live_scene(world: &mut World, hash: &str) -> Entity {
+    use dcl_types::SceneId;
+    use scene_runner::initialize_scene::LiveScenes;
+
+    let scene = world.spawn_empty().id();
+    let context = RendererSceneContext::new(
+        SceneId(scene),
+        hash.to_owned(),
+        String::new(),
+        true,
+        0,
+        String::new(),
+        IVec2::ZERO,
+        default(),
+        Vec::new(),
+        default(),
+        Vec::new(),
+        scene,
+        0.0,
+        false,
+        "",
+        false,
+        false,
+    );
+    world.entity_mut(scene).insert(context);
+    world
+        .resource_mut::<LiveScenes>()
+        .scenes
+        .insert(hash.to_owned(), scene);
+    scene
 }
 
 /// The play systems.
@@ -1725,7 +1769,6 @@ fn app_with_emote_player() -> (App, Entity, Entity) {
 /// does, and the player in `PROP_SCENE`.
 #[cfg(feature = "explorer")]
 fn app_with_prop_emote_player() -> (App, Entity, Entity) {
-    use dcl_types::SceneId;
     use scene_runner::initialize_scene::{LiveScenes, PortableScenes, ScenePointers};
 
     let (mut app, player, body) = app_with_emote_player();
@@ -1734,31 +1777,7 @@ fn app_with_prop_emote_player() -> (App, Entity, Entity) {
         .init_resource::<ScenePointers>()
         .add_systems(Update, animate::keep_preloaded_props.after(Play));
     let world = app.world_mut();
-    let scene = world.spawn_empty().id();
-    let context = RendererSceneContext::new(
-        SceneId(scene),
-        PROP_SCENE.to_owned(),
-        String::new(),
-        true,
-        0,
-        String::new(),
-        IVec2::ZERO,
-        default(),
-        Vec::new(),
-        default(),
-        Vec::new(),
-        scene,
-        0.0,
-        false,
-        "",
-        false,
-        false,
-    );
-    world.entity_mut(scene).insert(context);
-    world
-        .resource_mut::<LiveScenes>()
-        .scenes
-        .insert(PROP_SCENE.to_owned(), scene);
+    spawn_live_scene(world, PROP_SCENE);
     set_in_prop_scene(world, true);
     (app, player, body)
 }
@@ -1976,12 +1995,19 @@ fn the_next_request_of_a_preloaded_prop_clip_starts_on_its_frame_too() {
     assert_starts_with_its_prop(app.world_mut(), body, &glide);
 }
 
-/// the player keeps a copy only while it is in the scene that preloads the GLB; the copy is made
-/// once the GLB loads, and goes with the preload
+/// the player keeps a copy only while it is in the scene that preloads the GLB, or left it a moment
+/// ago; the copy is made once the GLB loads, and goes with the preload
 #[cfg(feature = "explorer")]
 #[test]
 fn the_hidden_prop_copy_follows_the_preload_and_the_players_scene() {
+    use bevy::time::TimeUpdateStrategy;
+
     let (mut app, player, _) = app_with_prop_emote_player();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+        200,
+    )));
+    spawn_live_scene(app.world_mut(), OTHER_SCENE);
+    set_in_scene(app.world_mut(), OTHER_SCENE, true);
     // the scene preloads the GLB while it still loads
     let handle = app.world().resource::<Assets<Gltf>>().reserve_handle();
     let preload = preload_prop(app.world_mut(), "glider", handle.clone());
@@ -2008,11 +2034,13 @@ fn the_hidden_prop_copy_follows_the_preload_and_the_players_scene() {
     );
 
     set_in_prop_scene(app.world_mut(), false);
-    app.update();
+    for _ in 0..30 {
+        app.update();
+    }
     assert_eq!(
         hidden_copies(app.world_mut(), player),
         0,
-        "gone once the player leaves the scene"
+        "gone a while after the player leaves the scene"
     );
 
     set_in_prop_scene(app.world_mut(), true);
@@ -2221,7 +2249,7 @@ fn a_scene_gets_at_most_sixteen_prop_copies() {
         app.world_mut(),
         (0..20).map(|prop| format!("glider{prop:02}")),
     );
-    for _ in 0..3 {
+    for _ in 0..10 {
         app.update();
     }
 
@@ -2241,7 +2269,7 @@ fn a_late_load_of_a_prop_that_sorts_first_leaves_the_copies_made() {
         app.world_mut(),
         (1..=16).map(|prop| format!("glider{prop:02}")),
     );
-    for _ in 0..3 {
+    for _ in 0..10 {
         app.update();
     }
     let made = copy_wrappers(app.world_mut(), player);
@@ -2276,7 +2304,7 @@ fn a_prop_past_the_sixteen_spawns_when_asked_for() {
         app.world_mut(),
         (0..=16).map(|prop| format!("glider{prop:02}")),
     );
-    for _ in 0..3 {
+    for _ in 0..10 {
         app.update();
     }
     assert_eq!(hidden_copies(app.world_mut(), player), 16);
@@ -2321,7 +2349,7 @@ fn a_prop_preloaded_twice_takes_one_of_the_sixteen_places() {
     preload_prop(world, "glider00", gltf.clone());
     preload_prop(world, "glider00", gltf);
     preload_props(world, (1..16).map(|prop| format!("glider{prop:02}")));
-    for _ in 0..3 {
+    for _ in 0..10 {
         app.update();
     }
 
@@ -2550,4 +2578,113 @@ fn a_preloaded_prop_that_fails_to_load_frees_its_place() {
     }
 
     assert_eq!(hidden_copies(app.world_mut(), player), 16);
+}
+
+/// between scenes (a teleport: the player is in none) the copies stay as they are, and the
+/// player back in the scene has the same copies
+#[cfg(feature = "explorer")]
+#[test]
+fn the_prop_copies_stay_while_the_player_is_in_no_scene() {
+    let (mut app, player, _) = app_with_prop_emote_player();
+    let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
+    preloaded_and_up(&mut app, "glider", gltf);
+    let made = copy_wrappers(app.world_mut(), player);
+    assert_eq!(made.len(), 1);
+
+    set_in_prop_scene(app.world_mut(), false);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(
+        copy_wrappers(app.world_mut(), player),
+        made,
+        "the copy stays"
+    );
+
+    set_in_prop_scene(app.world_mut(), true);
+    app.update();
+    assert_eq!(
+        copy_wrappers(app.world_mut(), player),
+        made,
+        "and is the one the scene has"
+    );
+}
+
+/// the copies of a scene the player left stay a few seconds, so walking back over the boundary
+/// finds them as they are, and go after that
+#[cfg(feature = "explorer")]
+#[test]
+fn a_left_scenes_prop_copies_stay_a_few_seconds() {
+    use bevy::time::TimeUpdateStrategy;
+
+    let (mut app, player, _) = app_with_prop_emote_player();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+        200,
+    )));
+    spawn_live_scene(app.world_mut(), OTHER_SCENE);
+    set_in_scene(app.world_mut(), OTHER_SCENE, true);
+    let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
+    preloaded_and_up(&mut app, "glider", gltf);
+    let made = copy_wrappers(app.world_mut(), player);
+    assert_eq!(made.len(), 1);
+
+    // into the other scene, and back a second later
+    set_in_prop_scene(app.world_mut(), false);
+    for _ in 0..5 {
+        app.update();
+    }
+    assert_eq!(
+        copy_wrappers(app.world_mut(), player),
+        made,
+        "the copy stays a while"
+    );
+    set_in_prop_scene(app.world_mut(), true);
+    app.update();
+    assert_eq!(
+        copy_wrappers(app.world_mut(), player),
+        made,
+        "and is the one the scene has back"
+    );
+
+    set_in_prop_scene(app.world_mut(), false);
+    for _ in 0..50 {
+        app.update();
+    }
+    assert_eq!(
+        hidden_copies(app.world_mut(), player),
+        0,
+        "ten seconds later it is gone"
+    );
+}
+
+/// the copies are made two a frame, so a scene's preloads do not hold up the other spawns of the
+/// frame; a clip asked for meanwhile spawns its prop when asked for, as one with no copy does
+#[cfg(feature = "explorer")]
+#[test]
+fn prop_copies_are_made_two_a_frame() {
+    let (mut app, player, body) = app_with_prop_emote_player();
+    // the player has its copies
+    app.update();
+    preload_props(
+        app.world_mut(),
+        (0..16).map(|prop| format!("glider{prop:02}")),
+    );
+    app.update();
+    assert_eq!(hidden_copies(app.world_mut(), player), 2, "the first frame");
+
+    let last = prop_scene_emote("glider15");
+    request_emote(&mut app, player, &last);
+    app.update();
+    app.update();
+    assert_starts_with_its_prop(app.world_mut(), body, &last);
+    assert_eq!(hidden_copies(app.world_mut(), player), 6, "two a frame");
+
+    for _ in 0..5 {
+        app.update();
+    }
+    assert_eq!(
+        hidden_copies(app.world_mut(), player),
+        16,
+        "in eight frames"
+    );
 }

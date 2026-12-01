@@ -22,6 +22,15 @@ use super::{scene_emote_hashes, spawn_hidden_prop, AvatarAnimPlayer, PlayParams}
 /// spawn on request, a frame late.
 const PRELOADED_PROPS_PER_SCENE: usize = 16;
 
+/// The most copies made in a frame: each is a scene instance spawned with the frame's other
+/// scene instances (scene models, wearables, a clip's prop), so a scene's preloads do not hold
+/// those up. A prop a clip asks for spawns on request whatever the copies wait for.
+const PROP_COPIES_PER_FRAME: usize = 2;
+
+/// How long the copies of a scene the player left stay, in seconds: walking back over the
+/// boundary finds them as they are.
+const LEFT_SCENE_SECONDS: f64 = 5.0;
+
 /// The player's hidden copies of the props in the emote GLBs that the scenes it is in preload
 /// (`AssetLoad`), one per GLB, made before a clip asks for one: a clip with a prop then starts on
 /// the frame it is asked for, as a clip without one does, where a prop spawned on request is up a
@@ -32,34 +41,73 @@ const PRELOADED_PROPS_PER_SCENE: usize = 16;
 /// spawns its own.
 #[derive(Component, Default)]
 pub(crate) struct PreloadedProps {
-    /// the scenes the player was in when the copies were last kept
+    /// the scenes the player was last in (none while it is between scenes)
     scenes: HashSet<Entity>,
+    /// the scenes the player left, and when their copies go
+    left: HashMap<Entity, f64>,
+    /// copies wait for a later frame (`PROP_COPIES_PER_FRAME`)
+    unmade: bool,
     copies: HashMap<(String, String), (Entity, InstanceId)>,
 }
 
 impl PreloadedProps {
-    /// Keep a copy of each of `props`, the props of the player's `scenes`, and of nothing else.
+    /// Follow the player into `scenes`, which it is in at `now`: the copies of a scene it left
+    /// stay `LEFT_SCENE_SECONDS`. Whether that changes the scenes whose props it keeps.
+    fn follow(&mut self, scenes: HashSet<Entity>, now: f64) -> bool {
+        let moved = scenes != self.scenes;
+        if moved {
+            for left in self.scenes.difference(&scenes) {
+                self.left.insert(*left, now + LEFT_SCENE_SECONDS);
+            }
+            for scene in &scenes {
+                self.left.remove(scene);
+            }
+            self.scenes = scenes;
+        }
+        let gone = self.left.values().any(|until| *until <= now);
+        if gone {
+            self.left.retain(|_, until| *until > now);
+        }
+        moved || gone
+    }
+
+    /// The scenes whose props the player keeps: the ones it is in, and the ones it left a moment
+    /// ago.
+    fn kept_scenes(&self) -> HashSet<Entity> {
+        self.scenes
+            .iter()
+            .chain(self.left.keys())
+            .copied()
+            .collect()
+    }
+
+    /// Keep a copy of each of `props`, the props of the player's kept scenes, and of nothing
+    /// else: the copies missing are made `PROP_COPIES_PER_FRAME` a frame, by key.
     fn keep(
         &mut self,
         commands: &mut Commands,
         scene_spawner: &mut SceneSpawner,
         avatar: Entity,
-        scenes: HashSet<Entity>,
         props: HashMap<(String, String), Handle<Scene>>,
     ) {
-        self.copies.retain(|key, (wrapper, _)| {
+        self.copies.retain(|key, (wrapper, instance)| {
             let keep = props.contains_key(key);
             if !keep {
+                scene_spawner.despawn_instance(*instance);
                 commands.entity(*wrapper).try_despawn();
             }
             keep
         });
-        for (key, scene) in props {
-            self.copies.entry(key).or_insert_with(|| {
-                spawn_hidden_prop(commands, scene_spawner, scene, DespawnWith(avatar))
-            });
+        let mut missing: Vec<_> = props
+            .into_iter()
+            .filter(|(key, _)| !self.copies.contains_key(key))
+            .collect();
+        missing.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        self.unmade = missing.len() > PROP_COPIES_PER_FRAME;
+        for (key, scene) in missing.into_iter().take(PROP_COPIES_PER_FRAME) {
+            let copy = spawn_hidden_prop(commands, scene_spawner, scene, DespawnWith(avatar));
+            self.copies.insert(key, copy);
         }
-        self.scenes = scenes;
     }
 }
 
@@ -169,11 +217,12 @@ impl ScenePreloads<'_, '_> {
 
 /// Keep the player's `PreloadedProps` to the props the scenes it is in preload: a copy is made for
 /// a GLB that has none (a scene preloads it, it loads, the player comes into the scene, or a clip
-/// took the copy), a GLB that fails to load gives its place to the next, and a copy is dropped
-/// once the player leaves the scene or the scene stops preloading the GLB. All go once the avatar
-/// is no longer the player, and with the avatar (`DespawnWith`). Despawning a wrapper drops its
-/// instance: the scene spawner forgets an instance whose parent is gone. The copies are rebuilt
-/// only on a frame one of those inputs changed; the other frames look up the player's scenes.
+/// took the copy), two a frame, a GLB that fails to load gives its place to the next, and a copy
+/// is dropped `LEFT_SCENE_SECONDS` after the player leaves the scene, or once the scene stops
+/// preloading the GLB. Between scenes (a teleport) the copies stay as they are. All go once the
+/// avatar is no longer the player, and with the avatar (`DespawnWith`). The copies are rebuilt
+/// only on a frame one of those inputs changed or copies wait to be made; the other frames look
+/// up the player's scenes.
 pub(crate) fn keep_preloaded_props(
     mut commands: Commands,
     new_players: Query<
@@ -196,6 +245,7 @@ pub(crate) fn keep_preloaded_props(
     mut failed_gltfs: EventReader<AssetLoadFailedEvent<Gltf>>,
     containing: ContainingScene,
     mut scene_spawner: ResMut<SceneSpawner>,
+    time: Res<Time>,
 ) {
     for player in &new_players {
         commands
@@ -203,7 +253,8 @@ pub(crate) fn keep_preloaded_props(
             .try_insert(PreloadedProps::default());
     }
     for (avatar, props) in &former_players {
-        for (wrapper, _) in props.copies.values() {
+        for (wrapper, instance) in props.copies.values() {
+            scene_spawner.despawn_instance(*instance);
             commands.entity(*wrapper).try_despawn();
         }
         commands.entity(avatar).try_remove::<PreloadedProps>();
@@ -218,15 +269,25 @@ pub(crate) fn keep_preloaded_props(
         })
         .chain(failed_gltfs.read().map(|failed| failed.id))
         .collect();
+    let now = time.elapsed_secs_f64();
     for (avatar, mut props) in &mut players {
         let scenes = containing.get(avatar);
+        if scenes.is_empty() {
+            // between scenes: a teleport, or a scene still loading
+            continue;
+        }
+        // a clip took a copy, or the props are new; read before `follow` changes them
+        let taken = props.is_changed();
+        let moved = props.follow(scenes, now);
+        let kept = props.kept_scenes();
         let changed = preloads_changed
-            || props.is_changed()
-            || scenes != props.scenes
-            || preloads.settled_in(&scenes, &settled);
+            || taken
+            || moved
+            || props.unmade
+            || preloads.settled_in(&kept, &settled);
         if changed {
-            let wanted = preloads.props(&scenes);
-            props.keep(&mut commands, &mut scene_spawner, avatar, scenes, wanted);
+            let wanted = preloads.props(&kept);
+            props.keep(&mut commands, &mut scene_spawner, avatar, wanted);
         }
     }
 }

@@ -11,10 +11,10 @@ import { MemoryRouter, Route, Routes } from "react-router";
 
 import type { AuthIdentity } from "@web-core/auth/identity";
 import { createShopClient, type ShopClient } from "@shop/api/shop";
-import { shopCart, type CartStore } from "../cart/store";
+import { shopCart, ShopWalletProvider } from "@dcl/one-ui/apps/shop/wallet-account";
+import { type CartStore } from "@shop/cart/store";
 import type { EvmAddress } from "@shop/model/address";
 import { ShopOfferProvider, missingOfferRoute, type OfferSource } from "../detail/offers";
-import { ShopWalletProvider } from "../wallet/context";
 import type { ShopWalletHost } from "../wallet/session";
 import type { ShopTransport, TransportRequest } from "@shop/api/signer";
 import { BOOK, ITEM, TOKEN } from "@shop/payment/fixtures";

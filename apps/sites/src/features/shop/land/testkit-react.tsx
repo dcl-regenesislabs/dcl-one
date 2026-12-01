@@ -6,8 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 
 import type { AuthIdentity } from "@web-core/auth/identity";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
-import { createCartStore } from "@ui/shop/cart/store";
-import { ShopWalletProvider } from "@ui/shop/wallet/context";
+import { createCartStore, ShopWalletProvider } from "@dcl/one-ui/apps/shop/wallet-account";
 import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";
 
 export type SessionKind = "signedOut" | "web2" | "web3";

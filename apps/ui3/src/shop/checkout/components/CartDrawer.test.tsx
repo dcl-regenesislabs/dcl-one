@@ -3,7 +3,8 @@ import { MemoryRouter, createRoutesStub, useLocation, useNavigate } from "react-
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createCartDrawer } from "@shop/cart/drawer";
-import { createCartStore, type CartStorage } from "../../cart/store";
+import { createCartStore } from "@dcl/one-ui/apps/shop/wallet-account";
+import { type CartStorage } from "@shop/cart/store";
 import { cartLauncher } from "../../detail/purchase";
 import { evmAddress } from "@shop/model/address";
 import { itemAsset, tokenAsset } from "@shop/model/asset";

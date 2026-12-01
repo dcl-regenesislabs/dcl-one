@@ -7,9 +7,10 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from "re
 import { type ShopClient } from "@shop/api/shop";
 import type { ShopSigner } from "@shop/api/signer";
 import { type OfferFetcher } from "@shop/cart/revalidate";
-import { shopCart, type CartStore } from "../cart/store";
+import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
+import { type CartStore } from "@shop/cart/store";
 import { shopChainReader, type ChainReader } from "./chain/rpc";
-import { pageLocks } from "./lib/web-lock";
+import { pageLocks } from "@web-core/web-lock";
 import { liveResolvers, type SettlementResolvers, type ReceiptWaitOptions } from "@shop/checkout/settlement-resolvers";
 import { shopClient } from "../api/host";
 

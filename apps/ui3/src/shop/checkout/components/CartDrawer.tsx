@@ -7,7 +7,8 @@ import { ShopCartDrawer, type ShopCartDrawerLine } from "@dcl/one-ui";
 import { Link, useLocation } from "react-router";
 
 import { shopCartDrawer, type CartDrawerStore } from "@shop/cart/drawer";
-import { shopCart, useCart, type CartStore } from "../../cart/store";
+import { shopCart, useCart } from "@dcl/one-ui/apps/shop/wallet-account";
+import { type CartStore } from "@shop/cart/store";
 import { DetailCreator } from "../../detail/components/DetailBadges";
 import CategoryFlap from "../../discovery/components/CategoryFlap";
 import { CreditsAmount } from "../../discovery/components/PriceTag";

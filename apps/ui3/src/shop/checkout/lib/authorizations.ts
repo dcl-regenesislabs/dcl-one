@@ -13,7 +13,12 @@ import { decodeExecuteMetaTransaction, isSignatureDeclined, NonceMovedError, pro
 import { shopChainReader, waitForReceipt, type ChainReader } from "../chain/rpc";
 import { sendAndConfirm, TxPendingError, TxRevertedError } from "../chain/wallet";
 import { activeChainId } from "./network";
-import { newAttemptId, pageLocks, webLock } from "./web-lock";
+import { pageLocalStorage } from "@web-core/pageStorage";
+import { createPendingGrantStore, PENDING_GRANT_HOLD_MS, type PendingGrant } from "@shop/checkout/pendingGrant";
+export { PENDING_GRANT_HOLD_MS, type PendingGrant } from "@shop/checkout/pendingGrant";
+import { exactGrantLock } from "@shop/checkout/persistenceKeys";
+export { exactGrantLock } from "@shop/checkout/persistenceKeys";
+import { newAttemptId, pageLocks, webLock } from "@web-core/web-lock";
 import { canPayGasItself, showsWalletConfirmations } from "./wallet-kind";
 
 export enum AuthorizationKind {
@@ -152,20 +157,6 @@ export class GrantInProgressElsewhereError extends AuthorizationPendingError {
   }
 }
 
-/**
- * How long a retry after a lost answer waits before sending the same signed approve again. It only ever allows that
- * check-and-resend: no time lets a recorded grant go.
- */
-export const PENDING_GRANT_HOLD_MS = 60_000;
-const PENDING_GRANT_KEY = "dcl-shop-exact-grant:v2:";
-
-/**
- * An exact grant sent and not seen to land, kept for every tab of this browser and across a restart: the execution it
- * signed (sent again as is it can still run at most once, since it names one nonce), the allowance it sets (`amount`, in
- * wei) and the attempt that made it, the only one that changes or clears it.
- */
-export type PendingGrant = { at: number; attempt: string; amount: string; to: string; data: Hex; nonce: string };
-
 /** The grant could not be recorded before it left, so it was not sent. */
 export class GrantNotRecordedError extends Error {
   constructor() {
@@ -215,45 +206,8 @@ export class ExactGrantUnavailableError extends Error {
 
 const NO_LOCKS = "This browser can't make sure the MANA approval is sent only once, so it wasn't sent.";
 
-function grantStorage(): Storage | null {
-  try {
-    return typeof localStorage !== "undefined" ? localStorage : null;
-  } catch {
-    return null;
-  }
-}
-
-function pendingGrantKey(auth: ShopAuthorization, account: string): string {
-  return `${PENDING_GRANT_KEY}${account.toLowerCase()}:${auth.chainId}:${auth.contractAddress.toLowerCase()}:${auth.spenderAddress.toLowerCase()}`;
-}
-
-/**
- * The Web Lock an exact grant to `auth` by `account` is reconciled and sent under, in every tab: the approval step's and
- * a sale's alike. A sale takes it before its item's lock.
- */
-export function exactGrantLock(auth: ShopAuthorization, account: string): string {
-  return `dcl-shop-exact-grant:${account.toLowerCase()}:${auth.chainId}:${auth.contractAddress.toLowerCase()}:${auth.spenderAddress.toLowerCase()}`;
-}
-
-const digits = (v: unknown): v is string => typeof v === "string" && /^\d+$/.test(v);
-
-/**
- * The exact grant to `auth` this account sent, from any tab, as recorded; whether it can still run is `pendingGrantOpen`'s.
- * A record whose call is not this account's approve of its `amount` to `auth`'s spender, at `auth`'s token, is none: it is
- * no signed call of this code, and nothing would be sent again from it.
- */
-export function readPendingGrant(auth: ShopAuthorization, account: string): PendingGrant | null {
-  try {
-    const raw = grantStorage()?.getItem(pendingGrantKey(auth, account)) ?? null;
-    const g = raw ? (JSON.parse(raw) as Record<string, unknown> | null) : null;
-    if (!g || typeof g.at !== "number" || typeof g.attempt !== "string" || !digits(g.amount)) return null;
-    if (typeof g.to !== "string" || typeof g.data !== "string" || !digits(g.nonce)) return null;
-    const grant: PendingGrant = { at: g.at, attempt: g.attempt, amount: g.amount, to: g.to, data: g.data as Hex, nonce: g.nonce };
-    return signedCallMatches(grant, auth, account) ? grant : null;
-  } catch {
-    return null;
-  }
-}
+const { readPendingGrant, writePendingGrant, replacePendingGrant, clearPendingGrant } = createPendingGrantStore(pageLocalStorage, signedCallMatches);
+export { readPendingGrant };
 
 /** Whether a recorded call is `account`'s relayed approve of the recorded amount to `auth`'s spender, at `auth`'s token. */
 function signedCallMatches(grant: PendingGrant, auth: ShopAuthorization, account: string): boolean {
@@ -261,39 +215,6 @@ function signedCallMatches(grant: PendingGrant, auth: ShopAuthorization, account
   if (!target || grant.to.toLowerCase() !== target.address.toLowerCase()) return false;
   const call = decodeExecuteMetaTransaction(target.metaTx, grant.data);
   return !!call && call.from === account.toLowerCase() && call.functionData.toLowerCase() === encodeAuthorizationCall(auth, true, BigInt(grant.amount)).toLowerCase();
-}
-
-/** Whether the record was kept (written and read back): a grant is sent only once it is. */
-function writePendingGrant(auth: ShopAuthorization, account: string, grant: PendingGrant): boolean {
-  try {
-    const storage = grantStorage();
-    if (!storage) return false;
-    const key = pendingGrantKey(auth, account);
-    const value = JSON.stringify(grant);
-    storage.setItem(key, value);
-    return storage.getItem(key) === value;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Puts `next` in `current`'s place, in one write, only while the record is `current`'s attempt. Should the write fail,
- * `current` stays: callers rely on that (a replacement left at the very nonce it shares with `next` still holds the sale).
- */
-function replacePendingGrant(auth: ShopAuthorization, account: string, current: PendingGrant, next: PendingGrant): boolean {
-  if (readPendingGrant(auth, account)?.attempt !== current.attempt) return false;
-  return writePendingGrant(auth, account, next);
-}
-
-/** Clears the record only while it is `grant`'s attempt: another attempt's stays. */
-function clearPendingGrant(auth: ShopAuthorization, account: string, grant: PendingGrant | null): void {
-  if (!grant) return;
-  try {
-    if (readPendingGrant(auth, account)?.attempt === grant.attempt) grantStorage()?.removeItem(pendingGrantKey(auth, account));
-  } catch {
-    // Nothing was stored.
-  }
 }
 
 /** Whether a recorded grant can still run: while the target's nonce has not passed the one it signed. A failed read is no answer. */

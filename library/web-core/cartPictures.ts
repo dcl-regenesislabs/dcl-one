@@ -1,10 +1,3 @@
-import { PAYMENT_METHODS } from "@shop/model/settlement";
-
-import { ANONYMOUS, CART_KEY_PREFIX } from "@ui/shop/cart/store";
-
-/** The cart lines whose pictures load at once: the cart page's first screen. */
-export const PRIORITY_LINE_COUNT = 3;
-
 type CartPicturesConfig = {
   carts: string;
   anonymous: string;
@@ -83,7 +76,6 @@ function preloadCartPictures(config: CartPicturesConfig, account: () => string |
  * `preloadCartPictures` as an inline script for the head of the cart document, called in a scope of its own. `account`
  * is the source of its `account` function: the site that owns the session supplies it.
  */
-export function cartPicturesScript(account: string): string {
-  const config: CartPicturesConfig = { carts: CART_KEY_PREFIX, anonymous: ANONYMOUS, methods: PAYMENT_METHODS, count: PRIORITY_LINE_COUNT };
+export function cartPicturesScript(config: CartPicturesConfig, account: string): string {
   return `(${preloadCartPictures.toString()})(${JSON.stringify(config).replace(/</g, "\\u003c")},${account})`;
 }

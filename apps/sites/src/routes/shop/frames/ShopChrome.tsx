@@ -13,10 +13,9 @@ import { Link, useLocation } from "react-router";
 
 import { ShopChrome, ShopNavigation, ShopCart, ShopCartFilled, ShopCredits, GeneralHistory, GeneralFavorites, GeneralFavoritesFilled, type ShopNavTab, type ShopNavSet, type ShopSection } from "@dcl/one-ui";
 import { shopCartDrawer } from "@shop/cart/drawer";
-import { useCart } from "@ui/shop/cart/store";
+import { useCart, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import CartDrawer from "@ui/shop/checkout/components/CartDrawer";
 import { SHOP_BASE } from "@shop/route-aliases";
-import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { LAND_NETWORKS } from "@shop/land/contracts";
 import SearchDropdown from "../search/SearchDropdown";
 import { isIapMode } from "@dcl/one-ui/apps/shop/flags";

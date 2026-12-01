@@ -14,7 +14,7 @@ import { DetailCreator } from "../../detail/components/DetailBadges";
 import { shopClient } from "../../api/host";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";
 import { shopFavorites, useFavorites } from "../../market/store/favorites";
-import { useShopWallet } from "../../wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import type { LineChange } from "@shop/cart/revalidate";
 import type { LineRefusal } from "@shop/cart/partition";
 import { lineUnits } from "@shop/cart/partition";

@@ -13,8 +13,8 @@ import { chainLabel, gasTokenSymbol } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import type { Reason, WalletGuidance } from "@shop/model/settlement";
 import { reasonText } from "@shop/payment/copy";
-import type { CartAddInput } from "../cart/store";
-import { stashWalletReturn } from "./returnTo";
+import type { CartAddInput } from "@shop/cart/store";
+import { stashWalletReturn } from "@dcl/one-ui/apps/shop/wallet-account";
 import "./managuidance.css";
 
 export type GuidanceRevalidation = {

@@ -25,7 +25,7 @@ const env = vi.hoisted(() => ({
   probes: 0,
 }));
 
-vi.mock("../../wallet/context", () => ({ useShopWallet: () => ({ account: env.account }) }));
+vi.mock("@dcl/one-ui/apps/shop/wallet-account", async (original) => ({ ...await original<typeof import("@dcl/one-ui/apps/shop/wallet-account")>(), useShopWallet: () => ({ account: env.account }) }));
 vi.mock("../lib/pickRenderer", () => ({
   pickRenderer: (measuredMbps: number | null = null) =>
     env.linkUndecided && measuredMbps === null

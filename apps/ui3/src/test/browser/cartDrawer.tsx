@@ -6,7 +6,7 @@ import { itemAsset } from "@shop/model/asset";
 import { CHAIN } from "@shop/model/chain";
 import "../../atoms/primitives.css";
 import { createCartDrawer } from "@shop/cart/drawer";
-import { createCartStore } from "../../shop/cart/store";
+import { createCartStore } from "@dcl/one-ui/apps/shop/wallet-account";
 import CartDrawer from "../../shop/checkout/components/CartDrawer";
 
 const cart = createCartStore({ storage: () => null });

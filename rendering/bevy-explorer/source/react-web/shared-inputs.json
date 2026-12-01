@@ -1031,6 +1031,10 @@
         {
           "name": "tsconfig.json",
           "kind": "regular"
+        },
+        {
+          "name": "wallet",
+          "kind": "directory"
         }
       ]
     },
@@ -1046,14 +1050,34 @@
           "kind": "directory"
         },
         {
+          "name": "pendingGrant.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "persistenceKeys.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "persistenceKeys.ts",
+          "kind": "regular"
+        },
+        {
           "name": "purchase",
           "kind": "directory"
+        },
+        {
+          "name": "settlement-resolvers.ts",
+          "kind": "regular"
         }
       ]
     },
     {
       "path": "library/shop/checkout/lib",
       "entries": [
+        {
+          "name": "api.ts",
+          "kind": "regular"
+        },
         {
           "name": "currency.ts",
           "kind": "regular"
@@ -1064,6 +1088,10 @@
         },
         {
           "name": "ownership.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "trade.ts",
           "kind": "regular"
         }
       ]
@@ -10862,6 +10890,10 @@
           "kind": "regular"
         },
         {
+          "name": "cartPictures.ts",
+          "kind": "regular"
+        },
+        {
           "name": "catalyst",
           "kind": "directory"
         },
@@ -10922,6 +10954,10 @@
           "kind": "directory"
         },
         {
+          "name": "pageStorage.ts",
+          "kind": "regular"
+        },
+        {
           "name": "pageWindow.test.ts",
           "kind": "regular"
         },
@@ -10948,6 +10984,14 @@
         {
           "name": "screens",
           "kind": "directory"
+        },
+        {
+          "name": "shop-auth-return.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "shop-auth-return.ts",
+          "kind": "regular"
         },
         {
           "name": "shop-campaign.test.ts",
@@ -10996,6 +11040,10 @@
         {
           "name": "validate",
           "kind": "directory"
+        },
+        {
+          "name": "web-lock.ts",
+          "kind": "regular"
         }
       ]
     },

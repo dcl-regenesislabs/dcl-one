@@ -30,7 +30,7 @@ const PPM = 1_000_000;
 const RATE_DISCOUNT = 1;
 
 /** sessionStorage flag: a top-up was started to finish this cart; the cart page resumes the review on return. */
-export const RESUME_CART_KEY = "dcl_shop_resume_cart";
+export { RESUME_CART_KEY } from "@shop/checkout/persistenceKeys";
 
 // ---- availability (cart-availability.ts) ----
 

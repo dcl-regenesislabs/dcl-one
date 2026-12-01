@@ -4,7 +4,7 @@
 // guidance was shown for is `carry`: the cart is scoped to an account, so the Shop's wallet context
 // adds it to the new account's cart once the switch lands (applyWalletReturn).
 
-import type { CartAddInput, CartStore } from "../cart/store";
+import type { CartAddInput, CartStore, CartStorage } from "../cart/store";
 
 const KEY = "dcl-shop-wallet-return:v1";
 const MAX_AGE_MS = 30 * 60 * 1000;
@@ -20,30 +20,22 @@ export type WalletReturn = {
   at: number;
 };
 
-function storage(): Storage | null {
-  try {
-    return typeof sessionStorage !== "undefined" ? sessionStorage : null;
-  } catch {
-    return null;
-  }
-}
-
 function sameOriginPath(path: string): boolean {
   return path.startsWith("/") && !path.startsWith("//");
 }
 
-export function stashWalletReturn(entry: Omit<WalletReturn, "at">, now: number = Date.now()): void {
+export function stashWalletReturn(storage: CartStorage | null, entry: Omit<WalletReturn, "at">, now: number = Date.now()): void {
   if (!sameOriginPath(entry.itemHref) || !sameOriginPath(entry.returnTo)) return;
   try {
-    storage()?.setItem(KEY, JSON.stringify({ ...entry, at: now }));
+    storage?.setItem(KEY, JSON.stringify({ ...entry, at: now }));
   } catch {
     // Without storage the buyer still has the item link on screen.
   }
 }
 
 /** Returns and clears the stashed destination; stale or foreign entries are dropped. */
-export function takeWalletReturn(now: number = Date.now()): WalletReturn | null {
-  const s = storage();
+export function takeWalletReturn(storage: CartStorage | null, now: number = Date.now()): WalletReturn | null {
+  const s = storage;
   if (!s) return null;
   try {
     const raw = s.getItem(KEY);
@@ -61,9 +53,9 @@ export function takeWalletReturn(now: number = Date.now()): WalletReturn | null 
  * into this account's cart (the review re-quotes them for the new session); returning to the same
  * account only clears the stash. Returns what was applied, or null.
  */
-export function applyWalletReturn(account: string | null, cart: Pick<CartStore, "add" | "getSnapshot">, now: number = Date.now()): WalletReturn | null {
+export function applyWalletReturn(storage: CartStorage | null, account: string | null, cart: Pick<CartStore, "add" | "getSnapshot">, now: number = Date.now()): WalletReturn | null {
   if (!account) return null;
-  const entry = takeWalletReturn(now);
+  const entry = takeWalletReturn(storage, now);
   if (!entry) return null;
   const switched = (entry.fromAccount ?? "").toLowerCase() !== account.toLowerCase();
   if (switched && cart.getSnapshot().account === account.toLowerCase()) {

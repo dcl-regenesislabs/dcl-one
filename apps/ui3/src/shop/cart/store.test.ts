@@ -6,7 +6,9 @@ import { itemAsset, tokenAsset } from "@shop/model/asset";
 import { CHAIN } from "@shop/model/chain";
 import { storeMint, web3 } from "@shop/payment/fixtures";
 import { partitionCart } from "@shop/cart/partition";
-import { CART_KEY_PREFIX, CHECKOUT_KEY_PREFIX, createCartStore, useCart, type CartStorage } from "./store";
+import { CART_KEY_PREFIX, CHECKOUT_KEY_PREFIX } from "@shop/checkout/persistenceKeys";
+import { createCartStore, useCart } from "@dcl/one-ui/apps/shop/wallet-account";
+import { type CartStorage } from "@shop/cart/store";
 
 function memory(): CartStorage & { data: Map<string, string> } {
   const data = new Map<string, string>();

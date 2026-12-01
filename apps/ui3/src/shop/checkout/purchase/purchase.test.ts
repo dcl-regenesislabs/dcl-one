@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSplitPaymentForTests } from "@shop/payment/present";
 
 import { partitionCart, type CartGroup } from "@shop/cart/partition";
-import { createCartStore, type CartStorage, type CartStore } from "../../cart/store";
+import { createCartStore } from "@dcl/one-ui/apps/shop/wallet-account";
+import { type CartStorage, type CartStore } from "@shop/cart/store";
 import type { CartLine, PurchaseOffer } from "@shop/model/purchase";
 import type { Session } from "@shop/model/settlement";
 import { presentPayment } from "@shop/payment/present";

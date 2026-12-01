@@ -6,8 +6,7 @@ import { identitySigner } from "@web-core/auth/shopRequest";
 import { ShopServicesProvider, useShopServices, type ShopServices } from "@ui/shop/checkout/services";
 import ShopChrome from "./frames/ShopChrome";
 import ShopCreditsChip from "./frames/ShopCreditsChip";
-import { ShopWalletProvider } from "@ui/shop/wallet/context";
-import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
+import { ShopWalletProvider, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";
 import type { AuthIdentity } from "@web-core/auth/identity";
 

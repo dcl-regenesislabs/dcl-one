@@ -19,7 +19,7 @@ import { chainLabel, type ChainId } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { purchaseFailure, type PurchaseFailure, type WaitOptions } from "../../market/lib/tx";
 import { executeLegacyOrder, type OrderPhase } from "../../market/purchase/executeOrder";
-import { useShopWallet } from "../../wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { landCategoryOf } from "@shop/land/contracts";
 import { readEstateFingerprint } from "../../land/estate";
 import { rpcReader, type ChainReader } from "../../land/evm";

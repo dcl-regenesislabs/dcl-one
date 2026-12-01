@@ -1,10 +1,32 @@
-import { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
+import { createElement, useMemo, useSyncExternalStore, type ReactNode, createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
 
-import type { ShopWalletHost } from "./session";
-import { SIGNED_OUT, type Session } from "@shop/model/settlement";
+import { shopSession, type ShopWalletHost } from "./session";
+import { SIGNED_OUT, sessionAccount, type Session } from "@shop/model/settlement";
 import type { Eip1193Provider } from "../../../web-core/auth/eip1193";
 import { isUserRejection, readChainId, requestChainSwitch } from "@shop/checkout/chain/network";
 import { subscribeWallet } from "../../../web-core/auth/wallet-events";
+
+import { pageLocalStorage, pageSessionStorage } from "../../../web-core/pageStorage";
+import { createCartStore as createStoredCart, type CartStorage, type CartSnapshot, type CartStore } from "../../../shop/cart/store";
+import { applyWalletReturn, stashWalletReturn as stashReturn, takeWalletReturn as takeReturn, type WalletReturn } from "../../../shop/wallet/returnTo";
+
+export function createCartStore(opts: { storage?: () => CartStorage | null; now?: () => number } = {}): CartStore {
+  return createStoredCart({ ...opts, storage: opts.storage ?? pageLocalStorage });
+}
+
+export const shopCart = createCartStore();
+
+export function useCart<T>(select: (snapshot: CartSnapshot) => T, store: CartStore = shopCart): T {
+  return select(useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot));
+}
+
+export function stashWalletReturn(entry: Omit<WalletReturn, "at">, now?: number): void {
+  stashReturn(pageSessionStorage(), entry, now);
+}
+
+export function takeWalletReturn(now?: number): WalletReturn | null {
+  return takeReturn(pageSessionStorage(), now);
+}
 
 export function useWalletAccount(provider: Eip1193Provider | null): string | null {
   const [account, setAccount] = useState<string | null>(null);
@@ -124,4 +146,45 @@ export const ShopWalletContext = createContext<ShopWalletState>(SIGNED_OUT_STATE
 
 export function useShopWallet(): ShopWalletState {
   return useContext(ShopWalletContext);
+}
+
+export function ShopWalletProvider({
+  host,
+  cart = shopCart,
+  children,
+}: {
+  host: ShopWalletHost;
+  cart?: CartStore;
+  children: ReactNode;
+}) {
+  const session = useMemo(() => shopSession(host), [host.identity, host.walletKind]);
+  const account = sessionAccount(session);
+  const provider = useMemo(
+    () => (session.kind === "web3" ? (host.provider?.() ?? null) : null),
+    [session.kind, host.provider],
+  );
+  const chain = useWalletChain(provider);
+  const walletAccount = useWalletAccount(provider);
+
+  useEffect(() => {
+    cart.scopeTo(account);
+    applyWalletReturn(pageSessionStorage(), account, cart);
+  }, [cart, account, session.kind]);
+
+  const accountMismatch = !!walletAccount && !!account && walletAccount !== account;
+  const resolving = !!host.resolving;
+  const value = useMemo<ShopWalletState>(
+    () => ({
+      ...chain,
+      host,
+      session,
+      account,
+      walletAccount,
+      accountMismatch,
+      resolving,
+      revision: `${session.kind}:${account ?? "-"}:${walletAccount ?? "-"}:${chain.chainId ?? "-"}`,
+    }),
+    [chain, host, session, account, walletAccount, accountMismatch, resolving],
+  );
+  return createElement(ShopWalletContext.Provider, { value }, children);
 }

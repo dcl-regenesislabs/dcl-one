@@ -12,7 +12,8 @@ import { marketplaceOn } from "../market/testing-flags";
 import CartPage from "./CartPage";
 import { batchAuthorization, creatorTrade } from "@ui/shop/checkout/fakes";
 import { createDemo, DemoShell, type DemoLine, type DemoScenario } from "@ui/shop/checkout/demo";
-import { cartPicturesScript, PRIORITY_LINE_COUNT } from "../cart/pictures";
+import { cartPicturesScript } from "@web-core/cartPictures";
+import { CART_PICTURES, PRIORITY_LINE_COUNT } from "@shop/cart/pictureConfig";
 import { preloaded, preloads, SIGNED_OUT } from "@ui/shop/cart/pictures.test-helper";
 import { resetIapModeCache } from "@ui/shop/credits/iap";
 import { takeTopUpReturn } from "@ui/shop/credits/returns";
@@ -117,7 +118,7 @@ describe("the cart line, drawn as upstream's", () => {
     const pictures = lines.map((l) => within(screen.getByRole("article", { name: l.name })).getByRole("img", { name: l.name }));
     expect(pictures.map((p) => [p.getAttribute("loading"), p.getAttribute("fetchpriority")])).toEqual([...lines.slice(0, PRIORITY_LINE_COUNT).map(() => ["eager", "high"]), ["lazy", null]]);
     // The script reads the lines back from storage, before any page code: the same lines come first.
-    new Function(cartPicturesScript(SIGNED_OUT))();
+    new Function(cartPicturesScript(CART_PICTURES, SIGNED_OUT))();
     onTestFinished(() => preloads().forEach((link) => link.remove()));
     expect(preloaded()).toEqual(pictures.slice(0, PRIORITY_LINE_COUNT).map((p) => p.getAttribute("src")));
     await walletSettled();

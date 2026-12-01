@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } fr
 import { Link } from "react-router";
 
 import { isShopApiError } from "@shop/api/client";
-import { shopCart } from "../../cart/store";
+import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { fetchCatalogByIds } from "@shop/discovery/api";
 import { cartInputFor } from "../components/AssetCard";

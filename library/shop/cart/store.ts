@@ -1,18 +1,11 @@
 // from: shop@94584a5c:app/src/store/cart.ts
-// One cart, scoped to the active account and persisted per account, plus that account's checkout
-// progress. Upstream kept one global zustand cart tagged with its owner and emptied it for a
-// different buyer; ui3 has no zustand, so this is a plain external store read through
-// useSyncExternalStore, and each account keeps its own cart instead of losing it:
-//   - signed out: the anonymous cart;
-//   - signing in: the anonymous lines are adopted into the account's cart (so the sign-in that
-//     checkout asks for keeps them), with their payment choice cleared;
-//   - switching accounts: the other account's cart and checkout load; nothing crosses over, except a
-//     line the MANA guidance's explicit switch carried (wallet/returnTo applyWalletReturn).
+// Each account keeps its cart and checkout progress. Signing in adopts the anonymous lines with their
+// payment choice cleared. Switching accounts restores the new account's own cart and checkout.
 // A line stores what identifies the listing and a rendering snapshot, never a price authority.
 
-import { useSyncExternalStore } from "react";
+import { ANONYMOUS, CART_KEY_PREFIX, CHECKOUT_KEY_PREFIX } from "../checkout/persistenceKeys";
 
-import { assetKey, parseAssetId, type AssetId } from "@shop/model/asset";
+import { assetKey, parseAssetId, type AssetId } from "../model/asset";
 import {
   type CartLine,
   type CartLineDisplay,
@@ -20,13 +13,14 @@ import {
   type CartProvenance,
   type PurchaseOffer,
   type PurchaseState,
-} from "@shop/model/purchase";
-import { decodePaymentMethod, decodePurchaseOffer, encodePurchaseOffer } from "@shop/model/wire";
-import type { PaymentMethod } from "@shop/model/settlement";
-import { applyEvent, newCheckout, type GroupEvent } from "@shop/cart/machine";
-import type { CartGroup } from "@shop/cart/partition";
+} from "../model/purchase";
+import { decodePaymentMethod, decodePurchaseOffer, encodePurchaseOffer } from "../model/wire";
+import type { PaymentMethod } from "../model/settlement";
+import { applyEvent, newCheckout, type GroupEvent } from "./machine";
+import type { CartGroup } from "./partition";
 
-export type CartStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+import type { CartStorage } from "./storage";
+export type { CartStorage } from "./storage";
 
 export type CartSnapshot = {
   /** Lowercase active account, or null when signed out. */
@@ -67,20 +61,7 @@ export type CartStore = {
   replaceCheckout(state: PurchaseState | null): void;
 };
 
-export const CART_KEY_PREFIX = "dcl-shop-cart:v1:";
-export const CHECKOUT_KEY_PREFIX = "dcl-shop-checkout:v1:";
-/** The account part of the cart key while signed out. */
-export const ANONYMOUS = "anonymous";
-
 const EMPTY: CartSnapshot = Object.freeze({ account: null, lines: [], checkout: null }) as CartSnapshot;
-
-function defaultStorage(): CartStorage | null {
-  try {
-    return typeof localStorage !== "undefined" ? localStorage : null;
-  } catch {
-    return null;
-  }
-}
 
 /** The stable key of a line: the asset plus the listing it buys. */
 export function cartLineId(asset: AssetId, listing: CartListingRef = {}): string {
@@ -157,8 +138,8 @@ function readCheckout(storage: CartStorage | null, account: string | null): Purc
   }
 }
 
-export function createCartStore(opts: { storage?: () => CartStorage | null; now?: () => number } = {}): CartStore {
-  const storage = opts.storage ?? defaultStorage;
+export function createCartStore(opts: { storage: () => CartStorage | null; now?: () => number }): CartStore {
+  const storage = opts.storage;
   const now = opts.now ?? Date.now;
   const listeners = new Set<() => void>();
   let snapshot: CartSnapshot | null = null;
@@ -304,11 +285,4 @@ export function createCartStore(opts: { storage?: () => CartStorage | null; now?
     },
   };
   return store;
-}
-
-/** The Shop's cart: one per document, shared by every Shop surface. */
-export const shopCart = createCartStore();
-
-export function useCart<T>(select: (snapshot: CartSnapshot) => T, store: CartStore = shopCart): T {
-  return select(useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot));
 }

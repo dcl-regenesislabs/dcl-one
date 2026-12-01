@@ -16,7 +16,7 @@ import { requireContracts } from "../../checkout/chain/contracts";
 import { batchAuthorization, type createFakeLocks, creatorTrade, relayedApproval, splitSaleTransaction, type FakeHandlers } from "../../checkout/fakes";
 import { encodeExecuteMetaTransaction } from "../../checkout/chain/metatx";
 import { encodeAuthorizationCall, exactGrantLock, getManaSpendingAuthorization, metaTxTargetFor } from "../../checkout/lib/authorizations";
-import { webLock } from "../../checkout/lib/web-lock";
+import { webLock } from "@web-core/web-lock";
 import { evmAddress } from "@shop/model/address";
 import { tokenAsset } from "@shop/model/asset";
 import { CHAIN } from "@shop/model/chain";

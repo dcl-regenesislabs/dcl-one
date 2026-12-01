@@ -327,7 +327,7 @@ describe("the collectibles grid", () => {
   });
 
   it("add to cart keeps the listing, not a price", async () => {
-    const { shopCart } = await import("@ui/shop/cart/store");
+    const { shopCart } = await import("@dcl/one-ui/apps/shop/wallet-account");
     shopCart.clear();
     items("/shop/items", { session: "web2" });
     const cards = await screen.findAllByTestId("card");

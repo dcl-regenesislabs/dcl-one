@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createShopClient } from "@shop/api/shop";
-import { shopCart } from "@ui/shop/cart/store";
+import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
 import { catalogClient, catalogTransport, COLLECTION, defaultAnswers, ShopHarness, type CatalogAnswers, type CatalogScenario } from "@ui/shop/discovery/fixtures";
 import OutfitDetail, { readEmoteDefinition } from "./OutfitDetail";
 

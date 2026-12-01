@@ -39,7 +39,7 @@ import {
   type ShopAuthorization,
 } from "../../checkout/lib/authorizations";
 import { friendlyError, isRejection } from "../../checkout/lib/errors";
-import { webLock } from "../../checkout/lib/web-lock";
+import { webLock } from "@web-core/web-lock";
 import { isSettlementPending } from "../../checkout/purchase/gasless";
 import { purchaseTargetFor, resolveLine, tradeManaPrice } from "../../checkout/purchase/cart";
 import { buyMintWithCreditsAndMana, buyWithCreditsAndMana, manaSpenderFor, SaleCancelledError, splitTerms, type PurchaseTarget, type SplitDispatch } from "../../checkout/purchase/mana";
@@ -68,7 +68,7 @@ import { splitEnvelope, type SplitSale } from "../../checkout/purchase/splitEvid
 import { createSpendGuard } from "@shop/checkout/purchase/spend-guard";
 import { isMetaTxPending } from "../../checkout/purchase/tx-confirm";
 import { useShopServices } from "../../checkout/services";
-import type { CartAddInput } from "../../cart/store";
+import type { CartAddInput } from "@shop/cart/store";
 import { parseAssetKey } from "@shop/model/asset";
 import { Link } from "react-router";
 import { itemRoute, tokenRoute } from "@shop/discovery/lib/routes";
@@ -76,7 +76,7 @@ import { formatMana } from "@shop/model/money";
 import type { CartLine, PurchaseOffer } from "@shop/model/purchase";
 import type { MixedPayment } from "@shop/payment/present";
 import { subscribeWallet } from "@web-core/auth/wallet-events";
-import { useShopWallet } from "../../wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import "./legacyorderbuy.css";
 
 export type CombinedBuyProps = {

@@ -8,7 +8,7 @@
 import type { Eip1193Provider } from '../../../data/auth/wallet'
 import type { ShopClient } from '@shop/api/shop'
 import { partitionCart, type CartGroup } from '@shop/cart/partition'
-import type { CartStore } from '../../../shop/cart/store'
+import type { CartStore } from "@shop/cart/store";
 import type { ChainReader } from '../../../shop/checkout/chain/rpc'
 import { reviewCart, type ResolvedLine } from '../../../shop/checkout/purchase/cart'
 import type { ApprovalRequest, GroupResult } from '../../../shop/checkout/purchase/executor'

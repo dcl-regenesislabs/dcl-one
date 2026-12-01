@@ -4,7 +4,7 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { shopCart } from "../../cart/store";
+import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
 import { catalogClient, catalogRow, PRIMARY_WEARABLE, ShopHarness } from "../fixtures";
 import { cartInputFor } from "./AssetCard";
 import { RAIL_SIZE, useSuggestedForYou } from "./SuggestedForYouRow";

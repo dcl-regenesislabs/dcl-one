@@ -8,9 +8,8 @@
 import { useEffect, useMemo } from "react";
 import { Link } from "react-router";
 
-import { useCart } from "../../cart/store";
+import { useCart, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { useMarketplace } from "../../market/access";
-import { useShopWallet } from "../../wallet/context";
 import { fetchCatalogByIds, fetchSuggestedItems, type SuggestedItem } from "@shop/discovery/api";
 import { t } from "@shop/discovery/intl";
 import { useRecentlyViewed } from "../lib/recently-viewed";

@@ -17,7 +17,7 @@ vi.hoisted(() => {
 import { NavBar } from "@dcl/one-ui";
 import { createShopClient, type ShopClient } from "@shop/api/shop";
 import { shopCartDrawer } from "@shop/cart/drawer";
-import { shopCart } from "@ui/shop/cart/store";
+import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
 import { itemAsset } from "@shop/model/asset";
 import { evmAddress } from "@shop/model/address";
 import { marketplaceOn } from "@/features/shop/market/testing-flags";

@@ -166,7 +166,7 @@ describe("the in-world cart model", () => {
     });
 
     it("should keep the account's cart under its own key", () => {
-      expect([...storage.data.keys()].some((k) => k.endsWith(A))).toBe(true);
+      expect(storage.data.has(`dcl-inworld-shop:cart:v2:${A}`)).toBe(true);
     });
   });
 });

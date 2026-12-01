@@ -3,7 +3,7 @@ import "@/features/shop/test-setup";
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 
-import { shopCart, useCart } from "@ui/shop/cart/store";
+import { shopCart, useCart } from "@dcl/one-ui/apps/shop/wallet-account";
 import { ShopProviders } from "./host";
 import { testIdentity } from "./market-test-harness";
 

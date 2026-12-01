@@ -7,7 +7,8 @@
 import { createContext, useContext, type ReactNode } from "react";
 
 import { shopCartDrawer, type CartDrawerStore } from "@shop/cart/drawer";
-import { cartLineId, shopCart, type CartAddInput, type CartStore } from "../cart/store";
+import { cartLineId, type CartAddInput, type CartStore } from "@shop/cart/store";
+import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
 import type { PurchaseOffer } from "@shop/model/purchase";
 import type { PaymentMethod } from "@shop/model/settlement";
 import { SHOP_BASE } from "@shop/route-aliases";

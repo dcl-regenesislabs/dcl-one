@@ -9,17 +9,16 @@ import { Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } fr
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
 import { Button, EmptyState, ShopBadgeSkeleton, ShopOfferStock, ShopSaleTimer, Tooltip, ShopIndexNotice as IndexNotice, useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
-import { useCart } from "@ui/shop/cart/store";
+import { useCart, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { itemAsset, tokenAsset, type AssetId } from "@shop/model/asset";
 import { parseEvmAddress, shortAddress, sameAddress } from "@shop/model/address";
 import { parseManaWei, parseUsdCents, type ManaWei, type UsdCents } from "@shop/model/money";
 import { offerQuote, offerSettlementKey, type CartListingRef, type PurchaseOffer } from "@shop/model/purchase";
-import type { CartAddInput } from "@ui/shop/cart/store";
+import type { CartAddInput } from "@shop/cart/store";
 import type { MixedPayment } from "@shop/payment/present";
 import type { PaymentMethod } from "@shop/model/settlement";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { shopPath } from "@shop/route-pages";
-import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import FavoriteButton from "../market/components/FavoriteButton";
 import { fetchCatalogItems, fetchCollection, fetchCollectionItems, fetchRelatedItems, type UnifiedListing } from "@shop/discovery/api";
 import { cardEligibility } from "@shop/discovery/cardPrice";

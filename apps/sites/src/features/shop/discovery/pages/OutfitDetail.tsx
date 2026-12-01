@@ -7,7 +7,7 @@ import { ShopRouteLink } from "../../components/ShopRouteLink";
 import { Link, useParams } from "react-router";
 
 import { isShopApiError } from "@shop/api/client";
-import { shopCart, useCart } from "@ui/shop/cart/store";
+import { shopCart, useCart, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { BASE_FEMALE, BASE_MALE, requiredShape } from "@shop/detail/lib/bodyShape";
 import AvatarStage from "@ui/shop/detail/components/AvatarStage";
 import { fetchEmoteBase64 } from "@ui/shop/detail/lib/emoteBase64";
@@ -15,7 +15,6 @@ import { itemUrn } from "@shop/detail/lib/urn";
 import { assetKey } from "@shop/model/asset";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
-import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { fetchCatalogByIds, fetchShopItems } from "@shop/discovery/api";
 import { cardEligibility, cardPrice } from "@shop/discovery/cardPrice";
 import { assetOf, cartInputFor } from "@ui/shop/discovery/components/AssetCard";

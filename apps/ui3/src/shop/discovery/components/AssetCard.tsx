@@ -9,7 +9,8 @@ import { ShopCard, ShopCardFavorite, ShopCreatorBadge, useShopQuery, useThumbnai
 
 import { CardLink, DetailItem } from "./CardLink";
 import { shopCartDrawer } from "@shop/cart/drawer";
-import { cartLineId, shopCart, useCart } from "../../cart/store";
+import { cartLineId } from "@shop/cart/store";
+import { shopCart, useCart, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { shopClient } from "../../api/host";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";
 import { fetchFavoriteStats } from "../../market/lib/favoriteStats";
@@ -17,7 +18,6 @@ import { favoriteKey } from "@shop/market/lib/favorites";
 import { shopFavorites, useFavorites } from "../../market/store/favorites";
 import { itemAsset, tokenAsset, type AssetId } from "@shop/model/asset";
 import { parseEvmAddress, shortAddress } from "@shop/model/address";
-import { useShopWallet } from "../../wallet/context";
 import { formatMana } from "@shop/model/money";
 import { cardPrice, type CardPrice } from "@shop/discovery/cardPrice";
 import { useAfterHydration, useCreatorProfile, useSaleActive } from "../hooks";

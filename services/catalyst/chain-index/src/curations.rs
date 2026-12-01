@@ -105,7 +105,9 @@ pub struct Curation {
 /// curations are unknown: those with an event that can be one (a
 /// candidate) without a resolved transaction, as rows with `unknown` set.
 /// The other collections' curations follow, each collection's newest first
-/// in the subgraph's order. One statement, so both see one snapshot.
+/// in the subgraph's order. Every row, and the one row there is when no
+/// collection has any, carries `walked`: the chain the collections index
+/// walks on `matic`. One statement, so all of it sees one snapshot.
 const CURATIONS_SQL: &str = "\
     WITH candidates AS ( \
         SELECT e.block_number, e.log_index, e.contract_address, e.block_time, e.flag AS is_approved \
@@ -135,8 +137,8 @@ const CURATIONS_SQL: &str = "\
         LEFT JOIN shop.collection_event_tx x \
           ON x.network = 'matic' AND x.block_number = c.block_number AND x.log_index = c.log_index \
     ), \
-    unknown AS (SELECT DISTINCT contract_address FROM joined WHERE resolved IS NOT TRUE) \
-    SELECT * FROM ( \
+    unknown AS (SELECT DISTINCT contract_address FROM joined WHERE resolved IS NOT TRUE), \
+    answers AS ( \
         SELECT u.contract_address, true AS unknown, NULL::text AS id, NULL::varchar AS curator, \
                NULL::boolean AS is_approved, NULL::bigint AS block_time \
         FROM unknown u \
@@ -146,14 +148,32 @@ const CURATIONS_SQL: &str = "\
         FROM joined v \
         WHERE v.resolved AND v.curator IS NOT NULL \
           AND v.contract_address NOT IN (SELECT contract_address FROM unknown) \
-    ) r \
+    ) \
+    SELECT (SELECT c.chain_id FROM shop.chain_cursor c \
+            WHERE c.indexer = 'collections' AND c.network = 'matic') AS walked, r.* \
+    FROM (SELECT 1) one \
+    LEFT JOIN answers r ON true \
     ORDER BY r.contract_address, r.block_time DESC, r.id COLLATE \"C\" DESC";
 
-/// The curations of each of `collections` (lowercase) on the Polygon
-/// catalogue of chain `chain_id`, at or below block `through`, the
-/// collections index's published fold. `chain_id` is the chain the node's
-/// `matic` network walks (137, or 80002 on a testnet node): it picks the
-/// rescue start. Every requested collection has an entry:
+/// Why a curations read gave no answer.
+#[derive(Debug, thiserror::Error)]
+pub enum CurationsError {
+    /// The caller named another chain than the one the collections index
+    /// walks on `matic` (or it walks none): its events would be read with
+    /// the wrong rescue start.
+    #[error("the collections index walks chain {walked:?} on matic, not the {asked} asked for")]
+    Chain { asked: i64, walked: Option<i64> },
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// The curations of each of `collections` on the Polygon catalogue of chain
+/// `chain_id`, at or below block `through`, the collections index's
+/// published fold. `chain_id` is the chain the node's `matic` network walks
+/// (137, or 80002 on a testnet node): it picks the rescue start, and a
+/// chain the collections index does not walk there is refused
+/// ([`CurationsError::Chain`]). Every requested collection has an entry,
+/// under the caller's own spelling (an address is matched lowercased):
 ///
 /// - `None` while one of its events at or below `through` that can be a
 ///   curation by the rules above has no resolved transaction (the gate is
@@ -163,28 +183,44 @@ const CURATIONS_SQL: &str = "\
 ///   nothing, never makes it unknown, and another collection's never does.
 /// - Otherwise its curations, newest first, as the subgraph orders a
 ///   collection's curations: by time, then by id, descending and byte by
-///   byte.
+///   byte. A curation's `collection` is lowercase.
 ///
-/// One statement, so every answer sees one snapshot; `through` is the
-/// caller's, read in the snapshot it publishes.
+/// One statement, the chain check included, so every answer sees one
+/// snapshot; `through` is the caller's, read in the snapshot it publishes. Its cost grows with the
+/// requested collections' item histories: on a production-shaped history,
+/// the Builder queue's few hundred collections read in a few milliseconds,
+/// and every Polygon collection in under 100.
 pub async fn curations(
     conn: &mut PgConnection,
     chain_id: i64,
     collections: &[String],
     through: i64,
-) -> sqlx::Result<HashMap<String, Option<Vec<Curation>>>> {
+) -> Result<HashMap<String, Option<Vec<Curation>>>, CurationsError> {
+    let lowered: Vec<String> = collections.iter().map(|c| c.to_ascii_lowercase()).collect();
     let rows = sqlx::query(CURATIONS_SQL)
         .bind(rescue_start(chain_id))
-        .bind(collections)
+        .bind(&lowered)
         .bind(through)
         .fetch_all(&mut *conn)
         .await?;
-    let mut by: HashMap<String, Option<Vec<Curation>>> = collections
+    let walked: Option<i64> = match rows.first() {
+        Some(row) => row.try_get("walked")?,
+        None => None,
+    };
+    if walked != Some(chain_id) {
+        return Err(CurationsError::Chain {
+            asked: chain_id,
+            walked,
+        });
+    }
+    let mut by: HashMap<String, Option<Vec<Curation>>> = lowered
         .iter()
         .map(|c| (c.clone(), Some(Vec::new())))
         .collect();
     for row in &rows {
-        let collection: String = row.try_get("contract_address")?;
+        let Some(collection) = row.try_get::<Option<String>, _>("contract_address")? else {
+            continue;
+        };
         if row.try_get::<bool, _>("unknown")? {
             by.insert(collection, None);
             continue;
@@ -202,7 +238,11 @@ pub async fn curations(
             list.push(curation);
         }
     }
-    Ok(by)
+    Ok(collections
+        .iter()
+        .zip(&lowered)
+        .map(|(asked, lower)| (asked.clone(), by.get(lower).cloned().flatten()))
+        .collect())
 }
 
 /// One collection's newest curation, as the index knows it.
@@ -222,7 +262,7 @@ pub async fn latest_curations(
     chain_id: i64,
     collections: &[String],
     through: i64,
-) -> sqlx::Result<HashMap<String, Newest>> {
+) -> Result<HashMap<String, Newest>, CurationsError> {
     Ok(curations(conn, chain_id, collections, through)
         .await?
         .into_iter()

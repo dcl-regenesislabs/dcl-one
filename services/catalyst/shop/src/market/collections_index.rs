@@ -805,24 +805,6 @@ pub async fn rpc_envelopes(
     rpc: &Rpc<'_>,
     requests: &[(&str, Value)],
 ) -> anyhow::Result<Vec<Value>> {
-    envelopes(rpc, requests, false).await
-}
-
-/// [`rpc_envelopes`], where a plain request that fails answers its own slot
-/// with an error envelope instead of failing the read: the others keep
-/// their answers.
-async fn rpc_envelopes_each(rpc: &Rpc<'_>, requests: &[(&str, Value)]) -> Vec<Value> {
-    match envelopes(rpc, requests, true).await {
-        Ok(envelopes) => envelopes,
-        Err(e) => vec![json!({ "error": { "message": format!("{e:#}") } }); requests.len()],
-    }
-}
-
-async fn envelopes(
-    rpc: &Rpc<'_>,
-    requests: &[(&str, Value)],
-    each: bool,
-) -> anyhow::Result<Vec<Value>> {
     let mut out: Vec<Value> = vec![Value::Null; requests.len()];
     let mut todo: Vec<(usize, usize)> = (0..requests.len())
         .step_by(CALLS_PER_BATCH)
@@ -832,11 +814,9 @@ async fn envelopes(
     let single = |i: usize| {
         let (method, params) = &requests[i];
         async move {
-            match rpc.call(method, params.clone()).await {
-                Ok(answer) => Ok(answer),
-                Err(e) if each => Ok(json!({ "error": { "message": format!("{method}: {e}") } })),
-                Err(e) => Err(anyhow::anyhow!("{method}: {e}")),
-            }
+            rpc.call(method, params.clone())
+                .await
+                .map_err(|e| anyhow::anyhow!("{method}: {e}"))
         }
     };
     while let Some((start, len)) = todo.pop() {
@@ -1605,8 +1585,8 @@ const TXS_PER_GATE: i64 = 200;
 /// (two batches, or twenty plain requests on an endpoint without batches).
 const TXS_PER_CHUNK: usize = 10;
 
-/// The share of a gate attempt the resolution may take: it starts no chunk
-/// past it, so the walk is never held for more than this and one chunk.
+/// The share of a gate attempt the resolution's reads may take: the walk is
+/// never held longer for them.
 const CURATION_BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// The topic of each kind whose transaction is kept ([`curations::TX_KINDS`]).
@@ -1629,9 +1609,9 @@ fn hex_field(v: &Value, key: &str) -> Option<i64> {
 }
 
 /// An unresolved event: its position, collection and kind, the hash its
-/// own log carried, the transaction's index in the block when known, and
-/// the row's version (`xmin`): a row written again since the read (its
-/// event removed and walked anew) is another row.
+/// own log carried, its transaction's index in the block once a read found
+/// it, and the row's version (`xmin`): a row written again since the read
+/// (its event removed and walked anew) is another row.
 struct Pending {
     block: i64,
     log_index: i32,
@@ -1642,9 +1622,99 @@ struct Pending {
     version: String,
 }
 
-/// A transaction read for a pending event: its index in the block and the
-/// curator ([`curations::curator_of`]).
-type Read = (i32, Option<String>);
+/// What one attempt learned of a pending event.
+#[derive(Clone, Debug, PartialEq)]
+enum Outcome {
+    /// Its transaction, read: its index in the block and the curator
+    /// ([`curations::curator_of`]).
+    Read(i32, Option<String>),
+    /// Its transaction's index in the block, found; the transaction itself
+    /// was not read before the deadline.
+    Placed(i32),
+    /// A request it needed failed or timed out, or the chain's answer did
+    /// not hold it (the index, when found in this attempt's logs).
+    Failed(Option<i32>),
+    /// The index it kept from an earlier attempt gave another transaction,
+    /// or none: forgotten, so the next attempt finds it again in the logs.
+    Mislaid,
+    /// Not asked before the deadline.
+    Untried,
+}
+
+/// One reply of [`curation_envelopes`].
+enum Reply {
+    Answer(Value),
+    Failed,
+    Untried,
+}
+
+fn reply_of(envelope: &Value) -> Reply {
+    if envelope.get("error").is_some() {
+        Reply::Failed
+    } else {
+        Reply::Answer(envelope.get("result").cloned().unwrap_or(Value::Null))
+    }
+}
+
+/// `requests` as one batch; when the endpoint refuses it, times out, or
+/// answers it in part or with nothing (an endpoint without batches), one
+/// plain request each, in order. Every send waits at most `cap`, and none
+/// starts at or past `deadline`. A request answered with an error or timed
+/// out is `Failed`, on its own: the others keep their answers. One never
+/// sent, or cut short by the deadline rather than by `cap`, is `Untried`.
+/// There is no halving: a stalled request costs one `cap` in the batch and
+/// one on its own.
+async fn curation_envelopes(
+    rpc: &Rpc<'_>,
+    requests: &[(&str, Value)],
+    deadline: std::time::Instant,
+    cap: std::time::Duration,
+) -> Vec<Reply> {
+    let mut out: Vec<Reply> = requests.iter().map(|_| Reply::Untried).collect();
+    let left = || deadline.saturating_duration_since(std::time::Instant::now());
+    if requests.is_empty() || left().is_zero() {
+        return out;
+    }
+    let body: Vec<Value> = requests
+        .iter()
+        .enumerate()
+        .map(|(i, (method, params))| json!({ "jsonrpc": "2.0", "id": i, "method": method, "params": params }))
+        .collect();
+    let wait = left().min(cap);
+    let batch = tokio::time::timeout(wait, rpc.batch(&body)).await;
+    if batch.is_err() && wait < cap {
+        // The deadline, not the endpoint, cut it short.
+        return out;
+    }
+    if let Ok(Ok(answers)) = batch {
+        let mut got: Vec<Option<&Value>> = vec![None; requests.len()];
+        for answer in &answers {
+            if let Some(id) = answer.get("id").and_then(Value::as_u64)
+                && let Some(slot) = got.get_mut(casts::to_usize(id))
+            {
+                *slot = Some(answer);
+            }
+        }
+        if got.iter().all(Option::is_some) {
+            return got.into_iter().flatten().map(reply_of).collect();
+        }
+    }
+    for (slot, (method, params)) in out.iter_mut().zip(requests) {
+        let wait = left().min(cap);
+        if wait.is_zero() {
+            break;
+        }
+        *slot = match tokio::time::timeout(wait, rpc.call(method, params.clone())).await {
+            Ok(Ok(envelope)) => reply_of(&envelope),
+            Ok(Err(_)) => Reply::Failed,
+            // Cut by the deadline rather than the cap: not the endpoint's
+            // failure, so not the event's.
+            Err(_) if wait < cap => Reply::Untried,
+            Err(_) => Reply::Failed,
+        };
+    }
+    out
+}
 
 /// Reads the transactions not resolved yet, [`TXS_PER_GATE`] events at
 /// most, the least tried first, then the oldest: each one's curator by the
@@ -1659,20 +1729,26 @@ type Read = (i32, Option<String>);
 ///   from the block's data, without the transaction-hash index a pruned
 ///   node keeps only for recent blocks. The index comes from the block's
 ///   `eth_getLogs`: the log at the event's index, from its collection, of
-///   its kind, with its hash.
-/// - **The answer** counts only when its hash is the event's: a hash names
-///   one transaction, so its sender and input are the curator's evidence.
+///   its kind, with its hash. Once found it is kept, so a later attempt
+///   reads only the transaction.
+/// - **The answer** counts only when its hash is the event's own: a hash
+///   names one transaction, so its sender and input are the curator's
+///   evidence. Events at one position share its read, each checked against
+///   its own hash. A kept index that gives another transaction, or none, is
+///   forgotten, so the next attempt finds the event in the logs again.
 /// - **The write** requires the row to be the version read and its hash
 ///   unchanged: a rewind or a replacement since the read leaves the event
 ///   unresolved, to be read again. The read transaction's other unresolved
 ///   events in its block, outside the chunk, resolve with it.
-/// - **Fairness.** An event without a usable answer is deferred ([`defer`]):
-///   the others go first, and it waits before its next read. A request that
-///   fails (a transport error) fails only its own events: the others of its
-///   chunk are read and saved. A chunk whose save fails is deferred whole,
+/// - **Fairness.** Each event has its own outcome ([`Outcome`]): only one
+///   whose own request failed, timed out or was answered without it is
+///   deferred ([`defer`]), so a stalled block or transaction never holds
+///   the events read with it. A chunk whose save fails is deferred whole,
 ///   and the next chunk runs.
-/// - **Time.** Events are read and saved [`TXS_PER_CHUNK`] at a time, and no
-///   chunk starts past [`CURATION_BUDGET`].
+/// - **Time.** Events are read and saved [`TXS_PER_CHUNK`] at a time. No
+///   request starts at or past [`CURATION_BUDGET`], each waits a third of
+///   it at most ([`curation_envelopes`]), and what a chunk read before the
+///   deadline is saved: an event not reached is left as it was.
 pub async fn resolve_curators(pool: &PgPool, rpc: &Rpc<'_>) -> anyhow::Result<usize> {
     resolve_curators_within(pool, rpc, TXS_PER_GATE, TXS_PER_CHUNK, CURATION_BUDGET).await
 }
@@ -1684,7 +1760,8 @@ async fn resolve_curators_within(
     chunk: usize,
     budget: std::time::Duration,
 ) -> anyhow::Result<usize> {
-    let started = std::time::Instant::now();
+    let deadline = std::time::Instant::now() + budget;
+    let cap = budget / 3;
     let rows = sqlx::query(
         "SELECT x.block_number, x.log_index, x.tx_hash, x.tx_index, x.xmin::text AS version, \
                 e.kind, e.contract_address \
@@ -1718,13 +1795,13 @@ async fn resolve_curators_within(
     }
     let mut resolved = 0;
     for rows in pending.chunks(chunk.max(1)) {
-        if started.elapsed() >= budget {
+        if std::time::Instant::now() >= deadline {
             break;
         }
-        let reads = read_chunk(rpc, rows).await?;
+        let outcomes = read_chunk(rpc, rows, deadline, cap).await;
         // A chunk whose save fails goes behind the others like any unread
         // event, and the next chunk still runs.
-        match save_chunk(pool, rows, &reads).await {
+        match save_chunk(pool, rows, &outcomes).await {
             Ok(saved) => resolved += saved,
             Err(e) => {
                 tracing::warn!(
@@ -1758,9 +1835,15 @@ fn index_in(p: &Pending, log: &Value) -> Option<i32> {
     i32::try_from(hex_field(log, "transactionIndex")?).ok()
 }
 
-/// The transactions of `rows`, each `None` where no usable answer came. A
-/// request that fails fails only the events that needed it.
-async fn read_chunk(rpc: &Rpc<'_>, rows: &[Pending]) -> anyhow::Result<Vec<Option<Read>>> {
+/// Each of `rows`' outcomes ([`Outcome`]), from one `eth_getLogs` per block
+/// for the rows whose index is not known yet, then one read per
+/// transaction position, before `deadline`.
+async fn read_chunk(
+    rpc: &Rpc<'_>,
+    rows: &[Pending],
+    deadline: std::time::Instant,
+    cap: std::time::Duration,
+) -> Vec<Outcome> {
     let topics: Vec<String> = curations::TX_KINDS
         .iter()
         .filter_map(|k| tx_kind_topic(k))
@@ -1782,29 +1865,33 @@ async fn read_chunk(rpc: &Rpc<'_>, rows: &[Pending]) -> anyhow::Result<Vec<Optio
             )
         })
         .collect();
-    let logs: HashMap<i64, Vec<Value>> = unplaced
+    let logs: HashMap<i64, Reply> = unplaced
         .keys()
         .copied()
-        .zip(rpc_envelopes_each(rpc, &requests).await)
-        .filter_map(|(block, e)| Some((block, e.get("result")?.as_array()?.clone())))
+        .zip(curation_envelopes(rpc, &requests, deadline, cap).await)
         .collect();
-    let placed: Vec<Option<i32>> = rows
+    let mut outcomes: Vec<Outcome> = rows
         .iter()
-        .map(|p| {
-            p.tx_index
-                .or_else(|| logs.get(&p.block)?.iter().find_map(|log| index_in(p, log)))
+        .map(|p| match p.tx_index {
+            Some(index) => Outcome::Placed(index),
+            None => match logs.get(&p.block) {
+                Some(Reply::Answer(Value::Array(logs))) => logs
+                    .iter()
+                    .find_map(|log| index_in(p, log))
+                    .map_or(Outcome::Failed(None), Outcome::Placed),
+                Some(Reply::Untried) | None => Outcome::Untried,
+                Some(Reply::Answer(_) | Reply::Failed) => Outcome::Failed(None),
+            },
         })
         .collect();
-    let mut positions: BTreeMap<(i64, i32), &str> = BTreeMap::new();
-    for (p, index) in rows.iter().zip(&placed) {
-        if let Some(index) = index {
-            positions
-                .entry((p.block, *index))
-                .or_insert(p.tx_hash.as_str());
+    let mut positions: BTreeSet<(i64, i32)> = BTreeSet::new();
+    for (p, outcome) in rows.iter().zip(&outcomes) {
+        if let Outcome::Placed(index) = outcome {
+            positions.insert((p.block, *index));
         }
     }
     let requests: Vec<(&str, Value)> = positions
-        .keys()
+        .iter()
         .map(|(block, index)| {
             (
                 "eth_getTransactionByBlockNumberAndIndex",
@@ -1812,44 +1899,61 @@ async fn read_chunk(rpc: &Rpc<'_>, rows: &[Pending]) -> anyhow::Result<Vec<Optio
             )
         })
         .collect();
-    let envelopes = rpc_envelopes_each(rpc, &requests).await;
-    let mut curators: HashMap<&str, Option<String>> = HashMap::new();
-    for (hash, envelope) in positions.values().zip(&envelopes) {
-        let Some(tx) = envelope.get("result").filter(|r| r.is_object()) else {
-            continue;
-        };
-        let (Some(answered), Some(from), Some(input)) = (
-            tx.get("hash").and_then(Value::as_str),
-            tx.get("from").and_then(Value::as_str),
-            tx.get("input").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        if answered.eq_ignore_ascii_case(hash) {
-            curators.insert(hash, curations::curator_of(from, input));
-        }
+    let replies = curation_envelopes(rpc, &requests, deadline, cap).await;
+    // What each position answered: the transaction's hash and curator, a
+    // failure, or nothing yet. Shared by the rows at a position, but each
+    // row takes it only if the hash is its own.
+    let mut answered: HashMap<(i64, i32), Reply> = HashMap::new();
+    for (position, reply) in positions.iter().zip(replies) {
+        answered.insert(*position, reply);
     }
-    Ok(rows
-        .iter()
-        .zip(placed)
-        .map(|(p, index)| Some((index?, curators.get(p.tx_hash.as_str())?.clone())))
-        .collect())
+    for (p, outcome) in rows.iter().zip(outcomes.iter_mut()) {
+        let Outcome::Placed(index) = *outcome else {
+            continue;
+        };
+        let kept = p.tx_index.is_some();
+        *outcome = match answered.get(&(p.block, index)) {
+            None | Some(Reply::Untried) => Outcome::Placed(index),
+            Some(Reply::Answer(tx)) => match (
+                tx.get("hash").and_then(Value::as_str),
+                tx.get("from").and_then(Value::as_str),
+                tx.get("input").and_then(Value::as_str),
+            ) {
+                (Some(hash), Some(from), Some(input)) if hash.eq_ignore_ascii_case(&p.tx_hash) => {
+                    Outcome::Read(index, curations::curator_of(from, input))
+                }
+                // Another transaction, or none, at the position: a kept
+                // one is forgotten; one just found in the logs is not kept.
+                (Some(_), ..) if !kept => Outcome::Failed(None),
+                _ if kept => Outcome::Mislaid,
+                _ => Outcome::Failed(Some(index)),
+            },
+            Some(Reply::Failed) if kept => Outcome::Mislaid,
+            Some(Reply::Failed) => Outcome::Failed(Some(index)),
+        };
+    }
+    outcomes
 }
 
-/// Saves a chunk's reads: each read event resolved, if its row is still the
-/// version read with the same hash, with the other unresolved events of its
-/// transaction in its block; each other event deferred ([`defer`]). The
+/// Saves a chunk's outcomes: each read event resolved, if its row is still
+/// the version read with the same hash, with the other unresolved events of
+/// its transaction in its block; each index found in the logs kept on its
+/// row, and each mislaid one forgotten (same fence); each failed or mislaid
+/// event deferred ([`defer`]); an event not reached left as it was. The
 /// events resolved.
 async fn save_chunk(
     pool: &PgPool,
     rows: &[Pending],
-    reads: &[Option<Read>],
+    outcomes: &[Outcome],
 ) -> anyhow::Result<usize> {
     let net = ChainNet::Matic.db_name();
-    let read: Vec<(&Pending, &Read)> = rows
+    let read: Vec<(&Pending, i32, Option<&str>)> = rows
         .iter()
-        .zip(reads)
-        .filter_map(|(p, r)| Some((p, r.as_ref()?)))
+        .zip(outcomes)
+        .filter_map(|(p, o)| match o {
+            Outcome::Read(index, curator) => Some((p, *index, curator.as_deref())),
+            _ => None,
+        })
         .collect();
     let mut resolved = 0;
     if !read.is_empty() {
@@ -1861,12 +1965,12 @@ async fn save_chunk(
                AND x.tx_hash = u.h AND x.xmin::text = u.v",
         )
         .bind(net)
-        .bind(read.iter().map(|(p, _)| p.block).collect::<Vec<_>>())
-        .bind(read.iter().map(|(p, _)| p.log_index).collect::<Vec<_>>())
-        .bind(read.iter().map(|(p, _)| p.tx_hash.as_str()).collect::<Vec<_>>())
-        .bind(read.iter().map(|(_, r)| r.0).collect::<Vec<_>>())
-        .bind(read.iter().map(|(_, r)| r.1.as_deref()).collect::<Vec<_>>())
-        .bind(read.iter().map(|(p, _)| p.version.as_str()).collect::<Vec<_>>())
+        .bind(read.iter().map(|(p, ..)| p.block).collect::<Vec<_>>())
+        .bind(read.iter().map(|(p, ..)| p.log_index).collect::<Vec<_>>())
+        .bind(read.iter().map(|(p, ..)| p.tx_hash.as_str()).collect::<Vec<_>>())
+        .bind(read.iter().map(|(_, t, _)| *t).collect::<Vec<_>>())
+        .bind(read.iter().map(|(.., c)| *c).collect::<Vec<_>>())
+        .bind(read.iter().map(|(p, ..)| p.version.as_str()).collect::<Vec<_>>())
         .execute(pool)
         .await?
         .rows_usize();
@@ -1883,19 +1987,74 @@ async fn save_chunk(
         .bind(net)
         .bind(
             read.iter()
-                .map(|(p, _)| p.tx_hash.as_str())
+                .map(|(p, ..)| p.tx_hash.as_str())
                 .collect::<Vec<_>>(),
         )
-        .bind(read.iter().map(|(p, _)| p.block).collect::<Vec<_>>())
-        .bind(read.iter().map(|(_, r)| r.0).collect::<Vec<_>>())
-        .bind(read.iter().map(|(_, r)| r.1.as_deref()).collect::<Vec<_>>())
+        .bind(read.iter().map(|(p, ..)| p.block).collect::<Vec<_>>())
+        .bind(read.iter().map(|(_, t, _)| *t).collect::<Vec<_>>())
+        .bind(read.iter().map(|(.., c)| *c).collect::<Vec<_>>())
         .bind(rows.iter().map(|p| p.block).collect::<Vec<_>>())
         .bind(rows.iter().map(|p| p.log_index).collect::<Vec<_>>())
         .execute(pool)
         .await?
         .rows_usize();
     }
-    defer(pool, rows).await?;
+    let placed: Vec<(&Pending, i32)> = rows
+        .iter()
+        .zip(outcomes)
+        .filter_map(|(p, o)| match o {
+            Outcome::Placed(index) | Outcome::Failed(Some(index)) if p.tx_index.is_none() => {
+                Some((p, *index))
+            }
+            _ => None,
+        })
+        .collect();
+    if !placed.is_empty() {
+        sqlx::query(
+            "UPDATE shop.collection_event_tx x SET tx_index = u.t \
+             FROM UNNEST($2::bigint[], $3::int[], $4::text[], $5::int[], $6::text[]) AS u(b, l, h, t, v) \
+             WHERE x.network = $1 AND x.block_number = u.b AND x.log_index = u.l AND NOT x.resolved \
+               AND x.tx_hash = u.h AND x.xmin::text = u.v",
+        )
+        .bind(net)
+        .bind(placed.iter().map(|(p, _)| p.block).collect::<Vec<_>>())
+        .bind(placed.iter().map(|(p, _)| p.log_index).collect::<Vec<_>>())
+        .bind(placed.iter().map(|(p, _)| p.tx_hash.as_str()).collect::<Vec<_>>())
+        .bind(placed.iter().map(|(_, t)| *t).collect::<Vec<_>>())
+        .bind(placed.iter().map(|(p, _)| p.version.as_str()).collect::<Vec<_>>())
+        .execute(pool)
+        .await?;
+    }
+    let mislaid: Vec<&Pending> = rows
+        .iter()
+        .zip(outcomes)
+        .filter(|(_, o)| matches!(o, Outcome::Mislaid))
+        .map(|(p, _)| p)
+        .collect();
+    if !mislaid.is_empty() {
+        sqlx::query(
+            "UPDATE shop.collection_event_tx x SET tx_index = NULL \
+             FROM UNNEST($2::bigint[], $3::int[], $4::text[], $5::text[]) AS u(b, l, h, v) \
+             WHERE x.network = $1 AND x.block_number = u.b AND x.log_index = u.l AND NOT x.resolved \
+               AND x.tx_hash = u.h AND x.xmin::text = u.v",
+        )
+        .bind(net)
+        .bind(mislaid.iter().map(|p| p.block).collect::<Vec<_>>())
+        .bind(mislaid.iter().map(|p| p.log_index).collect::<Vec<_>>())
+        .bind(mislaid.iter().map(|p| p.tx_hash.as_str()).collect::<Vec<_>>())
+        .bind(mislaid.iter().map(|p| p.version.as_str()).collect::<Vec<_>>())
+        .execute(pool)
+        .await?;
+    }
+    let failed: Vec<&Pending> = rows
+        .iter()
+        .zip(outcomes)
+        .filter(|(_, o)| matches!(o, Outcome::Failed(_) | Outcome::Mislaid))
+        .map(|(p, _)| p)
+        .collect();
+    if !failed.is_empty() {
+        defer_each(pool, &failed).await?;
+    }
     Ok(resolved)
 }
 
@@ -1904,6 +2063,11 @@ async fn save_chunk(
 /// keeps failing neither goes first nor takes the gate's time on every
 /// attempt. Warns at an event's 1st, 2nd, 4th, 8th... attempt.
 async fn defer(pool: &PgPool, rows: &[Pending]) -> anyhow::Result<()> {
+    defer_each(pool, &rows.iter().collect::<Vec<_>>()).await
+}
+
+/// [`defer`] over references.
+async fn defer_each(pool: &PgPool, rows: &[&Pending]) -> anyhow::Result<()> {
     let tried: Vec<(i32, i64, i32, String)> = sqlx::query_as(
         "UPDATE shop.collection_event_tx x SET attempts = x.attempts + 1, \
              retry_after = timezone('UTC', now()) + least(interval '30 seconds' * power(2, least(x.attempts, 20)), interval '6 hours') \
@@ -4419,6 +4583,8 @@ mod tests {
         /// Blocks whose `eth_getLogs` fails the whole HTTP request, as a
         /// transport error does.
         poison: std::sync::Mutex<BTreeSet<u64>>,
+        /// Blocks whose `eth_getLogs` stalls 5 s, then fails the request.
+        stalled: std::sync::Mutex<BTreeSet<u64>>,
     }
 
     /// A Polygon endpoint for the curation steps: `eth_getLogs` of one block,
@@ -4515,7 +4681,18 @@ mod tests {
                         .unwrap()
                         .contains(&number(&r["params"][0]["fromBlock"]))
             });
-            if poisoned {
+            let stalled = requests.iter().any(|r| {
+                r["method"] == "eth_getLogs"
+                    && chain
+                        .stalled
+                        .lock()
+                        .unwrap()
+                        .contains(&number(&r["params"][0]["fromBlock"]))
+            });
+            if stalled {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+            if poisoned || stalled {
                 return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
             }
             let delay = chain.delay_ms.load(Ordering::SeqCst);
@@ -4578,6 +4755,7 @@ mod tests {
         collection: &str,
         through: i64,
     ) -> Option<Option<curations::Curation>> {
+        bind_collections_cursor(pool, 137).await;
         let mut conn = pool.acquire().await.unwrap();
         let mut by =
             curations::latest_curations(&mut conn, 137, &[collection.to_string()], through)
@@ -4588,6 +4766,20 @@ mod tests {
             curations::Newest::Uncurated => Some(None),
             curations::Newest::Curated(c) => Some(Some(c)),
         }
+    }
+
+    /// The collections index's cursor on `matic`, bound to `chain`: the
+    /// chain a curations read names.
+    async fn bind_collections_cursor(pool: &PgPool, chain: i64) {
+        sqlx::query(
+            "INSERT INTO shop.chain_cursor (indexer, network, start_block, last_block, full_history, chain_id) \
+             VALUES ('collections', 'matic', 0, 0, true, $1) \
+             ON CONFLICT (indexer, network) DO UPDATE SET chain_id = EXCLUDED.chain_id",
+        )
+        .bind(chain)
+        .execute(pool)
+        .await
+        .unwrap();
     }
 
     /// Time passes: every deferred read is due.
@@ -4830,7 +5022,8 @@ mod tests {
 
     /// A row written again between the gate's read and its save (its event
     /// removed and walked anew, with the same fields and hash) is another
-    /// row: that save leaves it, and the next attempt reads it.
+    /// row: that save leaves it as it was, undeferred, and the next attempt
+    /// reads it.
     #[tokio::test]
     async fn a_row_written_again_during_the_read_is_read_again() {
         let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
@@ -4863,7 +5056,11 @@ mod tests {
             .filter(|r| !r.3)
             .map(|(b, _, _, _, a)| (b, a))
             .collect();
-        assert_eq!(left, [(97_163_148, 1)], "the row read is gone");
+        assert_eq!(
+            left,
+            [(97_163_148, 0)],
+            "the row read is gone; the new one is left as it was"
+        );
         retry_now(&pool).await;
         assert_eq!(resolve_curators(&pool, &rpc).await.unwrap(), 1);
     }
@@ -5136,19 +5333,431 @@ mod tests {
         let http = crate::http::Outbound::for_tests();
         let rpc = Rpc::at(&http, &url);
         // Two events a chunk: two logs and two transactions, one request
-        // each, 200 ms at least; the budget lets a second chunk start.
-        let budget = std::time::Duration::from_millis(300);
+        // each, 200 ms at least; the budget cuts a chunk short, which then
+        // waits for its retry (made due between attempts here).
+        let budget = std::time::Duration::from_millis(500);
         let mut passes = Vec::new();
         while passes.iter().sum::<usize>() < 12 && passes.len() < 12 {
+            let started = std::time::Instant::now();
             passes.push(
                 resolve_curators_within(&pool, &rpc, 200, 2, budget)
                     .await
                     .unwrap(),
             );
+            assert!(
+                started.elapsed() < budget + std::time::Duration::from_millis(400),
+                "an attempt took {:?}",
+                started.elapsed()
+            );
+            retry_now(&pool).await;
         }
         assert_eq!(passes.iter().sum::<usize>(), 12, "{passes:?}");
-        assert!((2..=4).contains(&passes[0]), "{passes:?}");
-        assert!(passes.iter().all(|n| *n >= 2), "{passes:?}");
+        assert!((2..12).contains(&passes[0]), "{passes:?}");
+    }
+
+    /// An endpoint that stalls (each answer longer than the whole budget)
+    /// holds the gate for the budget only: the reads that timed out are
+    /// deferred, the others are left as they were, and nothing resolves.
+    #[tokio::test]
+    async fn a_stalling_endpoint_holds_the_gate_for_the_budget_only() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        let mut conn = pool.acquire().await.unwrap();
+        insert_events(&mut conn, ChainNet::Matic, &curation_rows(&fixture))
+            .await
+            .unwrap();
+        drop(conn);
+        let (url, chain) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        chain
+            .delay_ms
+            .store(5_000, std::sync::atomic::Ordering::SeqCst);
+        let http = crate::http::Outbound::for_tests();
+        let rpc = Rpc::at(&http, &url);
+        let budget = std::time::Duration::from_millis(400);
+        let started = std::time::Instant::now();
+        assert_eq!(
+            resolve_curators_within(&pool, &rpc, 200, 10, budget)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "held the gate for {:?}",
+            started.elapsed()
+        );
+        let rows = tx_rows(&pool).await;
+        assert!(
+            rows.iter().all(|r| !r.3) && rows.iter().any(|r| r.4 == 1),
+            "the stalled reads deferred, nothing resolved: {rows:?}"
+        );
+    }
+
+    /// A read names the chain the collections index walks on `matic`: any
+    /// other, or none, is refused rather than read with another chain's
+    /// rescue start. A collection is matched whatever its case, and
+    /// answered under the caller's spelling.
+    #[tokio::test]
+    async fn a_read_checks_its_chain_and_takes_any_case() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        let mut conn = pool.acquire().await.unwrap();
+        insert_events(&mut conn, ChainNet::Matic, &curation_rows(&fixture))
+            .await
+            .unwrap();
+        let asked = [CREATED.to_string()];
+        match curations::latest_curations(&mut conn, 137, &asked, 97_895_000).await {
+            Err(curations::CurationsError::Chain {
+                asked: 137,
+                walked: None,
+            }) => {}
+            other => panic!("no cursor: {other:?}"),
+        }
+        bind_collections_cursor(&pool, 80_002).await;
+        match curations::latest_curations(&mut conn, 137, &asked, 97_895_000).await {
+            Err(curations::CurationsError::Chain {
+                asked: 137,
+                walked: Some(80_002),
+            }) => {}
+            other => panic!("another chain: {other:?}"),
+        }
+        bind_collections_cursor(&pool, 137).await;
+        drop(conn);
+        let (url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let http = crate::http::Outbound::for_tests();
+        assert_eq!(
+            resolve_curators(&pool, &Rpc::at(&http, &url))
+                .await
+                .unwrap(),
+            5
+        );
+        let checksummed = "0x5F255679f7192BAe8440746311757C4a5F752107".to_string();
+        assert_eq!(checksummed.to_ascii_lowercase(), CREATED);
+        let mut conn = pool.acquire().await.unwrap();
+        let read = curations::latest_curations(
+            &mut conn,
+            137,
+            &[checksummed.clone(), CREATED.to_string()],
+            97_895_000,
+        )
+        .await
+        .unwrap();
+        let newest = curations::Newest::Curated(subgraph_curation(&fixture, "-8"));
+        assert_eq!(read[&checksummed], newest);
+        assert_eq!(read[CREATED], newest);
+    }
+
+    /// At the gate's page and chunk sizes, a block whose `eth_getLogs`
+    /// stalls (5 s, then fails) past a short budget fails only its own
+    /// event: the events read with it in the same chunk resolve within the
+    /// budget, so the other collection's read is answered.
+    #[tokio::test]
+    async fn a_stalled_block_does_not_withhold_its_chunk_mates() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        let mut conn = pool.acquire().await.unwrap();
+        insert_events(&mut conn, ChainNet::Matic, &curation_rows(&fixture))
+            .await
+            .unwrap();
+        drop(conn);
+        let (url, chain) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        chain.stalled.lock().unwrap().insert(97_163_148);
+        let http = crate::http::Outbound::for_tests();
+        let rpc = Rpc::at(&http, &url);
+        let budget = std::time::Duration::from_millis(300);
+        let mut passes = Vec::new();
+        for _ in 0..3 {
+            passes.push(
+                resolve_curators_within(&pool, &rpc, TXS_PER_GATE, TXS_PER_CHUNK, budget)
+                    .await
+                    .unwrap(),
+            );
+            retry_now(&pool).await;
+        }
+        assert_eq!(passes, [4, 0, 0]);
+        assert_eq!(
+            latest_at(&pool, CREATED, 97_895_000).await,
+            Some(Some(subgraph_curation(&fixture, "-8")))
+        );
+        let left: Vec<(i64, i32)> = tx_rows(&pool)
+            .await
+            .into_iter()
+            .filter(|r| !r.3)
+            .map(|(b, _, _, _, a)| (b, a))
+            .collect();
+        assert_eq!(left, [(97_163_148, 3)]);
+    }
+
+    /// On a healthy endpoint without batches, a chunk whose reads take
+    /// longer than the budget saves what it read before the deadline and
+    /// keeps each transaction's position it found, so every attempt makes
+    /// progress.
+    #[tokio::test]
+    async fn a_slow_healthy_endpoint_makes_progress_within_the_budget() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        let mut conn = pool.acquire().await.unwrap();
+        insert_events(&mut conn, ChainNet::Matic, &curation_rows(&fixture))
+            .await
+            .unwrap();
+        drop(conn);
+        let (url, chain) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        chain
+            .batchless
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        chain
+            .delay_ms
+            .store(100, std::sync::atomic::Ordering::SeqCst);
+        let http = crate::http::Outbound::for_tests();
+        let rpc = Rpc::at(&http, &url);
+        // Four blocks' logs and three transactions, one 100 ms request each,
+        // take longer than the budget; each request may wait 200 ms.
+        let budget = std::time::Duration::from_millis(600);
+        let mut passes = Vec::new();
+        while passes.iter().sum::<usize>() < 5 && passes.len() < 4 {
+            passes.push(
+                resolve_curators_within(&pool, &rpc, TXS_PER_GATE, TXS_PER_CHUNK, budget)
+                    .await
+                    .unwrap(),
+            );
+            retry_now(&pool).await;
+        }
+        assert_eq!(passes.iter().sum::<usize>(), 5, "{passes:?}");
+        assert!(passes[0] > 0, "{passes:?}");
+        let mut asked = chain.asked.lock().unwrap().clone();
+        asked.sort_unstable();
+        asked.dedup();
+        assert_eq!(
+            chain.asked.lock().unwrap().len(),
+            asked.len(),
+            "a found position is kept: each block's logs read once"
+        );
+        assert!(
+            tx_rows(&pool).await.iter().all(|r| r.4 == 0),
+            "a read the deadline cut short defers nothing"
+        );
+    }
+
+    /// The chain check and the rows come from one snapshot: a reader that
+    /// took its snapshot before another chain's binding and event were
+    /// committed answers from that snapshot alone, never the new event
+    /// under the old chain's rules.
+    #[tokio::test]
+    async fn the_walked_chain_and_the_rows_share_one_snapshot() {
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        bind_collections_cursor(&pool, 137).await;
+        // The cursor read waits on a lock the writer holds, once the
+        // reader's statement has its snapshot.
+        sqlx::raw_sql(
+            "ALTER TABLE shop.chain_cursor RENAME TO held_cursor; \
+             CREATE FUNCTION shop.held(bigint) RETURNS bigint LANGUAGE plpgsql VOLATILE AS \
+               $$ BEGIN PERFORM pg_advisory_xact_lock(2996, 481); RETURN $1; END $$; \
+             CREATE VIEW shop.chain_cursor AS \
+               SELECT indexer, network, shop.held(chain_id) AS chain_id FROM shop.held_cursor",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut writer = pool.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock(2996, 481)")
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        let reader_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        let reader = tokio::spawn(async move {
+            curations::latest_curations(&mut conn, 137, &[CREATED.to_owned()], 10_000_000).await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waits: bool =
+                    sqlx::query_scalar("SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))")
+                        .bind(reader_pid)
+                        .fetch_one(&mut *writer)
+                        .await
+                        .unwrap();
+                if waits {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the reader waits on the cursor read");
+        sqlx::query(
+            "UPDATE shop.held_cursor SET chain_id = 80002 WHERE indexer = 'collections' AND network = 'matic'",
+        )
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO shop.collection_event (network, block_number, log_index, block_time, kind, contract_address, flag) \
+             VALUES ('matic', 10000000, 1, 1, 'set_approved', $1, true)",
+        )
+        .bind(CREATED)
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO shop.collection_event_tx (network, block_number, log_index, tx_hash, tx_index, resolved, curator) \
+             VALUES ('matic', 10000000, 1, $1, 0, true, $2)",
+        )
+        .bind(format!("0x{:064x}", 7))
+        .bind(OLDER)
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+        writer.commit().await.unwrap();
+        let read = reader.await.unwrap().unwrap();
+        assert_eq!(read[CREATED], curations::Newest::Uncurated, "{read:?}");
+    }
+
+    /// Two `SetApproved` events in block 100 (CREATED's at log 8, hash 11;
+    /// OLDER's at log 7, hash 22), whose transactions an endpoint first
+    /// placed wrong: CREATED's at index 0. An attempt against an endpoint
+    /// that knows neither transaction keeps that index on CREATED's row.
+    /// Then the endpoint recovers: CREATED's transaction at index 1, OLDER's
+    /// at 0, each a committee call by its collection. With `second`, OLDER's
+    /// event is walked too; with `vacated`, the chain holds no transaction at
+    /// index 0 at all.
+    async fn misplaced_position(second: bool, vacated: bool) -> Option<(PgPool, String)> {
+        let pool = crate::db::scratch::isolated_pool(2).await?;
+        let rows = [(8, CREATED, 11u64), (7, OLDER, 22u64)].map(|(log, collection, hash)| {
+            CollectionEvent {
+                block_number: 100,
+                log_index: log,
+                block_time: 100,
+                kind: KIND_SET_APPROVED,
+                contract_address: collection.into(),
+                flag: Some(true),
+                tx_hash: Some(format!("0x{hash:064x}")),
+                ..Default::default()
+            }
+        });
+        let http = crate::http::Outbound::for_tests();
+        let mut conn = pool.acquire().await.unwrap();
+        insert_events(&mut conn, ChainNet::Matic, &rows[..1])
+            .await
+            .unwrap();
+        drop(conn);
+        let (unknowing, _) = curation_rpc(json!({}), logs_of(&rows[..1])).await;
+        assert_eq!(
+            resolve_curators(&pool, &Rpc::at(&http, &unknowing))
+                .await
+                .unwrap(),
+            0
+        );
+        let kept: Option<i32> =
+            sqlx::query_scalar("SELECT tx_index FROM shop.collection_event_tx WHERE log_index = 8")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(kept, Some(0), "the index found, kept");
+        if second {
+            let mut conn = pool.acquire().await.unwrap();
+            insert_events(&mut conn, ChainNet::Matic, &rows[1..])
+                .await
+                .unwrap();
+        }
+        let mut logs = logs_of(if vacated { &rows[..1] } else { &rows[..] });
+        logs[0]["transactionIndex"] = json!("0x1");
+        let mut txs = json!({});
+        for row in &rows {
+            txs[row.tx_hash.as_deref().unwrap()] = json!({
+                "from": row.contract_address,
+                "input": format!("0x81c9308e{}", "00".repeat(96)),
+            });
+        }
+        retry_now(&pool).await;
+        Some((pool, curation_rpc(txs, logs).await.0))
+    }
+
+    /// A kept index that now gives another transaction, or none, is
+    /// forgotten, and the next attempt finds the event in the logs again and
+    /// resolves it.
+    #[tokio::test]
+    async fn a_kept_position_that_moved_is_found_again() {
+        for vacated in [false, true] {
+            let Some((pool, url)) = misplaced_position(false, vacated).await else {
+                return;
+            };
+            assert_found_again(&pool, &url).await;
+        }
+    }
+
+    async fn assert_found_again(pool: &PgPool, url: &str) {
+        let pool = pool.clone();
+        let http = crate::http::Outbound::for_tests();
+        let rpc = Rpc::at(&http, url);
+        let mut passes = Vec::new();
+        for _ in 0..3 {
+            passes.push(resolve_curators(&pool, &rpc).await.unwrap());
+            retry_now(&pool).await;
+        }
+        assert_eq!(passes, [0, 1, 0]);
+        assert_eq!(
+            latest_at(&pool, CREATED, 100)
+                .await
+                .flatten()
+                .map(|c| c.curator),
+            Some(CREATED.to_string())
+        );
+    }
+
+    /// Events at one position share its read, but each takes it only for its
+    /// own transaction: OLDER's resolves, and CREATED's, whose kept index now
+    /// gives OLDER's transaction, never takes OLDER's curator.
+    #[tokio::test]
+    async fn events_at_one_position_each_take_only_their_own_transaction() {
+        let Some((pool, url)) = misplaced_position(true, false).await else {
+            return;
+        };
+        let http = crate::http::Outbound::for_tests();
+        assert_eq!(
+            resolve_curators(&pool, &Rpc::at(&http, &url))
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(latest_at(&pool, CREATED, 100).await, None);
+        assert_eq!(
+            latest_at(&pool, OLDER, 100)
+                .await
+                .flatten()
+                .map(|c| c.curator),
+            Some(OLDER.to_string())
+        );
+        retry_now(&pool).await;
+        assert_eq!(
+            resolve_curators(&pool, &Rpc::at(&http, &url))
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            latest_at(&pool, CREATED, 100)
+                .await
+                .flatten()
+                .map(|c| c.curator),
+            Some(CREATED.to_string())
+        );
     }
 
     /// A rewind takes the transactions with their events.

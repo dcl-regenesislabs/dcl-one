@@ -27,8 +27,8 @@ import {
   setAuthorization,
   type ShopAuthorizationDescriptor,
 } from "./lib/authorizations";
-import { friendlyError, isRejection } from "./lib/errors";
-import { isWrongNetworkError } from "./lib/network";
+import { friendlyError, isRejection } from "@shop/checkout/lib/errors";
+import { isWrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import { showsWalletConfirmations } from "@shop/checkout/lib/wallet-kind";
 import FlowBanner from "./components/FlowBanner";
 import Blockie from "./settings/Blockie";

@@ -21,7 +21,7 @@ import {
   isAuthorizationPending,
   type ShopAuthorization,
 } from "../lib/authorizations";
-import { friendlyError, isRejection } from "../lib/errors";
+import { friendlyError, isRejection } from "@shop/checkout/lib/errors";
 import "./authorizestep.css";
 
 export type AuthorizeStepProps = {

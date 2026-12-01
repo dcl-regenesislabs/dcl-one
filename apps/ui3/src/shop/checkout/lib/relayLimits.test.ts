@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { GaslessUnavailableError } from "../chain/metatx";
 import { MetaTransactionError } from "../../market/lib/metaTx";
-import { friendlyError, relayLimitText } from "./errors";
+import { friendlyError, relayLimitText } from "@shop/checkout/lib/errors";
 
 const NOW = new Date(2026, 10, 19, 10, 0, 0);
 const at = (hours: number, minutes = 0, seconds = 0) => new Date(2026, 10, 19, hours, minutes, seconds);

@@ -3,9 +3,10 @@
 // shown: every path returns curated copy or the caller's own fallback. Wallet-state failures (wrong
 // network, an unauthorized wallet) are named on every screen, because "try again" is false for them.
 
-import { isShopApiError } from "@shop/api/client";
-import { chainLabel, isWalletUnauthorizedError, isWrongNetworkError } from "./network";
-import { CURRENCY } from "@shop/checkout/lib/currency";
+import { isShopApiError } from "../../api/client";
+import { isWalletUnauthorizedError, isWrongNetworkError } from "../chain/wallet-network";
+import { chainLabel } from "../../model/chain";
+import { CURRENCY } from "./currency";
 
 type ErrLike = { code?: unknown; status?: number; message?: string; name?: string };
 

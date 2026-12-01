@@ -456,6 +456,27 @@ fn a_system_scene_tag_reads_as_a_claimed_or_an_unclaimed_name() {
     let chosen = NametagContent::from_system(&chosen, &preview).unwrap();
     assert_eq!(chosen.color, Color::srgb(0.5, 0.25, 1.0));
 
+    // each channel is held to 0..=1, and a colour with a channel that isn't a number is the
+    // engine's for the name
+    let given = |r: f32, g: f32, b: f32| AvatarShapeNametag {
+        color: Some(system_bridge::NameColor { r, g, b }),
+        ..system_tag("Ada", true)
+    };
+    let held = NametagContent::from_system(&given(2.0, -1.0, 0.5), &preview).unwrap();
+    assert_eq!(held.color, Color::srgb(1.0, 0.0, 0.5));
+    for (r, g, b) in [
+        (f32::NAN, 0.5, 0.5),
+        (0.5, f32::INFINITY, 0.5),
+        (0.5, 0.5, f32::NEG_INFINITY),
+    ] {
+        let fallen = NametagContent::from_system(&given(r, g, b), &preview).unwrap();
+        assert_eq!(
+            fallen.color,
+            name_color("Ada", ADDRESS, true),
+            "{r} {g} {b}"
+        );
+    }
+
     // a blank name asks for no tag, and a size out of bounds is held to them
     for blank in ["", "  ", "#ab"] {
         assert!(NametagContent::from_system(&system_tag(blank, true), &preview).is_none());

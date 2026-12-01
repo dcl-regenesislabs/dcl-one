@@ -318,9 +318,11 @@ impl NametagContent {
 
     /// What a system scene's avatar shows: the tag the scene put on it. A claimed NAME carries
     /// the verified badge and no suffix; one that isn't, the end of the avatar's id, as a scene
-    /// avatar's does. The colour is the given one, else the engine's for that name. The id is
-    /// read in lower case, as a player's address is for their own tag, so a checksummed address
-    /// gives the same hue and suffix. `None` for a blank name, which asks for no tag.
+    /// avatar's does. The colour is the given one, each channel held to 0..=1, else the engine's
+    /// for that name, which is also what a colour with a channel that isn't a number (NaN or
+    /// infinite) gets. The id is read in lower case, as a player's address is for their own tag,
+    /// so a checksummed address gives the same hue and suffix. `None` for a blank name, which
+    /// asks for no tag.
     fn from_system(tag: &AvatarShapeNametag, shape: &PbAvatarShape) -> Option<Self> {
         let name = tag.name.split('#').next().unwrap_or_default().trim();
         if name.is_empty() {
@@ -329,8 +331,14 @@ impl NametagContent {
         let name = capped(name, MAX_NAME_CHARS);
         let id = shape.id.to_lowercase();
         let color = match &tag.color {
-            Some(color) => Color::srgb(color.r, color.g, color.b),
-            None => name_color(&name, &id, tag.claimed),
+            Some(color) if [color.r, color.g, color.b].iter().all(|c| c.is_finite()) => {
+                Color::srgb(
+                    color.r.clamp(0.0, 1.0),
+                    color.g.clamp(0.0, 1.0),
+                    color.b.clamp(0.0, 1.0),
+                )
+            }
+            _ => name_color(&name, &id, tag.claimed),
         };
         Some(Self {
             color,

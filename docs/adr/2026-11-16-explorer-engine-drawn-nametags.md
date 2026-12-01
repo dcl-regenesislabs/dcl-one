@@ -66,12 +66,14 @@ scene draws none.
   and a tag or none; of several words on an entity in one engine update, the last counts. The
   word names the scene that sent it, so it reaches that scene's entity alone, even while another
   system scene is up; a word whose scene is gone, or isn't a system scene, is dropped, and
-  `/nametag_state` counts it (`systemDropped`). A tag asked before the
+  `/nametag_state` counts it (`systemDropped`, beside `systemWaiting` for the words still
+  waiting). A tag asked before the
   engine has the entity waits until that scene names it, and is dropped if the entity dies or
   the scene goes. The engine keeps the tag on the entity as `SystemSceneNametag`
   until it is taken away or the avatar's `AvatarShape` is removed, and makes it the avatar's
   `NametagContent` once the avatar is built: the name; for a claimed NAME the verified badge and
-  no suffix, else `#` and the end of the id; the given colour or the engine's for the name; and a
+  no suffix, else `#` and the end of the id; the given colour, each channel held to 0..=1, or the
+  engine's for the name, which is also what a colour with a channel that isn't a number gets; and a
   size, a multiple of a player's from 0.25 to 4, by which the tag's mesh is scaled. The tag shows
   for the camera that draws the avatar: it skips the range from the player's camera and inherits
   the avatar's render layers. The in-world Shop's NAMEs pages put the NAME on their preview avatar

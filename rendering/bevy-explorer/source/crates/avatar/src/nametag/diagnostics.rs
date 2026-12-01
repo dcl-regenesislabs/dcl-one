@@ -19,7 +19,7 @@ use super::{
     tag_opacity, tag_scale,
     text::TextShaper,
     ChatBubble, DroppedSystemNametags, Nametag, NametagContent, NametagVoice, OfficialWallets,
-    SceneAvatarNametag, SystemSceneNametag,
+    PendingSystemNametags, SceneAvatarNametag, SystemSceneNametag,
 };
 use crate::dynamic_nametag::{NametagHeadOffset, NametagsVisible};
 
@@ -33,6 +33,7 @@ pub const SECTION: DebugSection = DebugSection {
         ("Hidden", "hidden"),
         ("Glyph atlas (distance field / colour px)", "atlas"),
         ("Chat bubbles and reactions", "bubbles"),
+        ("System scene tags waiting", "systemWaiting"),
         ("System scene tags dropped", "systemDropped"),
     ],
     actions: &[(
@@ -52,8 +53,10 @@ pub const SECTION: DebugSection = DebugSection {
 /// scene's `AvatarNametag` plate) and `hidden` (the tags that don't show: out
 /// of range, blocked, or hidden by the scene or a setting), `atlas` (the glyph atlas'
 /// distance-field and colour page sizes in pixels, 0 for a page not made), `bubbles` (the chat
-/// bubble setting), `systemDropped` (the nametag words turned away on arrival since the engine
-/// started, as no system scene was there to take them: see [`DroppedSystemNametags`]) and
+/// bubble setting), `systemWaiting` (the system scenes' tags still waiting for the engine to have
+/// their entity, one per entity: see [`PendingSystemNametags`]),
+/// `systemDropped` (the nametag words turned away on arrival since the engine started, as no
+/// system scene was there to take them: see [`DroppedSystemNametags`]) and
 /// `tags`, one per shown tag: `player` (an address, or `local`, or null
 /// for an avatar with no wallet), `sceneAvatar` (the tag is over an avatar a scene made),
 /// `nameShown` (false for a tag that is its plate alone: the avatar has no name, or a scene's
@@ -89,6 +92,7 @@ pub fn nametag_state(
         Has<SystemSceneNametag>,
     )>,
     local: Res<common::structs::PrimaryPlayerRes>,
+    pending: Query<&PendingSystemNametags>,
     dropped: Res<DroppedSystemNametags>,
 ) {
     let Some(Ok(_)) = cmd.take() else {
@@ -182,6 +186,7 @@ pub fn nametag_state(
             "hidden": hidden,
             "atlas": atlas,
             "bubbles": format!("{:?}", config.chat_bubble_visibility),
+            "systemWaiting": pending.iter().map(|words| words.0.len()).sum::<usize>(),
             "systemDropped": dropped.0,
             "tags": shown,
         })

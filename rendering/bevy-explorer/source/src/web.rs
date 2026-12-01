@@ -914,6 +914,8 @@ fn update_url_params(
             .scenes
             .iter()
             .skip(ui_scene.is_some() as usize)
+            // the flag's portables stay out, so a reload or a shared link follows the flag again
+            .filter(|scene| !scene.flagged)
             .map(|scene| scene.source.clone())
             .collect::<Vec<_>>();
 

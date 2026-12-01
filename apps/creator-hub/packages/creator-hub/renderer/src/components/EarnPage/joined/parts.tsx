@@ -5,7 +5,7 @@ import Button from '@ui/atoms/Button';
 import { Select, SelectOption } from '@ui/atoms/Select';
 import { Tooltip } from '@dcl/one-ui';
 
-import type { CreatorFundPlace, PlaceReason } from '/shared/types/creator-fund';
+import type { PlaceReason } from '/shared/types/creator-fund';
 
 import { misc } from '#preload';
 import { getSceneJumpInDeeplink } from '/@/modules/utils';
@@ -25,7 +25,7 @@ import { Spinner } from '../Spinner';
 import modal from '../EarnModal.module.css';
 import landing from '../Landing.module.css';
 
-import { jumpInLocation, placeTitle } from './format';
+import { jumpInLocation, placeTitle, type PlaceRef } from './format';
 import styles from './parts.module.css';
 
 const REASONS: Record<PlaceReason, TranslationPath> = {
@@ -221,7 +221,7 @@ export function JumpInButton({
   scenesInWorld = 0,
   onJumpIn,
 }: {
-  place: CreatorFundPlace;
+  place: PlaceRef;
   scenesInWorld?: number;
   onJumpIn?: () => void;
 }) {

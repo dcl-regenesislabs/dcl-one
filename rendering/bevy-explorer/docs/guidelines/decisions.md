@@ -1072,9 +1072,16 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   make the HUD request a host of its choosing. unity-explorer loads the scene's own icon only
   under `alfa-map-pins-custom-icons`, and otherwise always shows its default pin. The title is cut
   to 100 characters. The pin doesn't pulse.
-  This explorer loads no global portable experience at startup: unity-explorer loads the quests'
-  one (`globalpx.dcl.eth`) from `alfa-global-portable-experiences`; here it is loaded with the
-  launch option (`--portables` or `?portables=`, e.g. `movecontroller.dcl.eth;globalpx.dcl.eth`).
+  The global portable experiences run as unity-explorer's do: once the session's flags are read,
+  the worlds `alfa-global-portable-experiences` lists (its `csv-variant` payload's first row; today
+  the quests' `globalpx.dcl.eth`) join the startup portables beside the movement controller. Only
+  world names are taken from the payload, never a url. They join a session that names no portables
+  of its own (`--portables` / `?portables=` keep to their list), and not the scene editor or a
+  preview, so no quest runs or pins the map while building a scene, nor tests or the autopilot.
+  Unlike the other startup portables they load beside the world rather than ahead of it, as
+  unity-explorer starts them without waiting, and they are left out of the page's `?portables=`,
+  so a reload follows the flag again. A flag that is off or unreadable runs none;
+  `?ff=-alfa-global-portable-experiences` turns them off for one session.
 - **Arrival is checked on every position report.** unity-explorer checks the route only after
   the player's squared distance from the map's origin has changed by 300 map units, which can
   skip the arrival spot when the player stops on it or reaches it sideways, so the route never

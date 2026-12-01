@@ -2230,6 +2230,9 @@ pub struct StartupScene {
     pub hash: Option<String>,
     /// the source didn't resolve: the scene is never coming
     pub failed: bool,
+    /// the global portables flag added it: it is left out of the page's `portables`, so a reload
+    /// follows the flag again
+    pub flagged: bool,
 }
 
 #[derive(Resource)]

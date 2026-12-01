@@ -924,8 +924,8 @@ export function registerAvatarPreview(ctx: Ctx): void {
     applyFraming(framing)
   })
 
-  // The Shop's emote try-on: played once on the preview avatar, again for every ask; null stops it (an
-  // empty trigger on a scene's avatar is the engine's stop).
+  // The Shop's emote try-on and the Backpack's selected emote: played on the preview avatar, again for every
+  // ask; null stops it (an empty trigger on a scene's avatar is the engine's stop).
   ctx.on('previewEmote', (msg) => {
     playEmote(msg.urn ?? '')
   })

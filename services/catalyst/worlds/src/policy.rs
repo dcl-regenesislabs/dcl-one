@@ -91,6 +91,15 @@ pub const DEFAULT_PERSONAL_WORLD_MAX_SIZE_BYTES: i64 = 50 * 1024 * 1024;
 pub const DEFAULT_MAX_PARCELS: u32 = 4;
 /// How long admission waits on the name authority before deciding without it.
 pub const ADMISSION_OWNER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// The name authority's own budget for one owner lookup, shorter than an
+/// admission's [`ADMISSION_OWNER_TIMEOUT`] by 100 ms: a lookup started when
+/// its admission starts times out, and its fault is filed, before that
+/// admission's deadline cancels it.
+pub const ADMISSION_LOOKUP_BUDGET: std::time::Duration = std::time::Duration::from_millis(2_900);
+const _: () = assert!(
+    ADMISSION_LOOKUP_BUDGET.as_millis() < ADMISSION_OWNER_TIMEOUT.as_millis(),
+    "a lookup's budget ends before its admission's deadline"
+);
 /// How long admission reuses an authority answer, a fault included.
 pub const ADMISSION_OWNER_MEMO: std::time::Duration = std::time::Duration::from_secs(5);
 const ADMISSION_OWNER_MAX_ENTRIES: usize = 20_000;
@@ -297,7 +306,7 @@ fn store_unavailable(store: &'static str, e: &sqlx::Error) -> AuthorityNotEstabl
 /// it was read under (`None` for a source without publications).
 type MemoizedOwner = (Result<Option<Address>, String>, Option<Observation>);
 
-/// `lookup`, waited on at most [`ADMISSION_OWNER_TIMEOUT`] in a task of its
+/// `lookup`, waited on at most [`ADMISSION_LOOKUP_BUDGET`] in a task of its
 /// own (a caller that stops waiting leaves it to finish): the answer or the
 /// fault as the admission memo keeps it, with the lookup's observation, and
 /// whether the fault is the index not being current for an authorization
@@ -307,10 +316,14 @@ type MemoizedOwner = (Result<Option<Address>, String>, Option<Observation>);
 /// with less time bounds the wait by its own deadline, which cancels it
 /// before it files anything. A timeout the memo keeps is then the source's
 /// over its full budget, and never one caller's short one, which would
-/// refuse the world to every caller for [`ADMISSION_OWNER_MEMO`].
+/// refuse the world to every caller for [`ADMISSION_OWNER_MEMO`]. The
+/// budget is shorter than an admission's deadline, so the admission that
+/// starts a lookup outlasts it and files its timeout: with equal lengths,
+/// the deadline, set first, would end first, and the timeout would be
+/// filed only when both fell in the same timer tick.
 async fn timed_owner_lookup(lookup: OwnerLookup) -> (MemoizedOwner, bool) {
     let lookup = tokio::spawn(lookup);
-    match tokio::time::timeout(ADMISSION_OWNER_TIMEOUT, lookup).await {
+    match tokio::time::timeout(ADMISSION_LOOKUP_BUDGET, lookup).await {
         Ok(Ok((answer, observed))) => {
             let not_current = matches!(
                 answer,
@@ -2765,7 +2778,12 @@ mod tests {
     }
 
     /// A hanging authority is never asked for an open world, and bounds a
-    /// burst of refused admissions to one lookup and one short wait.
+    /// burst of refused admissions to one lookup and one wait: the burst
+    /// shares one authority call, waits out the lookup's budget and files
+    /// the timeout in the admission memo, and the next admission is refused
+    /// from that entry without a lookup of its own. The proofs are the
+    /// authority's call count, the memo's entry and its age, and the budget
+    /// as a lower bound, never an upper bound on a runner's speed.
     #[tokio::test]
     async fn a_hanging_authority_delays_admission_once_and_briefly() {
         use std::sync::atomic::Ordering;
@@ -2801,24 +2819,38 @@ mod tests {
         }
         let waited = started.elapsed();
         assert!(
-            waited >= ADMISSION_OWNER_TIMEOUT && waited < ADMISSION_OWNER_TIMEOUT * 2,
-            "{waited:?}"
-        );
-        let started = std::time::Instant::now();
-        assert!(
-            p.can_access(&listed, &stranger, None, None, None, now())
-                .await
-                .is_err()
-        );
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(1),
-            "the fault is memoized"
+            waited >= ADMISSION_LOOKUP_BUDGET,
+            "the burst waits out the timeout: {waited:?}"
         );
         assert_eq!(
             ens.requests.load(Ordering::Relaxed),
             1,
-            "one lookup in flight"
+            "the burst shares one authority call"
         );
+        let key = listed.key().to_string();
+        assert!(
+            matches!(p.admission_owners.get_fresh(&key), Some((Err(_), None))),
+            "the burst files the timeout in the admission memo"
+        );
+        // The authority's call count can't show a second lookup: the ENS
+        // resolver joins its own call, still hanging. The entry's age can: it
+        // is aged 2 s, fresh for the memo's 5 s, and a lookup by the next
+        // admission would file a new one.
+        let aged = std::time::Duration::from_secs(2);
+        p.admission_owners.backdate(&key, aged);
+        assert_eq!(
+            p.can_access(&listed, &stranger, None, None, None, now())
+                .await
+                .unwrap_err()
+                .http_status(),
+            503
+        );
+        assert!(
+            p.admission_owners.get_fresh(&key).is_some()
+                && p.admission_owners.get_within(&key, aged).is_none(),
+            "the next refusal is the memo's entry, not a lookup of its own"
+        );
+        assert_eq!(ens.requests.load(Ordering::Relaxed), 1);
     }
 
     /// An unheld name's "nobody" is memoized like a holder; a name that fails
@@ -3348,9 +3380,10 @@ mod tests {
 
     /// A caller that takes over a cold fill files no timeout of its own
     /// either: the first caller is cancelled while it holds the world's
-    /// empty slot, the caller waiting on it takes the fill over with 100 ms
-    /// of its deadline left, and the source answers in 200 ms. That caller is
-    /// refused, and the next admission reads the holder at once.
+    /// empty slot, before its lookup's budget ends, the caller waiting on it
+    /// takes the fill over with 200 ms of its deadline left, and the source
+    /// answers in 300 ms. That caller is refused, and the next admission
+    /// reads the holder at once.
     #[tokio::test(start_paused = true)]
     async fn a_caller_taking_over_a_fill_does_not_file_its_timeout() {
         use crate::comms::interfaces::AccessPolicy;
@@ -3364,9 +3397,9 @@ mod tests {
         let cancel_the_first = async {
             indexed.entered.notified().await;
             waiting.notify_one();
-            tokio::time::sleep(ADMISSION_OWNER_TIMEOUT - std::time::Duration::from_millis(100))
+            tokio::time::sleep(ADMISSION_OWNER_TIMEOUT - std::time::Duration::from_millis(200))
                 .await;
-            indexed.read_ms.store(200, SeqCst);
+            indexed.read_ms.store(300, SeqCst);
             *indexed.pause.lock().unwrap() = None;
         };
         let first = async {

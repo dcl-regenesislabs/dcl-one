@@ -150,7 +150,7 @@ export function renderSession(
  * waits for the login screen, clicks guest, then emits playerReady. Leaves the
  * driver's `sent` cleared of the world-entry auto-fetches unless `keepSent`.
  */
-export async function enterAsGuest(h: Harness, opts: { keepSent?: boolean } = {}): Promise<void> {
+export async function enterAsGuest(h: Pick<Harness, 'driver' | 'session'>, opts: { keepSent?: boolean } = {}): Promise<void> {
   await waitFor(() => expect(h.session().login.status).not.toBe('loading'))
   act(() => h.session().login.exploreAsGuest())
   // Jump in signs in and shows the lobby; getPreviousLogin is the first call, the login the second.
@@ -228,7 +228,7 @@ export function fakeSession(): EngineSession {
     cursorLocked: false,
     proximity: [],
     chat: { messages: [], send: vi.fn(), playSound: vi.fn(), react: vi.fn(), sendReaction: vi.fn(), onReaction: vi.fn(() => () => undefined), nearby: [], bubbleText: vi.fn(), channel: 'Nearby', select: vi.fn(), conversations: [], openConversation: vi.fn(), closeConversation: vi.fn(), deleteHistory: vi.fn(), communities: [], openCommunity: vi.fn(), closeCommunity: vi.fn(), open: true, toggle: vi.fn(), members: [], speaking: new Set(), mention: vi.fn(), pendingMention: null, consumeMention: vi.fn(), unread: 0, setActive: vi.fn(), nearbyUnread: 0, focusTick: 0, requestFocus: vi.fn() },
-    friends: { available: true, list: [], received: [], sent: [], blocked: [], blockedUsers: [], blockedBy: [], loading: false, open: false, toggle: vi.fn(), act: vi.fn(), pending: new Set(), mutuals: {}, loadMutuals: vi.fn() },
+    friends: { available: true, list: [], received: [], sent: [], blocked: [], blockedUsers: [], blockedBy: [], loading: false, open: false, toggle: vi.fn(), close: vi.fn(), act: vi.fn(), pending: new Set(), mutuals: {}, loadMutuals: vi.fn() },
     settings: { list: [], open: false, toggle: vi.fn(), set: vi.fn(), load: vi.fn(), refresh: vi.fn() },
     bindings: {
       list: [],

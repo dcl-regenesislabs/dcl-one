@@ -449,6 +449,10 @@ const mockSettings: Setting[] = [
   choice(CHAT_REACTIONS_SETTING, 'chat', ON_OFF, 0)
 ]
 
+// The keys a focused control takes from the engine page's forwarding, and what counts as a control (boot.js).
+const ACTIVATION_KEYS = new Set(['Space', 'Enter', 'NumpadEnter'])
+const CONTROLS = 'button, a[href], select, summary, [role="button"], input[type="checkbox"], input[type="radio"]'
+
 // The engine's default binding table (mirrors InputMap::default() in crates/common/src/inputs.rs)
 // — drives the mock keydown→systemAction relay and the Key Bindings tab under ?mock=1.
 const defaultBindings = (): BindingEntry[] => [
@@ -795,6 +799,10 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     const hit = mockBindings.find(([action, inputs]) => 'System' in action && inputs.includes(code))
     return hit != null && 'System' in hit[0] ? hit[0].System : null
   }
+  // As the engine page forwards keys to the engine (deploy/web/engine/boot.js), where the HUD's focus is never the
+  // canvas (the mock has none): Tab is focus navigation, and Space or Enter pressed on a control press it, keyup
+  // included, not Jump or Chat.
+  const pressedControl = new Set<string>()
   const onKeyEdge = (e: KeyboardEvent, pressed: boolean): void => {
     if (e.repeat) return
     if (captureId != null) {
@@ -803,7 +811,14 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       captureId = null
       return
     }
+    // Before the text focus check: a press that moved the focus into a field still owns its keyup.
+    if (!pressed && pressedControl.delete(e.code)) return
     if (textFocus) return
+    if (e.code === 'Tab') return
+    if (pressed && ACTIVATION_KEYS.has(e.code) && e.target instanceof Element && e.target.closest(CONTROLS) != null) {
+      pressedControl.add(e.code)
+      return
+    }
     const action = systemActionFor(e.code)
     if (action == null) return
     reply({ kind: 'systemAction', action, pressed })
@@ -1094,6 +1109,12 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     // wrong answer (anything but "open-sesame") re-asks with the reason, as the engine does.
     if (new URLSearchParams(location.search).get('worldpw') === '1') {
       setTimeout(() => reply({ kind: 'worldPasswordRequest', world: 'secret-garden.dcl.eth' }), 3000)
+    }
+    // ?mockshop=names (or =overview) → a scene asks to open the Shop on that section, as openExplorerUi
+    // with EU_SHOP_NAMES or EU_SHOP does: the Shop opens on it where the host has the in-world Shop.
+    const shopAsk = new URLSearchParams(location.search).get('mockshop')
+    if (shopAsk === 'names' || shopAsk === 'overview') {
+      setTimeout(() => reply({ kind: 'shopRequest', id: 1, section: shopAsk }), 3000)
     }
     // ?textures=1 → a scene preview's texture import: progress, then the Reload offer (the toast).
     if (new URLSearchParams(location.search).get('textures') === '1') {
@@ -1524,7 +1545,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       return
     }
     // no engine to apply the decision in, and no editor in mock mode
-    if (msg.kind === 'itemPurchaseState' || msg.kind === 'permissionResolve' || msg.kind === 'permissionRule' || msg.kind === 'resetPermissions' || msg.kind === 'editorScene') return
+    if (msg.kind === 'itemPurchaseState' || msg.kind === 'shopRequestRefused' || msg.kind === 'permissionResolve' || msg.kind === 'permissionRule' || msg.kind === 'resetPermissions' || msg.kind === 'editorScene') return
     if (msg.kind === 'getPermissionRules') {
       reply({
         kind: 'permissionRules',

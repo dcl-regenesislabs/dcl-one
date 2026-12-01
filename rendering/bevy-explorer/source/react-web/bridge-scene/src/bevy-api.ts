@@ -28,6 +28,8 @@ import type {
   HoverEvent,
   ItemPurchaseRequest,
   SetItemPurchaseState,
+  SetShopRequestRefused,
+  ShopRequest,
   HomeScene,
   OutfitsData,
   LiveSceneInfo,
@@ -190,8 +192,9 @@ export type BevyApiInterface = {
    *  them drives the panel rather than world consumers like camera zoom); `covered` = a
    *  full-screen HUD surface (menu page, loading overlay) hides the world (scenes see
    *  EngineInfo.scene_hidden); `menu` = the open full-screen menu page, named by the SystemAction
-   *  that toggles it ('Map', 'Backpack', ...), else null (backs the scene-facing openExplorerUi
-   *  action: its WAS_ALREADY_OPEN verdict and the page's opened/closed events). */
+   *  that toggles it ('Map', 'Backpack', ...) or 'Shop', which has none and is sent only to an
+   *  engine with getShopRequestStream, else null (backs the scene-facing openExplorerUi action:
+   *  its OPENED and WAS_ALREADY_OPEN verdicts and the page's opened/closed events). */
   setUiFocus: (focus: { ui: boolean; text: boolean; scroll: boolean; covered: boolean; menu: string | null }) => Promise<void>
   /** Insets (px from each window edge) of the area the HUD leaves free; scenes read it from
    *  UiCanvasInformation.interactable_area. */
@@ -246,6 +249,10 @@ export type BevyApiInterface = {
    *  SystemApi predates it. */
   getItemPurchaseRequestStream?: () => Promise<AsyncIterable<ItemPurchaseRequest>>
   setItemPurchaseState?: (body: SetItemPurchaseState) => void
+  /** Scene requests to open the Shop on a section. Optional: absent on runtimes whose SystemApi
+   *  predates it, which also do not know the Shop as a menu page (see the uiFocus relay). */
+  getShopRequestStream?: () => Promise<AsyncIterable<ShopRequest>>
+  setShopRequestRefused?: (body: SetShopRequestRefused) => void
   /** Password prompts for a world being entered (and their withdrawal). Optional: absent on
    *  runtimes whose SystemApi predates it. */
   getWorldAccessStream?: () => Promise<AsyncIterable<WorldAccessEvent>>

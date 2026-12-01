@@ -1,15 +1,25 @@
 // A card or panel price, as the Shop's card rule (library/shop discovery/cardPrice) decided it: credits with
-// their mark (or, `coin="full"`, the design's full-colour Credits coin), MANA with its glyph, or the reason
-// there is no price.
+// their mark (or, `coin="full"`, the design's full-colour Credits coin), MANA with the MANA mark of its network
+// (Polygon unless `network` says Ethereum, as a NAME's resale does), or the reason there is no price.
 
 import { formatCredits, formatCreditsFull } from '@shop/checkout/lib/currency'
 import { CreditMark } from '@shop-host'
 import type { CardPrice } from '@shop/discovery/cardPrice'
 import { formatMana } from '@shop/model/money'
-import { ManaIcon } from '@hud/design'
+import { ShopManaMark } from '@dcl/one-ui'
 import creditsCoin from '../assets/modal/credits-coin.svg'
 
-export function PriceTag({ price, size = 16, coin = 'mark' }: { price: CardPrice; size?: number; coin?: 'mark' | 'full' }): React.JSX.Element {
+export function PriceTag({
+  price,
+  size = 16,
+  coin = 'mark',
+  network = 'polygon',
+}: {
+  price: CardPrice
+  size?: number
+  coin?: 'mark' | 'full'
+  network?: 'ethereum' | 'polygon'
+}): React.JSX.Element {
   switch (price.kind) {
     case 'credits':
       return (
@@ -21,14 +31,14 @@ export function PriceTag({ price, size = 16, coin = 'mark' }: { price: CardPrice
     case 'mana':
       return (
         <span title={`${formatMana(price.mana, { group: true })} MANA`}>
-          <ManaIcon size={size} />
+          <ShopManaMark size={size} network={network} />
           {formatMana(price.mana, { group: true, decimals: 2 })}
         </span>
       )
     case 'manaAtCheckout':
       return (
         <span>
-          <ManaIcon size={size} />
+          <ShopManaMark size={size} network={network} />
           MANA
         </span>
       )

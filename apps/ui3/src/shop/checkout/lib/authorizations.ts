@@ -11,7 +11,7 @@ import { COLLECTION_V2_DOMAIN, requireContracts } from "../chain/contracts";
 import { decodeExecuteMetaTransaction, isSignatureDeclined, NonceMovedError, provedNotSent, readMetaTxNonce, relayMetaTransaction, relaySignedMetaTransaction, type MetaTxTarget } from "../chain/metatx";
 import { shopChainReader, waitForReceipt, type ChainReader } from "../chain/rpc";
 import { sendAndConfirm, TxPendingError, TxRevertedError } from "../chain/wallet";
-import { activeChainId } from "./network";
+import { readChainId as activeChainId } from "@shop/checkout/chain/wallet-network";
 import { pageLocalStorage } from "@web-core/pageStorage";
 import { createPendingGrantStore, PENDING_GRANT_HOLD_MS, type PendingGrant } from "@shop/checkout/pendingGrant";
 export { PENDING_GRANT_HOLD_MS } from "@shop/checkout/pendingGrant";

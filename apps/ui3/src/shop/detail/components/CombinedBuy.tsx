@@ -39,7 +39,7 @@ import {
   setAuthorization,
   type ShopAuthorization,
 } from "../../checkout/lib/authorizations";
-import { friendlyError, isRejection } from "../../checkout/lib/errors";
+import { friendlyError, isRejection } from "@shop/checkout/lib/errors";
 import { webLock } from "@web-core/web-lock";
 import { isSettlementPending } from "../../checkout/purchase/gasless";
 import { purchaseTargetFor, resolveLine, tradeManaPrice } from "../../checkout/purchase/cart";
@@ -76,7 +76,7 @@ import { itemRoute, tokenRoute } from "@shop/discovery/lib/routes";
 import { formatMana } from "@shop/model/money";
 import type { CartLine, PurchaseOffer } from "@shop/model/purchase";
 import type { MixedPayment } from "@shop/payment/present";
-import { subscribeWallet } from "../../wallet/chain";
+import { subscribeWallet } from "@web-core/auth/wallet-events";
 import { useShopWallet } from "../../wallet/context";
 import "./legacyorderbuy.css";
 

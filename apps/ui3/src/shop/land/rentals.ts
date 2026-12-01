@@ -21,7 +21,7 @@ import { parseAbi, parseUnits, type Hex } from "viem";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { RentalListing } from "@catalyst-api/market/RentalListing";
 import { type ShopClient } from "@shop/api/shop";
-import { requireChain } from "../wallet/chain";
+import { requireChain } from "@shop/checkout/chain/wallet-network";
 import { landCategoryOf, landNetwork, RENTALS_DOMAIN } from "@shop/land/contracts";
 import { readEstateFingerprint, ZERO_FINGERPRINT } from "@shop/land/estate";
 import {

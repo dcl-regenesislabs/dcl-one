@@ -34,7 +34,7 @@ import { Link } from "react-router";
 import { SHOP_BASE } from "../../routes";
 import buyErrorArt from "../assets/buy-error.png?url";
 import packCoin from "../assets/pack-coin.webp?url";
-import { friendlyError } from "../lib/errors";
+import { friendlyError } from "@shop/checkout/lib/errors";
 import { useShopServices } from "../services";
 import styles from "./CheckoutDialog.module.css";
 

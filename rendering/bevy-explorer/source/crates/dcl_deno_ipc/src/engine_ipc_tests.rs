@@ -630,6 +630,22 @@ async fn a_waiting_frame_reservation_does_not_delay_one_that_fits() {
 }
 
 #[tokio::test]
+async fn an_aged_reservation_gets_released_capacity_before_new_readers() {
+    let budget = FrameBudget::new(3);
+    let first = budget.reserve(2, Duration::ZERO).await;
+    let large = budget.reserve(2, Duration::ZERO);
+    tokio::pin!(large);
+    assert!(futures_util::poll!(large.as_mut()).is_pending());
+    assert_eq!(budget.permits.available_permits(), 0);
+    let small = budget.reserve(1, HOST_FRAME_READ_TIMEOUT);
+    tokio::pin!(small);
+    assert!(futures_util::poll!(small.as_mut()).is_pending());
+    drop(first);
+    assert!(futures_util::poll!(large.as_mut()).is_ready());
+    assert!(futures_util::poll!(small.as_mut()).is_ready());
+}
+
+#[tokio::test]
 async fn an_incomplete_frame_releases_capacity_on_timeout() {
     let budget = FrameBudget::new(2);
     let (mut writer, mut reader) = tokio::io::duplex(16);
@@ -716,7 +732,10 @@ async fn a_host_that_stops_reading_is_ended_and_a_removed_scene_counts_as_killed
     })
     .await
     .expect("the kill was not recorded");
-    assert!(host.connection_ends().await);
+    tokio::time::timeout(HOST_WRITE_TIMEOUT + TIMEOUT, &mut host.ended)
+        .await
+        .expect("the writer should end within its production timeout and test margin")
+        .expect("the host connection should report its exit");
 }
 
 #[tokio::test]

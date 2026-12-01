@@ -1,5 +1,20 @@
 use super::*;
 use common::rpc::{RpcCall, RpcOverloaded, RpcResultSender, RpcStreamSender};
+use dcl_types::MAX_SCENE_IPC_CHANNELS;
+
+fn active_scene() -> (ActiveScene, std::sync::mpsc::Sender<()>) {
+    let (release, stalled) = std::sync::mpsc::channel();
+    let scene = ActiveScene {
+        system: false,
+        live: Arc::new(AtomicBool::new(true)),
+        updates: Some(tokio::sync::mpsc::unbounded_channel().0),
+        thread: std::thread::spawn(move || {
+            let _ = stalled.recv();
+        }),
+        failed: false,
+    };
+    (scene, release)
+}
 
 fn set_test_registry() {
     let (close_sender, _) = tokio::sync::mpsc::unbounded_channel();
@@ -120,17 +135,15 @@ async fn deferred_calls_leave_ticks_live_and_follow_engine_acknowledgement() {
     let scene = |bits| SceneId(bevy::ecs::entity::Entity::from_raw(bits));
     let (first, waiting, independent) = (scene(1), scene(2), scene(3));
     assert!(SCENE_CHANNELS.with_borrow_mut(|channels| channels.open(first.0.to_bits(), 1..2)));
-    ACTIVE_SCENES.with_borrow_mut(|scenes| {
-        for id in [first, waiting, independent] {
-            scenes.insert(
-                id.0.to_bits(),
-                ActiveScene {
-                    system: false,
-                    live: Arc::new(AtomicBool::new(true)),
-                    updates: tokio::sync::mpsc::unbounded_channel().0,
-                },
-            );
-        }
+    let _runtimes: Vec<_> = ACTIVE_SCENES.with_borrow_mut(|scenes| {
+        [first, waiting, independent]
+            .into_iter()
+            .map(|id| {
+                let (scene, release) = active_scene();
+                scenes.insert(id.0.to_bits(), scene);
+                release
+            })
+            .collect()
     });
     let (ipc_router, _from_engine) = tokio::sync::mpsc::unbounded_channel();
     ENGINE_IPC_CONTEXT.set(Some(ResponseContext {
@@ -228,17 +241,15 @@ async fn notification_pressure_serves_the_older_competing_scene_first() {
     let notifying = SceneId(bevy::ecs::entity::Entity::from_raw(2));
     set_test_registry();
     SCENE_CHANNELS.set(SceneChannels::with_host_limit(2, 1));
-    ACTIVE_SCENES.with_borrow_mut(|scenes| {
-        for id in [competing, notifying] {
-            scenes.insert(
-                id.0.to_bits(),
-                ActiveScene {
-                    system: false,
-                    live: Arc::new(AtomicBool::new(true)),
-                    updates: tokio::sync::mpsc::unbounded_channel().0,
-                },
-            );
-        }
+    let _runtimes: Vec<_> = ACTIVE_SCENES.with_borrow_mut(|scenes| {
+        [competing, notifying]
+            .into_iter()
+            .map(|id| {
+                let (scene, release) = active_scene();
+                scenes.insert(id.0.to_bits(), scene);
+                release
+            })
+            .collect()
     });
     let mut pending = Deferred::default();
     let op = |scene, response| {
@@ -378,4 +389,68 @@ async fn outbound_size_limit_ends_only_the_scene() {
         read_message(&mut reader).await,
         SceneToEngine::SceneResponse(id, SceneResponse::WaitingForInspector) if id == second
     ));
+}
+
+#[tokio::test]
+async fn reply_limit_closes_published_endpoints_and_leaves_other_scenes_running() {
+    set_test_registry();
+    SCENE_CHANNELS.set(SceneChannels::with_limits(3, 2, 1));
+    let first = SceneId(bevy::ecs::entity::Entity::from_raw(1));
+    let second = SceneId(bevy::ecs::entity::Entity::from_raw(2));
+    let (scene, _runtime) = active_scene();
+    ACTIVE_SCENES.with_borrow_mut(|scenes| scenes.insert(first.0.to_bits(), scene));
+    let (mut writer, mut reader) = tokio::io::duplex(8192);
+    let mut pending = Deferred::default();
+    let (first_reply, _first_rx) = RpcResultSender::channel();
+    let (second_reply, second_rx) = RpcResultSender::channel();
+    for response in [first_reply, second_reply] {
+        submit_call(
+            &mut writer,
+            &mut pending,
+            first,
+            false,
+            SceneToEngine::SceneResponse(
+                first,
+                SceneResponse::ImmediateRpcCall(RpcCall::GetConnectedPlayers { response }),
+            ),
+            MAX_FRAME_BYTES,
+        )
+        .await
+        .unwrap();
+    }
+    assert!(scene_failed(first.0.to_bits()));
+    assert_eq!(second_rx.recv_checked().await, Err(RpcOverloaded));
+    assert!(SCENE_IPC_CONTEXT.with_borrow(|ctx| ctx.as_ref().unwrap().registry.is_empty()));
+    assert!(SCENE_CHANNELS.with_borrow(|channels| channels.is_published(2)));
+
+    for id in [first, second] {
+        write_scene_frame(
+            &mut writer,
+            id,
+            SceneToEngine::SceneResponse(id, SceneResponse::WaitingForInspector),
+            MAX_FRAME_BYTES,
+        )
+        .await
+        .unwrap();
+    }
+    drop(writer);
+
+    // Skip the first published RPC, whose decode requires the engine's reply registry.
+    let length = reader.read_u64_le().await.unwrap() as usize;
+    reader.read_exact(&mut vec![0; length]).await.unwrap();
+    assert!(matches!(
+        read_message(&mut reader).await,
+        SceneToEngine::IpcMessage(2, IpcMessage::Closed)
+    ));
+    assert!(matches!(
+        read_message(&mut reader).await,
+        SceneToEngine::SceneResponse(id, SceneResponse::Error(reason))
+            if id == first && reason.contains("open reply channels")
+    ));
+    assert!(matches!(
+        read_message(&mut reader).await,
+        SceneToEngine::SceneResponse(id, SceneResponse::WaitingForInspector) if id == second
+    ));
+    SCENE_IPC_CONTEXT.set(None);
+    ACTIVE_SCENES.with_borrow_mut(|scenes| scenes.clear());
 }

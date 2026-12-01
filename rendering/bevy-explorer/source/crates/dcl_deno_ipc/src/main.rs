@@ -18,7 +18,7 @@ use dcl_deno_ipc::{
 };
 use dcl_types::{
     RendererResponse, SceneId, SceneResponse, SceneResponseReceiver, SceneResponseSender,
-    TaggedSceneResponseSender, MAX_SCENE_IPC_CHANNELS,
+    TaggedSceneResponseSender,
 };
 use deferred::{Call, Deferred, Ready};
 use interprocess::local_socket::{
@@ -48,21 +48,26 @@ thread_local! {
     // both IPC tasks run on the main thread's current-thread runtime
     static SCENE_CHANNELS: std::cell::RefCell<SceneChannels> = Default::default();
     static ACTIVE_SCENES: std::cell::RefCell<HashMap<u64, ActiveScene>> = Default::default();
-    static FAILED: std::cell::RefCell<HashMap<u64, UnboundedSender<RendererResponse>>> = Default::default();
 }
 
 struct ActiveScene {
     system: bool,
     live: Arc<AtomicBool>,
-    updates: UnboundedSender<RendererResponse>,
+    updates: Option<UnboundedSender<RendererResponse>>,
+    thread: std::thread::JoinHandle<()>,
+    failed: bool,
 }
 
 fn is_scene_active(scene: u64) -> bool {
     ACTIVE_SCENES.with_borrow(|scenes| {
         scenes
             .get(&scene)
-            .is_some_and(|state| state.live.load(Ordering::Acquire))
+            .is_some_and(|state| state.updates.is_some() && state.live.load(Ordering::Acquire))
     })
+}
+
+fn scene_failed(scene: u64) -> bool {
+    ACTIVE_SCENES.with_borrow(|scenes| scenes.get(&scene).is_some_and(|state| state.failed))
 }
 
 fn acknowledge_close(id: u64, wake_writer: &tokio::sync::Notify) {
@@ -195,10 +200,13 @@ async fn fail_scene(
     reason: String,
 ) -> std::io::Result<()> {
     let scene = id.0.to_bits();
-    if let Some(renderer) = ACTIVE_SCENES.with_borrow_mut(|scenes| scenes.remove(&scene)) {
-        renderer.live.store(false, Ordering::Release);
-        FAILED.with_borrow_mut(|failed| failed.insert(scene, renderer.updates));
-    }
+    ACTIVE_SCENES.with_borrow_mut(|scenes| {
+        if let Some(renderer) = scenes.get_mut(&scene) {
+            renderer.failed = true;
+            renderer.live.store(false, Ordering::Release);
+            drop(renderer.updates.take());
+        }
+    });
     let published = SCENE_CHANNELS.with_borrow(|channels| channels.channels_for_scene(scene));
     remove_endpoints(published.iter().copied(), false);
     dcl_deno::terminate_scene(id);
@@ -225,7 +233,7 @@ async fn prepare_scene_frame(
     max_bytes: u64,
 ) -> std::io::Result<Option<Call>> {
     let scene = id.0.to_bits();
-    if FAILED.with_borrow(|failed| failed.contains_key(&scene)) {
+    if scene_failed(scene) {
         return Ok(None);
     }
     let call = match encode_call(scene, system, message) {
@@ -354,7 +362,8 @@ async fn submit_call(
     });
     if exceeds_scene {
         remove_endpoints(call.channels, true);
-        let reason = format!("scene ended: more than {MAX_SCENE_IPC_CHANNELS} open reply channels");
+        let limit = SCENE_CHANNELS.with_borrow(|channels| channels.scene_limit());
+        let reason = format!("scene ended: more than {limit} open reply channels");
         fail_scene(stream, scene_id, reason).await?;
     } else if !pending.contains(scene)
         && (count == 0 || (fits_host && !pending.has_waiters(system)))
@@ -412,11 +421,9 @@ async fn scene_ipc_out(
     let mut pending = Deferred::default();
     let mut expiry = tokio::time::interval(Duration::from_millis(25));
     expiry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut reap = tokio::time::interval(KILL_GRACE_PERIOD);
+    reap.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        if scene_rx.is_empty() && hud_rx.is_empty() {
-            // Once the runtime has stopped and its responses drained, forget its failure.
-            FAILED.with_borrow_mut(|failed| failed.retain(|_, updates| !updates.is_closed()));
-        }
         let mut made_progress = false;
         // Bounded batch so normal traffic and close notices progress during bursts.
         for _ in 0..DEFER_DRAIN_BATCH {
@@ -446,6 +453,15 @@ async fn scene_ipc_out(
                 submit_call(&mut stream, &mut pending, scene_id, true, SceneToEngine::SystemApi(system_api), max_bytes).await?;
                 continue;
             }
+            _ = reap.tick() => {
+                ACTIVE_SCENES.with_borrow_mut(|scenes| {
+                    // A finished thread can still have responses in either queue.
+                    scenes.retain(|_, state| {
+                        !state.thread.is_finished() || !scene_rx.is_empty() || !hud_rx.is_empty()
+                    });
+                });
+                continue;
+            }
             response = hud_rx.recv() => response,
             () = wake_writer.notified() => continue,
             _ = expiry.tick(), if pending.has_waiters(true) || pending.has_waiters(false) => continue,
@@ -459,14 +475,18 @@ async fn scene_ipc_out(
         let scene = scene_id.0.to_bits();
         let system = ACTIVE_SCENES
             .with_borrow(|scenes| scenes.get(&scene).is_some_and(|state| state.system));
-        if FAILED.with_borrow(|failed| failed.contains_key(&scene)) {
+        if scene_failed(scene) {
             continue;
         }
 
         let mut response = response;
         match &mut response {
             SceneResponse::Error(_) => {
-                ACTIVE_SCENES.with_borrow_mut(|scenes| scenes.remove(&scene));
+                ACTIVE_SCENES.with_borrow(|scenes| {
+                    if let Some(renderer) = scenes.get(&scene) {
+                        renderer.live.store(false, Ordering::Release);
+                    }
+                });
                 write_scene_frame(
                     &mut stream,
                     scene_id,
@@ -599,7 +619,7 @@ async fn scene_ipc_in(
                 let global_sx = global_senders
                     .entry(new_scene_info.presence_context)
                     .or_insert_with(|| tokio::sync::broadcast::channel(1000).0);
-                let response_sx = dcl_deno::spawn_scene(
+                let (response_sx, thread) = dcl_deno::spawn_scene(
                     new_scene_info.initial_crdt_store,
                     new_scene_info.scene_context,
                     common::structs::SceneJsFile(Arc::new(new_scene_info.scene_js)),
@@ -618,13 +638,19 @@ async fn scene_ipc_in(
                         ActiveScene {
                             system: new_scene_info.is_super,
                             live,
-                            updates: response_sx,
+                            updates: Some(response_sx),
+                            thread,
+                            failed: false,
                         },
                     );
                 });
             }
             EngineToScene::KillScene(id) => {
-                ACTIVE_SCENES.with_borrow_mut(|scenes| scenes.remove(&id));
+                ACTIVE_SCENES.with_borrow_mut(|scenes| {
+                    if let Some(renderer) = scenes.get_mut(&id) {
+                        drop(renderer.updates.take());
+                    }
+                });
                 wake_writer.notify_one();
                 // dropping the sender lets a healthy scene finish its current tick and
                 // exit cleanly; force-terminate only if the thread is still around after
@@ -638,8 +664,11 @@ async fn scene_ipc_in(
             }
             EngineToScene::SceneUpdate(id, renderer_response) => {
                 ACTIVE_SCENES.with_borrow(|scenes| {
-                    if let Some(renderer) = scenes.get(&id) {
-                        let _ = renderer.updates.send(renderer_response);
+                    if let Some(updates) = scenes
+                        .get(&id)
+                        .and_then(|renderer| renderer.updates.as_ref())
+                    {
+                        let _ = updates.send(renderer_response);
                     }
                 });
             }

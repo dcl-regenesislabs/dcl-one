@@ -18,8 +18,11 @@ it is lost, so that its orchestrator restarts the engine and re-adds every scene
   and `SystemApi` messages from a host it gave a system scene
   (`rendering/bevy-explorer/docs/guidelines/security.md`). It takes a host's connection only from
   the process it started, on an endpoint name another process cannot guess. Every host's responses
-  share one bounded queue, and a host waits for room in it, so a host that floods it holds back
-  only itself; a host that reads nothing the engine sends for 10 s is ended.
+  share one bounded renderer queue. Each host waits for its turn to enqueue a response. Readers
+  also share a budget charged at twice each inbound frame’s wire size. Smaller frames can use
+  available capacity for 10 s before a waiting reader takes a FIFO place. Progress depends on
+  earlier holders releasing their frames. The charge estimates decoding cost and does not cap
+  process RSS. A host that takes over 10 s to read an engine frame is ended.
 - **A host never reaches the server's control channel.** The headless server's stdin and stdout
   carry the orchestrator protocol. A host gets an empty stdin, and its stdout and stderr are read
   by the engine and logged a line at a time, cut at 4 KiB, at 200 lines a second per host stream

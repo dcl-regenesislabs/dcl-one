@@ -1,0 +1,91 @@
+@layer dcl.components {
+  .root {
+    display: grid;
+    gap: 12px;
+    padding: 16px;
+    border: 1px solid var(--dcl-transparencies-white-60);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--dcl-neutrals-white) 6%, transparent);
+    color: var(--dcl-text-primary);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .root p {
+    margin: 0;
+  }
+
+  .title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+  }
+
+  .reasons {
+    margin: 0;
+    padding-left: 18px;
+    color: color-mix(in srgb, var(--dcl-neutrals-white) 85%, transparent);
+  }
+
+  .needs {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+  }
+
+  .needs > div {
+    display: grid;
+    grid-template-columns: minmax(96px, max-content) 1fr;
+    gap: 12px;
+  }
+
+  .needs dt {
+    color: color-mix(in srgb, var(--dcl-neutrals-white) 50%, transparent);
+  }
+
+  .needs dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .wallet,
+  .switch {
+    display: grid;
+    gap: 8px;
+  }
+
+  .switch {
+    padding: 12px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--dcl-neutrals-white) 8%, transparent);
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .address {
+    font-family: ui-monospace, monospace;
+  }
+
+  .notice {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px;
+    border-left: 3px solid var(--dcl-feedback-warning);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--dcl-neutrals-white) 8%, transparent);
+  }
+
+  .setup,
+  .return {
+    color: color-mix(in srgb, var(--dcl-neutrals-white) 85%, transparent);
+  }
+
+  .root a {
+    color: inherit;
+    text-decoration: underline;
+  }
+}

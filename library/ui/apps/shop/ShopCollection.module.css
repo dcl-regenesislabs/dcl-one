@@ -14,7 +14,14 @@
   position: absolute;
   inset: 0;
   z-index: 0;
-  background: var(--modal-grad, linear-gradient(135deg, #3a0653, #175e52));
+  background: linear-gradient(
+    135deg,
+    #3a0653 0%,
+    #341a5c 34%,
+    #2d3753 60%,
+    #1f5b54 86%,
+    #175e52 100%
+  );
 }
 .cover img {
   display: block;

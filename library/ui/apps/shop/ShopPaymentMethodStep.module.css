@@ -2,7 +2,7 @@
          colours below), app/src/components/Icon/Icon.css (.ico).
    "Choose your payment method" inside Buy now's card (the checkout dialogs' shell, checkout/components/CheckoutDialog.module.css), which is upstream's dark surface: only the
    step's dark-surface (`onDark`) rules are ported, as the dialog's own. The step pads itself inside the card's own
-   padding, as upstream's does. Icons are `.shop-ico` masks, sized here past their 20px default. */
+   padding, as upstream's does. Shared icons take the size of their slots. */
 
 .step {
   --pms-soft-white: var(--shop-soft-white, #fcfcfc);
@@ -12,18 +12,18 @@
   --pms-overlay: var(--shop-overlay, rgba(0, 0, 0, 0.4));
   --pms-accent: var(--shop-accent, #691fa9);
   --pms-red: var(--shop-dcl-red, #ff2d55);
-  --pms-buy: var(
-    --shop-buy-btn,
-    linear-gradient(180.93deg, #ff7439 2.82%, #ff2d55 97.47%)
+  --pms-buy: var(--shop-buy-btn, linear-gradient(180.93deg, #ff7439 2.82%, #ff2d55 97.47%));
+  --pms-flare: var(
+    --shop-flare,
+    linear-gradient(157.44deg, #ffbc5b 0%, #ff2d55 50.52%, #c640cd 100%)
   );
-  --pms-flare: var(--shop-flare, linear-gradient(157.44deg, #ffbc5b 0%, #ff2d55 50.52%, #c640cd 100%));
   display: flex;
   flex-direction: column;
   gap: 24px;
   padding: 12px 16px 16px;
   min-height: 0;
   overflow-y: auto;
-  font-family: var(--shop-sans, "Inter", system-ui, sans-serif);
+  font-family: var(--shop-sans, 'Inter', system-ui, sans-serif);
 }
 
 .head {
@@ -129,10 +129,6 @@
   width: 24px;
   height: 24px;
   color: var(--pms-soft-white);
-  -webkit-mask-size: 19.855px 19.855px;
-  mask-size: 19.855px 19.855px;
-  -webkit-mask-position: left center;
-  mask-position: left center;
 }
 .assetPrice span:not(.assetPriceIco) {
   font-weight: 600;
@@ -161,18 +157,18 @@
   color: inherit;
 }
 .row::after {
-  content: "";
+  content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
   border: 0.5px solid transparent;
   pointer-events: none;
 }
-.row[data-selected="true"] {
+.row[data-selected='true'] {
   background: var(--pms-glass);
 }
 /* The picked rail's ring: the flare gradient on a 3px border, masked to the border box. */
-.row[data-selected="true"]::after {
+.row[data-selected='true']::after {
   border: 3px solid transparent;
   background: var(--pms-flare) border-box;
   -webkit-mask:
@@ -181,7 +177,7 @@
   -webkit-mask-composite: xor;
   mask-composite: exclude;
 }
-.row[data-disabled="true"] {
+.row[data-disabled='true'] {
   cursor: not-allowed;
   opacity: 0.55;
 }
@@ -206,7 +202,7 @@
   border: 2px solid var(--pms-soft-white);
   background: transparent;
 }
-.box[data-checked="true"] {
+.box[data-checked='true'] {
   border-color: var(--pms-soft-white);
   background: var(--pms-soft-white);
 }
@@ -279,10 +275,6 @@
   width: 13px;
   height: 13px;
   color: var(--pms-gray4);
-  -webkit-mask-size: 10.4px 10.4px;
-  mask-size: 10.4px 10.4px;
-  -webkit-mask-position: left center;
-  mask-position: left center;
 }
 .balanceValue {
   font-size: 10.4px;
@@ -310,10 +302,6 @@
   width: 24px;
   height: 24px;
   color: var(--pms-soft-white);
-  -webkit-mask-size: 19.855px 19.855px;
-  mask-size: 19.855px 19.855px;
-  -webkit-mask-position: left center;
-  mask-position: left center;
 }
 .price span:not(.priceIco) {
   font-weight: 600;

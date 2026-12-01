@@ -86,7 +86,7 @@ jobs:
           assert entries == [installer["FALLBACK_MIRROR"] + "\tpriority:0", *original], entries
           print(*entries, sep="\n", flush=True)
           PY
-          inrelease=$(find "$probe/lists" -name '*_InRelease' -type f -print -quit)
+          inrelease=$(find "$probe/lists" -maxdepth 1 -name '*_InRelease' -type f -print -quit)
           test -s "$inrelease"
           gpgv --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg "$inrelease"
           cd "$probe"

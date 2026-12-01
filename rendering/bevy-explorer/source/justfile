@@ -66,7 +66,7 @@ _bundle-native-if-stale:
        && [ -f "$stamp" ] && [ -f assets/react-hud/app.html ] \
        && [ -f assets/bridge-scene/BevyExplorerUI/about ] \
        && { [ -f assets/movement-scene/MovementScene/about ] \
-            || grep -rqs '^version https://git-lfs.github.com/spec/v1' movement-scene/assets movement-scene/images; } \
+            || grep -rqs --exclude-dir=node_modules --exclude-dir=bin '^version https://git-lfs.github.com/spec/v1' movement-scene; } \
        && [ -z "$(find react-web crates/system_api_types -name node_modules -prune -o -type f -newer "$stamp" -print | head -n 1)" ] \
        && [ -z "$(find movement-scene scripts/movement-scene-export.mjs \( -name node_modules -o -name bin -o -name main.crdt \) -prune -o -newer "$stamp" -print | head -n 1)" ]; then
         echo "HUD sources unchanged; skipping bundle (just bundle-native to force)"

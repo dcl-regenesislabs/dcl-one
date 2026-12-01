@@ -222,6 +222,13 @@ class CheckedGraphTests(unittest.TestCase):
         self.write(str(scene / 'assets/clip.glb'),
                    'version https://git-lfs.github.com/spec/v1\noid sha256:' + 'a' * 64 + '\nsize 1\n')
         self.assertEqual(rebuilt(), (0, False))
+        # wherever in the scene the pointer is: the export refuses any
+        self.write(str(scene / 'assets/clip.glb'), 'pulled clip')
+        self.write(str(scene / 'src/textures/ground.png'),
+                   'version https://git-lfs.github.com/spec/v1\noid sha256:' + 'b' * 64 + '\nsize 1\n')
+        for path in ('assets/clip.glb', 'assets', 'src/textures/ground.png', 'src/textures', 'src'):
+            os.utime(source / 'movement-scene' / path, (time.time() - 60, time.time() - 60))
+        self.assertEqual(rebuilt(), (0, False))
 
     def test_native_bundle_goes_on_without_the_movement_scene_when_its_lfs_files_are_pointers(self):
         source, calls, tools, recipe, env = self.native_recipe()

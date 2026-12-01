@@ -3,8 +3,8 @@
 - Status: Accepted
 - Date: 2026-11-24
 - Supersedes: [nearest-first priority](2026-11-02-explorer-nearest-first-priority.md), for its
-  rejection of a tick-rate table and of a cap behind the camera; its partition, tick key and
-  download ordering remain.
+  rejection of a tick-rate table and of a cap behind the camera, and for its behind test, which
+  now also needs a near-level camera; its partition, tick key and download ordering remain.
 
 ## Context
 
@@ -13,6 +13,16 @@ over time since last sent, four times farther behind the camera, under the scene
 A far scene still ticks whenever it wins a slot, so every scene in load range costs scene-thread
 and main-thread time each frame there is spare time, whether or not the player can see it change.
 
+The nearest-first ADR kept that design on purpose. It rejected a tick-rate table and a cap behind
+the camera, and decided that while frame time is spare every eligible scene is sent. Its premise
+is that spare frame time is free. It is free for frame time, not for work. At 100,100 on `main`,
+the web build ticks every scene within 32 m about 60 times a second while the player stands
+still, and the native build 35 to 50 times (measured, below). Each tick runs the scene's script
+on a scene thread and returns a reply that the main thread receives and applies. Frame time
+does not show that work while frames wait on vsync, but the work is spent all the same. This
+ADR revisits the two rejections to bound it; the section "The nearest-first ADR's rejections"
+answers each.
+
 ## Decision
 
 - **A maximum rate per distance band.** `scene_tick_rate` reads a scene's `Partition`: under
@@ -20,12 +30,17 @@ and main-thread time each frame there is spare time, whether or not the player c
   under 64 m, 10; under 80 m, 5 (`SCENE_TICK_RATE_BANDS`); from 80 m on, once every two seconds
   (`FAR_SCENE_TICK_RATE`). Distance is the partition's, from the player to the nearest point of
   the scene's nearest parcel.
-- **Behind the camera, at most once a second** (`BEHIND_SCENE_TICK_RATE`), from 16 m on and
-  while the camera is near level (`behind_cap_applies`). In the nearest band a scene keeps its
-  rate behind the camera: the player can back into its colliders, such as doors and moving
-  platforms, and hears its spatial audio, which would otherwise move in steps of up to a
-  second. The behind test compares parcels with the flat forward direction, so looking steeply
-  up or down it can call a scene behind while its content is on screen.
+- **Behind the camera, at most once a second** (`BEHIND_SCENE_TICK_RATE`), from 16 m on. In
+  the nearest band a scene keeps its rate behind the camera: the player can back into its
+  colliders, such as doors and moving platforms, and hears its spatial audio, which would
+  otherwise move in steps of up to a second.
+- **One behind test.** The partition's `is_behind` is the only definition of behind the camera:
+  the tick key's fourfold penalty, download order, which scene stand-ins may start drawing and
+  which one makes way, and the behind cap all read it. It compares parcels with the camera's forward direction on the
+  ground plane, so it holds only while the camera is near level, with the height of its unit
+  forward direction under `BEHIND_MAX_FORWARD_Y` (0.5, `behind_test_applies`). A camera pitched
+  more steeply up or down shows what lies above or beneath it on every side, and then nothing is
+  behind it, for ticks and downloads alike.
 - **The farthest band keeps a slow tick, and unread global updates make a scene due.** The
   engine sends every global update (player joins, leaves, identities, avatars, movement) to each
   scene's host as it happens: the IPC forwarder on native, the relay pump on the web. The host
@@ -93,8 +108,8 @@ and main-thread time each frame there is spare time, whether or not the player c
   `SceneUpdates::skipped_rate_capped` counts the scene-frames the cap skipped and
   `released_by_backlog` the ticks sent before their band allowed on unread global updates or
   peer messages; the runtime debug
-  panel's "Scene Tick Rates" section (`/scene_tick_rate_state`) shows them, whether the behind
-  cap applies at the camera's pitch, and why nothing is capped when that is so
+  panel's "Scene Tick Rates" section (`/scene_tick_rate_state`) shows them, whether anything is
+  behind the camera at its pitch, and why nothing is capped when that is so
   (`tick_rate_caps_lifted`). `/scene_tick_rate_caps false` lifts every cap, so one build
   compares frame time with and without them.
 
@@ -102,61 +117,10 @@ and main-thread time each frame there is spare time, whether or not the player c
 
 - Scenes from 80 m on change at most every two seconds; their SDK systems and tweens driven
   from script step in large intervals until the player comes nearer.
-- A scene 16 m or more behind the camera delivers up to a second of changes in one reply.
-  Turning the camera over capped scenes, measured below at 100,100, left frame p99 unchanged
-  against `main`. Native frames of 280 to 840 ms came only in the first run of each build, on
-  `main` as well as with the change; the later runs had none above 77 ms.
+- A scene 16 m or more behind the camera delivers up to a second of changes in one reply. No
+  hitch attributable to it was measured, and none was ruled out by a trace (see "Evidence").
 - Walking through a busy area, the global-update release can take back part of the saving. At
   Genesis Plaza and at 100,100 it released no tick.
-- **Measured at Genesis Plaza** (2026-11-27): release builds of `main` (65a515b76) and of the
-  change (9df7a358f), native
-  and web, two runs each, a guest with fetch and websocket permissions preset. Three scenes run
-  there, the player's scene and two exempt scenes 18 to 22 m away, all at the full rate (the
-  panel reads `full` 3 and no capped scene); the plaza's neighbours do not start. The change
-  measures as neutral:
-  - ticks per scene per second over 60 s standing: the plaza 53.5 on `main` and 55.5 with the
-    change on native, 25.0 and 25.0 on web; the other two 60 on native and 50 on web, on both;
-  - the main world's mean frame time 15.6 to 15.7 ms native and 12.7 ms web on both; the scene
-    loop's 5.1 ms on `main` and 5.4 ms with the change native, 1.4 ms web on both;
-  - turning the camera at 90°/s, frame p99 23 ms native and 36 ms web on both; the worst frame
-    44 to 64 ms on web on both, and on native 26 to 27 ms with the change against 314 and
-    542 ms single frames on `main`, too few runs to attribute;
-  - walking 17 to 52 m through the plaza, `released` stayed 0 and `skipped` reached 224
-    scene-frames, from one scene that started on the way.
-- **Measured at 100,100** (2026-11-27): one release build of the change (b2a566879), the caps on and
-  turned off (`/scene_tick_rate_caps false`), native and web, two runs each and a third with
-  the caps on web, as above. Eleven scenes run: four under 16 m, five from 16 to 32 m, and two
-  exempt scenes 80 m or more away; eight start capped. With the caps on:
-  - ticks per scene per second standing: under 16 m 37.5 against 60 native and 34 to 37 against
-    53 to 55 web; 16 to 32 m 30 against 60 native and 25 to 29 against 53 to 55 web; turning at
-    90°/s, 16 to 32 m 20 against 53 native and 19 against 49 web;
-  - scene-thread CPU 117 against 161 ms a second native; the scene loop's mean frame time 1.1
-    against 1.4 ms native and 1.7 to 1.9 against 2.6 ms web; the main world's 15.7 ms native
-    on both, 8.1 to 8.5 against 9.2 ms web;
-  - frame p99 standing 18.7 to 19.1 against 18.7 ms native, 25 to 36 against 27 to 32 ms web;
-  - turning, frame p99 29 to 30 ms native on both and 31 to 39 against 32 to 37 ms web; the
-    worst frame 358 and 53 ms native against 36 and 36, 37 to 80 ms web against 49 to 97;
-  - `released` stayed 0 and `skipped` reached 30 000 to 38 000 scene-frames over a run; the walk
-    there moved the player less than 5 m, so it measures standing, with one 658 ms frame native
-    in the run that also had the 358 ms one.
-- **Measured at 100,100 against `main`** (2026-11-30): release builds of `main` (797f9e8a3)
-  and of the change (99d4795c4), native and web, three runs each, alternating, as above; eleven
-  scenes ran in every run. The ranges below cover all three runs; on web both builds ran slower
-  in the first run (mean frame 25 to 31 ms against 16.7 to 17.3 ms after), so web figures are
-  from the second and third:
-  - ticks per scene per second standing, `main` against the change: under 16 m 45 to 51 against
-    34 to 38 native and 60 against 37 web; 16 to 32 m 32 to 37 against 27 to 30 native and 60
-    against 29 to 30 web; turning at 90°/s, 16 to 32 m 18 to 21 against 14 to 16 native and 53
-    against 19 to 20 web;
-  - scene-thread CPU standing 102 to 119 against 98 to 108 ms a second native; the scene loop's
-    mean frame time 1.0 ms native on both and 2.9 to 3.0 against 1.8 to 2.2 ms web;
-  - frame p99 standing 20.5 to 25.2 against 19.7 to 21.9 ms native and 20.1 to 20.3 against
-    23.0 to 25.9 ms web; turning 36 to 42 against 32 to 37 ms native and 28 to 32 against 33 to
-    34 ms web; walking 42 to 45 against 42 to 58 ms native and 40 to 43 against 34 to 47 ms web;
-  - the worst frame: native turning 286, 40 and 46 ms on `main` against 33 to 39 ms, native
-    walking 645, 44 and 77 ms against 839, 52 and 44 ms, the large ones in each build's first
-    run; web 53 to 89 ms on `main` against 35 to 111 ms;
-  - `released` stayed 0 and `skipped` reached 20 000 to 34 000 scene-frames over a run.
 - On the client every scene shares one crdt context, so the global-update release follows the
   island's update rate: at about 500 updates a second every capped scene is due about every
   half second, and the 1/s and 0.5/s caps act as about 2/s where the island is busiest. A scene
@@ -176,9 +140,80 @@ and main-thread time each frame there is spare time, whether or not the player c
 - A scene sends at most `MAX_SEND_MESSAGES_PER_TICK` (512) messages a tick, so a capped scene
   that sends from timers between ticks is limited to 512 a second behind the camera and 256 past
   80 m; the excess fails in the op.
-- The behind test compares parcels with the camera plane only, so a scene 16 m or more behind a
-  level camera can cast shadows into view that move once a second.
+- The behind test compares parcels with the camera's direction on the ground plane only, so a
+  scene 16 m or more behind a level camera can cast shadows into view that move once a second.
+- A steeply pitched camera puts no scene behind it, so while the player looks steeply up or
+  down, behind scenes lose the fourfold tick penalty, their download rank behind those in front
+  and their stand-ins' place last for drawing, as well as the cap.
 - Bands and rates are code constants, not settings; the switch only turns them all off.
+
+## The nearest-first ADR's rejections
+
+- **Distance buckets and a tick-rate table.** It gave four reasons.
+  - *Download admission already groups by parcel ring; a metric bucket adds a separate grouping
+    policy.* The bands do not enter `LoadPriority` or download order, which still rank by tier,
+    parcel ring, facing and raw distance. They only bound how often a scene ticks.
+  - *The aging scheduler already shares ticks by distance.* It shares them only while frame time
+    runs short. While time is spare it sends every eligible scene, which on the web build at
+    100,100 is about 60 ticks a second for every scene within 32 m (measured, below).
+  - *The table freezes scenes from 80 m on.* This one does not: 0.5 ticks a second there, and
+    unread global updates or peer messages make a scene due whatever its band.
+  - *It adds a second tuning policy.* Accepted: the rates are constants beside the tick key, the
+    debug panel shows the scenes at each, and one switch lifts them all.
+- **A once-a-second cap behind the camera.** Its reason: a second of changes in one frame is
+  lumpy engine work that hitches, and the fourfold penalty degrades smoothly instead.
+  - The penalty removes no tick while frame time is spare, which is where the work above is
+    spent.
+  - The measured runs show no hitch caused by the cap. The frames above 200 ms came only in the
+    first run of each build, and on `main` as well as with the change; the later runs of both
+    had none above 77 ms (measured, below). The 358 and 658 ms frames of the caps-on build run
+    share that pattern. No trace of those frames was taken, so their cause is not established;
+    a first-run cost such as pipeline or shader compilation is a hypothesis.
+  - The cap keeps the nearest band at its rate behind the camera, applies only while the camera
+    is near level, and gives way to unread global updates and peer messages, which bound how
+    much a scene can deliver in one reply.
+  - Not measured: the behind cap on its own. Every comparison below has the bands and the cap
+    together.
+
+## Evidence
+
+The change's value is the work it removes: ticks, scene-thread time and the main thread's
+receive and apply time. That holds whether or not the frame rate changes; while frames wait on
+vsync, removed work shows as headroom, not as faster frames. Using that headroom for busier
+spots or slower machines, and saving power, are expected but not measured.
+
+- **Measured at 100,100 against `main`** (2026-11-30), the comparison this decision rests on:
+  release builds of `main` (797f9e8a3) and of the change (99d4795c4, merged with that `main`),
+  native and web, three alternating runs each of 60 s standing, turning at 90°/s and walking; a
+  guest with fetch and websocket permissions preset. Eleven scenes ran in every run: four under
+  16 m, five from 16 to 32 m, two exempt scenes 80 m or more away. Means of the runs; on web
+  both builds ran slower in the first run (mean frame 25 to 31 ms against 16.7 to 17.3 ms after),
+  so web figures are from the second and third:
+  - ticks per scene per second standing, 16 to 32 m: 34.7 on `main` against 28.3 native, 59.8
+    against 29.4 web; under 16 m 49.3 against 35.8 native, 59.8 against 37.4 web; turning, 16 to
+    32 m, 19.5 against 14.9 native, 52.8 against 19.4 web;
+  - scene-thread CPU standing, native: 112 against 102 ms a second;
+  - the scene loop's mean frame time standing: 1.03 against 1.00 ms native, 2.96 against
+    1.76 ms web;
+  - mean frame time 16.7 to 17.3 ms on both builds and platforms;
+  - frame p99 standing, turning and walking: native 22.4, 38.8 and 43.0 ms on `main` against
+    20.7, 35.4 and 47.6; web 20.2, 30.0 and 41.5 against 24.5, 33.3 and 40.7;
+  - `released` stayed 0, and `skipped` reached 20,000 to 34,000 scene-frames over a run.
+- **Measured at 100,100 with the caps on and off** (2026-11-27), one build of the change
+  (b2a566879, older than the head; its spawn subscription and delivery counting differ), two
+  runs each: scene-thread CPU 117 against 161 ms a second native; the scene loop's mean frame
+  time 1.1 against 1.4 ms native and about 1.8 against 2.6 ms web; frame p99 standing and
+  turning within 0.4 ms of each other on both platforms.
+- **Measured at Genesis Plaza against `main`** (2026-11-27): only the plaza and two exempt
+  scenes run there and none is capped, so the run checks that the change costs nothing where
+  no scene is capped; it does not measure the caps.
+- **Not shown:**
+  - frame time: no measurement shows a faster frame. Web frame p99 standing is 4 ms higher with
+    the change at the same mean frame; its cause is not known, and three runs, two of them
+    usable on web, cannot separate it from run-to-run variation;
+  - the backlog release: it never fired, so its cost on a busy island is unmeasured;
+  - other spots, such as 10,10 or a crowded one, more than three runs, or a second machine;
+  - a trace of any frame above 100 ms.
 
 ## Rejected
 

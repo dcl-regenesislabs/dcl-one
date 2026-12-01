@@ -34,6 +34,21 @@ fn distance_is_to_the_nearest_edge_not_the_corner() {
 }
 
 #[test]
+fn nothing_is_behind_a_steeply_pitched_camera() {
+    let origin = Vec3::new(40.0, 0.0, -8.0);
+    let level = Vec3::new(1.0, -0.4, 0.0).normalize();
+    let down = Vec3::new(1.0, -2.0, 0.0).normalize();
+    let up = Vec3::new(1.0, 2.0, 0.0).normalize();
+    let scene = |forward| scene_partition(origin, camera(origin, forward), [IVec2::ZERO]);
+    let point = |forward| point_partition(origin, camera(origin, forward), CENTRE);
+    assert!(scene(level).is_behind && point(level).is_behind);
+    for forward in [down, up] {
+        assert!(!scene(forward).is_behind);
+        assert!(!point(forward).is_behind);
+    }
+}
+
+#[test]
 fn behind_when_every_corner_is_behind_the_camera() {
     let origin = Vec3::new(40.0, 0.0, -8.0);
     let partition = scene_partition(origin, camera(origin, EAST), [IVec2::ZERO]);

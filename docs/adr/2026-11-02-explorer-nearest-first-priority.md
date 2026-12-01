@@ -5,7 +5,7 @@
   rejected tick-rate table and once-a-second cap behind the camera only: the Decision's "no
   tick-rate table" and "while frame time is spare nothing changes: every eligible scene is
   sent" no longer hold, since a capped scene waits out its band's interval, rounded to whole
-  frames.
+  frames; and the behind test, which now holds only while the camera is near level.
 - Retained scope: the partition, the tick key and download ordering.
 - Status changed: 2026-11-24
 - Date: 2026-11-02

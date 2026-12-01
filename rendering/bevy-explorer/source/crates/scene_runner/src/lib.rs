@@ -659,7 +659,7 @@ fn update_scene_priority(
     );
 
     let elapsed = time.elapsed_secs_f64();
-    let (caps_lifted, behind_capped) =
+    let (caps_lifted, _) =
         camera_tick_rate_caps(rendering_camera.single().ok(), updates.tick_rate_caps_off);
     let rate_capped = caps_lifted.is_none();
     let imposter_hash = match &imposter_scene.0 {
@@ -678,8 +678,7 @@ fn update_scene_priority(
             || context.inspected
             || imposter_hash == Some(&*context.hash)
             || context.tick_number < SCENE_LOADED_TICK;
-        let mut partition = maybe_partition.map_or(PartitionData::NEAREST, |p| p.0);
-        partition.is_behind &= behind_capped;
+        let partition = maybe_partition.map_or(PartitionData::NEAREST, |p| p.0);
         context.tick_rate_cap = (!full_rate).then(|| scene_tick_rate(&partition));
         // mark scenes that have been in-flight past the timeout as broken and free their
         // slot, so a wedged scene worker can't hold a scene thread forever

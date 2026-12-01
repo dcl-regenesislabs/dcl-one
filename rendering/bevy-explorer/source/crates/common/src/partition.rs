@@ -19,7 +19,8 @@ pub struct PartitionData {
     /// Chebyshev distance in parcels from the player's parcel to the scene's nearest parcel, or
     /// to the point's parcel
     pub parcel_distance: u16,
-    /// every corner of every parcel, or the point, is behind the camera
+    /// every corner of every parcel, or the point, is behind the camera on the ground plane,
+    /// while the camera is near level (`behind_test_applies`)
     pub is_behind: bool,
 }
 
@@ -133,9 +134,21 @@ impl LoadPriority {
     };
 }
 
+/// The steepest camera pitch, as the height of the camera's unit forward direction, at which
+/// anything is behind the camera.
+pub const BEHIND_MAX_FORWARD_Y: f32 = 0.5;
+
+/// Whether a camera facing `forward` (unit length) has anything behind it. The behind test is
+/// on the ground plane, so a camera pitched steeply up or down, which shows what lies beneath or
+/// above it on every side, has nothing behind it.
+pub fn behind_test_applies(forward: Vec3) -> bool {
+    forward.y.abs() < BEHIND_MAX_FORWARD_Y
+}
+
 /// `origin` is where distance is measured from (the player); `camera` is the position and
 /// forward the behind test uses (the rendering camera), or `None` when nothing renders, and
-/// then nothing is behind. World space; parcel y grows toward -z.
+/// then nothing is behind, as with a camera the behind test does not apply to
+/// (`behind_test_applies`). World space; parcel y grows toward -z.
 pub fn scene_partition(
     origin: Vec3,
     camera: Option<(Vec3, Vec3)>,
@@ -145,7 +158,9 @@ pub fn scene_partition(
     let flip = Vec2::new(1.0, -1.0);
     let origin = origin.xz() * flip;
     let origin_parcel = (origin / PARCEL_SIZE).floor().as_ivec2();
-    let camera = camera.map(|(position, forward)| (position.xz() * flip, forward.xz() * flip));
+    let camera = camera
+        .filter(|(_, forward)| behind_test_applies(*forward))
+        .map(|(position, forward)| (position.xz() * flip, forward.xz() * flip));
 
     let mut partition = PartitionData {
         sqr_distance: f32::MAX,
@@ -187,8 +202,8 @@ pub fn scene_partition(
 }
 
 /// The partition of a point, an avatar's position: distance from `origin` (the player), the
-/// ring of its parcel, and whether it is behind `camera` (the rendering camera); with no camera
-/// nothing is behind.
+/// ring of its parcel, and whether it is behind `camera` (the rendering camera); with no camera,
+/// or one the behind test does not apply to (`behind_test_applies`), nothing is behind.
 pub fn point_partition(origin: Vec3, camera: Option<(Vec3, Vec3)>, point: Vec3) -> PartitionData {
     let flip = Vec2::new(1.0, -1.0);
     let origin = origin.xz() * flip;
@@ -202,6 +217,9 @@ pub fn point_partition(origin: Vec3, camera: Option<(Vec3, Vec3)>, point: Vec3) 
             .max_element()
             .min(u16::MAX as i32) as u16,
         is_behind: camera.is_some_and(|(position, forward)| {
+            if !behind_test_applies(forward) {
+                return false;
+            }
             let forward = forward.xz() * flip;
             forward.dot(point - position.xz() * flip) < 0.0
         }),

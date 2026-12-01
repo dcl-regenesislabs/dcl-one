@@ -4,7 +4,9 @@ use bevy::{
 };
 
 use common::{
-    partition::{point_partition, scene_partition, LoadPriority, PartitionData, Tier},
+    partition::{
+        behind_test_applies, point_partition, scene_partition, LoadPriority, PartitionData, Tier,
+    },
     structs::{CameraOverride, PrimaryCamera, PrimaryUser},
 };
 use ipfs::IpfsResource;
@@ -83,14 +85,6 @@ pub(crate) const SCENE_TICK_RATE_CAPS: [f32; SCENE_TICK_RATE_BANDS.len() + 2] = 
     caps
 };
 
-/// The steepest camera pitch, as the height of the camera's unit forward direction, at which the
-/// behind cap applies.
-pub(crate) const BEHIND_SCENE_MAX_FORWARD_Y: f32 = 0.5;
-
-pub(crate) fn behind_cap_applies(forward: Vec3) -> bool {
-    forward.y.abs() < BEHIND_SCENE_MAX_FORWARD_Y
-}
-
 /// Why every scene ticks at the full rate this frame, or None while the distance bands cap them.
 /// `camera` is the rendering camera and whether it frames a photo; `caps_off` is the
 /// `/scene_tick_rate_caps` switch.
@@ -112,8 +106,8 @@ pub(crate) fn tick_rate_caps_lifted(
 }
 
 /// What the rendering camera, `camera` (with whether it frames a photo), allows this frame: why no
-/// scene is capped, or None while the bands cap them (`tick_rate_caps_lifted`), and whether the
-/// behind cap applies at its pitch (`behind_cap_applies`).
+/// scene is capped, or None while the bands cap them (`tick_rate_caps_lifted`), and whether
+/// anything is behind it at its pitch (`behind_test_applies`).
 pub(crate) fn camera_tick_rate_caps(
     camera: Option<(&GlobalTransform, &PrimaryCamera, bool)>,
     caps_off: bool,
@@ -123,7 +117,7 @@ pub(crate) fn camera_tick_rate_caps(
         caps_off,
     );
     let behind_cap =
-        camera.is_some_and(|(camera, ..)| behind_cap_applies(camera.forward().as_vec3()));
+        camera.is_some_and(|(camera, ..)| behind_test_applies(camera.forward().as_vec3()));
     (lifted, behind_cap)
 }
 

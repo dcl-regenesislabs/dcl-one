@@ -154,10 +154,11 @@ player to the nearest point of its nearest parcel (its `Partition`, refreshed ea
 `update_scene_partitions`); both are divided by the time since the scene was last sent, or for
 a capped scene its band let through since its interval passed (`queue_age`, below), so a
 starved scene rises. A scene behind the rendering camera (every corner of every parcel behind
-it) counts as four times farther (`BEHIND_SCENE_TICK_PENALTY`), so it keeps ticking, subject to
+it on the ground plane, while the camera is near level, `behind_test_applies`) counts as four
+times farther (`BEHIND_SCENE_TICK_PENALTY`), so it keeps ticking, subject to
 the tick rate bands below, and yields first when frame time runs short. Distance is always from
-the player; only facing comes from the camera, and with no rendering camera (headless) nothing
-is behind. The same partitions rank the ipfs request slots (`publish_download_priorities`, on
+the player; only facing comes from the camera, and with no rendering camera (headless), or one
+pitched steeply up or down, nothing is behind. The same partitions rank the ipfs request slots (`publish_download_priorities`, on
 frames with a download waiting; which hashes take part is settled by component hooks on
 `SceneHash` and `PartitionedDownloads`, not by a system in this set); see the
 [ADR](../../../../docs/adr/2026-11-02-explorer-nearest-first-priority.md). A scene is skipped
@@ -202,8 +203,8 @@ inbound message queues (`SceneStringBus`, `SceneBinaryBus` and `SceneTopicInbox`
 root) are bounded too, so a capped scene with `SCENE_MESSAGE_BACKLOG_DUE` peer messages handed to
 them since its last dispatch (`SceneMessagesDelivered`, beside them) is due as well.
 The behind cap applies from 16 m on, since nearer the
-player can back into a scene's colliders and hears its audio, and only while the camera is near
-level (`behind_cap_applies`), because the behind test ignores pitch. A
+player can back into a scene's colliders and hears its audio, to the scenes the partition calls
+behind, the same ones the tick key and download order treat as behind. A
 scene keeps the full rate while it is one of the player's scenes, at the player's position while
 they are out of world, a portable or global scene, a named priority scene, the system scene, a
 scene under the inspector or the scene being baked into an imposter, and until it reaches
@@ -212,7 +213,7 @@ scene under the inspector or the scene being baked into an imposter, and until i
 view, nothing is capped. A due scene is ordered by the queue's key like any other, so under
 scene-thread pressure a scene released on an unread backlog can wait frames. The runtime
 debug panel's "Scene Tick Rates" section (`/scene_tick_rate_state`) counts the scenes the loop
-schedules at each cap, whether the behind cap applies at the camera's pitch, the scene-frames
+schedules at each cap, whether anything is behind the camera at its pitch, the scene-frames
 the cap has skipped and the ticks sent before their band allowed on an unread backlog, and
 names the reason while nothing is capped; `/scene_tick_rate_caps false` (its "Turn the caps
 off" button, bound to `capsOn`) lifts every cap, to compare with and without them on one build;

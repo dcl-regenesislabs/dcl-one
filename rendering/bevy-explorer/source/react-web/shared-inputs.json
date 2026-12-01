@@ -1038,6 +1038,18 @@
           "kind": "directory"
         },
         {
+          "name": "pendingGrant.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "persistenceKeys.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "persistenceKeys.ts",
+          "kind": "regular"
+        },
+        {
           "name": "purchase",
           "kind": "directory"
         }
@@ -6626,6 +6638,10 @@
           "kind": "regular"
         },
         {
+          "name": "ManaPill.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "PriceTag.tsx",
           "kind": "regular"
         },
@@ -10924,7 +10940,7 @@
     },
     {
       "path": "library/ui/tsconfig.json",
-      "sha256": "4e9dba4a93297098dd57ce31eaea0c7259b9c0569f62611f79a311aa87deaa2c"
+      "sha256": "15597d3b37fc19ffc4376a874ed693a3d86c0370415a7a994a7281fffa2b2124"
     },
     {
       "path": "library/web-core/tsconfig.json",
@@ -16438,7 +16454,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopPropertyCards.tsx",
-      "sha256": "db39ed158894f0db630a52e943f04a6696efa91964011c75933b1d54e2f44d13"
+      "sha256": "fd52e9d14e537d3285f1b4e58da39e0881db06c46c294fdf22b869aea1058fd8"
     },
     {
       "path": "library/ui/apps/shop/ShopPurchaseReceipt.module.css",
@@ -16518,7 +16534,7 @@
     },
     {
       "path": "library/ui/apps/shop/ui/ShopNameCard.tsx",
-      "sha256": "f11d311e9486ea46521cd402db7808f38dc7f9cf3353fd92df3ce571dcb361dd"
+      "sha256": "8f3ec8a7c557cb023a0afbff79bb92b60816a8f10039e4ba2685f9a1185f3326"
     },
     {
       "path": "library/ui/apps/sites/CopyAddress.module.css",
@@ -18658,7 +18674,7 @@
     },
     {
       "path": "library/ui/components/ShopCard/ShopCard.module.css",
-      "sha256": "71b3c76ecfdb3384633ddc9c1e8334f5a5a0954abfbc4d139fa625aa115b8c53"
+      "sha256": "58e67928dccc915b3f87ec14dd03baf880990d640b20bc413a8c094ec9240771"
     },
     {
       "path": "library/ui/components/ShopCard/ShopCard.tsx",

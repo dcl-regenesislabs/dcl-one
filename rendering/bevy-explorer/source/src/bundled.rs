@@ -45,8 +45,9 @@ pub fn default_portables(launch: &mut LaunchOptions, roots: impl IntoIterator<It
 }
 
 /// Where a native binary finds the scenes and pages it ships in `assets/`: the executable's
-/// directory, so a packaged build runs its own; a debug build then looks in the working directory
-/// and the checkout too (a `cargo run`, whose executable sits in `target/` without them).
+/// directory, so a packaged build runs its own; then the checkout it was built from when the
+/// executable lies inside it (a `cargo run` or `just native-release`, whose executable sits in
+/// `target/` without them), and for a debug build the working directory.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn bundle_roots() -> Vec<PathBuf> {
     search_roots(
@@ -57,19 +58,32 @@ pub fn bundle_roots() -> Vec<PathBuf> {
     )
 }
 
-/// `exe_dir`, then for a `debug` build the working directory and the checkout.
+/// `exe_dir`, then for a `debug` build the working directory and the checkout, and for a release
+/// build the checkout only when `exe_dir` lies inside it: an installed build, whose directory is
+/// not the checkout's, never reads an export at the path it was compiled from.
 #[cfg(not(target_arch = "wasm32"))]
 fn search_roots(exe_dir: Option<PathBuf>, debug: bool) -> Vec<PathBuf> {
-    let checkout = debug.then(|| {
-        [
-            PathBuf::from("."),
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")),
-        ]
-    });
-    exe_dir
-        .into_iter()
-        .chain(checkout.into_iter().flatten())
-        .collect()
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let built_here = exe_dir
+        .as_deref()
+        .is_some_and(|dir| lies_inside(dir, checkout));
+    let others = if debug {
+        vec![PathBuf::from("."), checkout.to_path_buf()]
+    } else if built_here {
+        vec![checkout.to_path_buf()]
+    } else {
+        Vec::new()
+    };
+    exe_dir.into_iter().chain(others).collect()
+}
+
+/// Whether `dir` is `root` or under it, compared by their real paths when both exist.
+#[cfg(not(target_arch = "wasm32"))]
+fn lies_inside(dir: &Path, root: &Path) -> bool {
+    match (dir.canonicalize(), root.canonicalize()) {
+        (Ok(dir), Ok(root)) => dir.starts_with(root),
+        _ => dir.starts_with(root),
+    }
 }
 
 /// A static scene export the build ships, `realm` under the first of `roots` that has one: a file
@@ -130,9 +144,10 @@ mod tests {
         );
     }
 
-    /// A build searches beside its executable first, and a release build only there: an export in
-    /// its working directory, or at the path it was compiled from, never replaces the scenes it
-    /// ships nor stands in for missing ones. A debug build (`cargo run`) looks there after.
+    /// A build searches beside its executable first. A release build looks nowhere else unless its
+    /// executable lies inside the checkout it was built from: an export in its working directory,
+    /// or at the path it was compiled from, never replaces the scenes an installed build ships nor
+    /// stands in for missing ones. A debug build (`cargo run`) looks in both after.
     #[test]
     fn a_release_build_searches_only_beside_its_executable() {
         let exe = PathBuf::from("beside-the-executable");
@@ -150,5 +165,23 @@ mod tests {
         );
         let exe = std::env::current_exe().unwrap();
         assert_eq!(bundle_roots().first().map(PathBuf::as_path), exe.parent());
+    }
+
+    /// A release build run from its checkout (`just native-release`, `cargo run --release`), whose
+    /// executable sits in the checkout's `target/` without `assets/`, finds the bridge scene and
+    /// the movement scene the checkout exported; one outside the checkout does not.
+    #[test]
+    fn a_release_build_inside_its_checkout_searches_the_checkout() {
+        let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let inside = checkout.join("src");
+        assert_eq!(
+            search_roots(Some(inside.clone()), false),
+            [inside, checkout]
+        );
+        let outside = std::env::temp_dir();
+        assert_eq!(
+            search_roots(Some(outside.clone()), false),
+            std::slice::from_ref(&outside)
+        );
     }
 }

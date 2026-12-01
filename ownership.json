@@ -70,6 +70,7 @@
       ],
       "paths": [
         "/services/catalyst/social/",
+        "/.github/workflows/profile-images-benchmark.yml",
         "/tooling/social-*.cjs",
         "/tooling/social-captures.json",
         "/tooling/tests/social-*.test.cjs"

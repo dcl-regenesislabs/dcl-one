@@ -1,0 +1,114 @@
+name: Profile images / Benchmark
+# The worker of the profile image jobs with a real renderer on a Linux runner that has no GPU: the
+# engine's avatar_render under software Vulkan (lavapipe). It reports how long one profile takes
+# from its deployment row to its stored pictures and how fast a backlog drains at each ceiling of
+# renderer processes (services/catalyst/social/src/profile_images/worker/bench.rs). It builds the
+# engine, so it runs only when asked: add the label `profile-images-benchmark` to a pull request,
+# or start it by hand.
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      entities:
+        description: Profile entity ids to draw, comma-separated; empty takes the newest profiles of the catalyst
+        type: string
+        default: ''
+      ceilings:
+        description: Ceilings of renderer processes to compare, comma-separated
+        type: string
+        default: '1,3,5'
+permissions:
+  contents: read
+concurrency:
+  group: profile-images-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  benchmark:
+    name: Worker with a software renderer
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'profile-images-benchmark'
+    runs-on: ${{ vars.RUNNER_LINUX_X86_UBUNTU_24_04_16CORE || 'ubuntu-24.04-16core' }}
+    timeout-minutes: 180
+    services:
+      # A disposable cluster for the scratch databases of the benchmark's phases. It listens on the
+      # runner's loopback only and holds nothing, so it takes connections without a password.
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CATALYST_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Reserve disk space for the engine and the catalyst builds
+        if: runner.environment == 'github-hosted'
+        run: |
+          avail=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 40 ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup
+          fi
+          df -h /
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16
+        with:
+          toolchain: 1.99.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install protoc
+        run: python apps/bevy-explorer/install-protoc.py
+      - name: Install Linux build dependencies, lavapipe and the Vulkan tools
+        run: |
+          sudo python3 apps/bevy-explorer/install-linux-deps.py \
+            libasound2-dev libudev-dev ninja-build clang curl pkg-config \
+            libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libavdevice-dev \
+            libssl-dev libx11-dev libgl1-mesa-dev mesa-vulkan-drivers vulkan-tools libxext-dev \
+            libglib2.0-dev libdrm-dev libgbm-dev libxfixes-dev libxdamage-dev libxrandr-dev libxcomposite-dev
+      - name: Install clang for webrtc-sys
+        uses: ./.github/actions/bevy-explorer-clang
+      - name: Build the avatar renderer
+        run: python3 apps/bevy-explorer/build-avatar-render.py
+      - name: Name the graphics device and the processor
+        run: |
+          {
+            echo '### Host'
+            echo
+            echo '```'
+            vulkaninfo --summary 2>/dev/null | grep -E 'deviceName|deviceType|driverName|driverInfo' || echo 'vulkaninfo reported no device'
+            echo "processor: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs), $(nproc) cores"
+            echo "memory: $(free -g | awk '/^Mem:/ {print $2}') GB"
+            echo '```'
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the benchmark
+        working-directory: services/catalyst
+        run: cargo test --locked -p catalyst-social --lib --no-run
+      - name: Run the benchmark
+        working-directory: services/catalyst
+        env:
+          CATALYST_PROFILE_IMAGES_BENCH: '1'
+          PROFILE_IMAGES_AVATAR_RENDER_BIN: ${{ github.workspace }}/apps/bevy-explorer/dist/avatar_render
+          PROFILE_IMAGES_BENCH_ENTITIES: ${{ inputs.entities || vars.PROFILE_IMAGES_BENCH_ENTITIES }}
+          PROFILE_IMAGES_BENCH_CEILINGS: ${{ inputs.ceilings || '1,3,5' }}
+          # A software renderer needs longer than the two minutes a run of one avatar gets by default.
+          PROFILE_IMAGES_RENDER_TIMEOUT_SECONDS: '900'
+        run: |
+          set -o pipefail
+          export PROFILE_IMAGES_BENCH_REPORT="$GITHUB_STEP_SUMMARY"
+          cargo test --locked -p catalyst-social --lib profile_images::worker::bench -- --nocapture \
+            | tee "$RUNNER_TEMP/profile-images-benchmark.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: profile-images-benchmark-${{ github.sha }}
+          path: ${{ runner.temp }}/profile-images-benchmark.log
+          if-no-files-found: ignore
+          retention-days: 14

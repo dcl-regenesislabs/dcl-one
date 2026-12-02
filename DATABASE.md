@@ -3952,6 +3952,87 @@ Invariants:
   `/v1/trades/{id}` serve the stored records, which carry no status, so
   they wait for the trades mirror only.
 
+## Shop open-trade listing legs
+
+Workload: every catalogue, nfts, orders and land-map read builds
+`unified_trades` (`catalog::unified_trades_cte_for_listing`). Verifying every
+open trade on each read probed `shop.nft` and `shop.nft_event` once per NFT
+order: 50 k to 200 k pages per read, and a cold cache passed the 10 s bound.
+The listing legs take those probes off the read.
+
+**`shop.trade_listing_legs`** has one row per (trade, sent leg, received leg)
+that the listing join produces and that passes its static clauses.
+- It carries the trade's and the legs' columns as the join projects them:
+  `network` in the trade's own spelling, and `network_key`, its lower case,
+  for every match.
+- For an NFT order off the LAND branch, it carries a copy of its token's
+  `shop.nft` facts: whether the row exists, the owner and the transferred block.
+- It stores no decision. Expired and future-effective legs stay.
+
+A read evaluates the same predicate fragments over these rows. Everything
+else is read live on the read's snapshot:
+- `trade_chain_state`, the trade-events cursor and the trade tail
+  (`listable_on_chain_sql`);
+- cancellations;
+- the NFT cursor;
+- the NFT tail, read once per network, with the per-token proof on a network
+  over the tail limit;
+- `nft_contract` refold and backfill debt;
+- the catalogue (items, collections, testnet flags);
+- LAND (`land_authz`).
+
+**`shop.trade_listing_dirty`** is the journal. Statement triggers on
+`shop.trades`, `shop.trade_assets` and its detail tables, and `shop.nft`
+write it in the writer's own transaction, whichever binary writes:
+- trade ids (an update journals both the old and the new trade);
+- raw `shop.nft` keys (an update compares OLD and NEW by key, so a moved row
+  journals both keys, and a change of owner or transferred block journals
+  its key; other columns journal nothing);
+- a `rebuild` of both networks on `TRUNCATE`, or of a statement's networks
+  past 10,000 keys.
+
+**`shop.trade_listing_state`** has one row per network: the predicate version
+and served chain its legs were built for.
+
+The drain is the fleet-wide job `trade-listing-legs`, every second
+(`trade_listing::drain`). Per network:
+1. It takes the network's advisory lock, then consumes the journal with
+   `DELETE … RETURNING`.
+2. That batch alone decides the mode. A `rebuild` entry, more than 10,000
+   entries, or a state row of another version or chain rebuilds the
+   network, which is also the first build. Otherwise it recomputes the
+   trades the batch names (its trade ids, and the trades whose sent ERC-721
+   is one of its keys), restricted to the network: delete, then insert from
+   the source.
+3. Each later statement sees a snapshot no older than the batch's. An entry
+   committed after it stays visible for readers and for the next drain.
+4. A failure rolls the drain back, the consumed entries included.
+
+A read is one statement with three disjoint parts:
+- **(A)** the legs of each network whose legs serve: built by this version
+  for the served chain, no `rebuild` visible, at most 10,000 entries owed. It
+  leaves out the (network, trade) pairs the journal names, mapping journaled
+  keys to trades on the read's snapshot.
+- **(B)** those pairs, read live.
+- **(C)** the networks whose legs don't serve, read live. A one-time filter
+  skips it when every network serves.
+
+`TRADE_LISTING_LEGS_READS=false` makes every read take today's live path; the
+drain keeps the legs either way.
+
+Invariants:
+
+- For a trade on a serving network, if the journal visible to a read names
+  neither the trade nor its sent token's key, its legs equal the build from
+  the source on that read's snapshot. Every source change is journaled in its
+  own transaction; drains are serialized and recompute after consuming; keys
+  map to trades on the drain's and the read's own snapshots.
+- The copied transferred block and the live `trade_chain_state.folded_block`
+  are judged against the published cursor on the read's snapshot. A fold
+  committed and not yet published keeps its rows out, as the live read does.
+- Purchases and authorizations never read the legs: they verify the
+  requested trade live.
+
 ## Curation committee
 
 Builder's committee routes (the drafts and items of every wallet, another

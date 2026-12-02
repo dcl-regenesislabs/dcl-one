@@ -136,6 +136,7 @@ pub mod third_party;
 pub mod third_party_registry;
 pub mod tips;
 pub mod trade_events;
+pub mod trade_listing;
 pub mod trades;
 pub mod transak;
 pub mod transfer_notices;

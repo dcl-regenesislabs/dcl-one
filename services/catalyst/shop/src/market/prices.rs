@@ -305,7 +305,7 @@ mod tests {
         assert!(
             sql.contains("AS price FROM (")
                 && sql.contains("unified_trades")
-                && !sql.contains("LIMIT"),
+                && !sql.contains("LIMIT $"),
             "{sql}"
         );
         assert!(is_fetching_land(

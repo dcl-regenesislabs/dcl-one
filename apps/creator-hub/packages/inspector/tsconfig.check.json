@@ -5,5 +5,5 @@
     "emitDeclarationOnly": false,
     "incremental": true
   },
-  "references": [{ "path": "./tsconfig.ui3.json" }]
+  "references": [{ "path": "./tsconfig.shared.json" }]
 }

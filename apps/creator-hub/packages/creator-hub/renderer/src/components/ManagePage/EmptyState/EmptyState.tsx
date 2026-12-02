@@ -5,7 +5,7 @@ import EmptyWorlds from '/assets/images/empty-worlds.svg';
 
 import { t } from '/@/modules/store/translation/utils';
 
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 import { ExternalLink } from '../../ExternalLink';
 import { InfoTip } from '../InfoTip';
 

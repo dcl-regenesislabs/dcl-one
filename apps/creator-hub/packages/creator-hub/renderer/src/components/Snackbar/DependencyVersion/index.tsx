@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
-import { NotificationImportantIcon, CloseIcon } from '@ui/atoms/icons-material';
-import Button from '@ui/atoms/Button';
-import IconButton from '@ui/atoms/IconButton';
+import { NotificationImportantIcon, CloseIcon } from '/@/atoms/icons-material';
+import Button from '/@/atoms/Button';
+import IconButton from '/@/atoms/IconButton';
 
 import { t } from '/@/modules/store/translation/utils';
 import { useEditor } from '/@/hooks/useEditor';

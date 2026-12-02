@@ -5,7 +5,7 @@ import { t } from '/@/modules/store/translation/utils';
 import { ellipsisAtMiddle } from '/@/modules/project';
 
 import { Modal } from '..';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import { Row } from '../../Row';
 import type { Props } from './types';

@@ -1,12 +1,12 @@
 import { cx } from '/@/lib/cx';
-import { CheckIcon } from '@ui/atoms/icons-material';
-import { Select, type SelectProps } from '@ui/atoms/Select';
+import { CheckIcon } from '/@/atoms/icons-material';
+import { Select, type SelectProps } from '/@/atoms/Select';
 
 import { ChevronDownIcon } from '../Icons';
 
 import styles from './FieldSelect.module.css';
 
-export { SelectOption } from '@ui/atoms/Select';
+export { SelectOption } from '/@/atoms/Select';
 
 /**
  * The outlined select of the World detail tabs, with the dark menu surface. The open list is modal, like the

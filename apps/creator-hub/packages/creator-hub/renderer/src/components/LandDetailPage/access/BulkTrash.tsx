@@ -1,4 +1,4 @@
-import IconButton from '@ui/atoms/IconButton';
+import IconButton from '/@/atoms/IconButton';
 
 import { t } from '/@/modules/store/translation/utils';
 

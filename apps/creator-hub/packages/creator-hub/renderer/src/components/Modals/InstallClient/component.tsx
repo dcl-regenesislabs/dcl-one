@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useId } from 'react';
-import { AppleIcon } from '@ui/atoms/BrandIcons';
-import Text from '@ui/atoms/Text';
+import { AppleIcon } from '/@/atoms/BrandIcons';
+import Text from '/@/atoms/Text';
 import { actions } from '/@/modules/store/editor';
 import { analytics } from '#preload';
 import { useDispatch } from '#store';
 import { t } from '/@/modules/store/translation/utils';
 import { Modal } from '..';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 import LogoDCLSVG from '/assets/images/logo-dcl.svg';
 import type { Props } from './types';
 

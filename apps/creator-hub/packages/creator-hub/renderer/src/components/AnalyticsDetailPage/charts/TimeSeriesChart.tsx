@@ -1,6 +1,6 @@
 import { useId } from 'react';
-import LineChart from '@ui/atoms/LineChart';
-import Text from '@ui/atoms/Text';
+import LineChart from '/@/atoms/LineChart';
+import Text from '/@/atoms/Text';
 
 import type { TimeSeriesPoint } from '/shared/types/place-analytics';
 

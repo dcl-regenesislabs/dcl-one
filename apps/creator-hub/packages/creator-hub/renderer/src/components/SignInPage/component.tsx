@@ -1,9 +1,9 @@
 import { useCallback } from 'react';
 import { useNavigate } from 'react-router';
 import { cx } from '/@/lib/cx';
-import Button from '@ui/atoms/Button';
-import Text from '@ui/atoms/Text';
-import { ChevronLeftOutlinedIcon as ChevronLeftOutlined } from '@ui/atoms/icons-material';
+import Button from '/@/atoms/Button';
+import Text from '/@/atoms/Text';
+import { ChevronLeftOutlinedIcon as ChevronLeftOutlined } from '/@/atoms/icons-material';
 import { t } from '/@/modules/store/translation/utils';
 import { useAuth } from '/@/hooks/useAuth';
 import { Row } from '../Row';

@@ -92,7 +92,7 @@
     "test": "pnpm run test:unit",
     "test:e2e": "playwright test",
     "test:unit": "node ../../scripts/rolldown.js vitest run",
-    "typecheck": "tsc -p tsconfig.ui3.json && tsc -p tsconfig.check.json && tsc --noEmit -p test/tsconfig.json"
+    "typecheck": "tsc -p tsconfig.shared.json && tsc -p tsconfig.check.json && tsc --noEmit -p test/tsconfig.json"
   },
   "types": "dist/tooling-entrypoint.d.ts",
   "typings": "dist/tooling-entrypoint.d.ts"

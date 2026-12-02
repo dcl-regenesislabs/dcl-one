@@ -1,16 +1,16 @@
 import { useCallback, useState } from 'react';
-import IconButton from '@ui/atoms/IconButton';
-import { FolderIcon } from '@ui/atoms/icons-material';
-import Spinner from '@ui/atoms/Spinner';
-import Text from '@ui/atoms/Text';
-import TextField from '@ui/atoms/TextField';
+import IconButton from '/@/atoms/IconButton';
+import { FolderIcon } from '/@/atoms/icons-material';
+import Spinner from '/@/atoms/Spinner';
+import Text from '/@/atoms/Text';
+import TextField from '/@/atoms/TextField';
 
 import { t } from '/@/modules/store/translation/utils';
 
 import { useWorkspace } from '/@/hooks/useWorkspace';
 
 import { PublishModal as Modal } from '../PublishProject/PublishModal';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import type { Props, Value } from './types';
 

@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import IconButton from '@ui/atoms/IconButton';
-import { SelectOption } from '@ui/atoms/Select';
+import IconButton from '/@/atoms/IconButton';
+import { SelectOption } from '/@/atoms/Select';
 
 import { TestProviders } from '../../../../tests/utils/TestProviders';
 import { mountThemeStyles } from '../../../../tests/utils/themeStyles';

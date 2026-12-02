@@ -1,5 +1,5 @@
-import Button from '@ui/atoms/Button';
-import Text from '@ui/atoms/Text';
+import Button from '/@/atoms/Button';
+import Text from '/@/atoms/Text';
 
 import { t } from '/@/modules/store/translation/utils';
 import logo from '/assets/images/logo-editor.png';

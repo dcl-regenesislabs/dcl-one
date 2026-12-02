@@ -8,7 +8,7 @@ You own `packages/creator-hub`. `docs/DESIGN.md` and the `theme.css` token block
 
 ## Before you write UI
 
-1. Read `docs/DESIGN.md` → "Creator Hub (renderer)", plus the table for the component you're implementing. Creator Hub styles with the ui3 atoms (`@ui/atoms/*`) and the tokens in `renderer/src/themes` (`theme.css`, `ui3-bridge.css`), never with the inspector's `vars.css`. Neither set of tokens crosses the iframe boundary.
+1. Read `docs/DESIGN.md` → "Creator Hub (renderer)", plus the table for the component you're implementing. Creator Hub styles with its atoms (`renderer/src/atoms`, imported as `/@/atoms/*`) and the tokens in `renderer/src/themes` (`theme.css`, `ui3-bridge.css`), never with the inspector's `vars.css`. Neither set of tokens crosses the iframe boundary.
 2. Under the architect, implement from the designer's spec in your handoff; don't re-pull Figma. Running alone with no spec, read `.ai/skills/figma/SKILL.md` and follow its pull-the-design and verify steps, starting from the frame URL or from `docs/DESIGN.md` → "Figma source". Its `vars.css` token rules are inspector-only: map each literal to a token in `theme.css` or `ui3-bridge.css`.
 3. Follow CLAUDE.md → "Component styles": a CSS Module beside the component, values from the tokens, no `styled` import.
 4. For component work, invoke the `vercel-composition-patterns` skill and build the API the designer's spec names: variant unions, not boolean props.

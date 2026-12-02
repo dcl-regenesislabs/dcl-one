@@ -1,5 +1,5 @@
 import { createElement, type MouseEvent, type ReactNode } from 'react';
-import Dialog, { type DialogCloseReason } from '@ui/atoms/Dialog';
+import Dialog, { type DialogCloseReason } from '/@/atoms/Dialog';
 
 import styles from './Modal.module.css';
 

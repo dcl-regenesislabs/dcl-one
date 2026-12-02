@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import { RENDERER } from '/shared/types/settings';
 

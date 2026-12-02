@@ -1,5 +1,5 @@
-import Address from '@ui/atoms/Address';
-import AvatarFace, { type AvatarFaceProps } from '@ui/atoms/AvatarFace';
+import Address from '/@/atoms/Address';
+import AvatarFace, { type AvatarFaceProps } from '/@/atoms/AvatarFace';
 
 import { useProfile } from '/@/hooks/useProfile';
 

@@ -1,5 +1,5 @@
-import Dialog from '@ui/atoms/Dialog';
-import IconButton from '@ui/atoms/IconButton';
+import Dialog from '/@/atoms/Dialog';
+import IconButton from '/@/atoms/IconButton';
 
 import { t } from '/@/modules/store/translation/utils';
 

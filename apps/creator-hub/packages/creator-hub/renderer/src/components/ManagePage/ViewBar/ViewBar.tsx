@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { cx } from '/@/lib/cx';
-import { SelectOption } from '@ui/atoms/Select';
-import { CheckIcon, SearchIcon } from '@ui/atoms/icons-material';
+import { SelectOption } from '/@/atoms/Select';
+import { CheckIcon, SearchIcon } from '/@/atoms/icons-material';
 
 import { t } from '/@/modules/store/translation/utils';
 import type { TranslationPath } from '/@/modules/store/translation/types';

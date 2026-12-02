@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
 import { flatten } from '/@/modules/store/translation/flatten';
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 
 import { en } from '/@/modules/store/translation/locales';
 import type { TranslationPath } from '/@/modules/store/translation/types';

@@ -1,8 +1,8 @@
 import { useId, useState } from 'react';
 
-import Chip from '@ui/atoms/Chip';
-import IconButton from '@ui/atoms/IconButton';
-import { Menu, MenuItem } from '@ui/atoms/Menu';
+import Chip from '/@/atoms/Chip';
+import IconButton from '/@/atoms/IconButton';
+import { Menu, MenuItem } from '/@/atoms/Menu';
 
 import { analytics, misc } from '#preload';
 import { useSelector } from '#store';

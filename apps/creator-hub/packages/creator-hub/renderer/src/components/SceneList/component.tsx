@@ -1,13 +1,13 @@
 import { useCallback } from 'react';
 import { useNavigate } from 'react-router';
-import { SelectOption } from '@ui/atoms/Select';
-import Text from '@ui/atoms/Text';
+import { SelectOption } from '/@/atoms/Select';
+import Text from '/@/atoms/Text';
 
 import { SortBy } from '/shared/types/projects';
 import { t } from '/@/modules/store/translation/utils';
 import { useWorkspace } from '/@/hooks/useWorkspace';
 
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 import { Column } from '../Column';
 import { FiltersBar } from '../FiltersBar';
 import { Row } from '../Row';

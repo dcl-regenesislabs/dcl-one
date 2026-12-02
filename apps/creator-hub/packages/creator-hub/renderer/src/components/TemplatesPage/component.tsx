@@ -1,8 +1,8 @@
 import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router';
-import Chip from '@ui/atoms/Chip';
-import { SelectOption } from '@ui/atoms/Select';
-import Text from '@ui/atoms/Text';
+import Chip from '/@/atoms/Chip';
+import { SelectOption } from '/@/atoms/Select';
+import Text from '/@/atoms/Text';
 
 import { useWorkspace } from '/@/hooks/useWorkspace';
 import { ProjectCard } from '/@/components/ProjectCard';

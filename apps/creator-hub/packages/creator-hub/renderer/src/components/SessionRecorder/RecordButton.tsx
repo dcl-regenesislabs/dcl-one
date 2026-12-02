@@ -1,4 +1,4 @@
-import Spinner from '@ui/atoms/Spinner';
+import Spinner from '/@/atoms/Spinner';
 import { Tooltip } from '@dcl/one-ui';
 
 import type { RecorderStatus } from '/shared/types/ai';

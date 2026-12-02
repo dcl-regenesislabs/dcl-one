@@ -3,14 +3,14 @@ import {
   AddIcon,
   InsertDriveFileOutlinedIcon as FileIcon,
   SearchIcon,
-} from '@ui/atoms/icons-material';
-import { Tab, Tabs } from '@ui/atoms/Tabs';
+} from '/@/atoms/icons-material';
+import { Tab, Tabs } from '/@/atoms/Tabs';
 
 import { useAuth } from '/@/hooks/useAuth';
 import communities, { getCommunityThumbnailUrl, type CommunityMinimal } from '/@/lib/communities';
 import { t } from '/@/modules/store/translation/utils';
 
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 import { RecipientField, type Recipient } from '../../../ManagePage/RecipientField';
 import { FormTextInput } from '../../../TextInput';
 import { parseCsv, type CsvResult } from './csv';

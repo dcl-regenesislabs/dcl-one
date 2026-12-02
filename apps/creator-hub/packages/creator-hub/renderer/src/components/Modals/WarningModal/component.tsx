@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
-import Button from '@ui/atoms/Button';
-import Checkbox from '@ui/atoms/Checkbox';
-import Text from '@ui/atoms/Text';
+import Button from '/@/atoms/Button';
+import Checkbox from '/@/atoms/Checkbox';
+import Text from '/@/atoms/Text';
 
 import { t } from '/@/modules/store/translation/utils';
 import { useSettings } from '/@/hooks/useSettings';

@@ -4,7 +4,7 @@
          app/src/styles/cta.styles.ts (creditsCtaCss), app/src/components/TopNav/TopNav.styles.ts (the site nav's
          wash and outlined SIGN IN), app/src/styles/index.css (--nav-h) */
 
-/* The Inter faces are global: atoms/inter.css. */
+/* The Inter faces are global: library/ui/apps/sites/inter.css, through primitives.css. */
 
 /* `[data-shop-tokens]`: a Shop surface portaled outside the chrome (Buy now's dialog) keeps the same tokens. */
 .shop-chrome,

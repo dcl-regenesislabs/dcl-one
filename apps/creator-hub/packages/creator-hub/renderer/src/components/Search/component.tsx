@@ -1,7 +1,7 @@
 import React, { useCallback, type InputHTMLAttributes, type ReactNode } from 'react';
 import { cx } from '/@/lib/cx';
-import TextField from '@ui/atoms/TextField';
-import { SearchIcon } from '@ui/atoms/icons-material';
+import TextField from '/@/atoms/TextField';
+import { SearchIcon } from '/@/atoms/icons-material';
 import { debounce } from '/shared/utils';
 import styles from './component.module.css';
 import './styles.css';

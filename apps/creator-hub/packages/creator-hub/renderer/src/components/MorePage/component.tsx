@@ -1,7 +1,7 @@
 import React from 'react';
 import { cx } from '/@/lib/cx';
-import Button from '@ui/atoms/Button';
-import Text from '@ui/atoms/Text';
+import Button from '/@/atoms/Button';
+import Text from '/@/atoms/Text';
 
 import { misc } from '#preload';
 

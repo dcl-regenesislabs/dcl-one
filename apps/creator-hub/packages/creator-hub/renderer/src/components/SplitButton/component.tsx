@@ -8,8 +8,8 @@ import {
   type ReactNode,
 } from 'react';
 import { cx } from '/@/lib/cx';
-import Button from '@ui/atoms/Button';
-import Popover from '@ui/atoms/Popover';
+import Button from '/@/atoms/Button';
+import Popover from '/@/atoms/Popover';
 import { Tooltip } from '@dcl/one-ui';
 
 import { ChevronDownIcon } from '../Icons';

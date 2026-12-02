@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
 import { cx } from '/@/lib/cx';
-import { PlaceIcon as PinIcon, GridViewRoundedIcon as ParcelsIcon } from '@ui/atoms/icons-material';
+import { PlaceIcon as PinIcon, GridViewRoundedIcon as ParcelsIcon } from '/@/atoms/icons-material';
 import { ChainId } from '@dcl/schemas';
-import Address from '@ui/atoms/Address';
-import Text from '@ui/atoms/Text';
+import Address from '/@/atoms/Address';
+import Text from '/@/atoms/Text';
 import { addBase64ImagePrefix } from '/@/modules/image';
 import { formatWorldSize } from '/@/modules/world';
 import { t } from '/@/modules/store/translation/utils';

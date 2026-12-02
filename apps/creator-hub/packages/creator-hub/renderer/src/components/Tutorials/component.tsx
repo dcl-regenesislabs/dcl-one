@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 import { useDispatch } from '#store';
 import { t } from '/@/modules/store/translation/utils';
 import { actions } from '/@/modules/store/editor';

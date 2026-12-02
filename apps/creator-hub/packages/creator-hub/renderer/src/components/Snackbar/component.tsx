@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { Toast, ToastHost } from '@ui/atoms/Toast';
+import { Toast, ToastHost } from '/@/atoms/Toast';
 
 import type { Notification } from '/@/modules/store/snackbar/types';
 import { useSnackbar } from '/@/hooks/useSnackbar';

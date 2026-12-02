@@ -22,7 +22,7 @@
     "rootDir": "src/",
     "types": ["node"],
     "paths": {
-      "@ui/*": ["../../../ui3/src/*"],
+      "@atoms/*": ["../creator-hub/renderer/src/atoms/*"],
       "@dcl/one-ui/components/Tooltip/Tooltip": [
         "../../../../library/ui/components/Tooltip/Tooltip.tsx"
       ]
@@ -30,5 +30,5 @@
   },
   "exclude": ["**/*.spec.ts"],
   "include": ["src"],
-  "references": [{ "path": "./tsconfig.ui3.json" }]
+  "references": [{ "path": "./tsconfig.shared.json" }]
 }

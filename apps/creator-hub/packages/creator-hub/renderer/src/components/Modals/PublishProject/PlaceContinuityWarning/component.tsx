@@ -1,6 +1,6 @@
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 
-import { InfoOutlinedIcon, WarningAmberIcon } from '@ui/atoms/icons-material';
+import { InfoOutlinedIcon, WarningAmberIcon } from '/@/atoms/icons-material';
 
 import { t } from '/@/modules/store/translation/utils';
 

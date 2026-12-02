@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { cx } from '/@/lib/cx';
-import AvatarFace, { type AvatarFaceProps } from '@ui/atoms/AvatarFace';
-import IconButton from '@ui/atoms/IconButton';
+import AvatarFace, { type AvatarFaceProps } from '/@/atoms/AvatarFace';
+import IconButton from '/@/atoms/IconButton';
 
 import { useCommunities } from '/@/hooks/useCommunities';
 import { useProfile } from '/@/hooks/useProfile';

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import Button from '@ui/atoms/Button';
-import { SelectOption } from '@ui/atoms/Select';
-import { Tab, Tabs } from '@ui/atoms/Tabs';
-import Text from '@ui/atoms/Text';
+import Button from '/@/atoms/Button';
+import { SelectOption } from '/@/atoms/Select';
+import { Tab, Tabs } from '/@/atoms/Tabs';
+import Text from '/@/atoms/Text';
 import { Tooltip } from '@dcl/one-ui';
 
-import { FileDownloadOutlinedIcon as DownloadIcon } from '@ui/atoms/icons-material';
+import { FileDownloadOutlinedIcon as DownloadIcon } from '/@/atoms/icons-material';
 
 import { MetricsWindow, PlaceAccess } from '/shared/types/place-analytics';
 

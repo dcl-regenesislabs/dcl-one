@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
-import Button from '@ui/atoms/Button';
-import Text from '@ui/atoms/Text';
-import TextField from '@ui/atoms/TextField';
+import Button from '/@/atoms/Button';
+import Text from '/@/atoms/Text';
+import TextField from '/@/atoms/TextField';
 
 import { t } from '/@/modules/store/translation/utils';
 

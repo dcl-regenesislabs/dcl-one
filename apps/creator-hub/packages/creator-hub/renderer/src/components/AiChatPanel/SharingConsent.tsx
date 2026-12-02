@@ -1,15 +1,15 @@
 import { useId, useState } from 'react';
-import Button from '@ui/atoms/Button';
-import IconButton from '@ui/atoms/IconButton';
-import Popover from '@ui/atoms/Popover';
-import Toggle from '@ui/atoms/Toggle';
+import Button from '/@/atoms/Button';
+import IconButton from '/@/atoms/IconButton';
+import Popover from '/@/atoms/Popover';
+import Toggle from '/@/atoms/Toggle';
 import { Tooltip } from '@dcl/one-ui';
 import {
   ChevronRightIcon,
   CloseIcon,
   ExpandMoreIcon,
   ThumbUpAltIcon,
-} from '@ui/atoms/icons-material';
+} from '/@/atoms/icons-material';
 
 import type { AiSharingView } from '/shared/types/ai';
 

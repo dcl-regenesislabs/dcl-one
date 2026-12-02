@@ -66,4 +66,4 @@ export async function requestChainSwitch(provider: Eip1193Provider, chainId: num
   }
 }
 
-export { subscribeWallet, type WalletEvents } from "@web-core/auth/wallet-events";
+export { subscribeWallet, TRANSIENT_DISCONNECT_CODE, type WalletEvents } from "@web-core/auth/wallet-events";

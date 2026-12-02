@@ -36,14 +36,13 @@ fn unframe(bytes: &[u8]) -> Option<(u64, &[u8])> {
     (fields.next().is_none() && contents.len() == len).then_some((seq, contents))
 }
 
-/// The newest whole slot among `slots`, with its sequence number; its contents decoded lossily,
-/// so that bytes that are not text leave the caller's parser to reject them.
+/// The newest whole slot among `slots` whose contents are text, with its sequence number.
 pub(crate) fn newest(slots: &[Vec<u8>]) -> Option<(u64, String)> {
     slots
         .iter()
         .filter_map(|bytes| unframe(bytes))
+        .filter_map(|(seq, contents)| Some((seq, String::from_utf8(contents.to_vec()).ok()?)))
         .max_by_key(|(seq, _)| *seq)
-        .map(|(seq, contents)| (seq, String::from_utf8_lossy(contents).into_owned()))
 }
 
 #[cfg(test)]
@@ -75,10 +74,13 @@ mod tests {
         assert_eq!(slot_names("q"), [slot_name("q", 0), slot_name("q", 1)]);
     }
 
-    // Whole bytes that are not text come back lossily, for the caller to reject.
+    // A whole slot that is not text is passed over like a cut one.
     #[test]
-    fn a_whole_slot_that_is_not_text_is_decoded_lossily() {
-        let (_, contents) = newest(&[frame(1, &[b'[', 0xff, b']'])]).unwrap();
-        assert_eq!(contents, "[\u{fffd}]");
+    fn a_slot_that_is_not_text_is_passed_over() {
+        let older = frame(1, b"[]");
+        assert_eq!(
+            newest(&[older, frame(2, &[b'[', 0xff, b']'])]),
+            Some((1, "[]".into()))
+        );
     }
 }

@@ -227,7 +227,7 @@ well, or its writes land a frame late. `crates/avatar/src/point_at_marker.rs` is
     `PostUpdate`.
 - **`Last`**: CEF command drain, livekit room close on app exit, the analytics queue's save
   (`analytics::segment_system::save_queue`: it sees an `AppExit` sent in any earlier schedule, and
-  its exit write waits 2 s at most), the web engine heartbeat, the profiler's frame fold and the
+  its native exit write waits 2 s at most), the web engine heartbeat, the profiler's frame fold and the
   benchmark summary.
 - **`OnEnter`/`OnExit`**: a few states (transmitter, receiver, microphone).
 

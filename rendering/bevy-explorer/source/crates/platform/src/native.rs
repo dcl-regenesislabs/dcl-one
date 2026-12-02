@@ -128,19 +128,19 @@ pub fn write_config_file<T: Serialize>(config: &T) {
     }
 }
 
-/// The contents of `name` in the config directory, decoded lossily so that bytes that are not
-/// text leave the caller's parser to reject them; `None` when there is no such file. Also removes
+/// The contents of `name` in the config directory, empty when they are not text (a damaged file,
+/// for the caller's parser to reject); `None` when there is no such file. Also removes
 /// the temporary files that killed writes of `name` by other processes left behind
 /// (`write_state_file`), once they are a minute old: no live write takes that long.
 pub async fn read_state_file(name: &str) -> std::io::Result<Option<String>> {
     let dirs = project_directories().ok_or(std::io::ErrorKind::NotFound)?;
     remove_stale_temporaries(dirs.config_dir(), name);
-    read_lossy(&dirs.config_dir().join(name))
+    read_text(&dirs.config_dir().join(name))
 }
 
-fn read_lossy(path: &std::path::Path) -> std::io::Result<Option<String>> {
+fn read_text(path: &std::path::Path) -> std::io::Result<Option<String>> {
     match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        Ok(bytes) => Ok(Some(String::from_utf8(bytes).unwrap_or_default())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
@@ -154,6 +154,9 @@ pub async fn remove_state_file(name: &str) -> std::io::Result<()> {
         _ => Ok(()),
     }
 }
+
+/// Whether `write_state_file_at_exit` writes: natively, yes.
+pub const STATE_FILE_WRITTEN_AT_EXIT: bool = true;
 
 /// How long the exit write may hold up the quit.
 const EXIT_WRITE_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -404,16 +407,16 @@ pub async fn write_scene_file(
 mod tests {
     use super::*;
 
-    // A state file cut inside a multi-byte character reads back lossily, for its parser to
-    // reject, rather than as an error.
+    // A state file cut inside a multi-byte character reads back empty, for its parser to reject,
+    // rather than as an error.
     #[test]
-    fn a_state_file_that_is_not_text_reads_back_lossily() {
+    fn a_state_file_that_is_not_text_reads_back_empty() {
         let dir = std::env::temp_dir().join(format!("state_file_lossy_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("queue.json");
         std::fs::write(&path, &"[\"café\"]".as_bytes()[..6]).unwrap();
-        assert_eq!(read_lossy(&path).unwrap().unwrap(), "[\"caf\u{fffd}");
-        assert_eq!(read_lossy(&dir.join("missing.json")).unwrap(), None);
+        assert_eq!(read_text(&path).unwrap().unwrap(), "");
+        assert_eq!(read_text(&dir.join("missing.json")).unwrap(), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

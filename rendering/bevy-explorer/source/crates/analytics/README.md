@@ -41,20 +41,23 @@ Once the terms are accepted, the queue and the batch in flight are also saved to
 what a crash or a quit leaves unsent goes out on the next run. Each write replaces the file whole:
 natively in the config directory by an atomic rename; on the web in the origin's private file
 system, which has no atomic replace, as two framed slots written in turn, the newest whole one read
-back, so a write cut short by a closing tab leaves the previous one. A quit waits for the pending
-write and writes what is left, for 2 s at most. A run reads the file, off the frame, before it sends
-or saves anything; its events go ahead of the run's own, under the same 2000 cap, without those
-already older than 36 h, and a batch that was in flight goes out again under its `messageId`s. A
-file left with nothing younger than 36 h is removed on that read, terms accepted or not, so nothing
-outlives the horizon on disk; before the terms are accepted nothing new is saved. A read that fails
-three times, or has not answered in 5 s, turns saving off for that run rather than overwriting the
-file; a file cut short or damaged is read as empty and overwritten. The debug panel's Analytics
-section shows the events restored, whether saving is `on`, `waiting` (for the read or the terms) or
-`off`, and the failed writes. Client events keep their `context.auth_chain` in the file: the public
-delegation, no key, so the node still accepts them on the next run while it is valid. Two instances
-running at once each save their own queue over the other's. Segment drops a resent `messageId` only
-within its deduplication window (about a day), so an event resent later than that, within the 36 h,
-can count twice.
+back, so a write cut short by a closing tab leaves the previous one. Natively a quit waits for the
+pending write and writes what is left, for 2 s at most; the web has no last frame to rely on, so
+there the latest write is what the next run reads. A run reads the file, off the frame, before it
+sends or saves anything; its events go ahead of the run's own, under the same 2000 cap, without
+those already older than 36 h, and a batch that was in flight goes out again under its `messageId`s.
+A file left with nothing younger than 36 h is removed on that read, terms accepted or not, so
+nothing outlives the horizon on disk; before the terms are accepted nothing new is saved. A read
+that fails three times, or has not answered in 5 s, turns saving off for that run rather than
+overwriting the file; a file cut short, damaged or not text is read as empty and overwritten. The
+debug panel's Analytics section shows the events restored, whether saving is `on`, `waiting` (for
+the read or the terms) or `off`, and the failed writes. Client events keep their
+`context.auth_chain` in the file: the public delegation, no key, so the node still accepts them on
+the next run while it is valid. A sign-out leaves the file alone: saved events keep the identity
+they were queued under, whoever signs in next. Two instances running at once each save their own
+queue over the other's; with two web tabs, the file read back can be either tab's, not necessarily
+the latest write. Segment drops a resent `messageId` only within its deduplication window (about a
+day), so an event resent later than that, within the 36 h, can count twice.
 
 A scene being developed still reports, flagged `is_local_scene` on every event as the desktop
 client does, so the warehouse filters previews out of visits while keeping their crashes and

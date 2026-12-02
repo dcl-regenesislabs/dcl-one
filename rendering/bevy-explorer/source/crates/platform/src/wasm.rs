@@ -216,8 +216,8 @@ async fn read_state_slots(name: &str) -> std::io::Result<Vec<Vec<u8>>> {
     Ok(slots)
 }
 
-/// The latest whole write of `name` in the origin's private file system, decoded lossily; `None`
-/// when there is none. The origin's file system has no atomic replace, so each write goes to one
+/// The latest whole write of `name` in the origin's private file system; `None` when there is
+/// none. The origin's file system has no atomic replace, so each write goes to one
 /// of two slots (`state_slots`).
 pub async fn read_state_file(name: &str) -> std::io::Result<Option<String>> {
     let newest = crate::state_slots::newest(&read_state_slots(name).await?);
@@ -226,7 +226,9 @@ pub async fn read_state_file(name: &str) -> std::io::Result<Option<String>> {
 }
 
 /// Replaces `name` in the origin's private file system, whole or not at all: the write goes to the
-/// slot that does not hold the latest whole write, and a failed one is retried there.
+/// slot that does not hold the latest whole write, and a failed one is retried there. The sequence
+/// is this worker's: another tab writing the same file can overwrite this one's newest slot, so
+/// with two tabs the newest whole slot read back need not be the latest write.
 pub async fn write_state_file(name: &str, contents: &[u8]) -> std::io::Result<()> {
     use futures_lite::io::AsyncWriteExt;
     let latest = match state_seq(name) {
@@ -244,9 +246,13 @@ pub async fn write_state_file(name: &str, contents: &[u8]) -> std::io::Result<()
     Ok(())
 }
 
-/// Removes `name` from the origin's private file system.
+/// Removes `name` from the origin's private file system, the slot holding the latest write last,
+/// so that a removal cut short never leaves an older write to be read back.
 pub async fn remove_state_file(name: &str) -> std::io::Result<()> {
-    for slot in crate::state_slots::slot_names(name) {
+    let newest = crate::state_slots::slot_name(name, state_seq(name).unwrap_or(0));
+    let mut slots = crate::state_slots::slot_names(name);
+    slots.sort_by_key(|slot| *slot == newest);
+    for slot in slots {
         match web_fs::remove_file(&slot).await {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
             _ => {}
@@ -255,6 +261,9 @@ pub async fn remove_state_file(name: &str) -> std::io::Result<()> {
     set_state_seq(name, None);
     Ok(())
 }
+
+/// Whether `write_state_file_at_exit` writes: on the web, no.
+pub const STATE_FILE_WRITTEN_AT_EXIT: bool = false;
 
 /// At exit: the web has no last frame to rely on, so the latest write is what the next run reads;
 /// `pending` is left to finish on its own and `contents` is not written.

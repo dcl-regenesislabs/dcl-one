@@ -134,10 +134,15 @@ impl QueuedEvent {
         };
         let item =
             build_segment_event_batch_item(String::new(), common, event, queued_at, message_id)?;
-        Ok(Self {
-            happened_at,
-            item: serde_json::value::to_raw_value(&item)?,
-        })
+        let item = serde_json::value::to_raw_value(&item)?;
+        // `userId` adds the user id's length when it is sent
+        if item.get().len() > SEGMENT_EVENT_SIZE_LIMIT_BYTES {
+            return Err(serde::ser::Error::custom(format!(
+                "event too large: {} bytes",
+                item.get().len()
+            )));
+        }
+        Ok(Self { happened_at, item })
     }
 
     /// The batch item with `userId` set; `None` when the item is not a JSON object (a damaged
@@ -309,7 +314,7 @@ impl SegmentMetricsEvents {
         }
         match QueuedEvent::new(&event, common, message_id, Utc::now()) {
             Ok(queued) => self.push(queued),
-            Err(e) => error!("Event not serializable: {e}"),
+            Err(e) => error!("Event not queued: {e}"),
         }
     }
 
@@ -517,7 +522,8 @@ fn save_queue(
     let ready = metrics.restored.is_some() && !file.disabled && app_config.terms_accepted();
     if exit.read().last().is_some() {
         let pending = file.write.take();
-        let contents = (ready && metrics.unsaved).then(|| metrics.saved_json().into_bytes());
+        let contents = (platform::STATE_FILE_WRITTEN_AT_EXIT && ready && metrics.unsaved)
+            .then(|| metrics.saved_json().into_bytes());
         if pending.is_some() || contents.is_some() {
             metrics.unsaved = false;
             if let Err(e) = platform::write_state_file_at_exit(QUEUE_FILE, contents, pending) {
@@ -1242,6 +1248,26 @@ pub(crate) mod tests {
         let mut restored = SegmentMetricsEvents::default();
         restored.restore(events, Utc::now());
         assert_eq!(restored.next_batch("user", Utc::now()).len(), 1);
+    }
+
+    // An event past Segment's per-event limit is not queued, so it is never saved.
+    #[test]
+    fn an_oversized_event_is_not_queued() {
+        let mut metrics = SegmentMetricsEvents::default();
+        let mut properties = serde_json::Map::new();
+        properties.insert(
+            "blob".into(),
+            "x".repeat(SEGMENT_EVENT_SIZE_LIMIT_BYTES).into(),
+        );
+        metrics.add_event(
+            SegmentEvent::Page {
+                name: "Screen Viewed".into(),
+                properties,
+                timestamp: Utc::now().to_rfc3339(),
+            },
+            &common(),
+        );
+        assert!(metrics.events.is_empty());
     }
 
     // A failed write leaves the queue unsaved, for the next write to retry; each failure counts.

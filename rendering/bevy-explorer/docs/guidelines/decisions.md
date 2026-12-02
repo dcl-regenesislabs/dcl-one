@@ -1507,8 +1507,9 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 
 - **The analytics queue is a state file, not the client-login store.** `platform`'s client-login
   store gives cross-instance safety (IndexedDB transactions on the web, a lock natively) that a
-  best-effort analytics queue does not need: two instances sharing a profile keep the last
-  writer's queue, and Segment deduplicates what both send. A state file
+  best-effort analytics queue does not need: two instances sharing a profile each save their own
+  queue over the other's (with two web tabs, either tab's can be the one read back), and Segment
+  deduplicates what both send. A state file
   (`platform::{read,write}_state_file`) replaces the whole queue, up to 2000 events, in one write,
   where the store's per-entry records would need a schema and a migration for a queue that only
   ever holds what is still unsent (`crates/analytics/README.md`).

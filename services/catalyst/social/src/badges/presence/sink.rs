@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 
-use crate::comms::gatekeeper::events::RoomEventStore;
+use crate::comms::gatekeeper::events::{RoomEventReceiver, RoomEventReceivers, RoomEventStore};
 use crate::comms::protocol::bus::room_events::{RoomEvent, RoomEventKind, RoomType};
 use crate::identity::Address;
 use crate::shared::cache::TtlMap;
@@ -224,7 +224,19 @@ impl EventSink {
 
 #[async_trait::async_trait]
 impl RoomEventStore for EventSink {
-    async fn store_room_event(&self, event: &RoomEvent) -> anyhow::Result<()> {
+    fn receivers(&self) -> RoomEventReceivers {
+        RoomEventReceivers::BADGES
+    }
+
+    async fn store_room_event(
+        &self,
+        event: &RoomEvent,
+        receiver: RoomEventReceiver,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            receiver == RoomEventReceiver::Badges,
+            "Unsupported room receiver"
+        );
         let Some(event) = PresenceEvent::from_room_event(event) else {
             return Ok(());
         };

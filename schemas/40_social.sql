@@ -1616,6 +1616,9 @@ CREATE TABLE social.livekit_webhook_events (
     payload jsonb NOT NULL,
     session jsonb,
     superseded boolean NOT NULL,
+    -- Admitted receiver set is immutable; acceptance is checkpointed per owner.
+    required_receivers smallint NOT NULL DEFAULT 0 CHECK (required_receivers BETWEEN 0 AND 3),
+    accepted_receivers smallint NOT NULL DEFAULT 0 CHECK (accepted_receivers BETWEEN 0 AND 3 AND (accepted_receivers & required_receivers) = accepted_receivers),
     completed boolean NOT NULL DEFAULT false,
     claim uuid,
     claimed_until timestamptz,

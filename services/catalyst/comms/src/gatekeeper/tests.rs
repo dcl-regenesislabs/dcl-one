@@ -3103,10 +3103,16 @@ struct RecordingStore {
 
 #[async_trait::async_trait]
 impl super::events::RoomEventStore for RecordingStore {
+    fn receivers(&self) -> super::events::RoomEventReceivers {
+        super::events::RoomEventReceivers::BADGES
+    }
+
     async fn store_room_event(
         &self,
         event: &crate::protocol::bus::room_events::RoomEvent,
+        receiver: super::events::RoomEventReceiver,
     ) -> anyhow::Result<()> {
+        assert_eq!(receiver, super::events::RoomEventReceiver::Badges);
         if self.fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
             anyhow::bail!("database unavailable");
         }

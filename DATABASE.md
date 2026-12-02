@@ -1462,9 +1462,23 @@ writers and new membership inserts cannot silently inherit an older stamp.
 These live voice membership tables are excluded by the TS Comms import; none of
 its load steps reads or writes the new stamp or operational webhook tables.
 
-Required receiver delivery saves its canonical event bytes once, then retries the
-existing stable event ID until every enabled receiver accepts under its own
-retention and idempotent progress rules. An ingress end
+Required receiver delivery saves its canonical event bytes once. The receipt's
+`required_receivers` snapshots the initial badge/credit write switches;
+`accepted_receivers` records each owner's acceptance after rechecking the exact
+claim and handoff attempt. Both are fixed `smallint` masks in 0..3, with acceptance
+a subset of the admitted set. They add four scalar data bytes per receipt (before
+tuple alignment), no variable payload or additional effect slots. Duplicate
+intake cannot change the required set. A disabled required receiver remains
+pending without blocking another available receiver's checkpoint; complementary
+replicas can collectively complete delivery. A newly enabled receiver acquires no
+retrospective obligation. The saved no-fact disposition for a successfully
+unrecognized/refused room completes without fabricating acceptance. Failed room
+resolution remains pending. Actual facts complete only after every admitted owner
+accepts under its existing retention and idempotent progress rules. The delivery
+and checkpoint are separate transactions; a lost claim retries the same stable
+fact ID without acknowledging the old worker. These columns are part of the new
+webhook table's canonical creation, not an alteration of an existing deployed
+webhook receipt table. An ingress end
 reads the provider without a checkout and conditionally updates exactly the
 saved `scene_stream_access.id,streaming_state_version` pairs. Provider errors do
 not clear streaming. Event/table size, oldest `created_at` of unfinished work,

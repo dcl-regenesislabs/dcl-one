@@ -506,8 +506,8 @@ async fn handoff_event(state: &CommsState, receipt: &durable::Receipt) -> Result
     if let Some(attempt) =
         durable::start_effect(&state.pool, &independent, "room_handoff", false).await?
     {
-        store_room_event(state, &event).await?;
-        durable::finish_effect(&state.pool, &receipt.event.id, "room_handoff", attempt).await?;
+        store_room_event(state, receipt, attempt, &event).await?;
+        durable::finish_handoff(&state.pool, receipt, attempt).await?;
         if !receipt.superseded
             && let Some(sink) = state.room_events.as_ref()
         {
@@ -633,15 +633,35 @@ async fn share_room_event(
 /// Stores the event before the webhook is acknowledged; a failure is a 503.
 async fn store_room_event(
     state: &CommsState,
+    receipt: &durable::Receipt,
+    attempt: uuid::Uuid,
     event: &crate::protocol::bus::room_events::RoomEvent,
 ) -> Result<(), ApiError> {
-    let Some(store) = state.room_event_store.as_ref() else {
-        return Ok(());
-    };
-    store.store_room_event(event).await.map_err(|error| {
-        tracing::warn!(%error, event_id = event.event_id, "room event not stored");
-        ApiError::http(503, "Room event not stored")
-    })
+    let mut failure = None;
+    for receiver in receipt.required_receivers.iter() {
+        if receipt.accepted_receivers.contains(receiver) {
+            continue;
+        }
+        let Some(store) = state
+            .room_event_store
+            .as_ref()
+            .filter(|store| store.receivers().contains(receiver))
+        else {
+            failure = Some(ApiError::http(
+                503,
+                "Required room event receiver is disabled",
+            ));
+            continue;
+        };
+        match store.store_room_event(event, receiver).await {
+            Ok(()) => durable::accept_receiver(&state.pool, receipt, attempt, receiver).await?,
+            Err(error) => {
+                tracing::warn!(%error,?receiver,event_id=event.event_id,"room event not stored");
+                failure = Some(ApiError::http(503, "Room event not stored"));
+            }
+        }
+    }
+    failure.map_or(Ok(()), Err)
 }
 
 /// `dispatch` of an already authenticated webhook body, for tests.

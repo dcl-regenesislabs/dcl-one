@@ -1288,7 +1288,12 @@ async fn the_sink_stores_each_webhook_event_once_before_it_is_acknowledged() {
         room_event(ALICE, "EV_a"),
         room_event("authoritative-server", "EV_b"),
     ] {
-        sink.store_room_event(&event).await.unwrap();
+        sink.store_room_event(
+            &event,
+            crate::comms::gatekeeper::events::RoomEventReceiver::Badges,
+        )
+        .await
+        .unwrap();
     }
     let rows: Vec<(String, String, String, String)> =
         sqlx::query_as("SELECT event_id, kind, room_type, session_id FROM social.presence_events")
@@ -1310,9 +1315,12 @@ async fn a_failed_insert_fails_the_webhook() {
         .unwrap();
     let sink = super::EventSink::new(pool, Settings::default());
     assert!(
-        sink.store_room_event(&room_event(ALICE, "EV_a"))
-            .await
-            .is_err(),
+        sink.store_room_event(
+            &room_event(ALICE, "EV_a"),
+            crate::comms::gatekeeper::events::RoomEventReceiver::Badges
+        )
+        .await
+        .is_err(),
         "LiveKit delivers it again"
     );
 }
@@ -1339,7 +1347,12 @@ async fn the_sink_stores_only_events_in_places_a_badge_could_count() {
         scene("EV_redeployed", SCENE_REDEPLOYED),
         scene("EV_other", OTHER_SCENE),
     ] {
-        sink.store_room_event(&event).await.unwrap();
+        sink.store_room_event(
+            &event,
+            crate::comms::gatekeeper::events::RoomEventReceiver::Badges,
+        )
+        .await
+        .unwrap();
     }
     assert_eq!(stored_events(&t.pool).await, ["EV_redeployed", "EV_scene"]);
 }
@@ -1373,7 +1386,12 @@ async fn a_reconnect_credits_the_old_session_when_its_leave_follows_the_new_join
         event("EV_late_leave", false, "PA_late", b + 700 * SEC),
         event("EV_late_join", true, "PA_late", b + 600 * SEC),
     ] {
-        sink.store_room_event(&e).await.unwrap();
+        sink.store_room_event(
+            &e,
+            crate::comms::gatekeeper::events::RoomEventReceiver::Badges,
+        )
+        .await
+        .unwrap();
     }
     t.deliver(&[]).await;
     let (steps, doc, completed) = t.progress("stay", ALICE).await.unwrap();
@@ -1430,7 +1448,12 @@ async fn the_sink_keeps_events_of_a_scene_redeployed_after_its_snapshot() {
         // a scene this node has not synced yet: the engine decides
         scene("EV_unsynced", "bafkreinotsyncedyetfffffffffffffffff"),
     ] {
-        sink.store_room_event(&event).await.unwrap();
+        sink.store_room_event(
+            &event,
+            crate::comms::gatekeeper::events::RoomEventReceiver::Badges,
+        )
+        .await
+        .unwrap();
     }
     let stored: Vec<String> = sqlx::query_scalar(
         "SELECT event_id FROM social.presence_events WHERE event_id <> 'EV_before' ORDER BY event_id",

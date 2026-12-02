@@ -288,6 +288,7 @@ struct CachedTile {
 
 pub struct SatelliteState {
     index: RwLock<Arc<Index>>,
+    reload: tokio::sync::Mutex<()>,
     sources: Mutex<Lru<String, Arc<Region>>>,
     decoding: crate::keyed_locks::KeyedLocks<String>,
     output: Mutex<Lru<TileKey, CachedTile>>,
@@ -306,6 +307,7 @@ impl SatelliteState {
             .and_then(|p| p.encode_png().ok())
             .unwrap_or_default();
         Self {
+            reload: tokio::sync::Mutex::new(()),
             index: RwLock::new(Arc::new(Index::default())),
             sources: Mutex::new(Lru::new(source_budget_bytes)),
             decoding: crate::keyed_locks::KeyedLocks::default(),
@@ -365,6 +367,7 @@ impl SatelliteState {
 
     /// The persisted index (at startup and after every pass).
     pub async fn load(&self, pool: &PgPool) -> anyhow::Result<()> {
+        let _reload = self.reload.lock().await;
         let rows: Vec<(i32, i32, String, String)> =
             sqlx::query_as("SELECT cx, cy, variant, blob_cid FROM explore.satellite_region")
                 .fetch_all(pool)

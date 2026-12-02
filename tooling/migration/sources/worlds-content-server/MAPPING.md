@@ -221,3 +221,10 @@ Access type, secret-hash and NFT changes applied to an existing world run
 `social.world_access_rechecks` and notifies scene hosts; it preserves retained
 cutoffs when an import leaves access unchanged. Host reads do not claim or remove
 Comms retry work.
+
+The `world` and `world_scene` loads fire target statement triggers that advance
+`worlds.index_revision` in their transaction. An imported publish, undeploy or
+world block-status change invalidates every serving replica’s index projection on
+its next revision poll. Empty statements and updates that leave index fields
+unchanged do not advance it. The marker is derived state and is never copied
+from the source.

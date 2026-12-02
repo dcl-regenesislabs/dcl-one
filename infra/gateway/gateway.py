@@ -31,6 +31,10 @@ CAST_PRESENTATION_CAP = "101m"
 CAMERA_REEL_UPLOAD_CAP = "7m"
 # The root alias whose upload path takes CAMERA_REEL_UPLOAD_CAP.
 CAMERA_REEL_ALIAS = "^~ /camera-reel/"
+BUILDER_VIDEO_CAP = "251048576"
+BUILDER_VIDEO_IDLE = "30s"
+BUILDER_LARGE_BODY_CAP = "2m"
+BUILDER_VERDICT_CAP = "5m"
 # The content server's `POST /entities` route limit at the default
 # `MAX_UPLOAD_*` values (`max_deployment_body_bytes`: 2 GiB of files and
 # fields plus multipart framing), rounded up, so its own 413 is the one a
@@ -190,8 +194,8 @@ BADGES_MOUNTS = ("assets", "badges", "categories", "status", "users")
 # at the same subpaths of its /credits mount. CREDITS_SERVER_PATHS match only
 # the bare path (the pack list, the pack purchase): the node's own /packs/...
 # and /checkout/{id} keep their already-prefixed form. CREDITS_SERVER_MOUNTS
-# take any tail (the orders, the credit authorizations). The publication fee
-# and the app-store purchases are prefixed for parity; the node does not serve
+# take any tail (the orders, the credit authorizations, the publication fee).
+# The app-store purchases are prefixed for parity; the node does not serve
 # them yet. Any other /credits/... path is taken as already prefixed: Stripe
 # posts credits-server's webhook to /credits/webhook, which the node serves as
 # its mount's /webhook.
@@ -390,8 +394,15 @@ def render(table, cfg, mime):
     locations += location('~ "^/badges/assets/.+$"', proxy("apis",
         f"client_max_body_size {BADGES_ASSET_CAP}; "
         f"limit_conn badge_asset_uploads {DEPLOY_CONNECTIONS_PER_ADDRESS};"))
-    locations += location("~ ^(/builder-api)?/v1/(projects/[^/]+/(blobs/[^/]+|manifest|files)|items/[^/]+/files)/*$",
-                          proxy("apis", "client_max_body_size 21m;"))
+    locations += location("~ ^(/builder-api)?/v1/collections/[^/]+(/(tos|publish))?/*$",
+                          proxy("apis", f"client_max_body_size {BUILDER_LARGE_BODY_CAP};"))
+    locations += location("~ ^(/builder-api)?/v1/collections/[^/]+/validation-result/*$",
+                          proxy("apis", f"client_max_body_size {BUILDER_VERDICT_CAP};"))
+    locations += location("~ ^(/builder-api)?/v1/items/[^/]+/files/*$",
+                          proxy("apis", f"client_max_body_size 21m; {uploads}"))
+    locations += location("~ ^(/builder-api)?/v1/items/[^/]+/videos/*$", proxy("apis",
+        f"client_max_body_size {BUILDER_VIDEO_CAP}; proxy_request_buffering off; "
+        f"client_body_timeout {BUILDER_VIDEO_IDLE}; proxy_send_timeout {BUILDER_VIDEO_IDLE}; {uploads}"))
     locations += location('~ "^/explorer/0x[0-9a-fA-F]{40}/(wearables|emotes)$"', proxy("apis"))
     locations += pair("/auth-api/socket.io", "auth_socket", True)
     # Keep the Sites .data regex after every API regex.
@@ -491,9 +502,13 @@ http {{
     geo $admin_gate {{ default ""; {admin_geo} }}
     map $http_upgrade $connection_keepalive {{ default upgrade; "" ""; }}
     # The sign-in relay controls CORS on both the auth-api host and path.
-    map "$uri:$upstream_http_access_control_allow_origin" $cors_fallback {{
-        "~^/auth-api(/|:)" "";
-        "~:$" "*";
+    map "$uri|$upstream_status|$upstream_http_access_control_allow_origin" $cors_fallback {{
+        "~^/auth-api(/|[|])" "";
+        "~[|][|]$" "*";
+        "~^/builder-api/" "";
+        "~^/v1/(addresses|collections|committee|curations|drafts|info|items|newsletter|published-collections|rarities|storage|thirdParties|validator)(/|[|])" "";
+        "~^/v1/0x[0-9a-fA-F]{{40}}/(collections|items)[|]" "";
+        "~[|]$" "*";
         default "";
     }}
     map $upstream_http_cross_origin_opener_policy $coop_fallback {{

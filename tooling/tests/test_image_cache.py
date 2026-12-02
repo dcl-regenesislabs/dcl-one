@@ -182,7 +182,7 @@ class CompileWorkflowTest(unittest.TestCase):
         self.assertEqual(*self.arches)
         setup = [name for name in self.packages if name.startswith('uses: ')]
         self.assertEqual([name.split('@')[0] for name in setup],
-                         ['uses: actions/checkout', 'uses: cachix/install-nix-action', 'uses: actions/setup-python'])
+                         ['uses: actions/checkout', 'uses: ./.github/actions/install-nix', 'uses: actions/setup-python'])
         for name in ('Preserve disk headroom on small runners', 'Fetch Sites media and shared fonts from Git LFS',
                      'Identify exact Nix cache inputs', *setup):
             with self.subTest(step=name):

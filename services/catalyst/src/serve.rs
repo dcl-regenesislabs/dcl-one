@@ -211,6 +211,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             })?,
     );
 
+    storage.denylist().bind_authority(pool.clone());
+
     // ONE SyncStatus: the orchestrator writes it, /about and /status read it.
     let sync_status = Arc::new(content::SyncStatus::default());
     let content = Arc::new(content::ContentState::with_sync(
@@ -244,6 +246,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         tracing::info!("FLEET_JOBS_ENABLED=false: fleet jobs stand down in this process");
     }
     let jobs = Arc::new(crate::settings::jobs_from_config(&config, &pool));
+    ops::admin::fleet_jobs::spawn(&jobs, pool.clone());
+    content::operator_control::spawn_cache_refresh(&jobs, content.clone());
     // Every process mirrors the sync leader's state from the database into its
     // own SyncStatus; the leader (the process holding the `sync` lease) writes it.
     content::sync::status_mirror::spawn_mirror(&jobs, pool.clone(), sync_status.clone());
@@ -251,7 +255,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     // The snapshot generator: the time-windowed files /snapshots lists, so
     // another catalyst can name this node in its SYNC_SOURCE. With the sync
     // worker attached it waits for Syncing; SNAPSHOT_GENERATION_INTERVAL_HOURS=0
-    // turns it off (the console's regenerate then answers 501).
+    // turns the local worker off; fleet regeneration requests can still be queued.
     let snapshot_gen = content::snapshot_gen::Settings::from_hours(
         config.content.snapshot_generation_interval_hours,
     )
@@ -860,31 +864,17 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         );
     }
 
-    // The creator plane (the old catalyrst-create bundle): the builder and the
-    // camera reel over the same pool, client, blob store and validator, both
-    // behind CREATE_WRITES_ENABLED (builder::writes).
     let builder = Arc::new(
         builder::State::new(
             pool.clone(),
             storage.clone(),
             content.denylist.clone(),
             http_client.clone(),
+            builder::guarded_client()?,
             Some(market.index.clone()),
             eip1654.clone(),
-            builder::Settings::parse(builder::RawSettings {
-                writes_enabled: config.create.create_writes_enabled,
-                content_bucket_url: config.create.builder_content_bucket_url.clone(),
-                asset_packs_bucket_url: config.create.builder_asset_packs_bucket_url.clone(),
-                polygon_rpc_url: config.create.builder_polygon_rpc_url.clone(),
-                admin_addresses: config.create.builder_admin_addresses.clone(),
-                admin_token: config.create.catalyrst_builder_admin_token.clone(),
-                newsletter_service_url: config.create.newsletter_service_url.clone(),
-                newsletter_publication_id: config.create.newsletter_publication_id.clone(),
-                newsletter_api_key: config.create.newsletter_service_api_key.clone(),
-                foundation_url: Some(config.create.builder_foundation_url.clone()),
-                committee_index_walked: market.walks_committee(),
-            })
-            .context("BUILDER_* / NEWSLETTER_* configuration")?,
+            sync_status.clone(),
+            builder_settings(&config)?,
         )
         .context("builder state")?,
     );
@@ -914,7 +904,22 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         .load_withheld()
         .await
         .context("loading camera_reel.withheld_blobs")?;
+    let camera_projection = camera_reel.clone();
+    jobs.spawn_periodic(
+        "camera-withheld-reload",
+        jobs::PeriodicCfg::every(Duration::from_secs(5)).after_first_interval(),
+        move |_ctx| {
+            let state = camera_projection.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), state.load_withheld())
+                    .await
+                    .context("camera moderation reload timed out")??;
+                Ok(())
+            }
+        },
+    );
     camera_reel.spawn_ranking_job(&jobs);
+    builder.spawn_jobs(&jobs);
     camera_reel::events::spawn_retention_job(&camera_reel, &jobs);
     tracing::info!(
         builder = %builder.sources_label(),
@@ -923,6 +928,18 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         withheld_blobs = withheld,
         "creator routes"
     );
+    if builder.registry_indexed()
+        && !config
+            .marketplace
+            .marketplace_third_party_registry_index_enabled
+    {
+        tracing::warn!(
+            "builder third parties: on Polygon the registry is read from the shop's published \
+             index, and this node does not run it; the third-party routes answer 503 unless \
+             another node publishes it on this database \
+             (MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED=true)"
+        );
+    }
     if config.create.create_writes_enabled {
         tracing::warn!("CREATE_WRITES_ENABLED=true: this node is the authority for creator writes");
     } else {
@@ -954,6 +971,9 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         },
     )
     .await?;
+    stage5_ops
+        .credits
+        .attach_publications(Arc::new(adapters::BuilderPublications(builder.clone())));
 
     // The worlds permission core: ONE instance for the worlds product
     // surface, the storage routes, the scene host, archipelago's ban check
@@ -1218,6 +1238,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         outfits.eip1654.clone(),
     ));
     subscriptions.spawn_jobs(&jobs);
+    stage5_ops.credits.credits.spawn_packs_reload(&jobs);
     stage5_ops.credits.start_receipts(
         shop::credits::receipts::Sender {
             mailer: Arc::new(adapters::ShopMailer(social.notifications.email.clone())),
@@ -1271,10 +1292,6 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             .gatekeeper
             .set_platform_moderator_flags(social.communities.flags.clone());
     }
-    social
-        .communities
-        .referral
-        .set_denylist(explorer_api.denylist.clone());
     communities::ranking::spawn_jobs(&social.communities, &jobs);
     communities::compliance::spawn_job(&social.communities, &jobs);
     // A permission, access-setting or block edit reaches the running rooms
@@ -1410,8 +1427,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         );
     }
 
-    // The orchestrator's pause/resume/force handle goes to the operator
-    // console; without a sync worker its controls answer 501.
+    // The local sync observation goes to the operator console; durable controls
+    // remain available even when this process runs no worker.
     let sync_control = match &sync_settings {
         Some(settings) => Some(
             worker::start(

@@ -26,7 +26,7 @@ use crate::jobs::{JobContext, Jobs, PeriodicCfg};
 pub const MIRROR: &str = "denylist";
 const BODY_CAP: usize = 4 << 20;
 /// Delay between refresh passes; failures retain the last snapshot.
-pub const RELOAD_INTERVAL: Duration = Duration::from_secs(30);
+pub const RELOAD_INTERVAL: Duration = Duration::from_secs(5);
 /// Budget of one refresh pass.
 pub const RELOAD_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -158,6 +158,18 @@ impl Snapshot {
     }
 }
 
+/// An authority check at the statement's committed snapshot, including overrides.
+pub async fn contains_authoritative(pool: &PgPool, wallet: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT COALESCE(
+            (SELECT present FROM explore_api.denylist_users_local WHERE wallet = $1),
+            EXISTS (SELECT 1 FROM explore_api.denylist_users WHERE wallet = $1))",
+    )
+    .bind(normalize_wallet(wallet))
+    .fetch_one(pool)
+    .await
+}
+
 pub async fn set_local(pool: &PgPool, wallet: &str, present: bool) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO explore_api.denylist_users_local (wallet, present)
@@ -246,8 +258,8 @@ pub async fn run_pass(state: &Shared, ctx: &JobContext) -> anyhow::Result<()> {
 }
 
 /// Every process reloads its served set from the tables the leased mirror and
-/// the local overlay write, so replicas that never hold the mirror lease (and
-/// social's referral checks on them) follow the shared denylist. Each pass has
+/// the local overlay write, so replicas that never hold the mirror lease
+/// follow the shared denylist. Referral actions use the direct SQL check. Each pass has
 /// a `timeout` budget ([`RELOAD_TIMEOUT`]) and failed passes retry after the
 /// same interval.
 pub fn spawn_reload(state: &Shared, jobs: &Jobs, every: Duration, timeout: Duration) {

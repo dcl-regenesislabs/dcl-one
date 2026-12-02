@@ -750,6 +750,19 @@ CREATE TABLE worlds.pending_scene_files (
 -- The blob collector's `hash = ANY($1)` probe.
 CREATE INDEX pending_scene_files_hash_idx ON worlds.pending_scene_files (hash);
 
+-- One observation of the most recently started partial-upload cleanup, shared by
+-- every replica calculating Retry-After. This does not grant the cleanup lease.
+CREATE TABLE worlds.partial_upload_cleanup (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    attempt bigint NOT NULL CHECK (attempt > 0),
+    started_at timestamp without time zone NOT NULL,
+    finished_at timestamp without time zone,
+    outcome text NOT NULL CHECK (outcome IN ('running', 'success', 'deferred', 'error')),
+    interval_ms bigint NOT NULL CHECK (interval_ms >= 0),
+    last_success_at timestamp without time zone,
+    CHECK ((outcome = 'running') = (finished_at IS NULL))
+);
+
 -- The answer a partial publish gave its signer, for an idempotent retry of
 -- the completing batch (COMPLETED_UPLOAD_TTL), kept after a replace or
 -- undeploy. Written by the publish transaction that completes the upload;
@@ -801,3 +814,73 @@ CREATE TABLE worlds.quota_blocks (
 -- GET /world/{name}/limits and GET /wallet/{wallet}/stats (core::quota::wallet_usage).
 CREATE INDEX worlds_owner_idx ON worlds.worlds (owner) WHERE owner IS NOT NULL;
 -- ==== end section: world-quota ====
+
+-- Commit-ordered publication marker for this owner's display cache.
+CREATE TABLE worlds.index_revision (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0)
+);
+
+CREATE FUNCTION worlds.advance_index_revision() RETURNS trigger AS $$
+BEGIN
+    IF TG_NARGS = 0 THEN RETURN NULL; END IF;
+    -- Empty DML and unchanged updates never acquire the singleton row lock.
+    IF TG_OP = 'INSERT' THEN
+        IF NOT EXISTS (SELECT FROM changed_new) THEN RETURN NULL; END IF;
+    ELSIF TG_OP = 'DELETE' THEN
+        IF NOT EXISTS (SELECT FROM changed_old) THEN RETURN NULL; END IF;
+    ELSIF TG_OP = 'UPDATE' THEN
+        IF TG_TABLE_NAME = 'worlds' THEN
+            IF NOT EXISTS (SELECT name, blocked_since FROM changed_new
+                           EXCEPT ALL SELECT name, blocked_since FROM changed_old) THEN
+                RETURN NULL;
+            END IF;
+        ELSE
+            IF NOT EXISTS (SELECT world_name, entity_id, entity, parcels, created_at FROM changed_new
+                           EXCEPT ALL SELECT world_name, entity_id, entity, parcels, created_at FROM changed_old) THEN
+                RETURN NULL;
+            END IF;
+        END IF;
+    END IF;
+    INSERT INTO worlds.index_revision (singleton, revision) VALUES (true, 1)
+    ON CONFLICT (singleton) DO UPDATE SET revision = worlds.index_revision.revision + 1;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER worlds_index_revision_changed
+    AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON worlds.worlds
+    FOR EACH STATEMENT EXECUTE FUNCTION worlds.advance_index_revision();
+CREATE TRIGGER worlds_index_revision_changed_truncate
+    AFTER TRUNCATE ON worlds.worlds
+    FOR EACH STATEMENT EXECUTE FUNCTION worlds.advance_index_revision('changed');
+CREATE TRIGGER worlds_index_revision_changed_insert
+    AFTER INSERT ON worlds.worlds
+    REFERENCING NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION worlds.advance_index_revision('changed');
+CREATE TRIGGER worlds_index_revision_changed_update
+    AFTER UPDATE ON worlds.worlds
+    REFERENCING OLD TABLE AS changed_old NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION worlds.advance_index_revision('changed');
+CREATE TRIGGER worlds_index_revision_changed_delete
+    AFTER DELETE ON worlds.worlds
+    REFERENCING OLD TABLE AS changed_old
+    FOR EACH STATEMENT EXECUTE FUNCTION worlds.advance_index_revision('changed');
+CREATE TRIGGER world_scenes_index_revision_changed
+    AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON worlds.world_scenes
+    FOR EACH STATEMENT EXECUTE FUNCTION worlds.advance_index_revision();
+CREATE TRIGGER world_scenes_index_revision_changed_truncate
+    AFTER TRUNCATE ON worlds.world_scenes
+    FOR EACH STATEMENT EXECUTE FUNCTION worlds.advance_index_revision('changed');
+CREATE TRIGGER world_scenes_index_revision_changed_insert
+    AFTER INSERT ON worlds.world_scenes
+    REFERENCING NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION worlds.advance_index_revision('changed');
+CREATE TRIGGER world_scenes_index_revision_changed_update
+    AFTER UPDATE ON worlds.world_scenes
+    REFERENCING OLD TABLE AS changed_old NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION worlds.advance_index_revision('changed');
+CREATE TRIGGER world_scenes_index_revision_changed_delete
+    AFTER DELETE ON worlds.world_scenes
+    REFERENCING OLD TABLE AS changed_old
+    FOR EACH STATEMENT EXECUTE FUNCTION worlds.advance_index_revision('changed');

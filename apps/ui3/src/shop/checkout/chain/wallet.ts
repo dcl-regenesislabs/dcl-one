@@ -5,6 +5,7 @@
 // receipt is then read over our own RPC. `onBroadcast` fires with the hash before the receipt is
 // awaited: from that moment the call may be consumed on chain whatever happens next.
 
+import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import { numberToHex, type Hex } from "viem";
 
 import type { Eip1193Provider } from "../../../data/auth/wallet";
@@ -65,6 +66,8 @@ export type SendOptions = {
   to: string;
   data: Hex;
   value?: bigint;
+  /** The buyer's confirmation this transaction is for: read right before it is handed to the wallet. */
+  review: ReviewToken;
   /** Fired right before the transaction is handed to the wallet: from here it may be broadcast. */
   onHandoff?: () => void;
   /** Fired with the hash the moment the wallet hands it back: the point of no return. */
@@ -76,6 +79,7 @@ export type SendOptions = {
 /** Submit from the wallet and wait for the receipt. Resolves only on success. */
 export async function sendAndConfirm(opts: SendOptions): Promise<Hex> {
   await requireChain(opts.provider, opts.chainId);
+  assertReviewLive(opts.review);
   opts.onHandoff?.();
   const txHash = (await opts.provider.request({
     method: "eth_sendTransaction",

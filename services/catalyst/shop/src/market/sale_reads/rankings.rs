@@ -66,22 +66,14 @@ pub(in crate::market) async fn collector_rankings(
         key,
         snap.expires_at,
         async {
-            let (Json(rows), incomplete): (
-                Json<Vec<crate::market::rankings::CollectorRank>>,
-                bool,
-            ) = sales_query!(nets, "collector_ranks.sql")
-                .bind(filters.from / 1000)
-                .bind(filters.sort_by == Some(RankingsSortBy::MostSales))
-                .bind(ranking_limit(filters))
-                .fetch_one(&mut *snap.transaction)
-                .await
-                .map_err(db_error)?;
-            if incomplete {
-                return Err(unavailable(
-                    Source::SalesIndex,
-                    "the collector's purchase history is missing a seller",
-                ));
-            }
+            let (Json(rows),): (Json<Vec<crate::market::rankings::CollectorRank>>,) =
+                sales_query!(nets, "collector_ranks.sql")
+                    .bind(filters.from / 1000)
+                    .bind(filters.sort_by == Some(RankingsSortBy::MostSales))
+                    .bind(ranking_limit(filters))
+                    .fetch_one(&mut *snap.transaction)
+                    .await
+                    .map_err(db_error)?;
             Ok(rows)
         },
     )

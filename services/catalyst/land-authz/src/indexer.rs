@@ -63,6 +63,7 @@ impl From<RpcError> for IndexError {
             RpcError::Budget { upper, requests } => Self::Budget { upper, requests },
             RpcError::Transport(message) => Self::Transport(message),
             RpcError::Rpc(message) | RpcError::Malformed(message) => Self::Rpc(message),
+            RpcError::BlockUnavailable(_) => Self::Rpc(error.to_string()),
             RpcError::Provider(error) => Self::Transport(error.to_string()),
         }
     }
@@ -1470,8 +1471,8 @@ pub async fn sync_range(
         // unresolved timestamp does; the next pass retries the range.
         let before = match rpc.block_header(upper).await {
             Ok(header) => header,
-            Err(RpcError::Rpc(message)) => {
-                tracing::warn!(network = %network, block = upper, %message, "land-authz: range header unavailable; retrying next pass");
+            Err(error @ (RpcError::Rpc(_) | RpcError::BlockUnavailable(_))) => {
+                tracing::warn!(network = %network, block = upper, %error, "land-authz: range header unavailable; retrying next pass");
                 outcome.paused = true;
                 return Ok(());
             }

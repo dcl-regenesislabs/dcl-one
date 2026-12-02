@@ -289,6 +289,22 @@ impl RateLimiter {
                 self.capacity,
             )));
         }
+        let charged = self.charge(&mut buckets, &key, old, remaining, debt, now);
+        Ok(RateLimitReceipt {
+            limiter: self,
+            spend: Some((key, charged, cost)),
+        })
+    }
+
+    fn charge(
+        &self,
+        buckets: &mut Buckets,
+        key: &BucketKey,
+        old: Option<Bucket>,
+        remaining: u128,
+        debt: u128,
+        now: Instant,
+    ) -> Bucket {
         if matches!(key, BucketKey::Exact(_))
             && old.is_none()
             && let Some(expired) = buckets.expired(now).cloned()
@@ -304,11 +320,81 @@ impl RateLimiter {
             last: now,
             generation,
         };
-        buckets.set(&key, Some(charged), self.capacity);
-        Ok(RateLimitReceipt {
-            limiter: self,
-            spend: Some((key, charged, cost)),
+        buckets.set(key, Some(charged), self.capacity);
+        charged
+    }
+
+    /// Spends `cost` tokens at `now`; a refusal spends nothing and carries how
+    /// long until the tokens are back (`Duration::MAX` for a cost above the
+    /// capacity, which no wait can meet).
+    pub fn take_at(&self, key: &str, cost: u32, now: Instant) -> Result<(), Duration> {
+        match self.reserve_with_clock(key, cost, || now) {
+            Ok(spent) => {
+                drop(spent);
+                Ok(())
+            }
+            Err(RateLimitDenial::CostExceedsCapacity) => Err(Duration::MAX),
+            Err(RateLimitDenial::RetryAfter(wait)) => Err(wait),
+        }
+    }
+
+    /// Spends `cost` tokens at `now` whatever the balance, for work whose cost
+    /// is known only once done: the bucket may go past its capacity, which
+    /// later [`Self::take_at`] calls wait out.
+    pub fn charge_at(&self, key: &str, cost: u32, now: Instant) {
+        if cost == 0 {
+            return;
+        }
+        let key = key.to_ascii_lowercase();
+        let mut buckets = self.buckets.lock();
+        let bucket = self.locate(&buckets, &key, now);
+        let old = buckets.get(&bucket);
+        let remaining = old.map_or(0, |b| b.remaining(now, self.capacity));
+        let debt = remaining.saturating_add(u128::from(cost) * self.window_nanos);
+        self.charge(&mut buckets, &bucket, old, remaining, debt, now);
+    }
+
+    /// The tokens `key` has spent and not yet got back at `now`: beyond the
+    /// capacity while its bucket is in debt.
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a reading of the outstanding debt, never a decision"
+    )]
+    pub fn spent_at(&self, key: &str, now: Instant) -> f64 {
+        let key = key.to_ascii_lowercase();
+        let buckets = self.buckets.lock();
+        let bucket = self.locate(&buckets, &key, now);
+        buckets.get(&bucket).map_or(0.0, |b| {
+            b.remaining(now, self.capacity) as f64 / self.window_nanos as f64
         })
+    }
+
+    /// Gives back `cost` tokens spent on work that did not happen. The debt it
+    /// forgives may be another caller's where the key shares an overflow
+    /// bucket, so prefer a [`RateLimitReceipt`] wherever one can be held.
+    pub fn refund(&self, key: &str, cost: u32) {
+        self.refund_at(key, cost, Instant::now());
+    }
+
+    fn refund_at(&self, key: &str, cost: u32, now: Instant) {
+        if cost == 0 {
+            return;
+        }
+        let key = key.to_ascii_lowercase();
+        let mut buckets = self.buckets.lock();
+        let bucket = self.locate(&buckets, &key, now);
+        let Some(old) = buckets.get(&bucket) else {
+            return;
+        };
+        let debt = old
+            .remaining(now, self.capacity)
+            .saturating_sub(u128::from(cost) * self.window_nanos);
+        let updated = (debt != 0).then_some(Bucket {
+            debt,
+            last: now,
+            ..old
+        });
+        buckets.set(&bucket, updated, self.capacity);
     }
 
     /// Forgive only the exact key. A shared bucket also holds others' debt.
@@ -570,6 +656,61 @@ mod tests {
             spend_at(&limiter, "recent", 1, later).unwrap_err(),
             RateLimitDenial::RetryAfter(Duration::from_secs(1))
         );
+    }
+
+    #[test]
+    fn a_flood_of_new_keys_never_forgives_a_key_in_debt() {
+        let limiter = RateLimiter::new(3, Duration::from_secs(60)).with_max_buckets(8);
+        let now = Instant::now();
+        limiter.charge_at("refused caller", 30, now);
+        assert!(limiter.take_at("refused caller", 1, now).is_err());
+        for i in 0..1_000 {
+            let _ = limiter.take_at(&format!("flood-{i}"), 1, now);
+        }
+        assert!(limiter.len() <= 8);
+        assert!(
+            limiter.take_at("refused caller", 1, now).is_err(),
+            "the flood reset the refused caller's budget"
+        );
+    }
+
+    #[test]
+    fn a_refusal_says_when_the_next_token_is_back_and_a_charge_runs_into_debt() {
+        let limiter = RateLimiter::new(60, Duration::from_secs(60));
+        let t0 = Instant::now();
+        assert_eq!(limiter.take_at("a", 60, t0), Ok(()));
+        assert_eq!(limiter.take_at("a", 1, t0), Err(Duration::from_secs(1)));
+        assert_eq!(
+            limiter.take_at("a", 1, t0 + Duration::from_millis(400)),
+            Err(Duration::from_millis(600))
+        );
+        assert_eq!(limiter.take_at("a", 1, t0 + Duration::from_secs(1)), Ok(()));
+        limiter.charge_at("a", 30, t0 + Duration::from_secs(1));
+        assert_eq!(
+            limiter.take_at("a", 1, t0 + Duration::from_secs(1)),
+            Err(Duration::from_secs(31))
+        );
+        assert_eq!(
+            limiter.take_at("a", 1, t0 + Duration::from_secs(32)),
+            Ok(())
+        );
+        assert_eq!(
+            limiter.take_at("a", 61, t0 + Duration::from_secs(600)),
+            Err(Duration::MAX),
+            "a cost above the capacity never fits"
+        );
+    }
+
+    #[test]
+    fn a_refund_gives_back_only_the_tokens_it_names() {
+        let limiter = RateLimiter::new(10, Duration::from_secs(60));
+        let now = Instant::now();
+        assert_eq!(limiter.take_at("a", 10, now), Ok(()));
+        limiter.refund_at("a", 4, now);
+        assert_eq!(limiter.take_at("a", 4, now), Ok(()));
+        assert!(limiter.take_at("a", 1, now).is_err());
+        limiter.refund_at("a", 99, now);
+        assert_eq!(limiter.len(), 0, "a fully forgiven bucket is dropped");
     }
 
     #[test]

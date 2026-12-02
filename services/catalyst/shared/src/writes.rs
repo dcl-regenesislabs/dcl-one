@@ -2,7 +2,10 @@
 //! middleware (the creator plane's, reused by camera-reel), the data plane's [`DataWrites`] (`DATA_WRITES_ENABLED`) and the
 //! operator plane's [`OPS_WRITES_ENABLED`]. Off, a gated mutating request
 //! answers 503 with a `Retry-After`; the reads keep answering. On, the
-//! plane's writes go through.
+//! plane's writes go through. Authenticated operator sync controls and snapshot
+//! rebuild requests are deliberate emergency exceptions: they persist audited
+//! fleet intent even from an OPS_WRITES_ENABLED=false replica. Cache flushes
+//! and operator data edits remain gated (the write-switch ADR defines this policy).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -333,9 +336,8 @@ mod tests {
     /// copy of upstream bytes, fetched again on a miss.
     #[cfg(unix)]
     const STORAGE_WRITERS: &[(&str, &str)] = &[
-        ("builder/src/catalog.rs", "create"),
-        ("builder/src/drafts.rs", "create"),
-        ("builder/src/projects.rs", "create"),
+        ("builder/src/items/upload.rs", "create"),
+        ("builder/src/items/video.rs", "create"),
         ("camera-reel/src/handlers/images.rs", "create"),
         ("camera-reel/src/import.rs", "create"),
         ("comms/src/gatekeeper/reports.rs", "social"),

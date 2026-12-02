@@ -711,3 +711,16 @@ class FinancialMigrationCases:
         out = self.favorites_load(db, 'picks', [f"'{upstream}', 'item', '{owner}', '2026-01-01'"])
         self.assertIn('1 pick(s) skipped', out)
         self.assertEqual(self.sql(db, 'SELECT count(*) FROM shop.picks;\n').strip(), '0')
+
+    def test_imported_picks_advance_the_replica_projection_revision(self):
+        db = self.catalyst_db('favorites_projection_revision')
+        owner = '0x' + 'a' * 40
+        list_id = '77777777-7777-4777-8777-777777777777'
+        self.sql(db, f"INSERT INTO shop.lists (id, name, user_address) VALUES ('{list_id}', 'Favorites', '{owner}');")
+        before = int(self.sql(db, 'SELECT COALESCE((SELECT revision FROM shop.picks_revision WHERE singleton), 0);').strip())
+        self.favorites_load(db, 'picks', [f"'{list_id}', 'item', '{owner}', '2026-01-01'"])
+        self.assertEqual(self.sql(db, 'SELECT count(*) FROM shop.picks;').strip(), '1')
+        self.assertGreater(int(self.sql(db, 'SELECT revision FROM shop.picks_revision WHERE singleton;').strip()), before)
+        stable = self.sql(db, 'SELECT revision FROM shop.picks_revision WHERE singleton;')
+        self.favorites_load(db, 'picks', [f"'{list_id}', 'item', '{owner}', '2026-01-01'"])
+        self.assertEqual(self.sql(db, 'SELECT revision FROM shop.picks_revision WHERE singleton;'), stable)

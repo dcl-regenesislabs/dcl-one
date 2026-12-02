@@ -1,12 +1,11 @@
 //! Ops: the operator plane (schema `ops`, `schemas/60_ops.sql`).
 //!
-//! Declarations for the last stage-5 slice; the modules mount as they are
-//! ported (stage 5). What lives here:
+//! Operator APIs, shared diagnostics and the method-filtered EVM relay.
 //!
 //! - `console`: the old server's admin console and API (SIWE-style nonce/
 //!   verify over `ADMIN_ADDRESSES` + `SESSION_SECRET`, HMAC cookie, 12 h;
 //!   `/admin/api/content/sync/{pause,resume,force}`, `/flush-cache`, the
-//!   failed-deployments retry/clear, the job report from `jobs::Jobs::report`,
+//!   failed-deployments retry/clear, the retained fleet job report from `admin::fleet_jobs`,
 //!   the cache report, `/admin/api/audit`). Sources:
 //!   catalyrst/crates/catalyrst-server/src/admin, bin/live.
 //! - `rpc`: the method-filtered EVM relay (`/{network}` POST + WebSocket,
@@ -19,10 +18,10 @@
 //!   into one relation; the `telemetry` domain value stays for the rows the
 //!   retired sink console wrote).
 //!
-//! Switches: [`OPS_WRITES_ENABLED`] gates every authoritative write of the
-//! slice (credits ledger/checkouts/authorizations, registry writes, the console's
-//! mutating routes; default false, 503 with `Retry-After`, built like
-//! `social::writes`). Secrets (`CATALYRST_RPC_ADMIN_TOKEN`, `SESSION_SECRET`)
+//! Switches: [`OPS_WRITES_ENABLED`] gates operator data writes (credits ledger/checkouts/authorizations, registry writes, the console's
+//! mutating data routes; default false, 503 with `Retry-After`, built like
+//! `social::writes`). Authenticated sync and snapshot controls are audited
+//! durable fleet-wide emergency exceptions. Secrets (`CATALYRST_RPC_ADMIN_TOKEN`, `SESSION_SECRET`)
 //! arrive as `<NAME>` or `<NAME>_FILE` through `Config::resolve_secret_files`
 //! and are never logged.
 //!

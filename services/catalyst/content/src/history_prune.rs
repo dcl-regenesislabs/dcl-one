@@ -235,9 +235,13 @@ async fn prune_batch(
 
 /// Unlinks `key`, answering the bytes it held (0 when the size could not be
 /// read; a missing file is not an error).
-async fn unlink(storage: &Storage, key: &str) -> Result<u64, crate::storage::StorageError> {
+async fn unlink(
+    storage: &Storage,
+    conn: &mut sqlx::PgConnection,
+    key: &str,
+) -> Result<u64, crate::storage::StorageError> {
     let size = storage
-        .file_info(key)
+        .file_info_on(conn, key)
         .await?
         .map(|info| info.size)
         .unwrap_or(0);
@@ -271,7 +275,8 @@ async fn unlink_unreferenced(
             report.blobs_kept += 1;
             continue;
         }
-        match unlink(storage, key).await {
+        match unlink(storage, &mut lock, key).await {
+            Err(crate::storage::StorageError::Authority(error)) => return Err(error.into()),
             Ok(bytes) => {
                 report.blobs += 1;
                 report.bytes += bytes;

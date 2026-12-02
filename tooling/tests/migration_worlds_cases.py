@@ -127,7 +127,13 @@ class WorldsMigrationCases:
                    ('bare.dcl.eth', null, 'upstream', 1, '2026-01-01', '2026-01-01');
             -- a node grant edit on a world not imported yet creates a bare row
             INSERT INTO worlds.worlds (name) VALUES ('bare.dcl.eth');""")
+        before_revision = int(self.sql(db, 'SELECT revision FROM worlds.index_revision WHERE singleton;').strip())
         self.sql(db, self.world_stage() + load)
+        self.assertGreater(int(self.sql(db, 'SELECT revision FROM worlds.index_revision WHERE singleton;').strip()), before_revision)
+        stable = self.sql(db, 'SELECT revision FROM worlds.index_revision WHERE singleton;')
+        self.sql(db, self.world_stage() + load)
+        self.assertEqual(self.sql(db, 'SELECT revision FROM worlds.index_revision WHERE singleton;'), stable)
+
         self.assertEqual(self.sql(db, 'SELECT name, title FROM worlds.worlds ORDER BY name;').strip(),
                          'bare.dcl.eth\tupstream\nkept.dcl.eth\tupstream')
         self.sql(db, f"""UPDATE worlds.worlds SET title = 'node', settings_version = settings_version + 1,
@@ -241,7 +247,9 @@ class WorldsMigrationCases:
             created_at timestamptz,updated_at timestamptz) ON COMMIT DROP;
             INSERT INTO stage VALUES ('gone.eth','last',false,'[]','{}','owner',ARRAY['1,2'],0,now(),now());
         """
+        before_revision = int(self.sql(db, 'SELECT revision FROM worlds.index_revision WHERE singleton;').strip())
         self.sql(db, 'BEGIN;\n' + stage + self.migration_sql('worlds-content-server','world_scene','load') + '\nCOMMIT;')
+        self.assertGreater(int(self.sql(db, 'SELECT revision FROM worlds.index_revision WHERE singleton;').strip()), before_revision)
         self.assertEqual(self.sql(db,"SELECT active FROM explore.world_scene_place WHERE entity_id='later-import';").strip(),'t')
         self.assertEqual(self.sql(db,"SELECT active FROM explore.world_scene_place WHERE identity='11111111-1111-4111-8111-111111111111';").strip(),'f')
         self.assertEqual(self.sql(db,"SELECT cardinality(removal_admin_keys) FROM explore.place WHERE id='gone.eth';").strip(),'2')

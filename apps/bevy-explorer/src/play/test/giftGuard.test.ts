@@ -1,11 +1,12 @@
 // What a gift may ask of the wallet (shell/gift/guard). The typed data is built by the Shop's own meta-transaction
 // sender, so the guard is tested against exactly what Gift will send.
+import { reviewAttempt } from '@shop/model/review'
 import { describe, expect, it, vi } from 'vitest'
 import { encodeFunctionData, parseAbi } from 'viem'
 import { collectionV2, ERC721_ABI } from '@shop/market/lib/contracts'
 import { metaTransactionTypedData } from '@ui/shop/market/lib/metaTx'
 import { signTypedData } from '@ui/shop/market/lib/tx'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { guardedGiftProvider, type GiftIntent } from '../shell/gift/guard'
 
 const FROM = '0x' + 'aa'.repeat(20)
@@ -45,7 +46,7 @@ const typedFor = (data: `0x${string}`, contract = COLLECTION, from = FROM) => me
 describe('the gift wallet', () => {
   it("signs the collection's meta-transaction of exactly that token to that recipient", async () => {
     const w = fakeWallet()
-    await expect(signTypedData(guardedGiftProvider(w.provider, intent()), FROM, typedFor(transferFrom(FROM, TO, 105n)))).resolves.toMatch(/^0x/)
+    await expect(signTypedData(guardedGiftProvider(w.provider, intent()), FROM, typedFor(transferFrom(FROM, TO, 105n)), reviewAttempt())).resolves.toMatch(/^0x/)
     expect(w.reached('eth_signTypedData_v4')).toBe(true)
   })
 
@@ -60,14 +61,14 @@ describe('the gift wallet', () => {
     ['another signer', () => typedFor(transferFrom(FROM, TO, 105n), COLLECTION, OTHER)]
   ])('refuses to sign %s', async (_, build) => {
     const w = fakeWallet()
-    await expect(signTypedData(guardedGiftProvider(w.provider, intent()), FROM, build())).rejects.toThrow()
+    await expect(signTypedData(guardedGiftProvider(w.provider, intent()), FROM, build(), reviewAttempt())).rejects.toThrow()
     expect(w.reached('eth_signTypedData_v4')).toBe(false)
   })
 
   it('signs only the pinned nonce on TRY AGAIN', async () => {
-    await expect(signTypedData(guardedGiftProvider(fakeWallet().provider, intent({ nonce: 7n })), FROM, typedFor(transferFrom(FROM, TO, 105n)))).resolves.toMatch(/^0x/)
+    await expect(signTypedData(guardedGiftProvider(fakeWallet().provider, intent({ nonce: 7n })), FROM, typedFor(transferFrom(FROM, TO, 105n)), reviewAttempt())).resolves.toMatch(/^0x/)
     const w = fakeWallet()
-    await expect(signTypedData(guardedGiftProvider(w.provider, intent({ nonce: 6n })), FROM, typedFor(transferFrom(FROM, TO, 105n)))).rejects.toThrow()
+    await expect(signTypedData(guardedGiftProvider(w.provider, intent({ nonce: 6n })), FROM, typedFor(transferFrom(FROM, TO, 105n)), reviewAttempt())).rejects.toThrow()
     expect(w.reached('eth_signTypedData_v4')).toBe(false)
   })
 
@@ -81,7 +82,7 @@ describe('the gift wallet', () => {
         return r
       }
     }
-    await expect(signTypedData(guardedGiftProvider(wallet, intent({ current: () => current })), FROM, typedFor(transferFrom(FROM, TO, 105n)))).rejects.toThrow()
+    await expect(signTypedData(guardedGiftProvider(wallet, intent({ current: () => current })), FROM, typedFor(transferFrom(FROM, TO, 105n)), reviewAttempt())).rejects.toThrow()
   })
 
   it('never lets the wallet send a transaction itself, or sign once the sign-in changed', async () => {
@@ -89,7 +90,7 @@ describe('the gift wallet', () => {
     await expect(guardedGiftProvider(w.provider, intent()).request({ method: 'eth_sendTransaction', params: [{ from: FROM, to: CONTRACT, data: transferFrom(FROM, TO, 105n) }] })).rejects.toThrow()
     expect(w.reached('eth_sendTransaction')).toBe(false)
     const stale = fakeWallet()
-    await expect(signTypedData(guardedGiftProvider(stale.provider, intent({ current: () => false })), FROM, typedFor(transferFrom(FROM, TO, 105n)))).rejects.toThrow(/sign-in changed/)
+    await expect(signTypedData(guardedGiftProvider(stale.provider, intent({ current: () => false })), FROM, typedFor(transferFrom(FROM, TO, 105n)), reviewAttempt())).rejects.toThrow(/sign-in changed/)
     expect(stale.reached('eth_signTypedData_v4')).toBe(false)
   })
 })

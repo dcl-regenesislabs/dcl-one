@@ -2,6 +2,7 @@
 //       marketplace@3bf3662f:webapp/src/modules/nft/sagas.ts (TRANSFER_NFT)
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 
+import type { ReviewToken } from "@shop/model/review";
 import { encodeFunctionData } from "viem";
 
 import type { Eip1193Provider } from "../../../data/auth/wallet";
@@ -25,6 +26,8 @@ export function transferProblem(to: string, from: string | null): TransferProble
 
 export async function transferItem(opts: {
   provider: Eip1193Provider;
+  /** The confirmation this is for (`@shop/model/review`): read right before each wallet or relay action. */
+  review: ReviewToken;
   contractAddress: string;
   chainId: ChainId;
   tokenId: string;
@@ -43,6 +46,7 @@ export async function transferItem(opts: {
     try {
       const hash = await sendMetaTransaction({
         provider: opts.provider,
+        review: opts.review,
         contract: collectionV2(opts.chainId, opts.contractAddress),
         kind: "collection",
         functionData: encodeFunctionData({ abi: ERC721_ABI, functionName: "transferFrom", args }),
@@ -53,7 +57,7 @@ export async function transferItem(opts: {
       if (declined(e) || isTxPending(e) || !(e instanceof MetaTransactionError)) throw e;
     }
   }
-  const hash = await sendCall(opts.provider, { chainId: opts.chainId, to: opts.contractAddress, abi: ERC721_ABI, functionName: "transferFrom", args });
+  const hash = await sendCall(opts.provider, { review: opts.review, chainId: opts.chainId, to: opts.contractAddress, abi: ERC721_ABI, functionName: "transferFrom", args });
   opts.onSubmitted?.(hash);
   return waitForReceipt(opts.chainId, hash, "The transfer", opts.wait);
 }

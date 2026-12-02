@@ -699,7 +699,7 @@ impl Credits {
         )
         .await?;
         tx.commit().await?;
-        self.invalidate_packs();
+        self.invalidate_packs().await;
         Ok(pack)
     }
 
@@ -747,7 +747,7 @@ impl Credits {
         )
         .await?;
         tx.commit().await?;
-        self.invalidate_packs();
+        self.invalidate_packs().await;
         Ok(pack)
     }
 
@@ -777,7 +777,7 @@ impl Credits {
         )
         .await?;
         tx.commit().await?;
-        self.invalidate_packs();
+        self.invalidate_packs().await;
         Ok(())
     }
 

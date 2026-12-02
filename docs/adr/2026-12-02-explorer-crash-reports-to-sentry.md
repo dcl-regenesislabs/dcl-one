@@ -35,13 +35,15 @@ out loses it. The web Explorer reported only the trapped worker's error message.
   environment, GPU, feature flags, changed settings) and the last 100 log lines at info and above in
   process-wide state, and puts them on each event in `before_send`. The session comes from the
   analytics crash snapshot (`analytics::crash`), which the crash marker also reads. One background
-  thread sends the reporter process its scope from a bounded queue; a logging thread never waits on
-  it, and an update that does not fit is dropped.
+  thread sends the reporter process its breadcrumbs from a bounded queue, dropping those that do not
+  fit, and the session as it stands whenever it changed; a logging thread never waits on it.
 - Reports attach the whole lines in the last megabyte of the session log. The benchmark log's
   scrubber (`perf_output::scrub`) runs over every line, breadcrumb, event message and exception
   value. It removes the credentials it knows: comms access tokens, auth chain signatures, identity
-  keys, URL user info, credential query values, `livekit-video` stream tokens and `Bearer` tokens.
-  Other secrets a log line might hold are not detected. The user's home folder is written `~`.
+  keys, fields named as tokens, secrets or passwords, URL user info, credential query values,
+  `livekit-video` stream tokens, and `Bearer` and `Basic` authorization values. Percent-encoded
+  names and other secrets a log line might hold are not detected. The user's home folder is written
+  `~`, in report text and in the event's module paths.
 - The wallet address is the Sentry user id; the log attachment can hold other players' addresses.
   The SDK sends no IP address (`send_default_pii` off).
 - Sentry groups reports by their symbolicated stack. The desktop workflow builds with line tables

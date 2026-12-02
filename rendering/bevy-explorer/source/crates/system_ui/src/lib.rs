@@ -2,6 +2,7 @@
 
 pub mod change_realm;
 pub mod chat;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod crash_report;
 pub mod lobby_stage;
 pub mod login;

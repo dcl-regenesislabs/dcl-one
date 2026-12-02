@@ -14,7 +14,7 @@
 //! - in a URL, its user info (`user:pass@`), the value of a query parameter named as a key, token,
 //!   signature or password ([`URL_QUERY_FIELDS`]), and everything after `livekit-video://`, a
 //!   stream's token;
-//! - the token after `Bearer `.
+//! - the token after `Bearer`, and the credentials after `Authorization: Basic`.
 //!
 //! What stays is the shape of the text, so a line still says what happened. A value is replaced
 //! by [`REDACTED`]; an empty one has nothing to hide and stays.
@@ -30,13 +30,18 @@ use base64::{
 /// What replaces a credential's value.
 pub const REDACTED: &str = "REDACTED";
 
-/// The names whose string value is a credential, in lower case: names are matched in any case.
-const FIELDS: [&str; 5] = [
+/// The names whose string value is a credential, in lower case: names are matched in any case,
+/// and a name that ends in one of them (`refresh_token`) is one too.
+const FIELDS: [&str; 9] = [
     "access_token",
     "accesstoken",
     "privatekey",
     "private_key",
     "signature",
+    "token",
+    "secret",
+    "password",
+    "jwt",
 ];
 
 /// The names that, unlike the others, also carry their value bare in a URL's query:
@@ -68,7 +73,8 @@ const MIN_BLOB: usize = 24;
 /// A field whose value is a credential, by its name in any case: a structured value is redacted
 /// whole, as it carries no name for [`credentials`] to find.
 pub fn is_credential_name(name: &str) -> bool {
-    FIELDS.contains(&name.to_ascii_lowercase().as_str())
+    let name = name.to_ascii_lowercase();
+    FIELDS.iter().any(|field| name.ends_with(field)) || URL_QUERY_FIELDS.contains(&name.as_str())
 }
 
 /// `text` with the value of every credential replaced; borrowed when it holds none.
@@ -178,24 +184,47 @@ fn redact_url(url: &str) -> Option<String> {
     changed.then_some(out)
 }
 
-/// The token after every `Bearer `, in any case.
+/// The token after every `Bearer` and whitespace, and after `Authorization: Basic`, in any case.
 fn redact_bearer(text: &str) -> Option<String> {
-    const BEARER: &str = "bearer ";
+    // ASCII lowering keeps every byte offset of `text`
     let lowered = text.to_ascii_lowercase();
     let mut out: Option<String> = None;
     let mut copied = 0;
     let mut from = 0;
-    while let Some(found) = lowered[from..].find(BEARER) {
-        let start = from + found + BEARER.len();
-        let end = text[start..]
+    while let Some((at, scheme)) = ["bearer", "basic"]
+        .iter()
+        .filter_map(|scheme| lowered[from..].find(scheme).map(|at| (from + at, *scheme)))
+        .min_by_key(|(at, _)| *at)
+    {
+        let after = at + scheme.len();
+        from = after;
+        // a word of its own: `cupbearer` names no scheme
+        if lowered[..at].ends_with(|c: char| c.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let spaced = &text[after..];
+        let token_start = after + (spaced.len() - spaced.trim_start().len());
+        if token_start == after {
+            continue;
+        }
+        if scheme == "basic"
+            && !lowered[..at]
+                .trim_end()
+                .trim_end_matches([':', '='])
+                .trim_end()
+                .ends_with("authorization")
+        {
+            continue;
+        }
+        let end = text[token_start..]
             .find(ends_bare_value)
-            .map_or(text.len(), |end| start + end);
-        from = end.max(start);
-        if start == end {
+            .map_or(text.len(), |end| token_start + end);
+        from = end.max(after);
+        if token_start == end {
             continue;
         }
         let out = out.get_or_insert_with(|| String::with_capacity(text.len()));
-        out.push_str(&text[copied..start]);
+        out.push_str(&text[copied..token_start]);
         out.push_str(REDACTED);
         copied = end;
     }
@@ -429,6 +458,19 @@ mod tests {
             scrubbed("header Authorization: Bearer eyJhbGci.x-y"),
             "header Authorization: Bearer REDACTED"
         );
+        assert_eq!(scrubbed("Bearer\tabc"), "Bearer\tREDACTED");
+        assert_eq!(
+            scrubbed("Authorization: Basic dXNlcjpwYXNz"),
+            "Authorization: Basic REDACTED"
+        );
+        assert_eq!(scrubbed("a basic setup"), "a basic setup");
+        assert_eq!(
+            scrubbed(r#"{"secret":"world-pass","refresh_token":"r1"}"#),
+            r#"{"secret":"REDACTED","refresh_token":"REDACTED"}"#
+        );
+        assert!(is_credential_name("client_secret"));
+        assert!(is_credential_name("id_token"));
+        assert!(!is_credential_name("realm"));
         assert_eq!(
             scrubbed("https://example.com/@user/page"),
             "https://example.com/@user/page"

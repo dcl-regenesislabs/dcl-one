@@ -9,6 +9,10 @@
 //! Sentry keeps a scope per thread, so the session and the breadcrumbs are kept here, for every
 //! thread, and put on each event as it is sent. The reporter process is sent them by one
 //! background thread, so no logging thread waits on its socket.
+//!
+//! The session is read from the crash snapshot (`crate::crash`) by its generation, so these
+//! systems need no order with the one that refreshes it: a change reaches them a frame later at
+//! most.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -16,9 +20,10 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
-        mpsc::{sync_channel, SyncSender},
+        mpsc::{sync_channel, RecvTimeoutError, SyncSender},
         Mutex, OnceLock,
     },
+    time::Duration,
 };
 
 use bevy::{
@@ -38,14 +43,12 @@ use perf_output::{
 };
 use sentry::{
     integrations::minidump::MinidumpIntegration,
-    protocol::{Attachment, Breadcrumb, Map, User, Value},
+    protocol::{Attachment, Breadcrumb, DebugImage, Map, User, Value},
     ClientInitGuard, ClientOptions,
 };
 
 use crate::{
-    crash::{refresh_crash_snapshot, snapshot_since},
-    crash_marker::stamp_marker,
-    data_definition::UNAUTHENTICATED,
+    crash::snapshot_since, crash_marker::stamp_marker, data_definition::UNAUTHENTICATED,
     segment_system::environment,
 };
 
@@ -68,8 +71,12 @@ const MAX_BREADCRUMBS: usize = 100;
 /// The panics a run reports: a panic the app survives (a scene's, a task's) can repeat.
 const MAX_PANIC_REPORTS: u32 = 10;
 
-/// The updates waiting for the reporter process; more are dropped rather than waited for.
+/// The breadcrumbs waiting for the reporter process; more are dropped rather than waited for.
 const REPORTER_QUEUE: usize = 1024;
+
+/// How soon a change to the session reaches the reporter process when no breadcrumb wakes its
+/// thread.
+const SCOPE_INTERVAL: Duration = Duration::from_millis(250);
 
 /// The tag that holds the environment the session resolved (`segment_system::environment`); the
 /// event's own environment is set from it, in the reporter process too.
@@ -91,20 +98,18 @@ static SESSION: Mutex<Session> = Mutex::new(Session {
 /// The last log lines, for every thread's events.
 static BREADCRUMBS: Mutex<VecDeque<Breadcrumb>> = Mutex::new(VecDeque::new());
 
-/// The queue to the thread that sends the reporter process its scope; set while it runs.
-static REPORTER: OnceLock<SyncSender<ReporterUpdate>> = OnceLock::new();
+/// The queue of breadcrumbs to the thread that sends the reporter process its scope; set while it
+/// runs.
+static REPORTER: OnceLock<SyncSender<Breadcrumb>> = OnceLock::new();
 
+/// The session changed since the reporter process was last sent it.
+static SESSION_CHANGED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Default)]
 struct Session {
     user: Option<String>,
     tags: BTreeMap<&'static str, String>,
     extras: BTreeMap<&'static str, Value>,
-}
-
-enum ReporterUpdate {
-    Breadcrumb(Breadcrumb),
-    User(Option<String>),
-    Tag(&'static str, String),
-    Extra(&'static str, Value),
 }
 
 /// Starts Sentry, unless the build names no DSN or `consent` is false. Call it before anything
@@ -158,29 +163,31 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
-/// The thread that sends the reporter process its scope, in the order the updates were queued.
+/// The thread that sends the reporter process its scope: the breadcrumbs in the order they were
+/// queued, and the session as it stands whenever it changed, so a session change is never lost to
+/// a full queue.
 fn start_reporter_updates() {
-    let (sender, updates) = sync_channel(REPORTER_QUEUE);
+    let (sender, crumbs) = sync_channel(REPORTER_QUEUE);
     if REPORTER.set(sender).is_err() {
         return;
     }
     let spawned = std::thread::Builder::new()
         .name("crash reporter scope".to_owned())
         .spawn(move || {
-            for update in updates {
-                sentry::with_integration(|reporter: &MinidumpIntegration, _| match update {
-                    ReporterUpdate::Breadcrumb(crumb) => reporter.add_breadcrumb(crumb),
-                    ReporterUpdate::User(user) => reporter.set_user(user.map(|id| User {
-                        id: Some(id),
-                        ..Default::default()
-                    })),
-                    ReporterUpdate::Tag(key, value) => {
-                        reporter.set_tag(key.to_owned(), Some(value))
-                    }
-                    ReporterUpdate::Extra(key, value) => {
-                        reporter.set_extra(key.to_owned(), Some(value))
-                    }
-                });
+            let mut sent = Session::default();
+            loop {
+                match crumbs.recv_timeout(SCOPE_INTERVAL) {
+                    Ok(crumb) => sentry::with_integration(|reporter: &MinidumpIntegration, _| {
+                        reporter.add_breadcrumb(crumb)
+                    }),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+                if SESSION_CHANGED.swap(false, Ordering::Relaxed) {
+                    let session = SESSION.lock_ignore_poison().clone();
+                    send_session_changes(&sent, &session);
+                    sent = session;
+                }
             }
         });
     if let Err(e) = spawned {
@@ -188,11 +195,26 @@ fn start_reporter_updates() {
     }
 }
 
-/// Queues an update for the reporter process; dropped when the queue is full or there is none.
-fn to_reporter(update: ReporterUpdate) {
-    if let Some(reporter) = REPORTER.get() {
-        let _ = reporter.try_send(update);
-    }
+/// Sends the reporter process what differs between the session it has and `session`.
+fn send_session_changes(sent: &Session, session: &Session) {
+    sentry::with_integration(|reporter: &MinidumpIntegration, _| {
+        if session.user != sent.user {
+            reporter.set_user(session.user.clone().map(|id| User {
+                id: Some(id),
+                ..Default::default()
+            }));
+        }
+        for (key, value) in &session.tags {
+            if sent.tags.get(key) != Some(value) {
+                reporter.set_tag((*key).to_owned(), Some(value.clone()));
+            }
+        }
+        for (key, value) in &session.extras {
+            if sent.extras.get(key) != Some(value) {
+                reporter.set_extra((*key).to_owned(), Some(value.clone()));
+            }
+        }
+    });
 }
 
 /// An event as it is sent: with the session and the breadcrumbs this process keeps, its
@@ -243,6 +265,21 @@ fn prepare(
     for exception in &mut event.exception.values {
         if let Some(value) = &mut exception.value {
             *value = private(value);
+        }
+    }
+    // module paths, which hold the user's name; symbolication matches by debug id
+    if let Some(home) = home_dir() {
+        for image in &mut event.debug_meta.to_mut().images {
+            match image {
+                DebugImage::Symbolic(image) => {
+                    image.name = without_home(&image.name, &home);
+                    if let Some(file) = &mut image.debug_file {
+                        *file = without_home(file, &home);
+                    }
+                }
+                DebugImage::Apple(image) => image.name = without_home(&image.name, &home),
+                _ => {}
+            }
         }
     }
     Some(event)
@@ -369,7 +406,9 @@ impl<S: Subscriber> Layer<S> for BreadcrumbLayer {
             ..Default::default()
         };
         scrub(&mut crumb);
-        to_reporter(ReporterUpdate::Breadcrumb(crumb.clone()));
+        if let Some(reporter) = REPORTER.get() {
+            let _ = reporter.try_send(crumb.clone());
+        }
         let mut crumbs = BREADCRUMBS.lock_ignore_poison();
         if crumbs.len() == MAX_BREADCRUMBS {
             crumbs.pop_front();
@@ -394,29 +433,19 @@ fn scrub(crumb: &mut Breadcrumb) {
 }
 
 /// Sets the session's tags (and the user, `None` to keep it) for every thread's reports and the
-/// reporter's; only what changed is queued for the reporter.
+/// reporter's.
 fn stamp(
     user: Option<Option<String>>,
     tags: Vec<(&'static str, String)>,
     extras: Vec<(&'static str, Value)>,
 ) {
     let mut session = SESSION.lock_ignore_poison();
-    if let Some(user) = user.filter(|user| *user != session.user) {
-        to_reporter(ReporterUpdate::User(user.clone()));
+    if let Some(user) = user {
         session.user = user;
     }
-    for (key, value) in tags {
-        if session.tags.get(key) != Some(&value) {
-            to_reporter(ReporterUpdate::Tag(key, value.clone()));
-            session.tags.insert(key, value);
-        }
-    }
-    for (key, value) in extras {
-        if session.extras.get(key) != Some(&value) {
-            to_reporter(ReporterUpdate::Extra(key, value.clone()));
-            session.extras.insert(key, value);
-        }
-    }
+    session.tags.extend(tags);
+    session.extras.extend(extras);
+    SESSION_CHANGED.store(true, Ordering::Relaxed);
 }
 
 /// Stamps the reports with the session from the crash snapshot when it changes: the wallet (none
@@ -474,8 +503,8 @@ impl Plugin for CrashReportingPlugin {
         app.add_systems(
             Update,
             (
-                stamp_marker.after(refresh_crash_snapshot),
-                stamp_session.after(refresh_crash_snapshot).run_if(active),
+                stamp_marker,
+                stamp_session.run_if(active),
                 stamp_gpu
                     .run_if(active)
                     .run_if(resource_added::<RenderAdapterInfo>),

@@ -7,7 +7,7 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU32, Ordering},
         Mutex,
     },
 };
@@ -93,8 +93,12 @@ static MARKER: Mutex<Marker> = Mutex::new(Marker {
     written: 0,
 });
 
-/// The last stamp failed to reach the file: the next frame writes it again.
-static RESTAMP: AtomicBool = AtomicBool::new(false);
+/// The stamps in a row that failed to reach the file; while under [`MAX_STAMP_FAILURES`] the next
+/// frame writes the last one again.
+static STAMP_FAILURES: AtomicU32 = AtomicU32::new(0);
+
+/// The failed stamps after which the marker keeps what it holds until the session changes again.
+const MAX_STAMP_FAILURES: u32 = 3;
 
 /// Names this run's crash marker, which [`stamp_marker`] keeps stamped with the session.
 pub fn set_session_marker(marker: PathBuf) {
@@ -112,9 +116,23 @@ pub fn close_session_marker() {
 
 /// Stamps the marker with the session's common fields from the crash snapshot when they change,
 /// off the frame: written whole beside the marker and renamed over it, so a crash mid-write keeps
-/// the last stamp, the newest stamp last. A stamp that fails is written again.
-pub(crate) fn stamp_marker(mut seen: Local<u64>, mut marked: Local<(String, u64)>) {
-    let restamp = RESTAMP.swap(false, Ordering::Relaxed);
+/// the last stamp, the newest stamp last. A stamp that fails is written again, a few times.
+pub(crate) fn stamp_marker(
+    mut seen: Local<u64>,
+    mut marked: Local<(String, u64)>,
+    mut retried: Local<u32>,
+) {
+    // one retry for each failure, until there have been too many
+    let failures = STAMP_FAILURES.load(Ordering::Relaxed);
+    let restamp = failures > 0
+        && failures < MAX_STAMP_FAILURES
+        && failures != *retried
+        && !marked.0.is_empty();
+    *retried = if restamp {
+        failures
+    } else {
+        failures.min(*retried)
+    };
     let json = match snapshot_since(*seen) {
         Some((generation, snapshot)) => {
             *seen = generation;
@@ -133,23 +151,72 @@ pub(crate) fn stamp_marker(mut seen: Local<u64>, mut marked: Local<(String, u64)
     let stamp = marked.1;
     marked.0 = json.clone();
     IoTaskPool::get()
-        .spawn(async move {
-            let mut marker = MARKER.lock_ignore_poison();
-            if stamp <= marker.written {
-                return;
-            }
-            let Some(path) = &marker.path else {
-                return;
-            };
-            let staged = staged_of(path);
-            match std::fs::write(&staged, json).and_then(|()| std::fs::rename(&staged, path)) {
-                Ok(()) => marker.written = stamp,
-                Err(e) => {
-                    let _ = std::fs::remove_file(&staged);
-                    RESTAMP.store(true, Ordering::Relaxed);
-                    warn!("failed to stamp the crash marker {}: {e}", path.display());
-                }
-            }
-        })
+        .spawn(async move { write_stamp(stamp, &json) })
         .detach();
+}
+
+/// Writes stamp number `stamp`, unless a newer one is already written or the marker is closed. A
+/// failure is warned once in a row, and leaves the marker as it was.
+fn write_stamp(stamp: u64, json: &str) {
+    let mut marker = MARKER.lock_ignore_poison();
+    if stamp <= marker.written {
+        return;
+    }
+    let Some(path) = &marker.path else {
+        return;
+    };
+    let staged = staged_of(path);
+    match std::fs::write(&staged, json).and_then(|()| std::fs::rename(&staged, path)) {
+        Ok(()) => {
+            marker.written = stamp;
+            STAMP_FAILURES.store(0, Ordering::Relaxed);
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&staged);
+            if STAMP_FAILURES.fetch_add(1, Ordering::Relaxed) == 0 {
+                warn!("failed to stamp the crash marker {}: {e}", path.display());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // One static for the whole test binary: this is the only test that touches it. A newer stamp
+    // wins over an older one that finishes late; a stamp that cannot be written leaves the marker
+    // as it was and counts a failure; after close no stamp creates the marker again, and nothing
+    // staged is left.
+    #[test]
+    fn stamps_keep_the_newest_and_stop_at_close() {
+        let dir = std::env::temp_dir().join(format!("crash_marker_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = marker_of(&dir.join("run.log"));
+        set_session_marker(marker.clone());
+
+        write_stamp(2, "two");
+        write_stamp(1, "one");
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "two");
+
+        let gone = dir.join("missing").join("run.log.touch");
+        MARKER.lock_ignore_poison().path = Some(gone.clone());
+        write_stamp(3, "three");
+        assert!(!gone.exists());
+        assert_eq!(STAMP_FAILURES.load(Ordering::Relaxed), 1);
+        assert_eq!(MARKER.lock_ignore_poison().written, 2);
+
+        MARKER.lock_ignore_poison().path = Some(marker.clone());
+        write_stamp(3, "three");
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "three");
+        assert_eq!(STAMP_FAILURES.load(Ordering::Relaxed), 0);
+
+        std::fs::write(staged_of(&marker), "left").unwrap();
+        close_session_marker();
+        write_stamp(4, "four");
+        assert!(!marker.exists());
+        assert!(!staged_of(&marker).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

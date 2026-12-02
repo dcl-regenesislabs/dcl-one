@@ -1021,7 +1021,7 @@ async fn sales_accounting_keeps_unallocated_evidence_out_of_public_totals() {
     event.caller = BOB.into();
     event.assets = Some(
         json!({"sent":[asset("3",DAVE,"12",CARL),asset("3",DAVE,"13",BOB)],
-        "received":[asset("1",mana,"115",DAVE),asset("2",mana,"8",ALICE),asset("1",CARL,"99",ALICE),asset("2",DAVE,"10",ALICE)],"uses":"1"}),
+        "received":[asset("1",mana,"115",DAVE),asset("1",mana,"3",BOB),asset("2",mana,"8",ALICE),asset("1",CARL,"99",ALICE),asset("2",DAVE,"10",ALICE)],"uses":"1"}),
     );
     let mut c = db.pool.acquire().await.unwrap();
     // Source rows remain available to the primary indexes even when their
@@ -1087,10 +1087,64 @@ async fn sales_accounting_keeps_unallocated_evidence_out_of_public_totals() {
     );
     let counts: (i64,i64,i64,i64,i64,i64) = sqlx::query_as("SELECT
          (SELECT count(*) FROM shop.trade_event), (SELECT count(*) FROM shop.sale_asset WHERE price>0),
-         (SELECT count(*) FROM shop.sale_payment),(SELECT count(*) FROM shop.sale_analytics_day),
+         (SELECT count(*) FROM shop.sale_payment),(SELECT count(*) FROM shop.sale_analytics_day WHERE sales>0 OR volume>0),
          (SELECT count(*) FROM shop.sale_account_day),(SELECT count(*) FROM shop.sale_item_day)")
         .fetch_one(&db.pool).await.unwrap();
-    assert_eq!(counts, (7, 0, 9, 0, 0, 0));
+    assert_eq!(counts, (7, 0, 10, 0, 0, 0));
+    let excluded = || {
+        sqlx::query_as::<_, (String, i64)>(
+            "SELECT currency,unallocated_executions FROM shop.sale_analytics_day
+         WHERE network='ethereum' AND unallocated_executions>0 ORDER BY currency",
+        )
+        .fetch_all(&db.pool)
+    };
+    let diagnostics = excluded().await.unwrap();
+    let mut expected = vec![
+        (mana.to_owned(), 3),
+        (CARL.to_owned(), 3),
+        (listings::mana_token(137).unwrap().to_owned(), 1),
+        ("usd".into(), 1),
+    ];
+    expected.sort();
+    assert_eq!(diagnostics, expected);
+    // An older writer can leave these counters absent or zero, first without
+    // coverage and later by advancing the block or correcting the generation.
+    let publication = || {
+        sqlx::query_as::<_, (i32,i64,uuid::Uuid)>(
+        "SELECT input_version,block_number,generation FROM shop.sale_publication WHERE network='ethereum'",
+    ).fetch_one(&db.pool)
+    };
+    let public = publication().await.unwrap();
+    assert_eq!((public.0, public.1), (5, b as i64));
+    for stale_proof in [
+        "DELETE FROM shop.sale_exclusion_coverage WHERE network='ethereum'",
+        "UPDATE shop.sale_exclusion_coverage SET block_number=block_number-1 WHERE network='ethereum'",
+        "UPDATE shop.sale_exclusion_coverage SET generation=gen_random_uuid() WHERE network='ethereum'",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(stale_proof))
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE shop.sale_analytics_day SET unallocated_executions=0 WHERE network='ethereum'",
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        crate::market::sale_fold::pass(&db.pool, &rpc, net)
+            .await
+            .unwrap();
+        assert_eq!(excluded().await.unwrap(), expected);
+        assert_eq!(publication().await.unwrap(), public);
+        let covered: (i64, uuid::Uuid) = sqlx::query_as(
+            "SELECT block_number,generation FROM shop.sale_exclusion_coverage WHERE network='ethereum'",
+        ).fetch_one(&db.pool).await.unwrap();
+        assert_eq!(covered, (public.1, public.2));
+    }
+    crate::market::sale_fold::pass(&db.pool, &rpc, net)
+        .await
+        .unwrap();
+    assert_eq!(excluded().await.unwrap(), expected);
     sqlx::query(
         "INSERT INTO shop.mirror_state(mirror,network,source_url,last_complete_pass_at)
         VALUES('items','ethereum','test',timezone('UTC',now())),('collections','ethereum','test',timezone('UTC',now()))",
@@ -1428,7 +1482,7 @@ async fn pegged_trade_prices_follow_receipt_proof_and_repair_latest_sales() {
     assert_eq!(free_payment, ("0".into(), mana.into()));
     assert_eq!(last().await.unwrap(), expected);
     let currencies: Vec<String> = sqlx::query_scalar(
-        "SELECT currency FROM shop.sale_analytics_day UNION SELECT currency FROM shop.sale_item_day
+        "SELECT currency FROM shop.sale_analytics_day WHERE sales>0 OR volume>0 UNION SELECT currency FROM shop.sale_item_day
          UNION SELECT currency FROM shop.sale_account_day UNION SELECT currency FROM shop.sale_account_total
          UNION SELECT currency FROM shop.sale_first_purchase",
     )
@@ -1437,6 +1491,10 @@ async fn pegged_trade_prices_follow_receipt_proof_and_repair_latest_sales() {
     .unwrap();
     assert_eq!(currencies, [mana]);
 
+    let excluded = || {
+        sqlx::query_scalar::<_, i64>("SELECT sum(unallocated_executions)::bigint FROM shop.sale_analytics_day WHERE network='ethereum'").fetch_one(&db.pool)
+    };
+    let before_receipt = excluded().await.unwrap();
     let (status, published) = get_json(&app, route).await;
     assert_eq!(status, StatusCode::OK, "{published}");
     assert_eq!(published["total"], 2);
@@ -1458,11 +1516,14 @@ async fn pegged_trade_prices_follow_receipt_proof_and_repair_latest_sales() {
     let (status, published) = get_json(&app, route).await;
     assert_eq!(status, StatusCode::OK, "{published}");
     assert_eq!(published["total"], 3);
-    let totals: (i64, String, String) =
-        sqlx::query_as("SELECT sales,volume::text,venue_fees::text FROM shop.sale_analytics_day")
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
+    assert_eq!(excluded().await.unwrap(), before_receipt - 1);
+    let totals: (i64, String, String) = sqlx::query_as(
+        "SELECT sales,volume::text,venue_fees::text FROM shop.sale_analytics_day WHERE currency=$1",
+    )
+    .bind(mana)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(totals, (3, "1100".into(), "50".into()));
     db.drop().await;
 }

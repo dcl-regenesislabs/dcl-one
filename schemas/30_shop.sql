@@ -17550,6 +17550,14 @@ CREATE TABLE shop.sale_publication (
     last_sale_generation uuid
 );
 
+-- Coverage of the exclusion counts in shop.sale_analytics_day. Older
+-- writers can advance or correct the public ledger without updating this row.
+CREATE TABLE shop.sale_exclusion_coverage (
+    network text PRIMARY KEY REFERENCES shop.sale_publication(network) ON DELETE CASCADE,
+    block_number bigint NOT NULL,
+    generation uuid NOT NULL
+);
+
 -- The latest public sale of each token (`sale_reads/public_sales.sql`: a
 -- positive price in the network's MANA; a trade only when it moved one
 -- asset), for the `soldAt` of /v1/nfts and its recently sold sort. The

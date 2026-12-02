@@ -274,6 +274,20 @@ replica; the gatekeeper's `MESSAGE_ROUTER_IDENTITY_PREFIX` fixes the identity, a
 join, subscribe and publish data on the private messages room, with no track publishing and no
 metadata update. The gateway keeps `/internal/message-router` private.
 
+Both internal HMAC routes consume their nonces through `shared::signed_replay`
+after signature verification, on the existing serve pool. One implicit SQL batch
+calls the hash-named `social.admit_internal_request_*` function without network
+waits under its scope lock; callers drain the final transaction acknowledgment
+before performing work. Comms owns
+`social.internal_request_authority` and `social.internal_request_nonce`; separate
+fixed route domains exclude replay across replicas, key rotation and restarts.
+PostgreSQL time and a durable clock high-water mark govern freshness and expiry.
+The fleet caps are 262,144 Pulse nonces and 1,024 router nonces, retained for
+11/61 seconds. Unavailable or uncertain SQL refuses admission; a downstream
+failure requires a new signed nonce. See `DATABASE.md` "Internal signed request
+replay workload" for invariants, deadlines and the coordinated rollout.
+
+
 Connections take a fresh token, `MESSAGE_ROUTER_CONNECT_ATTEMPTS` (5) tries
 `MESSAGE_ROUTER_CONNECT_DELAY_MS` (1,000) apart; exhausting them exits the process for its
 supervisor to restart. After a final disconnect it connects again, except for a client-initiated

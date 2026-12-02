@@ -1575,6 +1575,140 @@ CREATE TABLE social.archipelago_v4_assignments (
     updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
     CONSTRAINT archipelago_v4_assignments_pkey PRIMARY KEY (deployment_audience, owner_address, lane_key)
 );
+-- Internal HMAC requests share two bounded replay domains across all serve replicas.
+-- The original scope rows retain the inherited clock floor and nonce FK parents.
+CREATE TABLE social.internal_request_authority (
+    scope text NOT NULL PRIMARY KEY,
+    clock_second bigint NOT NULL DEFAULT 0 CHECK (clock_second >= 0),
+    nonce_count bigint NOT NULL DEFAULT 0,
+    CONSTRAINT internal_request_authority_scope_check
+        CHECK (scope IN ('pulse-room-authority-v1', 'message-router-token-v1')),
+    CONSTRAINT internal_request_authority_count_check CHECK (
+        nonce_count >= 0 AND nonce_count <= CASE scope
+            WHEN 'pulse-room-authority-v1' THEN 262144 ELSE 1024 END)
+);
+CREATE TABLE social.internal_request_nonce (
+    scope text NOT NULL REFERENCES social.internal_request_authority(scope),
+    nonce bytea NOT NULL CHECK (octet_length(nonce) = 16),
+    expires_second bigint NOT NULL CHECK (expires_second > 0),
+    PRIMARY KEY (scope, nonce)
+);
+CREATE INDEX internal_request_nonce_expiry_idx
+    ON social.internal_request_nonce (scope, expires_second);
+
+-- Hold out old replay writers before the seed reads their accounting and facts.
+-- Reapplication leaves the established partition authority untouched.
+DO $replay_migration$
+BEGIN
+    IF to_regclass('social.internal_request_shard') IS NULL THEN
+        LOCK TABLE social.internal_request_authority, social.internal_request_nonce
+            IN SHARE ROW EXCLUSIVE MODE;
+    END IF;
+END;
+$replay_migration$;
+
+-- Fixed nonce partitions retain exact capacity without a route-wide write lock.
+CREATE TABLE social.internal_request_shard (
+    scope text NOT NULL CHECK (scope IN ('pulse-room-authority-v1', 'message-router-token-v1')),
+    shard integer NOT NULL,
+    clock_second bigint NOT NULL DEFAULT 0 CHECK (clock_second >= 0),
+    nonce_count bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (scope, shard),
+    CHECK (shard >= 0 AND shard < CASE scope WHEN 'pulse-room-authority-v1' THEN 256 ELSE 16 END),
+    CHECK (nonce_count >= 0 AND nonce_count <= CASE scope WHEN 'pulse-room-authority-v1' THEN 1024 ELSE 64 END)
+);
+-- The object installer runs this only when creating the shard relation. All
+-- partitions inherit the old clock, including ones with no retained nonces.
+-- Invalid old accounting or an overfull partition aborts the whole migration.
+INSERT INTO social.internal_request_shard(scope, shard, clock_second, nonce_count)
+SELECT domains.scope, shards.shard, coalesce(authority.clock_second, 0),
+    CASE WHEN coalesce(authority.nonce_count, 0) <> coalesce(facts.total, 0) THEN -1
+         ELSE coalesce(counts.retained, 0) END
+FROM (VALUES ('pulse-room-authority-v1', 256), ('message-router-token-v1', 16)) AS domains(scope, partitions)
+CROSS JOIN LATERAL generate_series(0, domains.partitions - 1) AS shards(shard)
+LEFT JOIN social.internal_request_authority authority ON authority.scope = domains.scope
+LEFT JOIN (SELECT scope, count(*) AS total FROM social.internal_request_nonce GROUP BY scope) facts
+    ON facts.scope = domains.scope
+LEFT JOIN (SELECT scope, (get_byte(sha256(nonce), 0) % CASE scope WHEN 'pulse-room-authority-v1' THEN 256 ELSE 16 END) AS shard, count(*) AS retained
+    FROM social.internal_request_nonce GROUP BY scope, (get_byte(sha256(nonce), 0) % CASE scope WHEN 'pulse-room-authority-v1' THEN 256 ELSE 16 END)) counts
+    ON counts.scope = domains.scope AND counts.shard = shards.shard;
+CREATE INDEX internal_request_nonce_shard_expiry_idx ON social.internal_request_nonce
+    (scope, (get_byte(sha256(nonce), 0) % CASE scope WHEN 'pulse-room-authority-v1' THEN 256 ELSE 16 END), expires_second);
+
+-- 0 = admitted, 1 = stale, 2 = seen, 3 = full. Await transaction completion.
+CREATE FUNCTION social.admit_internal_request_ff7f44ab39da(
+    requested_scope text, requested_nonce bytea, requested_timestamp bigint
+) RETURNS smallint LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, pg_temp
+    SET enable_seqscan = off SET enable_bitmapscan = off AS $replay$
+DECLARE
+    skew_seconds bigint;
+    capacity bigint;
+    requested_shard integer;
+    previous_second bigint;
+    stored_count bigint;
+    effective_second bigint;
+    removed_count bigint;
+    original_count bigint;
+    decision smallint;
+BEGIN
+    CASE requested_scope
+        WHEN 'pulse-room-authority-v1' THEN skew_seconds := 5; capacity := 1024;
+        WHEN 'message-router-token-v1' THEN skew_seconds := 30; capacity := 64;
+        ELSE RAISE EXCEPTION 'unknown replay authority' USING ERRCODE = '22023';
+    END CASE;
+    IF requested_nonce IS NULL OR octet_length(requested_nonce) <> 16
+       OR requested_timestamp IS NULL OR requested_timestamp < 0 THEN
+        RAISE EXCEPTION 'invalid replay request' USING ERRCODE = '22023';
+    END IF;
+    requested_shard := get_byte(sha256(requested_nonce), 0) %
+        CASE requested_scope WHEN 'pulse-room-authority-v1' THEN 256 ELSE 16 END;
+    SELECT clock_second INTO STRICT previous_second FROM social.internal_request_shard
+        WHERE scope = requested_scope AND shard = requested_shard;
+    effective_second := greatest(previous_second, floor(extract(epoch FROM clock_timestamp()))::bigint);
+    IF requested_timestamp < effective_second - skew_seconds
+       OR requested_timestamp > effective_second + skew_seconds THEN RETURN 1; END IF;
+    IF EXISTS (SELECT 1 FROM social.internal_request_nonce
+        WHERE scope = requested_scope AND nonce = requested_nonce) THEN RETURN 2; END IF;
+
+    SELECT clock_second, nonce_count INTO STRICT previous_second, stored_count
+        FROM social.internal_request_shard
+        WHERE scope = requested_scope AND shard = requested_shard FOR UPDATE;
+    effective_second := greatest(previous_second, floor(extract(epoch FROM clock_timestamp()))::bigint);
+    IF requested_timestamp < effective_second - skew_seconds
+       OR requested_timestamp > effective_second + skew_seconds THEN RETURN 1; END IF;
+    IF EXISTS (SELECT 1 FROM social.internal_request_nonce
+        WHERE scope = requested_scope AND nonce = requested_nonce) THEN RETURN 2; END IF;
+    original_count := stored_count;
+    -- The ordered index bounds candidate work even before ANALYZE. Physical row
+    -- locations are consumed within this statement and never retained.
+    DELETE FROM social.internal_request_nonce
+        WHERE ctid = ANY(ARRAY(
+            SELECT ctid FROM social.internal_request_nonce
+            WHERE scope = requested_scope AND (get_byte(sha256(nonce), 0) % CASE scope WHEN 'pulse-room-authority-v1' THEN 256 ELSE 16 END) = requested_shard
+                AND expires_second <= effective_second
+            ORDER BY expires_second LIMIT 1024));
+    GET DIAGNOSTICS removed_count = ROW_COUNT;
+    stored_count := stored_count - removed_count;
+    IF stored_count >= capacity THEN
+        decision := 3;
+    ELSE
+        -- Only a previously unused domain needs its original FK parent created.
+        IF NOT EXISTS (SELECT 1 FROM social.internal_request_authority WHERE scope = requested_scope) THEN
+            INSERT INTO social.internal_request_authority(scope) VALUES (requested_scope) ON CONFLICT DO NOTHING;
+        END IF;
+        INSERT INTO social.internal_request_nonce(scope, nonce, expires_second)
+            VALUES (requested_scope, requested_nonce, effective_second + 2 * skew_seconds + 1);
+        stored_count := stored_count + 1;
+        decision := 0;
+    END IF;
+    IF stored_count <> original_count OR (decision = 0 OR removed_count > 0) AND previous_second <> effective_second THEN
+        UPDATE social.internal_request_shard SET clock_second = effective_second, nonce_count = stored_count
+            WHERE scope = requested_scope AND shard = requested_shard;
+    END IF;
+    RETURN decision;
+END;
+$replay$;
+
 -- ==== end section: comms ====
 
 -- ==== section: notifications ====

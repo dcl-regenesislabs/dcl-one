@@ -3884,7 +3884,7 @@ async fn events_of(s: &Scratch, owner: &str) -> Vec<crate::events::PhotoEvent> {
 async fn uploads_and_visibility_changes_record_the_upstream_photo_events() {
     let mut settings = Settings::new(API_URL);
     settings.writes_enabled = true;
-    let Some(mut s) = scratch(settings).await else {
+    let Some(mut s) = isolated_scratch(settings).await else {
         return;
     };
     let w = wallet();

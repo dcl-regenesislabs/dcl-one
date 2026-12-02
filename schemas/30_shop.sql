@@ -16984,6 +16984,11 @@ CREATE INDEX broker_purchases_unsettled_idx
 -- more than seven days ago; the same statement puts a usage grant marked
 -- `released` by this release back to `active`. A row recorded before these
 -- columns has no `signed_tx` and is settled from its receipt alone.
+-- `write_ahead` marks a row claimed under the record-before-send rule: one
+-- left `pending` with no `tx_hash` sent nothing, so after two minutes a
+-- claim with its key (and the same action, collection, token, buyer and
+-- escrow) takes it over, and the reconciler marks a keyless one `error`. A
+-- row kept from before that rule stays false and is never taken over.
 CREATE TABLE shop.escrow_actions (
     id bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     action text NOT NULL,
@@ -17001,6 +17006,7 @@ CREATE TABLE shop.escrow_actions (
     dead_seen_at timestamp without time zone,
     released_tx_hashes text[],
     recorded_at timestamp without time zone,
+    write_ahead boolean NOT NULL DEFAULT false,
     CONSTRAINT escrow_actions_action_known CHECK (action IN ('reclaim', 'release')),
     CONSTRAINT escrow_actions_status_known CHECK (status IN ('pending', 'sent', 'confirmed', 'reverted', 'error'))
 );
@@ -17009,10 +17015,15 @@ CREATE UNIQUE INDEX escrow_actions_idempotency_key_uidx
     ON shop.escrow_actions (idempotency_key) WHERE idempotency_key IS NOT NULL;
 -- The reconciler's due set.
 CREATE INDEX escrow_actions_unsettled_idx ON shop.escrow_actions (id) WHERE status = 'sent';
+-- The reconciler's stale keyless claims: in-flight keyless rows only, so
+-- nearly empty.
+CREATE INDEX escrow_actions_keyless_pending_idx ON shop.escrow_actions (id)
+    WHERE status = 'pending' AND idempotency_key IS NULL;
 
 -- Relayer-custodied NAME transfers (the manage/release leg of the NAME lease).
--- `signed_tx`, `dead_seen_at`, `released_tx_hashes` and `recorded_at` follow
--- shop.escrow_actions.
+-- `signed_tx`, `dead_seen_at`, `released_tx_hashes`, `recorded_at` and
+-- `write_ahead` follow shop.escrow_actions; a stale `write_ahead` claim is
+-- taken over only for the same registrar, token and recipient.
 CREATE TABLE shop.name_transfers (
     id bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     idempotency_key text NOT NULL UNIQUE,
@@ -17029,6 +17040,7 @@ CREATE TABLE shop.name_transfers (
     dead_seen_at timestamp without time zone,
     released_tx_hashes text[],
     recorded_at timestamp without time zone,
+    write_ahead boolean NOT NULL DEFAULT false,
     CONSTRAINT name_transfers_status_known CHECK (status IN ('pending', 'sent', 'confirmed', 'reverted', 'error'))
 );
 

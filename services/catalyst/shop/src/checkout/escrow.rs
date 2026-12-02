@@ -186,22 +186,23 @@ async fn broadcast_action(
     let claimed_at = crate::evm::now();
     let id = match idem {
         Some(key) => {
-            let claim = claim_escrow_action(
-                &state.pool,
-                &EscrowActionClaim {
-                    key,
-                    action: action.as_str(),
-                    collection: collection_hex,
-                    token_id: token_id_text,
-                    buyer: buyer_hex,
-                    escrow_address: &escrow_hex,
-                    chain_id,
-                },
-                claimed_at,
-            )
-            .await?;
+            let request = EscrowActionClaim {
+                key,
+                action: action.as_str(),
+                collection: collection_hex,
+                token_id: token_id_text,
+                buyer: buyer_hex,
+                escrow_address: &escrow_hex,
+                chain_id,
+            };
+            let claim = claim_escrow_action(&state.pool, &request, claimed_at).await?;
 
-            if !claim.claimed {
+            // A re-armed claim reports the status it had before (`error`, or
+            // `pending` for a stale claim taken over) and is this caller's
+            // to send.
+            if claim.rearmed {
+                tracing::info!(idempotency_key = %key, action = action.as_str(), prior = claim.status(), "re-arming escrow action (its prior attempt failed or stopped before its record, or was released as dead)");
+            } else if !claim.claimed {
                 match claim.status() {
                     "sent" => {
                         let tx_hash = claim.tx_hash.ok_or_else(|| {
@@ -213,14 +214,17 @@ async fn broadcast_action(
                         return Ok(tx_hash);
                     }
 
-                    "error" => {
-                        if !claim.rearmed {
+                    status @ ("error" | "pending") => {
+                        if !same_escrow_action(&state.pool, &request).await? {
                             return Err(ApiError::Conflict(format!(
-                                "an escrow {} for idempotencyKey {key:?} is already in flight; not re-broadcasting \u{2014} retry after it settles",
+                                "idempotencyKey {key:?} was claimed for another escrow action or item; use a new key for this {}",
                                 action.as_str()
                             )));
                         }
-                        tracing::info!(idempotency_key = %key, action = action.as_str(), "re-arming errored escrow action (its prior transaction failed before its record or was released as dead)");
+                        return Err(ApiError::Conflict(format!(
+                            "an escrow {} for idempotencyKey {key:?} is in flight (status {status:?}); not re-broadcasting \u{2014} retry after it settles",
+                            action.as_str()
+                        )));
                     }
 
                     status => {
@@ -234,12 +238,14 @@ async fn broadcast_action(
             recorded::id_of(&state.pool, Ledger::EscrowActions, key).await?
         }
         // Without a key the row is inserted `pending` first, so the
-        // transaction is still recorded before it is sent.
+        // transaction is still recorded before it is sent. Such a row can
+        // never be claimed again; the reconciler marks it `error` once it is
+        // left `pending` with nothing recorded past the takeover delay.
         None => {
             sqlx::query_scalar(
                 "INSERT INTO shop.escrow_actions \
-                 (action, collection, token_id, buyer, escrow_address, chain_id, status, created_at, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $7) RETURNING id",
+                 (action, collection, token_id, buyer, escrow_address, chain_id, status, write_ahead, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, 'pending', true, $7, $7) RETURNING id",
             )
             .bind(action.as_str())
             .bind(collection_hex)
@@ -270,4 +276,27 @@ async fn broadcast_action(
         "escrow action recorded + broadcast"
     );
     Ok(tx_hash)
+}
+
+/// Whether the row `claim.key` names is for the same action, collection,
+/// token, buyer and escrow as `claim` (the fields the claim's re-arm
+/// matches). A missing row counts as the same: its claim is in flight.
+async fn same_escrow_action(
+    pool: &sqlx::PgPool,
+    claim: &EscrowActionClaim<'_>,
+) -> Result<bool, ApiError> {
+    let same: Option<bool> = sqlx::query_scalar(
+        "SELECT action = $2 AND collection IS NOT DISTINCT FROM $3 AND token_id IS NOT DISTINCT FROM $4 \
+           AND buyer IS NOT DISTINCT FROM $5 AND escrow_address IS NOT DISTINCT FROM $6 \
+         FROM shop.escrow_actions WHERE idempotency_key = $1",
+    )
+    .bind(claim.key)
+    .bind(claim.action)
+    .bind(claim.collection)
+    .bind(claim.token_id)
+    .bind(claim.buyer)
+    .bind(claim.escrow_address)
+    .fetch_optional(pool)
+    .await?;
+    Ok(same != Some(false))
 }

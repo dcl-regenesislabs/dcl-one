@@ -6383,9 +6383,27 @@ Invariants:
 - The re-armed claim checks `released_tx_hashes` before signing: a released
   transaction with a successful receipt is recorded again (`sent`) instead
   of sending another.
-- A NAME transfer's `error` row is re-armed only by a request for the same
-  `registrar`, `token_id` and `to_address`; another request with that key
-  is refused.
+- Every claim and keyless insert sets `write_ahead`: its transaction is
+  recorded before it is sent, so a `write_ahead` row still `pending` with no
+  `tx_hash` sent nothing. A claim with its key takes such a row over once its
+  `updated_at` is two minutes older than the claim's clock (the broker
+  purchase delay), setting `updated_at` to that clock in the same fenced
+  `UPDATE`: the earlier caller's record, failure mark and restore then match
+  no row, and of two concurrent takeovers only one matches. A row kept from
+  before the column (`write_ahead` false) may have been sent before its
+  record, so its `pending` is never taken over.
+- A prior row (`error`, or a stale `write_ahead` `pending`) is re-armed only
+  by a request naming the same transaction: for a NAME transfer the same
+  `registrar`, `token_id` and `to_address`, for an escrow action the same
+  `action`, `collection`, `token_id`, `buyer` and `escrow_address`. Another
+  request with that key is refused and sends nothing.
+- A keyless escrow action can never be claimed again. Each escrow reconcile
+  pass marks `error` up to 100 keyless `write_ahead` rows left `pending`
+  with no `tx_hash` for two minutes past the pass clock, fenced on those
+  same conditions, through `escrow_actions_keyless_pending_idx` (`id` where
+  `status = 'pending'` and `idempotency_key IS NULL`). That index holds only
+  in-flight keyless rows, so it stays nearly empty and costs one small
+  insert and delete per keyless action.
 
 Checkout writes `shop.usage_grants` on one more edge. The credits release
 worker (key `release:grant:{id}`) and the admin grant release (key

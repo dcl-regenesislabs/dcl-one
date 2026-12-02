@@ -1,9 +1,10 @@
 //! One round trip that claims an idempotency key before a broadcast:
 //! `claimed` when this call inserted the row, `rearmed` when a prior 'error'
-//! row (or, for a broker purchase, a stale 'pending' one; see
-//! [`claim_broker_purchase`]) was reset to 'pending', otherwise the pre-existing row's
-//! `status`/`tx_hash`. Both `None` with nothing claimed means another claim
-//! landed concurrently, read as in flight. `$now` is the request clock.
+//! row or a stale write-ahead 'pending' one (see [`PENDING_TAKEOVER_SECS`])
+//! was reset to 'pending', and the pre-existing row's `status`/`tx_hash` as
+//! they were before this call, so a re-armed claim reports its prior status.
+//! Both `None` with nothing claimed means another claim landed concurrently,
+//! read as in flight. `$now` is the request clock.
 //!
 //! Credits shares two SQL edges with the broker claim: the claim reads
 //! `credits.checkouts` (`FOR SHARE`, by the id in a `checkout:{id}:{line}`
@@ -37,6 +38,14 @@ pub struct EscrowActionClaim<'a> {
     pub chain_id: i64,
 }
 
+/// Claims an escrow action. Every claim this binary makes is `write_ahead`
+/// (its transaction is recorded before it is broadcast). A prior row is
+/// re-armed only for the same action, collection, token, buyer and escrow,
+/// so a key reused for another action never sends it under the old row:
+/// one marked `error`, or a `write_ahead` one left `pending` with no recorded
+/// `tx_hash` for [`PENDING_TAKEOVER_SECS`] (its caller stopped before
+/// recording, so nothing was sent). A row kept from before `write_ahead` may
+/// have been sent before its record, so a `pending` one is never taken over.
 pub async fn claim_escrow_action(
     pool: &PgPool,
     claim: &EscrowActionClaim<'_>,
@@ -45,13 +54,18 @@ pub async fn claim_escrow_action(
     sqlx::query_as(
         "WITH claim AS (\
            INSERT INTO shop.escrow_actions \
-           (idempotency_key, action, collection, token_id, buyer, escrow_address, chain_id, status, created_at, updated_at) \
-           VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $8) \
+           (idempotency_key, action, collection, token_id, buyer, escrow_address, chain_id, status, write_ahead, created_at, updated_at) \
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', true, $8, $8) \
            ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING \
            RETURNING id\
          ), rearm AS (\
-           UPDATE shop.escrow_actions SET status = 'pending', updated_at = $8 \
-           WHERE idempotency_key = $1 AND status = 'error' AND NOT EXISTS (SELECT 1 FROM claim) \
+           UPDATE shop.escrow_actions SET status = 'pending', write_ahead = true, updated_at = $8 \
+           WHERE idempotency_key = $1 AND NOT EXISTS (SELECT 1 FROM claim) \
+             AND (status = 'error' \
+                  OR (status = 'pending' AND write_ahead AND tx_hash IS NULL \
+                      AND updated_at < $8 - make_interval(secs => $9))) \
+             AND action = $2 AND collection IS NOT DISTINCT FROM $3 AND token_id IS NOT DISTINCT FROM $4 \
+             AND buyer IS NOT DISTINCT FROM $5 AND escrow_address IS NOT DISTINCT FROM $6 \
            RETURNING id\
          ) \
          SELECT EXISTS (SELECT 1 FROM claim) AS claimed, EXISTS (SELECT 1 FROM rearm) AS rearmed, \
@@ -67,6 +81,7 @@ pub async fn claim_escrow_action(
     .bind(claim.escrow_address)
     .bind(claim.chain_id)
     .bind(now)
+    .bind(f64::from(PENDING_TAKEOVER_SECS))
     .fetch_one(pool)
     .await
 }
@@ -88,12 +103,17 @@ pub struct BrokerPurchaseClaim<'a> {
     pub mana_usd_rate_wei: Option<&'a str>,
 }
 
-/// How long a broker claim may stay `pending` before a new caller may take
-/// it over: longer than one signing (estimate, nonce, fees) under the send
-/// lock. Taking over is safe at any age, because a transaction is sent only
-/// after its record, which is fenced on the claim's `status = 'pending'` and
-/// `updated_at`; the delay only spares an in-flight caller.
-pub const BROKER_PENDING_TAKEOVER_SECS: u32 = 120;
+/// How long a write-ahead claim (a broker purchase, an escrow action or a
+/// NAME transfer) may stay `pending` with no recorded transaction before a
+/// new caller may take it over: longer than one signing (estimate, nonce,
+/// fees) under the send lock. Taking over is safe at any age, because a
+/// transaction is sent only after its record, which is fenced on the claim's
+/// `status = 'pending'`, no `tx_hash` and `updated_at`; the delay only spares
+/// an in-flight caller.
+pub const PENDING_TAKEOVER_SECS: u32 = 120;
+
+/// [`PENDING_TAKEOVER_SECS`], under the name the broker uses.
+pub const BROKER_PENDING_TAKEOVER_SECS: u32 = PENDING_TAKEOVER_SECS;
 
 /// Claims a broker purchase. Every claim this binary makes is `write_ahead`:
 /// its transaction is recorded before it is broadcast, so a `write_ahead`
@@ -201,9 +221,12 @@ pub struct NameTransferClaim<'a> {
     pub chain_id: i64,
 }
 
-/// Claims a NAME transfer. An `error` row is re-armed only for the same
-/// registrar, token and recipient: the transfer is built from the request, so
-/// a key reused for another transfer must not send it under the old row.
+/// Claims a NAME transfer, `write_ahead` as [`claim_escrow_action`]. A prior
+/// row is re-armed only for the same registrar, token and recipient: the
+/// transfer is built from the request, so a key reused for another transfer
+/// must not send it under the old row. It is re-armed when `error`, or when
+/// `write_ahead` and left `pending` with no recorded `tx_hash` for
+/// [`PENDING_TAKEOVER_SECS`].
 pub async fn claim_name_transfer(
     pool: &PgPool,
     claim: &NameTransferClaim<'_>,
@@ -212,13 +235,16 @@ pub async fn claim_name_transfer(
     sqlx::query_as(
         "WITH claim AS (\
            INSERT INTO shop.name_transfers \
-           (idempotency_key, registrar, token_id, from_address, to_address, chain_id, status, created_at, updated_at) \
-           VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $7) \
+           (idempotency_key, registrar, token_id, from_address, to_address, chain_id, status, write_ahead, created_at, updated_at) \
+           VALUES ($1, $2, $3, $4, $5, $6, 'pending', true, $7, $7) \
            ON CONFLICT (idempotency_key) DO NOTHING \
            RETURNING id\
          ), rearm AS (\
-           UPDATE shop.name_transfers SET status = 'pending', updated_at = $7 \
-           WHERE idempotency_key = $1 AND status = 'error' AND NOT EXISTS (SELECT 1 FROM claim) \
+           UPDATE shop.name_transfers SET status = 'pending', write_ahead = true, updated_at = $7 \
+           WHERE idempotency_key = $1 AND NOT EXISTS (SELECT 1 FROM claim) \
+             AND (status = 'error' \
+                  OR (status = 'pending' AND write_ahead AND tx_hash IS NULL \
+                      AND updated_at < $7 - make_interval(secs => $8))) \
              AND registrar = $2 AND token_id = $3 AND to_address = $5 \
            RETURNING id\
          ) \
@@ -234,6 +260,7 @@ pub async fn claim_name_transfer(
     .bind(claim.to_address)
     .bind(claim.chain_id)
     .bind(now)
+    .bind(f64::from(PENDING_TAKEOVER_SECS))
     .fetch_one(pool)
     .await
 }

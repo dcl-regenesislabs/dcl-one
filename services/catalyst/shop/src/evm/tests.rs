@@ -7,6 +7,8 @@
 //! mirror envelope and the direct signer's raw transaction. One live check
 //! runs only with `ECONOMY_LIVE_RPC_URL`.
 
+mod takeover;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

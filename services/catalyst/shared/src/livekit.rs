@@ -556,10 +556,46 @@ fn recovery_participants(
         .collect()
 }
 
+fn active_participants(
+    body: &serde_json::Value,
+) -> Result<Vec<OccupancyParticipant>, RoomServiceError> {
+    let participants = recovery_participants(body)?;
+    Ok(participants
+        .into_iter()
+        .zip(inventory(body, "participants")?)
+        .filter(|(_, value)| {
+            value
+                .get("state")
+                .is_some_and(|state| state.as_str() == Some("ACTIVE") || state.as_i64() == Some(2))
+        })
+        .map(|(participant, _)| participant)
+        .collect())
+}
+
 #[cfg(test)]
 mod recovery_contract_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn authority_records_require_explicit_active_state() {
+        let participants = active_participants(&json!({"participants":[
+            {"identity":"active-name","sid":"PA_a","state":"ACTIVE"},
+            {"identity":"active-number","sid":"PA_b","state":2},
+            {"identity":"joining","sid":"PA_c","state":"JOINING"},
+            {"identity":"joined","sid":"PA_f","state":1},
+            {"identity":"departed","sid":"PA_d","state":"DISCONNECTED"},
+            {"identity":"unknown","sid":"PA_e"},
+        ]}))
+        .unwrap();
+        assert_eq!(
+            participants
+                .iter()
+                .map(|p| p.sid.as_str())
+                .collect::<Vec<_>>(),
+            ["PA_a", "PA_b"]
+        );
+    }
 
     #[test]
     fn complete_empty_is_distinct_from_invalid_and_duplicate_inventory() {
@@ -812,6 +848,25 @@ impl<'a> RoomServiceClient<'a> {
                     "ListParticipants",
                     room,
                     serde_json::json!({"room": room}),
+                    2 * 1024 * 1024,
+                )
+                .await?,
+        )
+    }
+
+    /// Bounded records explicitly marked ACTIVE. A caller using these as
+    /// authority must first establish that this API endpoint uses the live
+    /// room reader; filtering state does not make a stored inventory current.
+    pub async fn active_participants(
+        &self,
+        room: &str,
+    ) -> Result<Vec<OccupancyParticipant>, RoomServiceError> {
+        active_participants(
+            &self
+                .call_bounded(
+                    "ListParticipants",
+                    room,
+                    serde_json::json!({"room":room}),
                     2 * 1024 * 1024,
                 )
                 .await?,

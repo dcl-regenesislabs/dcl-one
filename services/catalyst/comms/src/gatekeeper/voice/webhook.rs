@@ -1,6 +1,7 @@
 //! Transactional voice transitions and snapshots for deferred media work.
 use super::*;
 use crate::gatekeeper::webhook::{EventKind, ValidatedEvent, durable};
+use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 
@@ -32,41 +33,88 @@ struct Plan {
     at: i64,
 }
 
+async fn lock_scopes(
+    conn: &mut PgConnection,
+    community: bool,
+    scopes: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    let query = if community {
+        "SELECT id FROM social.communities WHERE id=ANY($1) ORDER BY id FOR UPDATE"
+    } else {
+        "SELECT id FROM social.private_voice_chats WHERE id=ANY($1) ORDER BY id FOR UPDATE"
+    };
+    let mut rows = sqlx::query_scalar::<_, Uuid>(query)
+        .bind(scopes)
+        .fetch(conn);
+    while rows.try_next().await?.is_some() {}
+    Ok(())
+}
+
 async fn members_on(
     conn: &mut PgConnection,
     community: bool,
     scopes: &[Uuid],
 ) -> Result<Vec<Member>, sqlx::Error> {
-    if community {
-        let _: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM social.communities WHERE id=ANY($1) ORDER BY id FOR UPDATE",
-        )
-        .bind(scopes)
-        .fetch_all(&mut *conn)
-        .await?;
+    lock_scopes(conn, community, scopes).await?;
+    // Stream the initial snapshot and stop at its encoded payload budget. An
+    // oversized stored address is refused without transferring its full value.
+    let query = if community {
+        "SELECT community_id,CASE WHEN octet_length(address)<=$2 THEN address END,webhook_version FROM social.community_voice_chat_users WHERE community_id=ANY($1) ORDER BY community_id,address FOR UPDATE"
     } else {
-        let _: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM social.private_voice_chats WHERE id=ANY($1) ORDER BY id FOR UPDATE",
-        )
-        .bind(scopes)
-        .fetch_all(&mut *conn)
-        .await?;
-    }
-    let rows: Vec<(Uuid, String, Uuid)> = if community {
-        sqlx::query_as("SELECT community_id,address,webhook_version FROM social.community_voice_chat_users WHERE community_id=ANY($1) ORDER BY community_id,address FOR UPDATE")
-            .bind(scopes).fetch_all(conn).await?
-    } else {
-        sqlx::query_as("SELECT call_id,address,webhook_version FROM social.private_voice_chat_participants WHERE call_id=ANY($1) ORDER BY call_id,address FOR UPDATE")
-            .bind(scopes).fetch_all(conn).await?
+        "SELECT call_id,CASE WHEN octet_length(address)<=$2 THEN address END,webhook_version FROM social.private_voice_chat_participants WHERE call_id=ANY($1) ORDER BY call_id,address FOR UPDATE"
     };
-    Ok(rows
-        .into_iter()
-        .map(|(scope, address, version)| Member {
+    let mut rows = sqlx::query_as::<_, (Uuid, Option<String>, Uuid)>(query)
+        .bind(scopes)
+        .bind(durable::MAX_PAYLOAD_BYTES as i64)
+        .fetch(conn);
+    let mut members = Vec::new();
+    let mut bytes = 0;
+    while let Some((scope, address, version)) = rows.try_next().await? {
+        let address =
+            address.ok_or_else(|| sqlx::Error::Protocol("voice snapshot too large".into()))?;
+        let member = Member {
             scope,
             address,
             version,
-        })
-        .collect())
+        };
+        bytes += serde_json::to_vec(&member)
+            .map_err(|_| sqlx::Error::Protocol("voice snapshot encoding failed".into()))?
+            .len();
+        if bytes > durable::MAX_PAYLOAD_BYTES {
+            return Err(sqlx::Error::Protocol("voice snapshot too large".into()));
+        }
+        members.push(member);
+    }
+    Ok(members)
+}
+
+async fn members_match_on(
+    conn: &mut PgConnection,
+    community: bool,
+    scopes: &[Uuid],
+    members: &[Member],
+    address: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    lock_scopes(conn, community, scopes).await?;
+    let expected: Vec<Uuid> = members
+        .iter()
+        .filter(|m| scopes.contains(&m.scope) && address.is_none_or(|a| m.address == a))
+        .map(|m| m.version)
+        .collect();
+    // The server compares and locks current rows; a growing room never requires
+    // building a replacement plan or another unbounded client-side snapshot.
+    let query = if community {
+        "SELECT count(*)=$2 AND COALESCE(bool_and(webhook_version=ANY($3)),true) FROM (SELECT webhook_version FROM social.community_voice_chat_users WHERE community_id=ANY($1) AND ($4::text IS NULL OR address=$4) ORDER BY community_id,address FOR UPDATE) current"
+    } else {
+        "SELECT count(*)=$2 AND COALESCE(bool_and(webhook_version=ANY($3)),true) FROM (SELECT webhook_version FROM social.private_voice_chat_participants WHERE call_id=ANY($1) AND ($4::text IS NULL OR address=$4) ORDER BY call_id,address FOR UPDATE) current"
+    };
+    sqlx::query_scalar(query)
+        .bind(scopes)
+        .bind(crate::casts::len_i64(expected.len()))
+        .bind(expected)
+        .bind(address)
+        .fetch_one(conn)
+        .await
 }
 
 /// Called inside admission's room lock, before the receipt commits. External
@@ -109,12 +157,30 @@ pub(in crate::gatekeeper) async fn prepare_webhook_on(
         at: event.at,
     };
     if let Some(community) = community {
-        let rows:Vec<(String,bool,String,chrono::NaiveDateTime,chrono::NaiveDateTime,Option<String>)>=sqlx::query_as("SELECT address,is_moderator,status,joined_at,status_updated_at,sid FROM social.community_voice_chat_users WHERE community_id=$1 ORDER BY address FOR UPDATE")
-            .bind(community).fetch_all(&mut *conn).await?;
         if event.joined() {
             sqlx::query("UPDATE social.community_voice_chat_users SET status='connected',sid=$3,status_updated_at=$4 WHERE community_id=$1 AND address=$2")
                 .bind(community).bind(&p.voice_address).bind(&p.sid).bind(now_utc()).execute(&mut *conn).await?;
             return Ok(());
+        }
+        lock_scopes(conn, true, &[target]).await?;
+        let mut rows = Vec::new();
+        {
+            let mut stream = sqlx::query_as::<_,(Option<String>,bool,String,chrono::NaiveDateTime,chrono::NaiveDateTime,Option<String>)>("SELECT CASE WHEN octet_length(address)+COALESCE(octet_length(sid),0)<=$2 THEN address END,is_moderator,status,joined_at,status_updated_at,CASE WHEN octet_length(sid)<=$2 THEN sid END FROM social.community_voice_chat_users WHERE community_id=$1 ORDER BY address FOR UPDATE")
+                .bind(community).bind(durable::MAX_PAYLOAD_BYTES as i64).fetch(&mut *conn);
+            let mut bytes = 0;
+            while let Some((address, moderator, status, joined, updated, sid)) =
+                stream.try_next().await?
+            {
+                let address =
+                    address.ok_or_else(|| ApiError::http(503, "Voice snapshot too large"))?;
+                // Each eventual Member contains two serialized UUIDs (72 bytes)
+                // in addition to its address. Sid/status are temporary read cost.
+                bytes += 72 + address.len() + status.len() + sid.as_ref().map_or(0, String::len);
+                if bytes > durable::MAX_PAYLOAD_BYTES {
+                    return Err(ApiError::http(503, "Voice snapshot too large"));
+                }
+                rows.push((address, moderator, status, joined, updated, sid));
+            }
         }
         let leaving = rows.iter().find(|row| row.0 == p.voice_address);
         if let Some(row) = leaving
@@ -162,8 +228,12 @@ pub(in crate::gatekeeper) async fn prepare_webhook_on(
         }
     } else if event.joined() {
         // Lock calls before participants in the same order as direct admission.
-        let calls:Vec<Uuid>=sqlx::query_scalar("SELECT id FROM social.private_voice_chats WHERE id=$1 OR id IN(SELECT call_id FROM social.private_voice_chat_participants WHERE address=$2) ORDER BY id FOR UPDATE")
-            .bind(target).bind(&p.voice_address).fetch_all(&mut *conn).await?;
+        let limit = durable::MAX_PAYLOAD_BYTES / 36 + 1;
+        let calls:Vec<Uuid>=sqlx::query_scalar("SELECT id FROM social.private_voice_chats WHERE id=$1 OR id IN(SELECT call_id FROM social.private_voice_chat_participants WHERE address=$2) ORDER BY id LIMIT $3 FOR UPDATE")
+            .bind(target).bind(&p.voice_address).bind(limit as i64).fetch_all(&mut *conn).await?;
+        if calls.len() == limit {
+            return Err(ApiError::http(503, "Private call snapshot too large"));
+        }
         plan.scopes = calls;
         plan.members = members_on(conn, false, &plan.scopes).await?;
         let (interrupted, initial) = state.voice_db.config().sql_cutoffs();
@@ -227,38 +297,8 @@ pub(in crate::gatekeeper) async fn prepare_webhook_on(
 }
 
 async fn plan_current_on(conn: &mut PgConnection, plan: &Plan) -> Result<bool, sqlx::Error> {
-    let mut current = members_on(conn, plan.community, &plan.scopes).await?;
-    let mut expected = plan.members.clone();
-    if !plan.delete_rows && plan.status.is_some() {
-        current.retain(|m| m.address == plan.address);
-        expected.retain(|m| m.address == plan.address);
-    }
-    Ok(current == expected)
-}
-
-async fn reprepare(
-    state: &CommsState,
-    receipt: &durable::Receipt,
-    plan: &Plan,
-) -> Result<(), ApiError> {
-    let mut tx = durable::begin(&state.pool).await?;
-    let Some(session) = &receipt.session else {
-        return Ok(());
-    };
-    if session.is_current_on(&mut tx).await? {
-        durable::ensure_owned_on(&mut tx, receipt).await?;
-        // Preserve the old plan and attempts as evidence of possibly sent work.
-        sqlx::query("UPDATE social.livekit_webhook_effects SET effect=$2,completed=true WHERE event_id=$1 AND effect='voice_plan' AND payload->>'id'=$3")
-            .bind(&receipt.event.id).bind(format!("voice_plan_{}",plan.id)).bind(plan.id.to_string()).execute(&mut *tx).await?;
-        prepare_webhook_on(state, &mut tx, &receipt.event, Some(session)).await?;
-        tx.commit().await?;
-        return Err(ApiError::http(
-            503,
-            "Voice membership changed; current plan retained",
-        ));
-    }
-    tx.commit().await?;
-    Ok(())
+    let address = (!plan.delete_rows && plan.status.is_some()).then_some(plan.address.as_str());
+    members_match_on(conn, plan.community, &plan.scopes, &plan.members, address).await
 }
 
 pub(in crate::gatekeeper) async fn apply_webhook_plan(
@@ -272,58 +312,100 @@ pub(in crate::gatekeeper) async fn apply_webhook_plan(
     };
     let plan: Plan =
         serde_json::from_value(payload).map_err(|_| ApiError::internal("invalid voice plan"))?;
-    for (index, deletion) in plan.delete_rooms.iter().enumerate() {
-        let effect = format!("voice_delete_{}_{index}", plan.id);
+    let mut teardown_superseded = false;
+    for deletion in &plan.delete_rooms {
+        let effect = "voice_delete";
         // Dispatch authorization and membership validation share the room lock.
         let mut tx = durable::begin(&state.pool).await?;
-        let Some(session) = &receipt.session else {
-            return Ok(());
-        };
+        let completed: Option<bool> = sqlx::query_scalar("SELECT superseded FROM social.livekit_webhook_effects WHERE event_id=$1 AND effect=$2 AND completed")
+            .bind(&receipt.event.id).bind(effect).fetch_optional(&mut *tx).await?;
+        if let Some(superseded) = completed {
+            // Completion is a retained external fact. A later join can stop
+            // another dispatch or SQL cleanup, never erase that fact's handoff.
+            tx.commit().await?;
+            if superseded {
+                teardown_superseded = true;
+                break;
+            }
+            continue;
+        }
+        let session = receipt
+            .session
+            .as_ref()
+            .ok_or_else(|| ApiError::internal("voice plan has no session"))?;
         let mut rooms = vec![session.room.as_str(), deletion.room.as_str()];
         rooms.sort();
         rooms.dedup();
         for room in rooms {
             durable::lock_room(&mut tx, room).await?;
         }
-        if !session.is_current_on(&mut tx).await? {
-            tx.commit().await?;
-            return Ok(());
-        }
+        let current = session.is_current_on(&mut tx).await?;
         let revision: Option<i64> =
             sqlx::query_scalar("SELECT revision FROM social.livekit_webhook_rooms WHERE room=$1")
                 .bind(&deletion.room)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let snapshot = members_on(&mut tx, plan.community, &[deletion.scope]).await?;
-        let expected: Vec<_> = plan
-            .members
-            .iter()
-            .filter(|m| m.scope == deletion.scope)
-            .cloned()
-            .collect();
-        if revision != deletion.revision
-            || snapshot != expected
+        let snapshot_matches = members_match_on(
+            &mut tx,
+            plan.community,
+            &[deletion.scope],
+            &plan.members,
+            None,
+        )
+        .await?;
+        if !current
+            || revision != deletion.revision
+            || !snapshot_matches
             || !plan_current_on(&mut tx, &plan).await?
         {
+            durable::ensure_owned_on(&mut tx, receipt).await?;
+            durable::put_effect(&mut tx, &receipt.event.id, effect, &serde_json::json!({})).await?;
+            sqlx::query("UPDATE social.livekit_webhook_effects SET completed=true,superseded=true WHERE event_id=$1 AND effect=$2")
+                .bind(&receipt.event.id).bind(effect).execute(&mut *tx).await?;
             tx.commit().await?;
-            return reprepare(state, receipt, &plan).await;
+            teardown_superseded = true;
+            break;
         }
         // Keep this same transaction through attempt recording. It ends before RPC.
-        let attempt = durable::start_effect_on(&mut tx, receipt, &effect).await?;
+        let attempt = durable::start_effect_on(&mut tx, receipt, effect).await?;
         tx.commit().await?;
         if let Some(attempt) = attempt {
             super::lifecycle::delete_webhook_room(state, &deletion.room).await?;
-            durable::finish_effect(&state.pool, &receipt.event.id, &effect, attempt).await?;
+            durable::finish_effect(&state.pool, &receipt.event.id, effect, attempt).await?;
         }
     }
     // Rankings use their captured timestamp/count and stable event key. They do
     // not authorize any membership mutation and can retry independently.
-    if plan.community && plan.delete_rows && !plan.members.is_empty() {
-        let mut independent = receipt.clone();
-        independent.session = None;
-        if let Some(attempt) =
-            durable::start_effect(&state.pool, &independent, "voice_ranking", false).await?
-        {
+    if plan.community && plan.delete_rows && !plan.members.is_empty() && !teardown_superseded {
+        let mut tx = durable::begin(&state.pool).await?;
+        let session = receipt
+            .session
+            .as_ref()
+            .ok_or_else(|| ApiError::internal("voice plan has no session"))?;
+        // A completed authorized deletion remains a fact even if a join raced
+        // its response. Without that deletion, an old RoomDeleted observation
+        // must still match the captured membership before ending its ranking.
+        let deleted: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM social.livekit_webhook_effects WHERE event_id=$1 AND effect='voice_delete' AND completed AND NOT superseded)")
+            .bind(&receipt.event.id).fetch_one(&mut *tx).await?;
+        let current = deleted
+            || (session.room_current_on(&mut tx).await? && plan_current_on(&mut tx, &plan).await?);
+        durable::ensure_owned_on(&mut tx, receipt).await?;
+        let attempt = if current {
+            durable::start_effect_on(&mut tx, receipt, "voice_ranking").await?
+        } else {
+            durable::put_effect(
+                &mut tx,
+                &receipt.event.id,
+                "voice_ranking",
+                &serde_json::json!({}),
+            )
+            .await?;
+            sqlx::query("UPDATE social.livekit_webhook_effects SET completed=true,superseded=true WHERE event_id=$1 AND effect='voice_ranking'")
+                .bind(&receipt.event.id).execute(&mut *tx).await?;
+            None
+        };
+        tx.commit().await?;
+        if let Some(attempt) = attempt {
             let community_id = CommunityId::from_uuid(plan.target);
             let key = format!("community-streaming-ended-{}", receipt.event.id);
             let event = super::lifecycle::community_streaming_ended_event(
@@ -355,10 +437,6 @@ pub(in crate::gatekeeper) async fn apply_webhook_plan(
     };
     let applies = current && plan_current_on(&mut tx, &plan).await?;
     durable::ensure_owned_on(&mut tx, receipt).await?;
-    if current && !applies {
-        tx.commit().await?;
-        return reprepare(state, receipt, &plan).await;
-    }
     if applies {
         if plan.community {
             if plan.delete_rows {

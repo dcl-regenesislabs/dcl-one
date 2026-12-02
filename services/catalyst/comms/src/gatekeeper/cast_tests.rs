@@ -26,9 +26,8 @@ struct LiveKitFixture {
     fail_metadata: std::sync::atomic::AtomicBool,
     metadata_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     metadata_started: tokio::sync::Notify,
-    /// Connected participants per room: identity and join time (unix seconds).
-    participants: Mutex<HashMap<String, Vec<(String, i64)>>>,
-    participant_sids: Mutex<HashMap<(String, String), String>>,
+    /// Connected participants per room: identity, join time and physical SID.
+    participants: Mutex<HashMap<String, Vec<(String, i64, String)>>>,
     removed: Mutex<Vec<String>>,
     /// CreateIngress and CreateRoom answer 500 while set.
     fail_ingress: std::sync::atomic::AtomicBool,
@@ -63,18 +62,21 @@ impl LiveKitFixture {
     }
 
     fn join(&self, room: &str, identity: &str, joined_at: i64) {
-        self.participants
-            .lock()
-            .entry(room.to_owned())
-            .or_default()
-            .push((identity.to_owned(), joined_at));
+        self.join_session(room, identity, joined_at, &format!("PA_{}", Uuid::new_v4()));
+    }
+
+    fn join_session(&self, room: &str, identity: &str, joined_at: i64, sid: &str) {
+        let mut all = self.participants.lock();
+        let participants = all.entry(room.to_owned()).or_default();
+        participants.retain(|(id, _, _)| id != identity);
+        participants.push((identity.to_owned(), joined_at, sid.to_owned()));
     }
 
     fn connected(&self, room: &str) -> Vec<String> {
         self.participants
             .lock()
             .get(room)
-            .map(|p| p.iter().map(|(id, _)| id.clone()).collect())
+            .map(|p| p.iter().map(|(id, _, _)| id.clone()).collect())
             .unwrap_or_default()
     }
 
@@ -199,14 +201,13 @@ impl LiveKitFixture {
                 axum::routing::post(move |Json(body): Json<Value>| {
                     let room = body["room"].as_str().unwrap().to_owned();
                     let failing = f.fail_participants.load(Ordering::SeqCst);
-                    let sids = f.participant_sids.lock().clone();
                     let listed: Vec<Value> = f
                         .participants
                         .lock()
                         .get(&room)
                         .map(|p| {
                             p.iter()
-                                .map(|(id, at)| json!({"sid": sids.get(&(room.clone(), id.clone())).cloned().unwrap_or_else(|| format!("PA_{id}")), "identity": id, "metadata": "", "joinedAt": at.to_string()}))
+                                .map(|(id, at, sid)| json!({"sid": sid, "identity": id, "state":"ACTIVE", "metadata": "", "joinedAt": at.to_string()}))
                                 .collect()
                         })
                         .unwrap_or_default();
@@ -225,7 +226,7 @@ impl LiveKitFixture {
                     let identity = body["identity"].as_str().unwrap().to_owned();
                     let removed = (!g.fail_participants.load(Ordering::SeqCst)).then(|| {
                         if let Some(p) = g.participants.lock().get_mut(&room) {
-                            p.retain(|(id, _)| *id != identity);
+                            p.retain(|(id, _, _)| *id != identity);
                         }
                         g.removed.lock().push(identity);
                         Json(json!({}))
@@ -418,6 +419,7 @@ async fn harness_tuned(
         });
     }
     state.policy = Arc::new(policy);
+    state.settings.livekit_live_participants_api_url = Some(url.clone());
     state.livekit.api_url = url;
     tune(&mut state);
     let state = Arc::new(state);
@@ -3158,7 +3160,12 @@ async fn streamer_presenters_stay_bounded_and_follow_the_streamers_session() {
     let scene = genesis_scene();
     seed_genesis_place(&pool, &scene, None).await;
     let room = resolved_room(RealmId::Shared("main".into()), &scene.id, &scene.parcel);
-    let h = harness(pool.clone(), Some(room), PermissionDecision::Allowed, None).await;
+    let mut policy = land_policy(LandOperators {
+        owner: address_of(KEY),
+        ..Default::default()
+    });
+    policy.admin = PermissionDecision::Allowed;
+    let h = harness_with(pool.clone(), Some(room), policy, None).await;
     let key = seed_access(
         &pool,
         &scene.place_id,
@@ -3210,12 +3217,12 @@ async fn streamer_presenters_stay_bounded_and_follow_the_streamers_session() {
     // Through the LiveKit webhook: the old session of a full reconnect leaves
     // with DUPLICATE_IDENTITY and keeps the streamer; a real leave removes it,
     // and a rejoin with the live credential puts it back.
-    let event = |id: &str, sid: &str, kind: &str, at: i64, reason: Option<&str>| {
+    let event = |id: &str, kind: &str, sid: &str, at: i64, reason: Option<&str>| {
         let mut participant = json!({"sid": sid, "identity": streamer});
         if let Some(reason) = reason {
             participant["disconnectReason"] = json!(reason);
         }
-        json!({"id": id, "event": kind, "createdAt": at, "room": {"name": scene.room, "sid":"RM_cast"}, "participant": participant})
+        json!({"id": id, "event": kind, "createdAt": at, "room": {"name": scene.room,"sid":"RM_cast"}, "participant": participant})
     };
     let dispatch = crate::gatekeeper::webhook::dispatch_for_tests;
     let listed = |h: &Harness| {
@@ -3224,17 +3231,17 @@ async fn streamer_presenters_stay_bounded_and_follow_the_streamers_session() {
             .unwrap()
             .contains(&json!(streamer))
     };
-    h.livekit.join(&scene.room, &streamer, 99);
+    let current_sid = format!("PA_current_{}", tag());
+    let previous_sid = format!("PA_previous_{}", tag());
+    let next_sid = format!("PA_next_{}", tag());
     h.livekit
-        .participant_sids
-        .lock()
-        .insert((scene.room.clone(), streamer.clone()), "PA_current".into());
+        .join_session(&scene.room, &streamer, 99, &current_sid);
     dispatch(
         &h.state,
         &event(
             &format!("initial-{}", tag()),
-            "PA_current",
             "participant_joined",
+            &current_sid,
             99,
             None,
         ),
@@ -3245,8 +3252,8 @@ async fn streamer_presenters_stay_bounded_and_follow_the_streamers_session() {
         &h.state,
         &event(
             &format!("dup-{}", tag()),
-            "PA_old",
             "participant_left",
+            &previous_sid,
             100,
             Some("DUPLICATE_IDENTITY"),
         ),
@@ -3261,8 +3268,8 @@ async fn streamer_presenters_stay_bounded_and_follow_the_streamers_session() {
         &h.state,
         &event(
             &format!("left-{}", tag()),
-            "PA_current",
             "participant_left",
+            &current_sid,
             101,
             Some("CLIENT_INITIATED"),
         ),
@@ -3271,15 +3278,13 @@ async fn streamer_presenters_stay_bounded_and_follow_the_streamers_session() {
     .unwrap();
     assert!(!listed(&h), "a streamer that left is no longer a presenter");
     h.livekit
-        .participant_sids
-        .lock()
-        .insert((scene.room.clone(), streamer.clone()), "PA_rejoin".into());
+        .join_session(&scene.room, &streamer, 102, &next_sid);
     dispatch(
         &h.state,
         &event(
             &format!("join-{}", tag()),
-            "PA_rejoin",
             "participant_joined",
+            &next_sid,
             102,
             None,
         ),
@@ -3430,9 +3435,12 @@ async fn an_orphaned_reset_becomes_a_revocation_after_an_hour() {
 /// publisher is still connected.
 async fn revoked_publisher_joins(h: &Harness, sid: &str) -> (StatusCode, bool) {
     // A preview room: its joins write no scene metadata.
-    let room = "scene:preview:bafkreicast";
+    let room = format!(
+        "scene:preview:bafkreicast{}",
+        h.state.livekit.api_url.rsplit(':').next().unwrap()
+    );
     let identity = format!("stream:place:{0}:{0}", Uuid::nil());
-    participant_joins(h, room, &identity, json!({}), sid).await
+    participant_joins(h, &room, &identity, json!({}), sid).await
 }
 
 /// `identity` joins `room` as session `sid` with the token `attributes`, and
@@ -3445,13 +3453,14 @@ async fn participant_joins(
     attributes: Value,
     sid: &str,
 ) -> (StatusCode, bool) {
-    h.livekit.join(room, identity, 100);
-    h.livekit
-        .participant_sids
-        .lock()
-        .insert((room.to_owned(), identity.to_owned()), sid.to_owned());
-    let body = json!({"id": format!("{sid}:{identity}"), "event": "participant_joined",
-        "createdAt": 100, "room": {"name": room},
+    // Provider SIDs are unique across participants, not just this helper's sequence.
+    let sid = format!("{sid}_{}", identity.rsplit(':').next().unwrap());
+    h.livekit.join_session(room, identity, 100, &sid);
+    let mut event_hash = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&(room, &sid, identity), &mut event_hash);
+    let event_id = format!("EV_{:016x}", std::hash::Hasher::finish(&event_hash));
+    let body = json!({"id": event_id, "event": "participant_joined",
+        "createdAt": 100, "room": {"name": room, "sid":"RM_cast"},
         "participant": {"sid": sid, "identity": identity, "attributes": attributes}})
     .to_string();
     let jwt = crate::gatekeeper::webhook::test_support::webhook_jwt(
@@ -3464,8 +3473,8 @@ async fn participant_joins(
     (status, connected)
 }
 
-/// LiveKit orders two joins of one identity in one second by session id
-/// alone, so the join guard also runs on the join the other one supersedes.
+/// Distinct physical joins within one emission second both run the guard;
+/// opaque SID spelling supplies no lifecycle order.
 #[tokio::test]
 async fn a_superseded_join_of_a_revoked_publisher_is_refused() {
     let Some(pool) = scratch().await else { return };
@@ -4776,7 +4785,7 @@ async fn a_watcher_banned_since_its_token_is_refused_on_join() {
         .await
         .unwrap();
     for ((wallet, identity), stays) in watchers.iter().zip([true, false, false]) {
-        // The second join is the one LiveKit's order supersedes.
+        // Each SID is a new physical session, despite the equal emission second.
         for sid in ["PA_b", "PA_a"] {
             let attributes = json!({"dcl.castWatcher": wallet.as_str()});
             assert_eq!(
@@ -5212,10 +5221,7 @@ async fn manual_demotion_fences_admitted_and_physically_observed_pending_joins()
         presenter_join_receipt(&h.state, &room, &identity, "PA_A", Some("RM_cast"), 100).await;
     // B connected before the operator's edit, but its webhook has not arrived.
     h.livekit.join(&room, &identity, 101);
-    h.livekit
-        .participant_sids
-        .lock()
-        .insert((room.clone(), identity.clone()), "PA_B".into());
+    h.livekit.join_session(&room, &identity, 101, "PA_B");
     metadata::edit(&h.state, &room, &identity, false)
         .await
         .unwrap();
@@ -5269,10 +5275,7 @@ async fn manual_demotion_fences_admitted_and_physically_observed_pending_joins()
             .unwrap()
     );
     // A genuinely subsequent participant SID can regain the eligible grant.
-    h.livekit
-        .participant_sids
-        .lock()
-        .insert((room.clone(), identity.clone()), "PA_C".into());
+    h.livekit.join_session(&room, &identity, 101, "PA_C");
     let (c, c_attempt) =
         presenter_join_receipt(&h.state, &room, &identity, "PA_C", Some("RM_cast"), 102).await;
     metadata::rewrite(
@@ -5325,10 +5328,7 @@ async fn legacy_join_requires_observed_participant_and_leave_keeps_exact_binding
             .unwrap()
     );
     h.livekit.join(&room, &identity, 101);
-    h.livekit
-        .participant_sids
-        .lock()
-        .insert((room.clone(), identity.clone()), "PA_live".into());
+    h.livekit.join_session(&room, &identity, 101, "PA_live");
     let (joined, attempt) =
         presenter_join_receipt(&h.state, &room, &identity, "PA_live", None, 101).await;
     metadata::rewrite(

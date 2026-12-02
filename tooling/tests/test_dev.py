@@ -103,9 +103,11 @@ class DevTest(unittest.TestCase):
         for config in (self.config, {**self.config, 'profile': 'mirror'}):
             env = dev.runtime_env(config)
             self.assertEqual(env['LIVEKIT_HOST'], f'ws://127.0.0.1:{signaling}')
+            self.assertEqual(env['LIVEKIT_LIVE_PARTICIPANTS_API_URL'], f'http://127.0.0.1:{signaling}')
             self.assertEqual((env['LIVEKIT_API_KEY'], env['LIVEKIT_API_SECRET']), (key, secret))
             self.assertNotIn('LIVEKIT_ALLOW_DEV_CREDS', env)
         yaml = dev.livekit_yaml(self.config)
+        self.assertIn('api:\n  enable_psrpc_for_get_list_participants: true\n', yaml)
         for line in (f'port: {signaling}', f'  tcp_port: {tcp}', f'  udp_port: {udp}', '  - 127.0.0.1',
                      f'  {key}: {secret}', f'  api_key: {key}',
                      f"    - http://127.0.0.1:{self.config['port']}/comms-gatekeeper/livekit-webhook"):

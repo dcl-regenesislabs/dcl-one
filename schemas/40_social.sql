@@ -1587,22 +1587,23 @@ CREATE TABLE social.livekit_webhook_budget (
 CREATE TABLE social.livekit_webhook_rooms (
     room text PRIMARY KEY,
     sid text,
+    creation_time_ms bigint,
     event_at bigint NOT NULL,
-    revision bigint NOT NULL DEFAULT 0
+    revision bigint NOT NULL DEFAULT 0,
+    incarnation_revision bigint NOT NULL DEFAULT 0,
+    observation_revision bigint NOT NULL DEFAULT 0,
+    finished boolean NOT NULL DEFAULT false
 );
 CREATE TABLE social.livekit_webhook_sessions (
     identity_key text PRIMARY KEY,
     room text NOT NULL,
     participant_sid text NOT NULL,
+    joined_at_ms bigint,
     event_at bigint NOT NULL,
     left_room boolean NOT NULL,
-    event_id text NOT NULL
-);
-CREATE TABLE social.livekit_webhook_participants (
-    participant_sid text PRIMARY KEY,
-    identity_key text NOT NULL,
-    event_at bigint NOT NULL,
-    left_room boolean NOT NULL
+    event_id text NOT NULL,
+    incarnation_revision bigint NOT NULL DEFAULT 0,
+    observation_revision bigint NOT NULL DEFAULT 0
 );
 CREATE TABLE social.livekit_webhook_ingress (
     ingress_id text PRIMARY KEY,
@@ -1621,6 +1622,7 @@ CREATE TABLE social.livekit_webhook_events (
     retry_at timestamptz NOT NULL DEFAULT now(),
     created_at timestamptz NOT NULL DEFAULT now(),
     retain_until bigint NOT NULL,
+    -- Initial JSON text bytes plus reserved space for every deferred checkpoint.
     storage_bytes bigint NOT NULL,
     CONSTRAINT livekit_webhook_payload_bound CHECK (pg_column_size(payload) <= 524288)
 );
@@ -1628,8 +1630,6 @@ CREATE INDEX livekit_webhook_events_due_idx
     ON social.livekit_webhook_events (retry_at, event_id) WHERE NOT completed;
 CREATE INDEX livekit_webhook_events_retention_idx
     ON social.livekit_webhook_events(retain_until,event_id) WHERE completed;
-CREATE INDEX livekit_webhook_participants_identity_idx
-    ON social.livekit_webhook_participants(identity_key,event_at);
 CREATE TABLE social.livekit_webhook_effects (
     event_id text NOT NULL REFERENCES social.livekit_webhook_events(event_id) ON DELETE CASCADE,
     effect text NOT NULL,

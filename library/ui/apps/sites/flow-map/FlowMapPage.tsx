@@ -510,7 +510,10 @@ export default function FlowMapPage({
   const keyboardChip = useRef<HTMLElement | null>(null)
   const onTipChange = (id: string, open: boolean) => {
     if (open) setOpenTip(id)
-    else setOpenTip((current) => (current === id ? null : current))
+    else {
+      if (keyboardChip.current?.dataset.machineTip === id) keyboardChip.current = null
+      setOpenTip((current) => (current === id ? null : current))
+    }
   }
   function restoreFocusedTip(event: PointerEvent<HTMLElement>) {
     const chip = event.target
@@ -578,6 +581,9 @@ export default function FlowMapPage({
             className={styles.map}
             onFocus={(event) => {
               keyboardChip.current = event.target.matches(':focus-visible') ? event.target : null
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') keyboardChip.current = null
             }}
             onPointerOut={restoreFocusedTip}
           >

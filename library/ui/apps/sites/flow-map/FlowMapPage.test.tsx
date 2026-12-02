@@ -176,8 +176,30 @@ describe('FlowMapPage', () => {
       await user.keyboard('{Escape}')
       await user.unhover(screen.getByText('Session'))
       expect(screen.queryByRole('tooltip')).toBeNull()
+      await user.hover(screen.getByText('Session'))
+      await user.unhover(screen.getByText('Session'))
+      expect(screen.queryByRole('tooltip')).toBeNull()
       await user.tab()
       expect(screen.getByRole('tooltip')).toHaveTextContent('library/Session.tsx')
+    })
+
+    it('should keep a dismissed focused path closed until its chip is hovered or focused again', async () => {
+      const gate = screen.getAllByText('Gate')[0]!
+      const session = screen.getByText('Session')
+      await user.keyboard('{Escape}')
+      await user.hover(session)
+      expect(screen.getByRole('tooltip')).toHaveTextContent('library/Session.tsx')
+      await user.unhover(session)
+      expect(gate).toHaveFocus()
+      expect(screen.queryByRole('tooltip')).toBeNull()
+      await user.hover(gate)
+      expect(screen.getByRole('tooltip')).toHaveTextContent('library/Gate.tsx')
+      await user.unhover(gate)
+      expect(screen.queryByRole('tooltip')).toBeNull()
+      await user.tab()
+      await user.tab({ shift: true })
+      expect(gate).toHaveFocus()
+      expect(screen.getByRole('tooltip')).toHaveTextContent('library/Gate.tsx')
     })
 
     it('should distinguish chips with the same name in different sections', async () => {

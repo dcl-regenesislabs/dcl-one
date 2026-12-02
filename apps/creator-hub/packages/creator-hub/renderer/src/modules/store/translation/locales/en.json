@@ -2010,7 +2010,7 @@
           "paid": "Paid",
           "processing": "Processing",
           "not_eligible": "Not Eligible",
-          "not_eligible_tooltip": "Not enough activity in the cycle to reach the {amount} USDC minimum payout.",
+          "not_eligible_tooltip": "Not enough activity in the cycle to be eligible for rewards.",
           "usdc": "{amount} USDC",
           "view_transaction": "View transaction",
           "cycle_error": "Couldn't load this cycle."

@@ -472,7 +472,7 @@ describe('PayoutsTab', () => {
       fireEvent.mouseEnter(placeRow('Example Place A').getByText('Not Eligible'));
 
       expect((await screen.findByRole('tooltip')).textContent).toBe(
-        'Not enough activity in the cycle to reach the 5 USDC minimum payout.',
+        'Not enough activity in the cycle to be eligible for rewards.',
       );
     });
   });

@@ -2010,7 +2010,7 @@
           "paid": "Pagado",
           "processing": "Procesando",
           "not_eligible": "No elegible",
-          "not_eligible_tooltip": "No hubo suficiente actividad en el ciclo para alcanzar el pago mínimo de {amount} USDC.",
+          "not_eligible_tooltip": "No hubo suficiente actividad en el ciclo para ser elegible para recompensas.",
           "usdc": "{amount} USDC",
           "view_transaction": "Ver la transacción",
           "cycle_error": "No se pudo cargar este ciclo."

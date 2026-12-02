@@ -216,7 +216,8 @@ struct Claimed {
 /// One worker pass: bounded cleanup, then up to ten due rows of the
 /// configured channels, claimed one at a time (a short lease, `SKIP
 /// LOCKED`), operator actions first, and posted outside the claim
-/// transaction with a five-second budget; a failure backs off exponentially
+/// transaction with a five-second budget per request (two for a message
+/// refused with images); a failure backs off exponentially
 /// and a sixth failure stays exhausted, distinct from completion. Returns
 /// how many were delivered.
 pub(crate) async fn run_once(

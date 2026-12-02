@@ -5719,9 +5719,11 @@ pass in steady state; none on a pass that changes nothing.
 - Atomicity: new and updated notices commit with their page, world notices
   with the world upsert, the overwrite notice with the prune; the pass summary
   and the scene errors commit with the pass's last transaction. A pass that
-  fails after some pages committed loses its summary and its scene errors; the
-  next pass queues the errors again (their keys were never written), not the
-  summary.
+  fails after some pages committed loses its summary, its scene errors and its
+  overwrite notice (the parcels the pass covered are held in memory until its
+  prune). The next pass queues the errors again (their keys were never
+  written); it sees the committed places as unchanged, so it posts neither the
+  summary nor the overwrite.
 - Dedupe: `dedupe_key` (`new:<id>:<entity>`, `updated:<id>:<entity>`,
   `error:<entity>`, `invalid:<entity>`, `rejected:<entity>`, `errors:<hour>`,
   `overwritten:<pass start>`, `summary:<pass start>`, `failed:<instant>`) under

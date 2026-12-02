@@ -71,6 +71,9 @@ mod doctor {
             /// Tool names, or `all` for every missing or broken one. None lists the names and
             /// installs nothing.
             tools: Vec<String>,
+            /// Run each printed command without asking.
+            #[arg(long)]
+            yes: bool,
         },
     }
 
@@ -82,6 +85,7 @@ Make targets (Git Bash):
   make windoctor                        check every tool
   make windoctor-install DEPS=\"a b\"     install the named tools
   make windoctor-install DEPS=all       install every missing or broken tool
+  make windoctor-install DEPS=a YES=1   install without asking (install --yes)
   make windoctor-install                list the tool names, install nothing
 
 Status:
@@ -106,7 +110,7 @@ failed, 2 usage or manifest error.";
         let manifest = HostDependenciesManifest::load(&root_path)?;
         match cli.command {
             Subcommand::Check { selection } => check(&root_path, &manifest, &selection),
-            Subcommand::Install { tools } => install(&root_path, &manifest, &tools),
+            Subcommand::Install { tools, yes } => install(&root_path, &manifest, &tools, yes),
         }
     }
 
@@ -160,6 +164,9 @@ failed, 2 usage or manifest error.";
         /// `env-dir`: where the tool's installer puts `file`, so an unset `env` is reported as
         /// such, not as a missing tool.
         default_dir: Option<String>,
+        /// `env-dir`: the directory under `env` that must be on PATH; it holds the probe's
+        /// program.
+        bin_dir: Option<String>,
     }
 
     /// The manifest's `match`.
@@ -347,14 +354,44 @@ failed, 2 usage or manifest error.";
                     ProbeResult::Absent
                 };
             };
-            if !Path::new(&dir).join(file).is_file() {
+            // The variable may name `file` itself, as clang-sys accepts for libclang.dll.
+            let value = PathBuf::from(dir);
+            let dir = match value.file_name() {
+                Some(name)
+                    if value.is_file() && name.to_string_lossy().eq_ignore_ascii_case(file) =>
+                {
+                    value.parent().map_or(value.clone(), Path::to_path_buf)
+                }
+                _ => value,
+            };
+            if !dir.join(file).is_file() {
                 return ProbeResult::Unusable(format!("{variable} has no {file}"));
             }
-            if self.probe.is_some() {
-                self.run_probe(root_path)
-            } else {
-                ProbeResult::Version("present".into())
+            let Some(bin_dir) = &self.bin_dir else {
+                return match self.probe {
+                    Some(_) => self.run_probe(root_path),
+                    None => ProbeResult::Version("present".into()),
+                };
+            };
+            let program_dir = dir.join(bin_dir);
+            let on_path = env::var_os("PATH").is_some_and(|path| {
+                env::split_paths(&path).any(|entry| same_directory(&entry, &program_dir))
+            });
+            if !on_path {
+                return ProbeResult::Unusable(format!("{} is not on PATH", program_dir.display()));
             }
+            let Some(probe) = &self.probe else {
+                return ProbeResult::Version("present".into());
+            };
+            let mut words: Vec<String> = probe.split_whitespace().map(String::from).collect();
+            words[0] = program_dir
+                .join(format!("{}.exe", words[0]))
+                .to_string_lossy()
+                .into_owned();
+            version_of(
+                &words.iter().map(String::as_str).collect::<Vec<_>>(),
+                root_path,
+            )
         }
 
         /// The install command with its placeholders filled. None when there is none, or when the
@@ -383,8 +420,12 @@ failed, 2 usage or manifest error.";
         }
 
         fn hint_text(&self) -> String {
-            self.install_command()
-                .unwrap_or_else(|| self.expand_placeholders(&self.hint))
+            let hint = self.expand_placeholders(&self.hint);
+            match self.install_command() {
+                Some(command) if hint.is_empty() => command,
+                Some(command) => format!("{command}; {hint}"),
+                None => hint,
+            }
         }
     }
 
@@ -498,6 +539,7 @@ failed, 2 usage or manifest error.";
         root_path: &Path,
         manifest: &HostDependenciesManifest,
         names: &[String],
+        yes: bool,
     ) -> Result<ExitCode> {
         add_cargo_bin_to_path();
         let mut failed = false;
@@ -530,7 +572,7 @@ failed, 2 usage or manifest error.";
                 );
             }
             println!("  Command: {command}");
-            if !confirm("  Run it?") {
+            if !confirm("  Run it?", yes) {
                 println!("  Skipped.");
                 failed = true;
                 continue;
@@ -540,7 +582,7 @@ failed, 2 usage or manifest error.";
                     add_cargo_bin_to_path();
                     let (after, found) = host_dependency.status(root_path);
                     println!("  {}: {} ({found})", host_dependency.name, after.label());
-                    // A later install may need this tool (cargo, npm, corepack).
+                    // A later install may run this tool (cargo, npm, corepack) from PATH.
                     match after {
                         HostDependencyStatus::Installed => {}
                         HostDependencyStatus::Missing => {
@@ -549,11 +591,11 @@ failed, 2 usage or manifest error.";
                         }
                         HostDependencyStatus::Broken => {
                             println!(
-                                "  It installed {found}, but {} is required. {}",
+                                "  Still broken: {found} (required {}). {}",
                                 host_dependency.version_requirement().describe(),
                                 host_dependency.expand_placeholders(&host_dependency.hint)
                             );
-                            return Ok(ExitCode::FAILURE);
+                            failed = true;
                         }
                     }
                 }
@@ -604,12 +646,18 @@ failed, 2 usage or manifest error.";
         }
     }
 
-    fn confirm(question: &str) -> bool {
+    /// Without `yes`, only an answer typed in a terminal confirms.
+    fn confirm(question: &str, yes: bool) -> bool {
+        if yes {
+            println!("{question} yes (--yes)");
+            return true;
+        }
+        if !io::stdin().is_terminal() {
+            println!("{question} no: stdin is not a terminal; with the commands approved, rerun with --yes");
+            return false;
+        }
         print!("{question} [y/N] ");
         let _ = io::stdout().flush();
-        if !io::stdin().is_terminal() {
-            println!();
-        }
         let mut answer = String::new();
         if io::stdin().lock().read_line(&mut answer).is_err() {
             return false;
@@ -727,8 +775,15 @@ failed, 2 usage or manifest error.";
 
     fn cef_directory() -> Option<PathBuf> {
         if let Some(path) = env::var_os("CEF_PATH").filter(|path| !path.is_empty()) {
+            // No trailing separator: `"C:\cef\"` reaches install-cef.py as `C:\cef"`.
+            let path = path.to_string_lossy().into_owned();
+            let trimmed = path.trim_end_matches(['\\', '/']);
+            let path = PathBuf::from(if trimmed.ends_with(':') {
+                &path
+            } else {
+                trimmed
+            });
             // Absolute: one directory whatever the working directory.
-            let path = PathBuf::from(path);
             return Some(std::path::absolute(&path).unwrap_or(path));
         }
         home().map(|home| home.join(".local").join("share").join("cef"))
@@ -742,8 +797,14 @@ failed, 2 usage or manifest error.";
             return ProbeResult::Unusable(format!("{} has no archive.json", dir.display()));
         };
         match cef_archive_build(&archive) {
-            Some(build) => ProbeResult::Version(build.to_string()),
             None => ProbeResult::Unusable("archive.json names no CEF build".into()),
+            Some(build) if env::var_os("CEF_PATH").is_none_or(|path| path.is_empty()) => {
+                ProbeResult::Unusable(format!(
+                    "CEF_PATH is not set ({} holds {build})",
+                    dir.display()
+                ))
+            }
+            Some(build) => ProbeResult::Version(build.to_string()),
         }
     }
 
@@ -955,6 +1016,17 @@ failed, 2 usage or manifest error.";
         if let Ok(joined) = env::join_paths(std::iter::once(bin).chain(env::split_paths(&path))) {
             env::set_var("PATH", joined);
         }
+    }
+
+    /// Windows paths compare without case and without a trailing separator.
+    fn same_directory(left: &Path, right: &Path) -> bool {
+        let normalized = |path: &Path| {
+            path.to_string_lossy()
+                .replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_ascii_lowercase()
+        };
+        normalized(left) == normalized(right)
     }
 
     fn home() -> Option<PathBuf> {

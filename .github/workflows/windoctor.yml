@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Read the Rust and rust-script versions from tooling/versions.toml
+      - name: Read the Rust toolchain and rust-script from tooling/versions.toml
         id: versions
         shell: bash
         run: |
@@ -36,11 +36,15 @@ jobs:
           import tomllib
           tools = tomllib.load(open('tooling/versions.toml', 'rb'))['tools']
           print('rust=' + tools['rust']['version'])
+          print('rust_components=' + ','.join(tools['rust']['components']))
+          print('rust_targets=' + ','.join(tools['rust']['targets']))
           print('rust_script=' + tools['rust-script']['version'])
           EOF
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16
         with:
           toolchain: ${{ steps.versions.outputs.rust }}
+          components: ${{ steps.versions.outputs.rust_components }}
+          targets: ${{ steps.versions.outputs.rust_targets }}
       - name: Parse the wrapper
         shell: pwsh
         run: |
@@ -59,7 +63,7 @@ jobs:
       - name: Check the runner's preinstalled tools
         shell: powershell
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File tooling\windoctor.ps1 check git git-lfs git-bash python rustup msvc-build-tools windows-sdk cmake ninja chrome
+          powershell -NoProfile -ExecutionPolicy Bypass -File tooling\windoctor.ps1 check git git-lfs git-bash python rustup rust rust-script msvc-build-tools windows-sdk cmake ninja chrome
           exit $LASTEXITCODE
       # The runner lacks some tools, so the whole table is the result, not the exit code.
       - name: Check every tool through the wrapper

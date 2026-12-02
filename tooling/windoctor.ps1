@@ -22,9 +22,12 @@ function Get-ManifestString([string] $Tool, [string] $Key) {
     return [regex]::Replace($value, '\\(.)', '$1')
 }
 
+# `install --yes` also answers these.
+$assumeYes = $args -contains '--yes'
+
 function Install-Missing([string] $What, [string] $Command) {
     Write-Host "windoctor needs $What, which is not installed.`n  Command: $Command"
-    if ((Read-Host 'Run it? [y/N]') -notmatch '^(y|yes)$') {
+    if (-not $assumeYes -and (Read-Host 'Run it? [y/N]') -notmatch '^(y|yes)$') {
         [Console]::Error.WriteLine("windoctor: $What not installed")
         exit 1
     }

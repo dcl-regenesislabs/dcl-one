@@ -53,7 +53,13 @@ version = "3.12"
 match = "at-least"
 probe = "python --version"
 install = "winget install --id Python.Python.{version} -e"
-hint = "make runs python3: if `python3` opens the Microsoft Store, turn off its App execution alias"
+
+# The make targets run `python3`; the python.org installer ships only python.exe and py.exe.
+[tools.python3-command]
+areas = ["core"]
+version = "any"
+probe = "python3 --version"
+hint = "copy python.exe to python3.exe in its folder, and turn off the python3 App execution alias (Settings > Apps > Advanced app settings) so the Microsoft Store stub does not answer"
 
 [tools.node]
 areas = ["core", "sites", "e2e"]
@@ -117,7 +123,7 @@ areas = ["catalyst", "explorer"]
 version = "any"
 kind = "vswhere"
 requires = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
-install = "winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override \"--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended\""
+install = "winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override \"--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended\""
 hint = "an existing Visual Studio installation counts when it has the C++ build tools; without them, add Desktop development with C++ in the Visual Studio Installer (winget does not change an installed edition)"
 
 [tools.windows-sdk]
@@ -160,6 +166,7 @@ match = "major"
 kind = "env-dir"
 env = "FFMPEG_DIR"
 file = "bin/avcodec-60.dll"
+bin_dir = "bin"
 probe = "ffmpeg -version"
 hint = "unzip https://github.com/GyanD/codexffmpeg/releases/download/{version}/ffmpeg-{version}-full_build-shared.7z, set FFMPEG_DIR to its root and put its bin on PATH"
 
@@ -210,7 +217,7 @@ areas = ["explorer"]
 version = "139.0.40+g465474a+chromium-139.0.7258.139"
 kind = "cef"
 install = "python apps/bevy-explorer/install-cef.py \"{cef_dir}\""
-hint = "`just setup-cef` in rendering/bevy-explorer/source also exports it; set CEF_PATH for another directory"
+hint = "set CEF_PATH to the CEF directory; `just setup-cef` in rendering/bevy-explorer/source also fetches it"
 
 [tools.chrome]
 areas = ["explorer-web", "e2e"]

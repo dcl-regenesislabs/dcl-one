@@ -13,7 +13,7 @@
 - For tracked documentation, ADRs, agent instructions, comments and PR prose, apply the [public-prose rule](rendering/bevy-explorer/docs/guidelines/contributing.md#public-prose), including its pre-publication search.
 - Make focused edits; preserve other agents' work.
 - Top-level tool versions (toolchains and system tools) are written only in `tooling/versions.toml`, per the [tool versions ADR](docs/adr/2026-12-01-tool-versions-manifest.md); library dependencies stay in each workspace's own manifest and lockfile. Consumers still repeat some of these versions; a version change updates those copies in the same change.
-- When a build, test or tool fails because a tool is missing or at the wrong version: on Windows, run `make windoctor`, then, after the user approves, `make windoctor-install DEPS=<tool>`; on Linux and macOS, use the Nix development shell (`nix develop`, [development](docs/development.md)).
+- When a build, test or tool fails because a tool is missing or at the wrong version: on Windows, run `make windoctor`, show the user the install commands it prints, and after the user approves them run `make windoctor-install DEPS=<tool> YES=1`; on Linux and macOS, use the Nix development shell (`nix develop`, [development](docs/development.md)).
 - Before merging a PR or enabling auto-merge, follow [PR merge verification](docs/pr-merge-verification.md).
 
 For formal verification of LiveKit or networking decisions, or maintenance of

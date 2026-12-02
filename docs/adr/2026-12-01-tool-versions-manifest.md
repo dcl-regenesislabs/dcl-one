@@ -40,7 +40,8 @@ and its Windows install command.
   installs a missing tool after the user confirms the printed command. It is a single Rust file
   run through rust-script, with its direct dependencies (`anyhow`, `clap`, `serde`, `toml`) pinned
   exactly in its embedded manifest; without a lockfile, their own dependencies resolve at build
-  time.
+  time. A tool whose version is `any` (Git, just, wasm-pack, CMake, Chrome, ...) is deliberately
+  unpinned: its install takes the current release.
   Python is one of the tools it checks rather than its runtime, so a missing or older Python is
   reported instead of stopping the check.
 

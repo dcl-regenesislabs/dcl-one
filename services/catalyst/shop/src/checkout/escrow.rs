@@ -9,6 +9,7 @@ use crate::checkout::calls::{
     BrokerCall, build_reclaim, build_release, parse_address, parse_token_id,
 };
 use crate::checkout::claims::{EscrowActionClaim, claim_escrow_action};
+use crate::checkout::recorded::{self, Ledger};
 use crate::evm::SharedState;
 use crate::evm::errors::ApiError;
 use crate::evm::handlers::admin::require_admin;
@@ -180,7 +181,10 @@ async fn broadcast_action(
     let escrow_hex = format!("{escrow:#x}");
     let chain_id = chain_id_column(state.settings.collections_chain_id)?;
 
-    let tx_hash = match idem {
+    // The claim time fences this caller's record and failure mark: a row
+    // re-armed by another caller since then is not this caller's to send.
+    let claimed_at = crate::evm::now();
+    let id = match idem {
         Some(key) => {
             let claim = claim_escrow_action(
                 &state.pool,
@@ -193,7 +197,7 @@ async fn broadcast_action(
                     escrow_address: &escrow_hex,
                     chain_id,
                 },
-                crate::evm::now(),
+                claimed_at,
             )
             .await?;
 
@@ -216,7 +220,7 @@ async fn broadcast_action(
                                 action.as_str()
                             )));
                         }
-                        tracing::info!(idempotency_key = %key, action = action.as_str(), "re-arming errored escrow action for re-broadcast (prior attempt failed pre-broadcast; no NFT moved)");
+                        tracing::info!(idempotency_key = %key, action = action.as_str(), "re-arming errored escrow action (its prior transaction failed before its record or was released as dead)");
                     }
 
                     status => {
@@ -227,59 +231,43 @@ async fn broadcast_action(
                     }
                 }
             }
-
-            match signer.send_direct_call(call.to, call.data).await {
-                Ok(tx_hash) => {
-                    sqlx::query(
-                        "UPDATE shop.escrow_actions SET tx_hash = $2, status = 'sent', updated_at = timezone('UTC', now()) WHERE idempotency_key = $1",
-                    )
-                    .bind(key)
-                    .bind(&tx_hash)
-                    .execute(&state.pool)
-                    .await?;
-                    tx_hash
-                }
-                Err(e) => {
-                    if let Err(db) = sqlx::query(
-                        "UPDATE shop.escrow_actions SET status = 'error', updated_at = timezone('UTC', now()) WHERE idempotency_key = $1 AND status = 'pending'",
-                    )
-                    .bind(key)
-                    .execute(&state.pool)
-                    .await
-                    {
-                        tracing::error!(idempotency_key = %key, error = %db, "failed to mark escrow action 'error' after broadcast failure");
-                    }
-                    return Err(e);
-                }
-            }
+            recorded::id_of(&state.pool, Ledger::EscrowActions, key).await?
         }
+        // Without a key the row is inserted `pending` first, so the
+        // transaction is still recorded before it is sent.
         None => {
-            let tx_hash = signer.send_direct_call(call.to, call.data).await?;
-            sqlx::query(
+            sqlx::query_scalar(
                 "INSERT INTO shop.escrow_actions \
-                 (tx_hash, action, collection, token_id, buyer, escrow_address, chain_id, status, created_at, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, 'sent', $8, $8)",
+                 (action, collection, token_id, buyer, escrow_address, chain_id, status, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $7) RETURNING id",
             )
-            .bind(&tx_hash)
             .bind(action.as_str())
             .bind(collection_hex)
             .bind(token_id_text)
             .bind(buyer_hex)
             .bind(&escrow_hex)
             .bind(chain_id)
-            .bind(crate::evm::now())
-            .execute(&state.pool)
-            .await?;
-            tx_hash
+            .bind(claimed_at)
+            .fetch_one(&state.pool)
+            .await?
         }
     };
+    let tx_hash = recorded::send_recorded(
+        &state.pool,
+        signer,
+        Ledger::EscrowActions,
+        id,
+        claimed_at,
+        call,
+    )
+    .await?;
 
     tracing::info!(
         action = action.as_str(),
         tx_hash = %tx_hash,
         collection = %collection_hex,
         escrow = %escrow_hex,
-        "escrow action broadcast + recorded"
+        "escrow action recorded + broadcast"
     );
     Ok(tx_hash)
 }

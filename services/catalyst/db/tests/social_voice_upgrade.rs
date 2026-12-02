@@ -260,6 +260,8 @@ async fn populated_voice_notification_upgrade_preserves_facts_and_replays_its_le
             "0094_shop_historical_holdings",
             "0096_credits_revocation_recorded_sends",
             "0098_shop_curation_strict",
+            "0101_shop_escrow_name_recorded_sends",
+            "0102_fleet_host_authority",
             "0103_livekit_webhook_sessions",
         ])
         .collect();

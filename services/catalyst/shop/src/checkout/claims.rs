@@ -201,6 +201,9 @@ pub struct NameTransferClaim<'a> {
     pub chain_id: i64,
 }
 
+/// Claims a NAME transfer. An `error` row is re-armed only for the same
+/// registrar, token and recipient: the transfer is built from the request, so
+/// a key reused for another transfer must not send it under the old row.
 pub async fn claim_name_transfer(
     pool: &PgPool,
     claim: &NameTransferClaim<'_>,
@@ -216,6 +219,7 @@ pub async fn claim_name_transfer(
          ), rearm AS (\
            UPDATE shop.name_transfers SET status = 'pending', updated_at = $7 \
            WHERE idempotency_key = $1 AND status = 'error' AND NOT EXISTS (SELECT 1 FROM claim) \
+             AND registrar = $2 AND token_id = $3 AND to_address = $5 \
            RETURNING id\
          ) \
          SELECT EXISTS (SELECT 1 FROM claim) AS claimed, EXISTS (SELECT 1 FROM rearm) AS rearmed, \

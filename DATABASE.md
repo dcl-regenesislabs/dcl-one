@@ -7326,9 +7326,13 @@ ordinary visitor/admin lookups create no disabled pending row.
 
 The per-room projection row holds the current observed SID, desired and applied
 revisions, retry time, verification time and a UUID claim with expiry. The due
-index orders work by retry time and room name. An adopted successor deletes old
-presenter facts; the room row retains the fact that initial adoption already
-happened, so an old copied metadata array cannot initialize a successor.
+index orders work by retry time and room name. A successor authenticated by its
+room SID and exact ACTIVE participant observation deletes old presenter facts
+only after rechecking the captured projection SID/revision and shared webhook
+session under the room lock. Generic stored inventory can only initialize once
+or observe the same SID; missing or changed inventory never deletes grants.
+The room row retains the initial adoption boundary, so an old copied metadata
+array cannot initialize a successor.
 Historical room names remain represented; this is O(distinct adopted room names)
 plus the current incarnation's grants and manual-edit tombstones, not a claim
 that storage is bounded by currently connected rooms alone.
@@ -7348,7 +7352,12 @@ provider room names: O(R) temporary memory and O(R log R) local CPU. Full-pass
 age includes these reads and actual projection duration; it is not five seconds.
 At P replicas the observation load is P times those bounds, while SQL claims
 coalesce concurrent projection attempts. Matching fields require no provider
-write. The implementation uses the existing serve pool and no dedicated
+write. Current moderation fields are resolved before empty adoption and refreshed
+after claiming, since a claim wait may span a role edit. Demotion and successor
+proof add one capability-gated ACTIVE roster read within two seconds, proportional
+to room population under the shared transport response/record bounds. They hold
+no SQL checkout during that read; the successor rechecks projection and session
+facts in the subsequent transaction. The implementation uses the existing serve pool and no dedicated
 connection. Production pass-age and query-cost measurements remain required.
 
 Presenter edits, streamer mint/join/leave, credential cleanup, admin admission

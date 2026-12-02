@@ -388,7 +388,17 @@ async fn process_effects(state: &CommsState, receipt: &durable::Receipt) -> Resu
             && let Some(attempt) =
                 durable::start_effect(&state.pool, receipt, "metadata", false).await?
         {
-            let updated = super::moderation::maintenance::initialize_room(state, room, sid).await?;
+            let joined = event
+                .participant()
+                .filter(|_| event.joined())
+                .and_then(|p| {
+                    receipt
+                        .session
+                        .as_ref()
+                        .map(|proof| (proof, p.identity.as_str()))
+                });
+            let updated =
+                super::moderation::maintenance::initialize_room(state, room, sid, joined).await?;
             if let Some(updated) = updated.filter(|updated| sid == Some(updated.as_str())) {
                 state
                     .webhooks

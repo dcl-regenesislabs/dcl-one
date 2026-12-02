@@ -43,8 +43,8 @@ fn observed_presenters(info: &Value) -> Result<Vec<String>, ApiError> {
 }
 
 /// A provider observation may initialize only the SQL generation it started on.
-/// Only the first adoption imports metadata. A positively observed successor
-/// starts without its predecessor's grants, even if a late RPC copied the array.
+/// Only the first adoption imports metadata. Stored room inventory cannot
+/// replace an established incarnation or erase its grants.
 async fn adopt(
     pool: &PgPool,
     room: &str,
@@ -62,19 +62,18 @@ async fn adopt(
     .fetch_optional(&mut *tx)
     .await?;
     if current.as_deref() != Some(sid) {
-        if current.as_deref() != before {
+        if current.is_some() || current.as_deref() != before {
             return Err(unavailable());
         }
-        sqlx::query("INSERT INTO social.room_metadata_projection(room_name,room_sid) VALUES($1,$2) ON CONFLICT(room_name) DO UPDATE SET room_sid=$2,revision=room_metadata_projection.revision+1,applied_revision=-1,next_attempt_at=now(),claim_id=NULL,claim_until=NULL,verified_at=NULL")
-            .bind(room).bind(sid).execute(&mut *tx).await?;
-        sqlx::query("DELETE FROM social.room_presenters WHERE room_name=$1")
-            .bind(room)
-            .execute(&mut *tx)
-            .await?;
-        if current.is_none() {
-            sqlx::query("INSERT INTO social.room_presenters(room_name,room_sid,identity,enabled) SELECT $1,$2,value,true FROM unnest($3::text[]) WITH ORDINALITY AS seeds(value,n) ORDER BY n ON CONFLICT DO NOTHING")
-                .bind(room).bind(sid).bind(&seeds).execute(&mut *tx).await?;
-        }
+        sqlx::query(
+            "INSERT INTO social.room_metadata_projection(room_name,room_sid) VALUES($1,$2)",
+        )
+        .bind(room)
+        .bind(sid)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("INSERT INTO social.room_presenters(room_name,room_sid,identity,enabled) SELECT $1,$2,value,true FROM unnest($3::text[]) WITH ORDINALITY AS seeds(value,n) ORDER BY n ON CONFLICT DO NOTHING")
+            .bind(room).bind(sid).bind(&seeds).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     Ok(sid.to_owned())
@@ -100,21 +99,17 @@ pub(super) async fn observe(
         .await
         .map_err(|_| unavailable())?
     else {
-        if let Some(before) = before {
-            let mut tx = durable::begin(&state.pool).await?;
-            durable::lock_room(&mut tx, room).await?;
-            sqlx::query("DELETE FROM social.room_presenters p USING social.room_metadata_projection r WHERE p.room_name=r.room_name AND p.room_sid=r.room_sid AND r.room_name=$1 AND r.room_sid=$2")
-                .bind(room).bind(&before).execute(&mut *tx).await?;
-            sqlx::query("UPDATE social.room_metadata_projection SET revision=revision+1,next_attempt_at=now()+interval '60 seconds' WHERE room_name=$1 AND room_sid=$2")
-                .bind(room).bind(&before).execute(&mut *tx).await?;
-            tx.commit().await?;
+        // ListRooms is stored inventory, not a terminal incarnation fact.
+        // Keep established authority pending until an independently proved change.
+        if before.is_some() {
+            return Err(unavailable());
         }
         return Ok(None);
     };
     if expected_sid
         .is_some_and(|expected| Some(expected) != info.get("sid").and_then(Value::as_str))
     {
-        return Ok(None);
+        return Err(unavailable());
     }
     if before.is_none()
         && !initialize_empty
@@ -156,34 +151,96 @@ pub(crate) async fn is_presenter(
     Ok(allowed)
 }
 
-/// Observe a participant within one positively identified room incarnation.
-/// Autonomous joins may occur after this observation; the SQL edit also retains
-/// the admitted session boundary, without claiming a provider transaction.
+/// The endpoint declaration is required: the ordinary provider inventory may
+/// lag active sessions. Room incarnation authority comes from SQL/authenticated
+/// session facts, not from ListRooms around this observation.
 async fn physical_session(
     state: &CommsState,
     room: &str,
-    sid: &str,
     identity: &str,
 ) -> Result<Option<String>, ApiError> {
-    let participants = state
-        .room_service()
-        .list_participants(room)
-        .await
-        .map_err(|_| unavailable())?;
-    let info = state
-        .room_service()
-        .get_room_info(room)
-        .await
-        .map_err(|_| unavailable())?
-        .ok_or_else(unavailable)?;
-    if incarnation(&info)? != sid {
+    state.require_live_participant_reads()?;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        let participants = state
+            .room_service()
+            .active_participants(room)
+            .await
+            .map_err(|_| unavailable())?;
+        let key = super::webhook::identity_key(room, identity);
+        let mut matching = participants
+            .into_iter()
+            .filter(|p| super::webhook::identity_key(room, &p.identity) == key);
+        let participant = matching.next();
+        if matching.next().is_some() {
+            return Err(unavailable());
+        }
+        Ok(participant.map(|p| p.sid))
+    })
+    .await
+    .map_err(|_| unavailable())?
+}
+
+/// A signed initial webhook can precede any shared webhook authority. Therefore
+/// changing an established presenter incarnation always needs a fresh active PA
+/// observation, even when intake previously checked the session.
+pub(super) async fn prepare_join(
+    state: &CommsState,
+    proof: &WebhookSession,
+    identity: &str,
+) -> Result<bool, ApiError> {
+    let mut tx = durable::begin(&state.pool).await?;
+    if !proof.joined || !proof.is_current_on(&mut tx).await? {
+        return Ok(false);
+    }
+    let before: Option<(String, i64)> = sqlx::query_as(
+        "SELECT room_sid,revision FROM social.room_metadata_projection WHERE room_name=$1",
+    )
+    .bind(&proof.room)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((sid, _)) = &before
+        && proof.room_sid.is_none()
+    {
+        // A legacy receipt may reuse a grant's exact historical PA/RM binding,
+        // but the current room row alone cannot provide that missing evidence.
+        let bound: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM social.room_presenters WHERE room_name=$1 AND room_sid=$2 AND identity=$3 AND participant_sid=$4)")
+            .bind(&proof.room).bind(sid).bind(identity).bind(&proof.participant_sid).fetch_one(&mut *tx).await?;
+        if !bound {
+            return Err(unavailable());
+        }
+        tx.commit().await?;
+        return Ok(true);
+    }
+    tx.commit().await?;
+    let Some((previous_sid, revision)) = before else {
+        return Ok(true);
+    };
+    let next_sid = proof.room_sid.as_deref().ok_or_else(unavailable)?;
+    if previous_sid == next_sid {
+        return Ok(true);
+    }
+    if physical_session(state, &proof.room, identity)
+        .await?
+        .as_deref()
+        != Some(proof.participant_sid.as_str())
+    {
         return Err(unavailable());
     }
-    let participant = participants.into_iter().find(|p| p.identity == identity);
-    match participant {
-        Some(participant) if participant.sid.is_empty() => Err(unavailable()),
-        participant => Ok(participant.map(|participant| participant.sid)),
+    let mut tx = durable::begin(&state.pool).await?;
+    if !proof.is_current_on(&mut tx).await? {
+        return Ok(false);
     }
+    let changed = sqlx::query("UPDATE social.room_metadata_projection SET room_sid=$4,revision=revision+1,applied_revision=-1,next_attempt_at=now(),claim_id=NULL,claim_until=NULL,verified_at=NULL WHERE room_name=$1 AND room_sid=$2 AND revision=$3")
+        .bind(&proof.room).bind(&previous_sid).bind(revision).bind(next_sid).execute(&mut *tx).await?.rows_affected();
+    if changed != 1 {
+        return Err(unavailable());
+    }
+    sqlx::query("DELETE FROM social.room_presenters WHERE room_name=$1")
+        .bind(&proof.room)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// Manual edits retain a tombstone for the current session. Recovering its old
@@ -207,7 +264,7 @@ pub(super) async fn edit(
     let physical = if enabled {
         None
     } else {
-        physical_session(state, room, &sid, identity).await?
+        physical_session(state, room, identity).await?
     };
     let mut tx = durable::begin(&state.pool).await?;
     durable::lock_room(&mut tx, room).await?;
@@ -283,38 +340,36 @@ where
     F: FnOnce(Vec<String>) -> Vec<String>,
 {
     let proof = event.map(|(proof, _, _)| proof);
-    let Some(sid) = observe(state, room, proof.and_then(|p| p.room_sid.as_deref()), true).await?
-    else {
-        if let Some((proof, _, attempt)) = event {
-            let mut tx = durable::begin(&state.pool).await?;
-            durable::lock_room(&mut tx, room).await?;
-            // Successful absence/mismatched-SID observation proves this
-            // attempt cannot mutate the room it named; retry has no grant to add.
+    if let Some((proof, _, attempt)) = event {
+        let mut tx = durable::begin(&state.pool).await?;
+        if proof.room != room || !proof.is_current_on(&mut tx).await? {
             supersede(&mut tx, proof, attempt).await?;
             tx.commit().await?;
+            return Ok(());
+        }
+        tx.commit().await?;
+    }
+    let Some(sid) = observe(state, room, proof.and_then(|p| p.room_sid.as_deref()), true).await?
+    else {
+        if event.is_some() {
+            return Err(unavailable());
         }
         return Ok(());
-    };
-    let legacy_join_present = match event {
-        Some((proof, identity, _)) if proof.room_sid.is_none() && proof.joined => {
-            physical_session(state, room, &sid, identity)
-                .await?
-                .as_deref()
-                == Some(proof.participant_sid.as_str())
-        }
-        _ => true,
     };
     let mut tx = durable::begin(&state.pool).await?;
     durable::lock_room(&mut tx, room).await?;
     if let Some((proof, identity, attempt)) = event {
         let current = proof.room == room && proof.is_current_on(&mut tx).await?;
-        let legacy_leave_bound = if proof.room_sid.is_none() && !proof.joined {
+        let legacy_bound = if proof.room_sid.is_none() {
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM social.room_presenters WHERE room_name=$1 AND room_sid=$2 AND identity=$3 AND participant_sid=$4)")
                 .bind(room).bind(&sid).bind(identity).bind(&proof.participant_sid).fetch_one(&mut *tx).await?
         } else {
             true
         };
-        if !current || !legacy_join_present || !legacy_leave_bound {
+        if current && proof.joined && !legacy_bound {
+            return Err(unavailable());
+        }
+        if !current || !legacy_bound {
             supersede(&mut tx, proof, attempt).await?;
             tx.commit().await?;
             return Ok(());

@@ -26,6 +26,8 @@ struct LiveKitFixture {
     fail_metadata: std::sync::atomic::AtomicBool,
     metadata_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     metadata_started: tokio::sync::Notify,
+    participants_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    participants_started: tokio::sync::Notify,
     /// Connected participants per room: identity, join time and physical SID.
     participants: Mutex<HashMap<String, Vec<(String, i64, String)>>>,
     removed: Mutex<Vec<String>>,
@@ -211,7 +213,13 @@ impl LiveKitFixture {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    let gate = f.participants_gate.lock().take();
+                    let fixture = f.clone();
                     async move {
+                        if let Some(gate) = gate {
+                            fixture.participants_started.notify_one();
+                            gate.notified().await;
+                        }
                         if failing {
                             return Err(StatusCode::INTERNAL_SERVER_ERROR);
                         }
@@ -5106,7 +5114,32 @@ async fn presenter_facts_survive_two_replicas_restart_and_late_projection() {
         .room_sids
         .lock()
         .insert(room.clone(), "RM_successor".into());
-    metadata::project(&h.state, &room, None).await.unwrap();
+    assert!(metadata::project(&h.state, &room, None).await.is_err());
+    assert!(
+        metadata::is_presenter(&restarted, &room, "RM_cast", "first")
+            .await
+            .unwrap()
+    );
+    let identity = wallet().to_string();
+    h.livekit
+        .join_session(&room, &identity, 100, "PA_successor");
+    let (receipt, _) = presenter_join_receipt(
+        &h.state,
+        &room,
+        &identity,
+        "PA_successor",
+        Some("RM_successor"),
+        100,
+    )
+    .await;
+    crate::gatekeeper::moderation::maintenance::initialize_room(
+        &h.state,
+        &room,
+        Some("RM_successor"),
+        Some((receipt.session.as_ref().unwrap(), &identity)),
+    )
+    .await
+    .unwrap();
     assert!(
         metadata::list(&restarted, &room, "RM_successor")
             .await
@@ -5294,7 +5327,7 @@ async fn manual_demotion_fences_admitted_and_physically_observed_pending_joins()
 }
 
 #[tokio::test]
-async fn legacy_join_requires_observed_participant_and_leave_keeps_exact_binding() {
+async fn legacy_join_requires_established_binding_and_leave_keeps_exact_binding() {
     use crate::gatekeeper::{
         room_metadata as metadata,
         webhook::{ValidatedEvent, durable},
@@ -5308,7 +5341,7 @@ async fn legacy_join_requires_observed_participant_and_leave_keeps_exact_binding
     h.livekit.set_metadata(&room, json!({"presenters":[]}));
     let (absent, attempt) =
         presenter_join_receipt(&h.state, &room, &identity, "PA_absent", None, 100).await;
-    metadata::rewrite(
+    let unknown = metadata::rewrite(
         &h.state,
         &room,
         Some((absent.session.as_ref().unwrap(), &identity, attempt)),
@@ -5318,10 +5351,11 @@ async fn legacy_join_requires_observed_participant_and_leave_keeps_exact_binding
         },
     )
     .await
-    .unwrap();
+    .unwrap_err();
+    assert_eq!(unknown.code, 503);
     let superseded:bool=sqlx::query_scalar("SELECT superseded FROM social.livekit_webhook_effects WHERE event_id=$1 AND effect='cast_join'")
         .bind(&absent.event.id).fetch_one(&pool).await.unwrap();
-    assert!(superseded);
+    assert!(!superseded, "unknown historical binding remains pending");
     assert!(
         !metadata::is_presenter(&pool, &room, "RM_cast", &identity)
             .await
@@ -5330,7 +5364,7 @@ async fn legacy_join_requires_observed_participant_and_leave_keeps_exact_binding
     h.livekit.join(&room, &identity, 101);
     h.livekit.join_session(&room, &identity, 101, "PA_live");
     let (joined, attempt) =
-        presenter_join_receipt(&h.state, &room, &identity, "PA_live", None, 101).await;
+        presenter_join_receipt(&h.state, &room, &identity, "PA_live", Some("RM_cast"), 101).await;
     metadata::rewrite(
         &h.state,
         &room,
@@ -5528,5 +5562,221 @@ async fn presenter_order_and_automatic_pruning_do_not_accumulate_token_tombstone
     assert_eq!(
         metadata::list(&pool, &room, "RM_cast").await.unwrap(),
         vec!["first"]
+    );
+}
+
+#[tokio::test]
+async fn stored_room_absence_or_changed_sid_cannot_erase_presenter_authority() {
+    use crate::gatekeeper::room_metadata as metadata;
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let h = harness(pool.clone(), None, PermissionDecision::Allowed, None).await;
+    let room = format!("scene:preview:{}", tag());
+    h.livekit
+        .room_sids
+        .lock()
+        .insert(room.clone(), "RM_B".into());
+    h.livekit
+        .set_metadata(&room, json!({"presenters":["retained"]}));
+    metadata::observe(&h.state, &room, None, true)
+        .await
+        .unwrap();
+    h.livekit.rooms.lock().remove(&room);
+    assert_eq!(
+        metadata::project(&h.state, &room, None)
+            .await
+            .unwrap_err()
+            .code,
+        503
+    );
+    assert!(
+        metadata::is_presenter(&pool, &room, "RM_B", "retained")
+            .await
+            .unwrap()
+    );
+    h.livekit
+        .set_metadata(&room, json!({"presenters":["copied-old"]}));
+    h.livekit
+        .room_sids
+        .lock()
+        .insert(room.clone(), "RM_A".into());
+    assert_eq!(
+        metadata::project(&h.state, &room, None)
+            .await
+            .unwrap_err()
+            .code,
+        503
+    );
+    assert!(
+        metadata::is_presenter(&pool, &room, "RM_B", "retained")
+            .await
+            .unwrap()
+    );
+
+    // No webhook authority existed when the signed old A event arrived. Its
+    // valid proof alone cannot establish a successor to the existing B facts.
+    let identity = wallet().to_string();
+    h.livekit.join_session(&room, &identity, 101, "PA_B");
+    let (old, _) =
+        presenter_join_receipt(&h.state, &room, &identity, "PA_A", Some("RM_A"), 100).await;
+    let initialize = crate::gatekeeper::moderation::maintenance::initialize_room;
+    assert_eq!(
+        initialize(
+            &h.state,
+            &room,
+            Some("RM_A"),
+            Some((old.session.as_ref().unwrap(), &identity))
+        )
+        .await
+        .unwrap_err()
+        .code,
+        503
+    );
+    assert!(
+        metadata::is_presenter(&pool, &room, "RM_B", "retained")
+            .await
+            .unwrap()
+    );
+
+    // An actually active new PA plus its signed RM can establish C. The stored
+    // copied array is never imported over a previously established projection.
+    h.livekit.join_session(&room, &identity, 102, "PA_C");
+    let (new, _) =
+        presenter_join_receipt(&h.state, &room, &identity, "PA_C", Some("RM_C"), 102).await;
+    h.livekit
+        .room_sids
+        .lock()
+        .insert(room.clone(), "RM_C".into());
+    initialize(
+        &h.state,
+        &room,
+        Some("RM_C"),
+        Some((new.session.as_ref().unwrap(), &identity)),
+    )
+    .await
+    .unwrap();
+    assert!(
+        metadata::list(&pool, &room, "RM_C")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !metadata::is_presenter(&pool, &room, "RM_B", "retained")
+            .await
+            .unwrap()
+    );
+    assert_eq!(h.livekit.metadata(&room)["presenters"], json!([]));
+}
+
+#[tokio::test]
+async fn presenter_successor_rechecks_projection_and_session_after_active_observation() {
+    use crate::gatekeeper::room_metadata as metadata;
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    for session_changes in [false, true] {
+        let h = harness(pool.clone(), None, PermissionDecision::Allowed, None).await;
+        let room = format!("scene:preview:{}", tag());
+        let identity = wallet().to_string();
+        h.livekit
+            .room_sids
+            .lock()
+            .insert(room.clone(), "RM_B".into());
+        h.livekit
+            .set_metadata(&room, json!({"presenters":["retained"]}));
+        metadata::observe(&h.state, &room, None, true)
+            .await
+            .unwrap();
+        h.livekit.join_session(&room, &identity, 100, "PA_A");
+        let (first, _) =
+            presenter_join_receipt(&h.state, &room, &identity, "PA_A", Some("RM_A"), 100).await;
+        let proof = first.session.unwrap();
+        let gate = Arc::new(tokio::sync::Notify::new());
+        *h.livekit.participants_gate.lock() = Some(gate.clone());
+        let state = h.state.clone();
+        let candidate = identity.clone();
+        let attempt =
+            tokio::spawn(async move { metadata::prepare_join(&state, &proof, &candidate).await });
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            h.livekit.participants_started.notified(),
+        )
+        .await
+        .unwrap();
+        if session_changes {
+            h.livekit.join_session(&room, &identity, 101, "PA_B");
+            presenter_join_receipt(&h.state, &room, &identity, "PA_B", Some("RM_B"), 101).await;
+        } else {
+            metadata::edit(&h.state, &room, "later-edit", true)
+                .await
+                .unwrap();
+        }
+        gate.notify_one();
+        let result = attempt.await.unwrap();
+        if session_changes {
+            assert!(
+                !result.unwrap(),
+                "the previous session can no longer establish authority"
+            );
+        } else {
+            assert_eq!(
+                result.unwrap_err().code,
+                503,
+                "a changed projection invalidates the captured observation"
+            );
+            assert!(
+                metadata::is_presenter(&pool, &room, "RM_B", "later-edit")
+                    .await
+                    .unwrap()
+            );
+        }
+        assert!(
+            metadata::is_presenter(&pool, &room, "RM_B", "retained")
+                .await
+                .unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn unknown_live_read_capability_keeps_demotion_and_successor_pending() {
+    use crate::gatekeeper::room_metadata as metadata;
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let h = harness_tuned(pool.clone(), None, projection_policy(), None, |state| {
+        state.settings.livekit_live_participants_api_url = None;
+    })
+    .await;
+    let room = format!("scene:preview:{}", tag());
+    h.livekit
+        .set_metadata(&room, json!({"presenters":["retained"]}));
+    metadata::observe(&h.state, &room, None, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        metadata::edit(&h.state, &room, "retained", false)
+            .await
+            .unwrap_err()
+            .code,
+        503
+    );
+    let identity = wallet().to_string();
+    h.livekit.join_session(&room, &identity, 100, "PA_new");
+    let (receipt, _) =
+        presenter_join_receipt(&h.state, &room, &identity, "PA_new", Some("RM_new"), 100).await;
+    assert_eq!(
+        metadata::prepare_join(&h.state, receipt.session.as_ref().unwrap(), &identity)
+            .await
+            .unwrap_err()
+            .code,
+        503
+    );
+    assert!(
+        metadata::is_presenter(&pool, &room, "RM_cast", "retained")
+            .await
+            .unwrap()
     );
 }

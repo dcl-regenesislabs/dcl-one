@@ -416,7 +416,13 @@ pub(crate) async fn initialize_room(
     state: &CommsState,
     room: &str,
     expected_sid: Option<&str>,
+    joined: Option<(&super::super::webhook::durable::WebhookSession, &str)>,
 ) -> Result<Option<String>, ApiError> {
+    if let Some((proof, identity)) = joined
+        && !super::super::room_metadata::prepare_join(state, proof, identity).await?
+    {
+        return Ok(None);
+    }
     super::super::room_metadata::project(state, room, expected_sid).await
 }
 

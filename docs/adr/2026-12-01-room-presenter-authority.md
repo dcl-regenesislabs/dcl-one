@@ -37,27 +37,38 @@ explicit field-ownership agreement.
 On first adoption of an existing room, Comms initializes SQL presenter facts from
 that room's observed metadata. Adoption is serialized and conditional on the SQL
 incarnation observed before the provider lookup. Grants survive a serve restart
-within the same LiveKit room SID. A positively observed successor SID discards
-its predecessor's grants and starts without presenters, even if a delayed old
-metadata write copied the old array into it.
+within the same LiveKit room SID. Stored room inventory cannot replace that SID
+or erase its grants, including when ListRooms omits the room. Such observations
+leave projection pending.
+
+A successor needs an authenticated webhook room SID and a fresh read of that
+identity's exact ACTIVE participant SID from the configured live reader. Before
+this read Comms captures the current projection SID and revision; afterward it
+rechecks both and the webhook session under the shared room lock. Only then does
+it discard predecessor grants and establish the successor without presenters.
+An initial webhook receipt alone is insufficient: existing presenter authority
+can predate the webhook authority tables. This check runs before webhook metadata
+initialization. It does not require retaining every historical participant or
+room SID.
 
 Manual edits remember the admitted participant session and event under the same
 SQL room lock used by webhook admission. Demotion also retains a positively
-observed current provider participant SID, checked within matching room SID
-observations. This covers a participant whose join webhook has not yet arrived;
-the observation is not atomic with autonomous later provider joins. An unfinished original join cannot undo
+observed ACTIVE provider participant SID. The subsequent SQL edit must still
+match its captured incarnation. This covers a participant whose join webhook has
+not yet arrived; the observation is not atomic with autonomous later provider
+joins. An unfinished original join cannot undo
 a later demotion. A different physical participant SID may regain an eligible
 grant. Admin promotion initiated by token admission captures the identity's edit
 revision before its deferred authority lookup; a later manual edit wins. Failed
 or unprivileged lookups create no presenter grant.
 
 A legacy webhook without room SID does not acquire incarnation authority from
-whichever room happens to exist now. A legacy join verifies its participant SID
-in the observed room and stores that binding on the presenter fact. A legacy
-leave can remove only a fact already bound to that exact participant SID and
-incarnation. Positive absence or missing exact grant ownership supersedes the
-matching effect attempt; provider uncertainty retains work for retry. Neither
-path treats an empty SID or the latest unrelated room observation as evidence.
+whichever room happens to exist now. It may reuse an already established exact
+participant/incarnation binding. A legacy leave can remove only a fact bound to
+that session; an unknown join binding remains retryable. An obsolete shared
+session or missing exact leave grant supersedes the matching effect attempt.
+Provider uncertainty retains work. Neither an empty SID nor a stored room
+observation establishes a new binding.
 
 Streamer pruning retains connected streamers. Idle expired tokens are removed
 first, followed by the oldest idle entries when needed for the existing nominal
@@ -75,6 +86,14 @@ but cannot authorize a demoted presenter in serve. A command authorized before a
 later demotion may finish.
 
 ## Deployment and validation
+
+Live participant reads require the same endpoint declaration as webhook
+replacement admission: `LIVEKIT_LIVE_PARTICIPANTS_API_URL` must match the configured
+API endpoint, whose operator has verified the live PSRPC reader. Missing or
+mismatched capability returns retryable unavailable for demotion observations
+and successor establishment. Ordinary same-incarnation projection does not need
+that roster. The declaration does not remotely attest the server setting; see
+the [webhook authority decision](2026-12-01-durable-livekit-webhooks.md).
 
 Drain incompatible metadata writers before activating the SQL authority path.
 Initial adoption cannot recover presenter entries already lost before the

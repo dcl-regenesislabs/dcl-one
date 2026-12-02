@@ -7,6 +7,7 @@ import { useSearchParams } from "react-router";
 import type { ShopClient } from "@shop/api/shop";
 import { useSeo } from "../discovery/catalogue-document";
 import { useMarketplaceAccess } from "@dcl/one-ui/apps/shop/capabilities";
+import { isIapMode } from "@dcl/one-ui/apps/shop/iap";
 import NamesBrowse from "./NamesBrowse";
 import NamesPage, { type NamesPageProps } from "./NamesPage";
 import "./names.css";
@@ -25,7 +26,7 @@ export default function NamesHub(props: NamesHubProps) {
   const access = useMarketplaceAccess();
   const asked = params.get("section") === "resale";
   const resale = access === "on" && asked;
-  const iapMode = props.modal?.iapMode ?? params.get("view") === "mobile-iap";
+  const iapMode = props.modal?.iapMode ?? isIapMode();
   useSeo(resale || (asked && access === "pending") ? {} : CLAIM_SEO);
   if (asked && access === "pending") return <div className="shop-names" data-testid="names-pending" aria-busy="true" />;
   return (

@@ -42,6 +42,19 @@ describe("ShopCreditsChip", () => {
     });
   });
 
+  it("keeps credit purchases unavailable after navigating away from the mobile entry URL", () => {
+    balance.mockReturnValue({ data: { credits: 12 } });
+    window.history.replaceState({}, "", "/shop?view=mobile-iap");
+    const entry = render(<MemoryRouter><ShopCreditsChip /></MemoryRouter>);
+    expect(screen.getByLabelText("12 shop credits")).toBeVisible();
+    entry.unmount();
+
+    window.history.pushState({}, "", "/shop/items");
+    render(<MemoryRouter><ShopCreditsChip /></MemoryRouter>);
+    expect(screen.getByLabelText("12 shop credits")).toBeVisible();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
   describe("when a zero balance is loaded in the in-app purchase view", () => {
     beforeEach(() => {
       window.history.replaceState({}, "", "/?view=mobile-iap");

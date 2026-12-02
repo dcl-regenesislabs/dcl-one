@@ -20,6 +20,7 @@ import { RESUME_NAME_KEY } from "./resume";
 import type { EvmAddress } from "@shop/model/address";
 import type { PurchaseOffer } from "@shop/model/purchase";
 import { nameRegistration } from "@shop/payment/fixtures";
+import { isIapMode, resetIapModeCache } from "@dcl/one-ui/apps/shop/iap";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 
 const MANA = 10n ** 18n;
@@ -243,7 +244,15 @@ describe("the NAME buy dialog", () => {
   });
 
   it("in the iOS app's web view states the shortfall but sells no pack", async () => {
-    setup({ session: "web2", balanceCents: 1_000, path: "/shop/names?view=mobile-iap" });
+    resetIapModeCache();
+    onTestFinished(() => {
+      window.history.replaceState({}, "", "/");
+      resetIapModeCache();
+    });
+    window.history.replaceState({}, "", "/shop?view=mobile-iap");
+    expect(isIapMode()).toBe(true);
+    window.history.pushState({}, "", "/shop/names");
+    setup({ session: "web2", balanceCents: 1_000 });
     const dialog = await open();
     expect(await within(dialog).findByText(/You need/)).toHaveTextContent("You need 400 more Credits");
     expect(within(dialog).queryByRole("button", { name: "Buy Credits" })).toBeNull();

@@ -32,13 +32,16 @@ use common::{
     sets::SceneSets,
 };
 use console::{DoAddConsoleCommand, PendingConsoleResponses};
-use dcl_component::{proto_components::sdk::components::common::PointerEventType, SceneEntityId};
+use dcl_component::{
+    proto_components::sdk::components::common::{InputAction, PointerEventType},
+    SceneEntityId,
+};
 use input_manager::{InputManager, InputPriority};
 use scene_inspector::{parse_entity_id, SceneResolver};
 use scene_runner::{
     renderer_context::RendererSceneContext,
     update_scene::{
-        pointer_results::{PointerTarget, PointerTargetInfo},
+        pointer_results::{IaToCommon, PointerTarget, PointerTargetInfo},
         synthetic_pointer::{
             anchor_point, hover_entries, Anchor, Hold, HoverEntryReport, PointerEventLog,
             SyntheticAim, SyntheticPointer,
@@ -57,25 +60,28 @@ const DEFAULT_HOVER_FRAMES: u32 = 30;
 const DEFAULT_TIMEOUT_FRAMES: u32 = 600;
 /// The id a hit reports when it is no entity of the job's scene (an avatar, another scene).
 const FOREIGN_HIT: u32 = u32::MAX;
-/// The scene input actions `/click_entity --button` presses, by their SDK names in lowercase
-/// without the `IA_` prefix, in the SDK's order. `IA_ANY` matches any action in a scene's entry
-/// and is bound to no input, so it is not one.
-const BUTTONS: [(&str, CommonInputAction); 14] = [
-    ("pointer", CommonInputAction::IaPointer),
-    ("primary", CommonInputAction::IaPrimary),
-    ("secondary", CommonInputAction::IaSecondary),
-    ("forward", CommonInputAction::IaForward),
-    ("backward", CommonInputAction::IaBackward),
-    ("right", CommonInputAction::IaRight),
-    ("left", CommonInputAction::IaLeft),
-    ("jump", CommonInputAction::IaJump),
-    ("walk", CommonInputAction::IaWalk),
-    ("action_3", CommonInputAction::IaAction3),
-    ("action_4", CommonInputAction::IaAction4),
-    ("action_5", CommonInputAction::IaAction5),
-    ("action_6", CommonInputAction::IaAction6),
-    ("modifier", CommonInputAction::IaModifier),
-];
+
+/// The scene input action `/click_entity --button` presses: its SDK name in lowercase without
+/// the `IA_` prefix. `IA_ANY` matches any action in a scene's entry and is bound to no input, so
+/// it is refused.
+fn button_action(name: &str) -> Option<CommonInputAction> {
+    InputAction::from_str_name(&format!("IA_{}", name.to_uppercase()))
+        .filter(|action| *action != InputAction::IaAny && button_name(*action) == name)
+        .map(|action| action.to_common())
+}
+
+/// The names `--button` takes, in the SDK's order.
+fn button_names() -> Vec<String> {
+    (0..)
+        .map_while(InputAction::from_i32)
+        .filter(|action| *action != InputAction::IaAny)
+        .map(button_name)
+        .collect()
+}
+
+fn button_name(action: InputAction) -> String {
+    action.as_str_name()["IA_".len()..].to_lowercase()
+}
 
 mod machine;
 pub use machine::{
@@ -618,12 +624,11 @@ fn click_request(
         "up" => ClickKind::Up,
         other => return Answer::Failed(format!("unknown event `{other}`: use click, down or up")),
     };
-    let Some(&(_, action)) = BUTTONS.iter().find(|(name, _)| *name == command.button) else {
-        let names: Vec<_> = BUTTONS.iter().map(|(name, _)| *name).collect();
+    let Some(action) = button_action(&command.button) else {
         return Answer::Failed(format!(
             "unknown button `{}`: use one of {}",
             command.button,
-            names.join(", ")
+            button_names().join(", ")
         ));
     };
     let (binding, hud_holds) = if kind == ClickKind::Up {
@@ -941,23 +946,23 @@ mod tests {
     }
 
     #[test]
-    fn button_takes_every_bindable_sdk_input_action_by_its_lowercase_name() {
-        use dcl_component::proto_components::sdk::components::common::InputAction;
-        use scene_runner::update_scene::pointer_results::IaToDcl;
-
-        let sdk: Vec<String> = (0..)
-            .map_while(InputAction::from_i32)
-            .filter(|action| *action != InputAction::IaAny)
-            .map(|action| action.as_str_name()["IA_".len()..].to_lowercase())
-            .collect();
-        let names: Vec<String> = BUTTONS.iter().map(|(name, _)| name.to_string()).collect();
-        assert_eq!(names, sdk);
-        for (name, action) in BUTTONS {
-            assert_eq!(
-                action.to_dcl().as_str_name(),
-                format!("IA_{}", name.to_uppercase())
-            );
-        }
+    fn button_takes_each_sdk_input_action_by_its_lowercase_name_but_any() {
+        assert_eq!(
+            button_action("action_3"),
+            Some(CommonInputAction::IaAction3)
+        );
+        assert_eq!(
+            button_action("modifier"),
+            Some(CommonInputAction::IaModifier)
+        );
+        assert_eq!(button_action("any"), None);
+        assert_eq!(button_action("JUMP"), None);
+        assert_eq!(button_action("nope"), None);
+        let names = button_names();
+        assert_eq!(names.len(), 14);
+        assert_eq!(names.first().map(String::as_str), Some("pointer"));
+        assert!(!names.iter().any(|name| name == "any"));
+        assert!(names.iter().all(|name| button_action(name).is_some()));
     }
 
     #[test]

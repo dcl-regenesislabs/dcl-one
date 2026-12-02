@@ -13,6 +13,5 @@
 )
 SELECT coalesce(sum(d.sales),0)::bigint,coalesce(sum(d.volume),0)::text,
        coalesce(sum(d.creator_earnings),0)::text,
-       (coalesce(sum(d.venue_fees+d.store_fees),0) + coalesce((SELECT amount FROM name_income),0))::text,
-       coalesce(bool_or(d.unknown_splits>0),false)
+       (coalesce(sum(d.venue_fees+d.store_fees),0) + coalesce((SELECT amount FROM name_income),0))::text
 FROM days d

@@ -431,8 +431,19 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
     sqlx::query("INSERT INTO shop.mirror_state(mirror,network,source_url,last_complete_pass_at)
         SELECT mirror,net,'test',timezone('UTC',now()) FROM unnest(ARRAY['items','collections']) mirror CROSS JOIN unnest(ARRAY['ethereum','matic']) net")
         .execute(&db.pool).await.unwrap();
-    let (code, missing) = get_json(&app, "/v1/volume/all").await;
-    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{missing}");
+    let (code, partial) = get_json(&app, "/v1/volume/all").await;
+    assert_eq!(code, StatusCode::OK, "{partial}");
+    assert_eq!(partial["data"]["sales"], 2);
+    assert_eq!(
+        partial["data"]["volume"],
+        (U256::from(1) << 191usize).to_string()
+    );
+    sqlx::query(
+        "UPDATE shop.sale_publication SET generation=gen_random_uuid() WHERE network='ethereum'",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
     // An indirect fee collector and the store both earn protocol fees.
     // Venue and NAME burns remain in the burn bucket. The original gross
     // still includes the venue burn and never includes NAME registration.
@@ -1785,7 +1796,8 @@ async fn deep_sales_pages_keep_equal_timestamps_in_id_order_across_networks() {
     // list's 25,000-row paging window on a single network.
     sqlx::query(
         "INSERT INTO shop.mirror_state(mirror,network,source_url,last_complete_pass_at)
-        SELECT 'items',net,'test',timezone('UTC',now()) FROM unnest(ARRAY['ethereum','matic']) net",
+        SELECT mirror,net,'test',timezone('UTC',now()) FROM unnest(ARRAY['items','collections']) mirror
+        CROSS JOIN unnest(ARRAY['ethereum','matic']) net",
     )
     .execute(&db.pool)
     .await
@@ -3016,5 +3028,160 @@ async fn activity_reports_busy_and_failed_sales_and_keeps_the_other_role() {
             format!(r#"catalyst_shop_activity_partial_sales_total{{reason="{reason}"}} 1"#);
         assert!(rendered.lines().any(|line| line == series), "{rendered}");
     }
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn mediated_bids_share_the_seller_and_keep_proven_market_totals() {
+    use sale_fold::test_support::{Sale, insert, publish};
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let mut settings = index_settings(100, 20);
+    settings.sales_enabled = true;
+    let app = market_router(state_over(
+        db.pool.clone(),
+        "http://127.0.0.1",
+        settings,
+        false,
+    ));
+    let net = ChainNet::Matic;
+    let block = nft_index::deployments::Deployments::mainnet(net).start as i64 + 20;
+    for network in ChainNet::ALL {
+        publish(&db.pool, network, block).await;
+    }
+    let sale = Sale {
+        net,
+        block,
+        log: 1,
+        ordinal: 0,
+        time: 86400,
+        execution: "trade",
+        kind: "bid",
+        contract: CARL.into(),
+        item_id: None,
+        token_id: Some("42".into()),
+        price: "100".into(),
+        currency: None,
+        buyer: BOB.into(),
+        seller: Some(CARL.into()),
+    };
+    insert(&db.pool, &sale).await;
+    insert(
+        &db.pool,
+        &Sale {
+            log: 2,
+            price: "50".into(),
+            ..sale
+        },
+    )
+    .await;
+    let mana = crate::market::listings::mana_token(137).unwrap();
+    // Wrong currency and non-consideration cannot prove the seller. The first
+    // matching beneficiary can be known before the payment amount is repaired.
+    sqlx::query("INSERT INTO shop.sale_payment(network,block_number,log_index,ordinal,currency,gross,beneficiary,consideration)
+        VALUES ('matic',$1,1,0,'other',80,$4,true),('matic',$1,1,1,$2,100,$4,false),
+               ('matic',$1,1,2,$2,15,$3,true),('matic',$1,1,3,$2,5,$4,true)")
+        .bind(block).bind(mana).bind(ALICE).bind(DAVE).execute(&db.pool).await.unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    sale_fold::rollups(&mut conn, net, &[86400]).await.unwrap();
+    drop(conn);
+    let list = format!("/v1/sales?network=MATIC&seller={ALICE}");
+    let proceeds = format!("/v1/proceeds?network=MATIC&seller={ALICE}");
+    for path in [&list, &proceeds] {
+        let (code, body) = get_json(&app, path).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
+        assert_eq!(body["source"], "items-mirror", "{path}: {body}");
+    }
+    sqlx::query(
+        "INSERT INTO shop.mirror_state(mirror,network,source_url,last_complete_pass_at)
+        SELECT 'items',net,'test',timezone('UTC',now()) FROM unnest(ARRAY['ethereum','matic']) net",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let seller_paths = |seller: &str| {
+        [
+            format!("/v1/sales?network=MATIC&seller={seller}"),
+            format!("/v1/proceeds?network=MATIC&seller={seller}"),
+            format!("/v1/proceeds/summary?network=MATIC&seller={seller}"),
+        ]
+    };
+    for path in seller_paths(DAVE) {
+        let (code, body) = get_json(&app, &path).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
+        assert_eq!(body["source"], "collections-mirror", "{path}: {body}");
+    }
+    // Only the collection links DAVE to the second bid, whose beneficiary is unknown.
+    sqlx::query("INSERT INTO shop.collections(network,contract_address,chain_id,name,creator,owner,urn,
+        is_completed,is_approved,is_editable,created_at,updated_at,reviewed_at,mirrored_at)
+        VALUES('matic',$1,137,'Collection',$2,$2,'test:collection',true,true,false,1,1,1,timezone('UTC',now()))")
+        .bind(CARL).bind(DAVE).execute(&db.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO shop.mirror_state(mirror,network,source_url,last_complete_pass_at,chain_id)
+        VALUES('collections','matic','test',timezone('UTC',now()),137)",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    for path in seller_paths(DAVE) {
+        let (code, body) = get_json(&app, &path).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
+        assert_eq!(body["source"], "sales-index", "{path}: {body}");
+    }
+    for path in seller_paths(BOB).iter().take(2) {
+        let (code, body) = get_json(&app, path).await;
+        assert_eq!(code, StatusCode::OK, "{path}: {body}");
+        assert_eq!(body["total"], 0, "{path}: {body}");
+        assert_eq!(body["data"], json!([]), "{path}: {body}");
+    }
+    let (code, body) = get_json(&app, &list).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["data"][0]["seller"], ALICE);
+    let accounts: Vec<(String, i64, String, i64)> = sqlx::query_as(
+        "SELECT address,sales,gross_sold::text,unknown_proceeds FROM shop.sale_account_day WHERE sales>0")
+        .fetch_all(&db.pool).await.unwrap();
+    assert_eq!(accounts, [(ALICE.into(), 1, "100".into(), 1)]);
+    let firsts: Vec<String> = sqlx::query_scalar("SELECT seller FROM shop.sale_first_purchase")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(firsts, [ALICE]);
+    let (code, collectors) = get_json(&app, "/v1/rankings/collectors/all").await;
+    assert_eq!(code, StatusCode::OK, "{collectors}");
+    assert_eq!(
+        collectors["data"],
+        json!([{"id":BOB,"purchases":2,"spent":"150",
+        "creatorsSupported":1,"uniqueAndMythicItems":0}])
+    );
+    let (code, volume) = get_json(&app, "/v1/volume/all").await;
+    assert_eq!(code, StatusCode::OK, "{volume}");
+    assert_eq!(
+        volume["data"],
+        json!({"sales":2,"volume":"150","creatorsEarnings":"0","daoEarnings":"0"})
+    );
+    let (code, missing_split) = get_json(&app, &proceeds).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{missing_split}");
+    assert_eq!(missing_split["source"], "sales-index");
+    // Refold an obsolete first day with no sales. Only the payment beneficiary
+    // links this wallet to its surviving purchase on a different day.
+    sqlx::query(
+        "UPDATE shop.sale_first_purchase SET first_day=0 WHERE network='matic' AND seller=$1",
+    )
+    .bind(ALICE)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    sale_fold::rollups(&mut conn, net, &[0]).await.unwrap();
+    drop(conn);
+    let repaired: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT seller,first_day FROM shop.sale_first_purchase WHERE network='matic'",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(repaired, [(ALICE.to_owned(), 86400)]);
     db.drop().await;
 }

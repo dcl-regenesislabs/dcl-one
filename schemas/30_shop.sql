@@ -17450,6 +17450,18 @@ CREATE TABLE shop.sale_payment (
        REFERENCES shop.sale_execution ON DELETE CASCADE
 );
 CREATE INDEX sale_payment_read_beneficiary ON shop.sale_payment (network,beneficiary,block_number) WHERE consideration;
+-- A trade bid pays the first consideration beneficiary in the asset's currency.
+-- Keep the signer as evidence on sale_asset. The public seller can be unknown.
+CREATE FUNCTION shop.sale_seller(venue_kind text, asset_kind text, raw_seller text,
+    sale_network text, sale_block bigint, sale_log integer, sale_currency text)
+RETURNS TABLE (address text) LANGUAGE sql STABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN venue_kind='trade' AND asset_kind='bid' THEN (
+        SELECT p.beneficiary FROM shop.sale_payment p
+        WHERE (p.network,p.block_number,p.log_index,p.currency)=(sale_network,sale_block,sale_log,sale_currency)
+          AND p.consideration ORDER BY p.ordinal LIMIT 1
+    ) ELSE raw_seller END
+$$;
+
 CREATE TABLE shop.sale_payout (
     network text NOT NULL,
     block_number bigint NOT NULL,

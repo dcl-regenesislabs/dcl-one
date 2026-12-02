@@ -7969,6 +7969,108 @@ async fn the_order_book_reads_the_served_testnet_pair() {
 }
 
 #[tokio::test]
+async fn v1_item_key_pages_match_enrichment_before_pagination() {
+    use super::items::{ItemFilters, build_items_query};
+    let Some(db) = crate::test_db::OwnDatabase::create("item_page_keys").await else {
+        return;
+    };
+    let contract = contract_of(&tag(), 1);
+    for id in ["2", "10", "20"] {
+        seed_item_row(&db.pool, &contract, id, CREATOR).await;
+    }
+    super::trade_events::tests::publish_cursors(&db.pool).await;
+    let listed = item_listing(
+        &db.pool,
+        "MATIC",
+        137,
+        &contract,
+        "10",
+        "1000000000000000000",
+    )
+    .await;
+    let now = chrono::Utc::now().naive_utc();
+    let page = async |first: i64, skip: i64, search: Option<String>| {
+        let f = ItemFilters {
+            first: Some(first),
+            skip: Some(skip),
+            search,
+            ..Default::default()
+        };
+        let (sql, args) = build_items_query(&f, None, None, now, None, false);
+        sqlx::query_scalar_with::<_, serde_json::Value, _>(
+            sqlx::AssertSqlSafe(format!("SELECT to_jsonb(p) FROM ({sql}) p")),
+            args,
+        )
+        .fetch_all(&db.pool)
+        .await
+        .unwrap()
+    };
+    // Empty search adds no predicate or relevance rank, and exercises the
+    // original joined page, which also handles real collection name searches.
+    for (first, skip) in [(3, 0), (1, 1), (2, 2), (2, 3), (2, 100)] {
+        let reference = page(first, skip, Some(String::new())).await;
+        assert_eq!(page(first, skip, None).await, reference);
+    }
+    let rows = page(3, 0, None).await;
+    let keys: Vec<_> = rows
+        .iter()
+        .map(|r| r["item_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["2", "10", "20"]);
+    assert_eq!(rows[1]["trade_id"], listed);
+
+    for f in [
+        ItemFilters {
+            is_on_sale: Some(true),
+            ..Default::default()
+        },
+        ItemFilters {
+            sort_by: Some(super::items::ItemSortBy::RecentlyListed),
+            ..Default::default()
+        },
+    ] {
+        let f = ItemFilters {
+            first: Some(1),
+            ..f
+        };
+        let (sql, args) = build_items_query(&f, None, None, now, None, false);
+        let id: String = sqlx::query_scalar_with(
+            sqlx::AssertSqlSafe(format!("SELECT p.item_id FROM ({sql}) p")),
+            args,
+        )
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(id, "10");
+    }
+
+    // All sort columns tie between the two networks. Each page must enrich
+    // just the network it selected.
+    sqlx::query(
+        "INSERT INTO shop.items (network, contract_address, item_id, chain_id, item_type, urn, creator,
+             rarity, total_supply, max_supply, available, price, name, category, created_at, updated_at,
+             reviewed_at, mirrored_at)
+         SELECT 'ethereum', contract_address, item_id, 1, item_type, replace(urn, 'matic', 'ethereum'),
+             creator, rarity, total_supply, max_supply, available, price, 'Ethereum', category,
+             created_at, updated_at, reviewed_at, mirrored_at FROM shop.items WHERE item_id = 10",
+    ).execute(&db.pool).await.unwrap();
+    let eth = page(1, 1, None).await;
+    let matic = page(1, 2, None).await;
+    assert_eq!((eth.len(), matic.len()), (1, 1));
+    assert_eq!(eth[0]["network"], "ethereum");
+    assert!(eth[0]["trade_id"].is_null());
+    assert_eq!(matic[0]["network"], "matic");
+    assert_eq!(matic[0]["trade_id"], listed);
+    let (sql, args) = build_items_query(&ItemFilters::default(), None, None, now, None, true);
+    let total: i64 = sqlx::query_scalar_with(sqlx::AssertSqlSafe(sql), args)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(total, 4);
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn shop_feed_totals_survive_exact_and_past_end_offsets() {
     use super::shop::*;
     use sqlx::Row;

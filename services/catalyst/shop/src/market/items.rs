@@ -671,16 +671,15 @@ pub fn build_items_query(
     // An item's open listing is on the item's own network: the two networks'
     // contracts can share an address.
     const TRADE_LATERAL: &str = "LEFT JOIN LATERAL (SELECT * FROM unified_trades u WHERE u.type = 'public_item_order' AND u.contract_address_sent = items.contract_address AND u.item_id = items.item_id AND lower(u.network) = items.network ORDER BY u.id::text DESC LIMIT 1) ut ON TRUE";
+    let reads_trade = f.is_on_sale.is_some()
+        || f.min_price.is_some()
+        || f.max_price.is_some()
+        || catalog.is_some_and(|c| c.min_price_credits.is_some() || c.max_price_credits.is_some());
     if count_only {
         // The count carries no window and joins the open trade only when a
         // predicate reads it: the approved default page is then one
         // index-only scan of `items_approved_created_idx` (METRICS.md,
         // "Stage 5: market half", Q9).
-        let reads_trade = f.is_on_sale.is_some()
-            || f.min_price.is_some()
-            || f.max_price.is_some()
-            || catalog
-                .is_some_and(|c| c.min_price_credits.is_some() || c.max_price_credits.is_some());
         let reads_collection = f.search.is_some() || reads_trade;
         let collection = if reads_collection {
             "LEFT JOIN shop.collections c ON c.network = items.network AND c.contract_address = items.contract_address"
@@ -691,12 +690,31 @@ pub fn build_items_query(
         b.push(&format!(" SELECT COUNT(*)::int8 AS count FROM shop.items items {collection} {lateral} {where_clause}"));
         return (b.sql, b.args);
     }
-    let joins = format!(
-        "FROM shop.items items \
-         LEFT JOIN shop.collections c ON c.network = items.network AND c.contract_address = items.contract_address {TRADE_LATERAL}"
-    );
     let limit_p = b.bind_i64(clamp_first(f.first, DEFAULT_LIMIT));
     let offset_p = b.bind_i64(clamp_skip(f.skip));
+    let (from, tail) = if catalog.is_none()
+        && rate.is_none()
+        && !reads_trade
+        && f.search.is_none()
+        && f.sort_by != Some(ItemSortBy::RecentlyListed)
+    {
+        // Membership and ordering depend only on items. Resolve the trade
+        // and collection for the page, including its network in tied keys.
+        let order = format!("{order_by}, items.network ASC");
+        (
+            format!(
+                "FROM (SELECT items.network, items.contract_address, items.item_id FROM shop.items items \
+                 {where_clause} {order} LIMIT {limit_p} OFFSET {offset_p}) page \
+                 JOIN shop.items items USING (network, contract_address, item_id)"
+            ),
+            order,
+        )
+    } else {
+        (
+            "FROM shop.items items".to_string(),
+            format!("{where_clause} {order_by} LIMIT {limit_p} OFFSET {offset_p}"),
+        )
+    };
     // No `COUNT(*) OVER()`: the window made the planner materialize every
     // approved row before the LIMIT (41 ms, 24k buffers at 11k items); the
     // total is a second, key-only statement, and only when the page is full.
@@ -709,7 +727,7 @@ pub fn build_items_query(
                  COALESCE(to_timestamp(items.first_listed_at) AT TIME ZONE 'UTC', ut.created_at) AS first_listed_at, \
                  ut.beneficiary AS trade_beneficiary, ut.expires_at AS trade_expires_at, ut.trade_contract AS trade_contract, \
                  ut.amount_received::text AS trade_price{credits_column} \
-          {joins} {where_clause} {order_by} LIMIT {limit_p} OFFSET {offset_p}",
+          {from} LEFT JOIN shop.collections c ON c.network = items.network AND c.contract_address = items.contract_address {TRADE_LATERAL} {tail}",
         v3 = v3_minter_expr()
     ));
     (b.sql, b.args)

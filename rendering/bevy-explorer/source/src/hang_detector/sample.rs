@@ -1,7 +1,7 @@
 //! The main thread's stack, sampled from the watchdog thread while the main thread is stalled.
 //! Nothing the sample does while the main thread is stopped takes a lock or allocates, since the
-//! stopped thread may hold any lock; the stack is unwound and symbolized afterwards, on the
-//! watchdog thread.
+//! stopped thread may hold any lock. The stack is unwound on the watchdog thread, and symbolized
+//! there once the main thread runs again.
 //!
 //! - macOS, which keeps frame pointers: the watchdog signals the main thread, whose handler follows
 //!   the frame-pointer chain from the interrupted registers into a static buffer with plain loads
@@ -14,11 +14,13 @@
 use std::fmt::Write;
 
 /// The deepest stack a sample keeps.
+#[cfg(any(target_os = "macos", all(windows, target_arch = "x86_64")))]
 const MAX_FRAMES: usize = 128;
 
-/// The stack, one line per frame, innermost first. Each frame shows its function, or its module
-/// and offset when the binary has no symbol for it; `with_location` adds the file and line.
-pub fn symbolicate(ips: &[usize], with_location: bool) -> String {
+/// The stack, one line per frame, innermost first. Each frame shows its function with its file and
+/// line, or its module and offset when the binary has no symbol for it. Resolving takes the
+/// loader's locks, so it runs only once the main thread is running again.
+pub fn symbolicate(ips: &[usize]) -> String {
     let mut out = String::new();
     for (index, &ip) in ips.iter().enumerate() {
         let mut resolved = false;
@@ -28,10 +30,8 @@ pub fn symbolicate(ips: &[usize], with_location: bool) -> String {
             };
             resolved = true;
             let _ = write!(out, "{index:>3}: {name}");
-            if with_location {
-                if let (Some(file), Some(line)) = (symbol.filename(), symbol.lineno()) {
-                    let _ = write!(out, " at {}:{line}", file.display());
-                }
+            if let (Some(file), Some(line)) = (symbol.filename(), symbol.lineno()) {
+                let _ = write!(out, " at {}:{line}", file.display());
             }
             out.push('\n');
         });
@@ -43,6 +43,44 @@ pub fn symbolicate(ips: &[usize], with_location: bool) -> String {
         }
     }
     out
+}
+
+/// The stack as raw addresses on one line, for the log while the main thread is stalled, when
+/// resolving could block on a lock it holds; `executable` is this binary's name and load
+/// address, taken at start, which turn its frames into offsets.
+pub fn raw_frames(ips: &[usize], executable: Option<&(String, usize)>) -> String {
+    let mut out = match executable {
+        Some((name, base)) => format!("{name} at {base:#x}:"),
+        None => String::from("addresses:"),
+    };
+    for ip in ips {
+        let _ = write!(out, " {ip:#x}");
+    }
+    out
+}
+
+/// This binary's file name and load address.
+pub fn executable() -> Option<(String, usize)> {
+    module_of(executable as fn() -> Option<(String, usize)> as usize)
+}
+
+/// On arm64 macOS frame 1 is the link register, which still points into frame 0's function once
+/// that function has made a call; such a frame is dropped. Resolves symbols, so runs only once the
+/// main thread is running again.
+pub fn drop_stale_link(ips: &mut Vec<usize>) {
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) || ips.len() < 2 {
+        return;
+    }
+    let function_start = |ip: usize| {
+        let mut start = None;
+        backtrace::resolve(ip as *mut std::ffi::c_void, |symbol| {
+            start = start.or(symbol.addr().map(|addr| addr as usize));
+        });
+        start
+    };
+    if function_start(ips[0]).is_some_and(|start| Some(start) == function_start(ips[1])) {
+        ips.remove(1);
+    }
 }
 
 /// The file name of the module holding `ip`, and the module's load address.
@@ -83,11 +121,6 @@ fn module_of(ip: usize) -> Option<(String, usize)> {
     let path = String::from_utf16_lossy(&path[..len.min(path.len())]);
     let name = path.rsplit(['\\', '/']).next()?.to_owned();
     Some((name, base as usize))
-}
-
-#[cfg(not(any(unix, windows)))]
-fn module_of(_ip: usize) -> Option<(String, usize)> {
-    None
 }
 
 #[cfg(target_os = "macos")]

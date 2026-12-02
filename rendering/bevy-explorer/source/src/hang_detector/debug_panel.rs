@@ -18,7 +18,6 @@ pub(super) struct HangDebugPanelPlugin;
 impl Plugin for HangDebugPanelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HangHistory>()
-            .insert_non_send_resource(MainThreadOnly)
             .add_systems(Update, record_hangs_system)
             .add_console_command::<HangStateCommand, _>(hang_state)
             .add_preview_console_command::<HangCommand, _>(hang)
@@ -55,9 +54,6 @@ fn record_hangs_system(mut hangs: EventReader<MainLoopHang>, mut history: ResMut
     }
 }
 
-/// Keeps `/hang` on the main thread, which the watchdog samples.
-struct MainThreadOnly;
-
 /// Block the main thread, so the hang detector reports a hang.
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/hang")]
@@ -66,7 +62,11 @@ struct HangCommand {
     seconds: f32,
 }
 
-fn hang(mut cmd: ConsoleCommand<HangCommand>, _: NonSend<MainThreadOnly>) {
+/// Takes `NonSendMarker` to run on the main thread, which the watchdog samples.
+fn hang(
+    mut cmd: ConsoleCommand<HangCommand>,
+    _main_thread: Option<NonSend<bevy::app::NonSendMarker>>,
+) {
     let Some(Ok(HangCommand { seconds })) = cmd.take() else {
         return;
     };

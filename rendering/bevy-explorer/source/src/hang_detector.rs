@@ -1,8 +1,9 @@
 //! The desktop hang detector. A watchdog thread polls the main loop's heartbeat every 250 ms
 //! and, while it stalls, captures the main thread's stack at 2.5 s, 3.75 s and 5 s, and on
-//! Windows a minidump of the process at the first of them. When the loop runs again the hang is reported once, as an
-//! `Explorer Error` of type `Hang`, and sent as [`MainLoopHang`]. Each capture is also logged, so
-//! a hang the process never comes back from reaches the next run's crash report through the log.
+//! Windows a minidump of the process at the first of them. When the loop runs again the hang is
+//! reported once, as an `Explorer Error` of type `Hang`, and sent as [`MainLoopHang`]. Each
+//! capture is also logged as one line of raw addresses, so a hang the process never comes back
+//! from reaches the next run's crash report through the log.
 
 mod debug_panel;
 mod minidump;
@@ -50,11 +51,13 @@ impl Plugin for HangDetectorPlugin {
             }
         };
         let watched = shared.clone();
+        let sampler = main_thread.ok_or_else(|| sampling_error.clone().unwrap_or_default());
+        let executable = sample::executable();
         if let Err(e) = std::thread::Builder::new()
             .name("hang-watchdog".to_owned())
-            .spawn(move || run_watchdog(&watched, main_thread.as_ref()))
+            .spawn(move || run_watchdog(&watched, sampler.as_ref(), executable.as_ref()))
         {
-            warn!("the hang watchdog did not start: {e}");
+            error!("the hang watchdog did not start: {e}");
             return;
         }
         app.insert_resource(HangDetector {
@@ -120,7 +123,11 @@ struct RawCapture {
     minidump: Option<Result<PathBuf, String>>,
 }
 
-fn run_watchdog(shared: &Shared, main_thread: Option<&MainThread>) {
+fn run_watchdog(
+    shared: &Shared,
+    sampler: Result<&MainThread, &String>,
+    executable: Option<&(String, usize)>,
+) {
     minidump::remove_old();
     let mut watch = Watch::default();
     let mut last_beat = 0;
@@ -147,7 +154,7 @@ fn run_watchdog(shared: &Shared, main_thread: Option<&MainThread>) {
                 // dump suspends every thread of the hung process
                 let write_dump = captures.is_empty() && hangs < MAX_REPORTS_PER_RUN;
                 let started = Instant::now();
-                captures.push(capture(threshold, main_thread, write_dump));
+                captures.push(capture(threshold, sampler, executable, write_dump));
                 // the capture's time is stall time only if the loop is still stalled
                 if shared.beats.load(Ordering::Relaxed) == last_beat {
                     watch.extend_stall(started.elapsed());
@@ -162,7 +169,10 @@ fn run_watchdog(shared: &Shared, main_thread: Option<&MainThread>) {
                     .into_iter()
                     .map(|raw| Capture {
                         threshold: raw.threshold,
-                        stack: raw.ips.map(|ips| sample::symbolicate(&ips, true)),
+                        stack: raw.ips.map(|mut ips| {
+                            sample::drop_stale_link(&mut ips);
+                            sample::symbolicate(&ips)
+                        }),
                         minidump: raw.minidump,
                     })
                     .collect();
@@ -177,19 +187,22 @@ fn run_watchdog(shared: &Shared, main_thread: Option<&MainThread>) {
     }
 }
 
-/// Samples the main thread and logs its stack as function names only, then, when `write_dump`,
-/// writes a minidump and logs its file name. The stack is logged first: an in-process dump can
-/// deadlock, and the log is what reaches the next run's crash report then.
-fn capture(threshold: Duration, main_thread: Option<&MainThread>, write_dump: bool) -> RawCapture {
-    let ips = match main_thread {
-        Some(main_thread) => main_thread.sample(),
-        None => Err("stack sampling is unavailable".to_owned()),
-    };
+/// Samples the main thread and logs its stack as raw addresses, then, when `write_dump`, writes
+/// a minidump and logs its file name. Nothing here resolves symbols, which takes locks the stalled
+/// thread may hold; the stack is logged before the dump, which can deadlock in process, since the
+/// log is what reaches the next run's crash report then.
+fn capture(
+    threshold: Duration,
+    sampler: Result<&MainThread, &String>,
+    executable: Option<&(String, usize)>,
+    write_dump: bool,
+) -> RawCapture {
+    let ips = sampler.map_err(String::clone).and_then(MainThread::sample);
     let seconds = threshold.as_secs_f32();
     match &ips {
         Ok(ips) => warn!(
-            "the main loop has not responded for {seconds:.2} s; main thread:\n{}",
-            sample::symbolicate(ips, false)
+            "the main loop has not responded for {seconds:.2} s; main thread {}",
+            sample::raw_frames(ips, executable)
         ),
         Err(e) => warn!("the main loop has not responded for {seconds:.2} s; no stack: {e}"),
     }

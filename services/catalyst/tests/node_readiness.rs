@@ -83,7 +83,8 @@ async fn node_readiness_uses_the_configured_services_on_a_real_replica() {
     for standalone in [true, false] {
         let (mut cmd, base) = serve_command(&db, &root);
         let url = format!("{base}/health");
-        cmd.env("SERVE_UNSYNCED", standalone.to_string());
+        cmd.env("SERVE_STANDALONE", "true")
+            .env("SERVE_UNSYNCED", standalone.to_string());
         if !standalone {
             cmd.env("COMMS_FIXED_ADAPTER", "archipelago:ws://127.0.0.1/ws");
         }

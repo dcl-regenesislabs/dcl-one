@@ -88,6 +88,7 @@ def main():
         docker(*schema, 'migrate')
         env = {
             'DATABASE_URL': database, 'NODE_POSTURE': 'journey', 'SERVE_UNSYNCED': 'true',
+            'SERVE_STANDALONE': 'true',
             'LIVEKIT_ALLOW_DEV_CREDS': 'true', 'LIVEKIT_HOST': '127.0.0.1:7880',
             'ENCRYPTION_KEY': secrets.token_hex(32), 'SCENE_HOST_ENABLED': 'false',
             'PG_POOL_SIZE': '8', 'PUBLIC_URL': 'http://localhost:5212',

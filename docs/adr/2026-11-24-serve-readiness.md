@@ -9,8 +9,10 @@ Each service owns its readiness predicate. Serve runs the applicable checks conc
 | Required check | When the replica can accept traffic |
 | --- | --- |
 | `server` | Its listener has started and is accepting requests. |
-| `social-rpc` | Its initial fanout subscription is ready to admit connections, or fanout is disabled. |
+| `social-rpc` | Its initial fanout subscription is ready to admit connections, or this process runs in explicit brokerless standalone mode. |
 | `map` | Its first grid is loaded. This check applies to replicas configured with the sources for a mainnet map. |
+
+Serve requires `NATS_URL` at startup so that replicas cannot silently start independent Social socket populations. Set `SERVE_STANDALONE=true` (or pass `--serve-standalone`) only for a deployment with one Serve process. This permits brokerless local delivery. A configured broker still requires the initial subscription. A deployment with `ARCHIPELAGO_CONTROL_V4_AUDIENCE` always requires a broker for island assignments. Once the first subscription is ready, a later broker outage leaves socket admission open.
 
 ## Shared dependencies
 

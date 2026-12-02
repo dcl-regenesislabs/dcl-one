@@ -143,10 +143,6 @@ pub(super) fn comms_settings(config: &Config) -> anyhow::Result<comms::gatekeepe
             config.node.job_leases_enabled,
             "COMMS_CLEANUP_STANDBY requires JOB_LEASES_ENABLED=true"
         );
-        anyhow::ensure!(
-            non_empty(&config.worlds.nats_url).is_some(),
-            "COMMS_CLEANUP_STANDBY requires NATS_URL"
-        );
         let api = reqwest::Url::parse(&settings.livekit.api_url);
         anyhow::ensure!(
             settings.livekit.configured
@@ -242,7 +238,9 @@ mod tests {
                 ("LIVEKIT_HOST", host),
             ])
             .unwrap();
-            let settings = comms_settings(&config);
+            let settings = config
+                .validate_serve_messaging()
+                .and_then(|()| comms_settings(&config));
             match expected {
                 Some(key) => assert!(format!("{:#}", settings.unwrap_err()).contains(key)),
                 None => assert!(settings.is_ok()),

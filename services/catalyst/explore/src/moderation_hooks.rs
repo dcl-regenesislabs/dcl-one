@@ -1,6 +1,7 @@
 //! The moderation outbox: the Slack notices the events writes
-//! (`events::hooks`) and the places moderation (`places::moderation`)
-//! capture in their own transaction, one table (`explore.moderation_hooks`)
+//! (`events::hooks`), the places moderation (`places::moderation`) and the
+//! place ingestion (`places::ingestion_notices`) capture in their own
+//! transaction, one table (`explore.moderation_hooks`)
 //! whose `channel` names the webhook each row goes to, and one leased
 //! worker (`moderation-hook`, every minute) that posts outside the
 //! transaction: at least once (Slack has no idempotency contract), six
@@ -39,6 +40,9 @@ pub enum Channel {
     Events,
     /// `PLACES_MODERATION_WEBHOOK`: the places moderation notices.
     Places,
+    /// `PLACES_INGESTION_WEBHOOK`: the place ingestion notices of the
+    /// `places-derive` job.
+    PlacesIngestion,
 }
 
 impl Channel {
@@ -46,6 +50,7 @@ impl Channel {
         match self {
             Channel::Events => "events",
             Channel::Places => "places",
+            Channel::PlacesIngestion => "places_ingestion",
         }
     }
 }
@@ -56,6 +61,15 @@ impl Channel {
 pub struct Endpoints {
     pub events: Option<String>,
     pub places: Option<String>,
+    pub places_ingestion: Option<String>,
+}
+
+/// A webhook setting that names an endpoint: set and not blank. The one test
+/// for capture and delivery alike.
+pub fn configured(endpoint: Option<&str>) -> Option<&str> {
+    endpoint
+        .map(str::trim)
+        .filter(|endpoint| !endpoint.is_empty())
 }
 
 impl Endpoints {
@@ -63,15 +77,16 @@ impl Endpoints {
         [
             (Channel::Events, self.events.as_deref()),
             (Channel::Places, self.places.as_deref()),
+            (Channel::PlacesIngestion, self.places_ingestion.as_deref()),
         ]
         .into_iter()
-        .filter_map(|(channel, endpoint)| {
-            endpoint
-                .map(str::trim)
-                .filter(|endpoint| !endpoint.is_empty())
-                .map(|endpoint| (channel, endpoint))
-        })
+        .filter_map(|(channel, endpoint)| configured(endpoint).map(|endpoint| (channel, endpoint)))
         .collect()
+    }
+
+    /// Whether any channel has an endpoint.
+    pub fn any(&self) -> bool {
+        !self.configured().is_empty()
     }
 }
 
@@ -112,6 +127,35 @@ pub(crate) async fn enqueue(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// Queues one notice keyed by the state change it reports, unless a row with
+/// that key is still kept on the channel (`moderation_hooks_dedupe_idx`):
+/// `true` when this call queued it.
+pub(crate) async fn enqueue_once(
+    tx: &mut Transaction<'_, Postgres>,
+    channel: Channel,
+    subject: &str,
+    kind: &str,
+    payload: &Value,
+    dedupe_key: &str,
+) -> Result<bool, sqlx::Error> {
+    let at = capture_at(tx).await?;
+    let queued = sqlx::query(
+        "INSERT INTO explore.moderation_hooks (id,channel,subject,kind,payload,dedupe_key,created_at,next_attempt_at) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$7) ON CONFLICT DO NOTHING",
+    )
+    .bind(Uuid::new_v4())
+    .bind(channel.as_str())
+    .bind(subject)
+    .bind(kind)
+    .bind(payload)
+    .bind(dedupe_key)
+    .bind(at)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    Ok(queued == 1)
 }
 
 /// Drops expired terminal rows and history outside the activation boundary,
@@ -545,5 +589,83 @@ mod tests {
         .unwrap();
         assert!(eligible, "the adopted row sits above the cutoff");
         assert!(earlier, "the cutoff is the earlier layout's activation");
+    }
+
+    /// The ingestion webhook alone delivers its channel, once per key, and
+    /// leaves the moderation channels' rows queued.
+    #[tokio::test]
+    async fn the_ingestion_channel_delivers_alone_and_queues_each_key_once() {
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            return;
+        };
+        let bodies = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<Value>::new()));
+        let captured = bodies.clone();
+        let app = axum::Router::new().route(
+            "/hook",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let captured = captured.clone();
+                async move {
+                    captured.lock().await.push(body);
+                    axum::http::StatusCode::OK
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/hook", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let mut tx = pool.begin().await.unwrap();
+        let message = json!({ "blocks": [] });
+        for expected in [true, false] {
+            assert_eq!(
+                enqueue_once(
+                    &mut tx,
+                    Channel::PlacesIngestion,
+                    "p",
+                    "new",
+                    &message,
+                    "new:p:e"
+                )
+                .await
+                .unwrap(),
+                expected
+            );
+        }
+        enqueue(&mut tx, Channel::Places, "p", "disabled", &message, None)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let endpoints = Endpoints {
+            places_ingestion: Some(format!("  {endpoint} ")),
+            ..Endpoints::default()
+        };
+        assert!(endpoints.any());
+        assert!(!Endpoints::default().any());
+        let links = Links {
+            base: "https://example.org".into(),
+            jump_in_site_url: "https://decentraland.org/jump".into(),
+            asset_base: "https://example.org/events".into(),
+            public_base: None,
+        };
+        let sent = run_once(
+            &pool,
+            &crate::http::Outbound::for_tests(),
+            &endpoints,
+            &links,
+            Utc::now().naive_utc(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(sent, 1);
+        assert_eq!(*bodies.lock().await, vec![message]);
+        let pending: Vec<String> = sqlx::query_scalar(
+            "SELECT channel FROM explore.moderation_hooks WHERE completed_at IS NULL",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(pending, vec!["places"]);
+        server.abort();
     }
 }

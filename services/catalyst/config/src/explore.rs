@@ -145,6 +145,15 @@ pub struct ExploreConfig {
     #[arg(long, env = "PLACES_MODERATION_WEBHOOK", hide_env_values = true)]
     pub places_moderation_webhook: Option<String>,
 
+    /// Optional Slack-compatible webhook for the place ingestion notices of
+    /// the `places-derive` job (a new place, an updated place, places
+    /// overwritten by a deployment, a scene whose metadata cannot be read,
+    /// repeated failed passes). Unset, the default, queues and posts none;
+    /// set, it also runs the `moderation-hook` delivery job without
+    /// OPS_WRITES_ENABLED. Also accepts PLACES_INGESTION_WEBHOOK_FILE.
+    #[arg(long, env = "PLACES_INGESTION_WEBHOOK", hide_env_values = true)]
+    pub places_ingestion_webhook: Option<String>,
+
     /// Origins the explore `/api` CORS allows beside upstream's lists
     /// (places and events alike): comma-separated JavaScript-style regular
     /// expressions matched against the Origin header as written, e.g.

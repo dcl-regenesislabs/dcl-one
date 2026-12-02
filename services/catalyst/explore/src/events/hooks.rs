@@ -519,6 +519,7 @@ mod tests {
         Endpoints {
             events: endpoint.map(str::to_owned),
             places: None,
+            places_ingestion: None,
         }
     }
 

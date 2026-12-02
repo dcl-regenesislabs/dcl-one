@@ -1,4 +1,4 @@
-# Places and worlds: like rates, moderation notices and browser origins
+# Places and worlds: like rates, moderation and ingestion notices, browser origins
 
 The places routes answer the old places service (`decentraland/places@e660fbc2`) for the Explorer and its website; `tests/fixtures/explore_parity/README.md` describes the fixtures that pin them. This page covers what a node operator configures or runs for them.
 
@@ -18,6 +18,19 @@ Each row becomes a fact marked as imported in its `source` column, with its voti
 ## Moderation notices
 
 A disable or a rating upgrade posts a Slack-compatible notice to `PLACES_MODERATION_WEBHOOK`; the events notices post to `SLACK_WEBHOOK` ([events](events.md)). Both are captured in the writing transaction as rows of one outbox, `explore.moderation_hooks` (`channel` is `events` or `places`), and posted by the `moderation-hook` job every minute: six attempts with exponential backoff, rows kept thirty days, nothing posted before the node's first capture. Both need `OPS_WRITES_ENABLED`. While the database has the table `explore.event_moderation_hooks`, every pass of the job first moves its pending rows into the outbox ([events](events.md)).
+
+## Ingestion notices
+
+`PLACES_INGESTION_WEBHOOK` (or `PLACES_INGESTION_WEBHOOK_FILE`) names a Slack-compatible webhook for what the `places-derive` job does to the catalogue it derives from this node's scenes and local worlds. Unset, the default, the job queues nothing and nothing is posted. Set, the job queues its notices on the `places_ingestion` channel of `explore.moderation_hooks` in the transaction that writes the change, and the `moderation-hook` job posts them, also on a node without `OPS_WRITES_ENABLED` (the moderation channels still need it). Set it on every replica that can hold the `places-derive` or `moderation-hook` lease. Rows queued while it was set and still undelivered when it is unset are posted once it is set again, within the thirty days the outbox keeps them.
+
+The notices:
+
+- `:tada: New place added` (or `world`): a derived row that did not exist, with its What's On link (`PLACES_BASE_URL` with path `/whats-on`), title, description, id, the entity on the content server and the thumbnail.
+- `:white_check_mark: Place updated` (or `World`): a derived row now built from another entity, a redeployment. The same body.
+- `:x: N places overwritten in: <parcels>`: the derived places a pass removed because a new or updated place of the same pass covers one of their parcels, one notice per pass. A place removed with nothing in its parcels (an undeployment, an unpublish) has no notice.
+- `:exclamation: There was an error`: a scene whose stored `scene.json` cannot be read, once per entity (the place keeps its last state and the read is retried every pass; more than 20 in one pass is one notice per hour); and three failed full passes in a row.
+
+The job tells these apart by the entity each derived row records (`raw.entity_id`, written whether the webhook is set or not), so a pass that changes nothing queues nothing, and a row written before that key existed takes it without a notice. Each notice carries a key naming its change (`dedupe_key`, unique per channel while the row is kept), so seeing the same change again queues nothing. A pass queues at most 20 new and updated notices; the rest are counted in one summary. A pass that starts with no derived row at all (a fresh node, a rebuilt catalogue) posts its notices one by one only if there are at most 20, otherwise one summary. Rows the places mirror writes never notify.
 
 ## Content ratings
 

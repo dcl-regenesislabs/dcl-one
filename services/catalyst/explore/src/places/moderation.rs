@@ -375,7 +375,7 @@ fn where_label(row: &Resolved) -> &str {
 }
 
 /// Slack mrkdwn's three reserved characters, for the fixed line that carries a link.
-fn mrkdwn_escape(s: &str) -> String {
+pub(super) fn mrkdwn_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -880,6 +880,7 @@ mod tests {
         let to = |endpoint: Option<&str>| Endpoints {
             events: None,
             places: endpoint.map(str::to_owned),
+            places_ingestion: None,
         };
         let links = crate::events::hooks::Links {
             base: "https://example.org".into(),

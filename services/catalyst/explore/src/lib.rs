@@ -185,6 +185,11 @@ pub struct Settings {
     /// `PLACES_MODERATION_WEBHOOK`: the places moderation notices' webhook,
     /// captured and dispatched only with operator writes enabled.
     pub places_moderation_webhook: Option<String>,
+    /// `PLACES_INGESTION_WEBHOOK`: the place ingestion notices' webhook
+    /// (`places::ingestion_notices`); unset, the derive job queues none and
+    /// the outbox posts none on that channel. Set, it runs the
+    /// `moderation-hook` job on its own, without operator writes.
+    pub places_ingestion_webhook: Option<String>,
     /// `SNAPSHOT_SCORE_URL`: the Snapshot score API the favorite and like
     /// writes ask for the signer's voting power (`places::voting_power`);
     /// `None` asks none (every voter scores 0).
@@ -222,6 +227,10 @@ impl std::fmt::Debug for Settings {
                     .places_moderation_webhook
                     .as_ref()
                     .map(|_| "[REDACTED]"),
+            )
+            .field(
+                "places_ingestion_webhook",
+                &self.places_ingestion_webhook.as_ref().map(|_| "[REDACTED]"),
             )
             .finish_non_exhaustive()
     }
@@ -283,6 +292,7 @@ impl Settings {
             places_admin_addresses: Vec::new(),
             places_base_url: "https://decentraland.org/places".to_string(),
             places_moderation_webhook: None,
+            places_ingestion_webhook: None,
             snapshot_score_url: None,
             events_base_url: "https://events.decentraland.org".to_string(),
             jump_in_site_url: "https://decentraland.org/jump".to_string(),
@@ -523,14 +533,23 @@ impl ExploreState {
     /// away (jittered), then every interval, doubling the wait after a failed
     /// pass up to an hour.
     pub fn spawn_jobs(self: &Arc<Self>, jobs: &Jobs, client: crate::http::Outbound) {
-        if self.settings.operator_writes_enabled {
+        // The moderation channels post only with operator writes; the
+        // ingestion channel posts whenever its webhook is set.
+        let ops = self.settings.operator_writes_enabled;
+        let endpoints = moderation_hooks::Endpoints {
+            events: self.settings.events_slack_webhook.clone().filter(|_| ops),
+            places: self
+                .settings
+                .places_moderation_webhook
+                .clone()
+                .filter(|_| ops),
+            places_ingestion: self.settings.places_ingestion_webhook.clone(),
+        };
+        if ops || endpoints.any() {
             moderation_hooks::spawn(
                 self.pool.clone(),
                 client.clone(),
-                moderation_hooks::Endpoints {
-                    events: self.settings.events_slack_webhook.clone(),
-                    places: self.settings.places_moderation_webhook.clone(),
-                },
+                endpoints,
                 events::hooks::Links {
                     base: self.settings.events_base_url.clone(),
                     jump_in_site_url: self.settings.jump_in_site_url.clone(),
@@ -568,6 +587,7 @@ impl ExploreState {
                 self.settings.places_derive_interval,
                 self.settings.content_public_url.clone(),
                 self.storage.clone(),
+                places::ingestion_notices::Notices::configured(&self.settings),
             );
         }
         if let Some(source) = self.settings.places_upstream.clone() {

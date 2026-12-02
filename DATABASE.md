@@ -5669,6 +5669,53 @@ builds it from its own indexes.
   only) or a trades source never builds a grid, and its map routes answer
   the envelope.
 
+## Place ingestion notices
+
+The `places-derive` job (`explore::places::derive`) rewrites every derived
+catalogue row on each full pass (every `PLACES_DERIVE_INTERVAL_SECS`, 300 s by
+default) and each queued local world within seconds, so an operator notice has
+to come from a state change, not from a write. Inputs: one page of up to 1000
+scene deployments per statement, the local worlds, and the pass's prune. Output:
+a handful of `explore.moderation_hooks` rows (channel `places_ingestion`) per
+pass in steady state; none on a pass that changes nothing.
+
+- Source and rule: each derived row records its source entity in
+  `raw.entity_id` (`explore.place` from `content.deployments.entity_id`,
+  `explore.place_world_local` from the newest local `worlds.world_scenes`
+  entity). The page upsert reads the previous value in the same statement (a
+  `prev` CTE over the page's ids, the statement's snapshot) and returns it with
+  `xmax = 0`; an insert is new, another previous entity is an update, no
+  previous entity is a silent first stamp. The key is written whether or not
+  `PLACES_INGESTION_WEBHOOK` is set, so enabling notices later does not report
+  the whole catalogue.
+- Overwrites: with notices on, the prune returns the removed derived places
+  (`DELETE ... RETURNING`), and those whose `raw.positions` meet a parcel of a
+  new or updated place of the same pass are listed in one notice, queued in the
+  prune's transaction. A place removed with no such neighbour is an
+  undeployment and has none.
+- Atomicity: new and updated notices commit with their page, world notices
+  with the world upsert, the overwrite notice with the prune; the pass summary,
+  the read errors and a bootstrap pass's held notices commit with the pass's
+  last transaction. A crash between pages loses at most the summary.
+- Dedupe: `dedupe_key` (`new:<id>:<entity>`, `updated:<id>:<entity>`,
+  `error:<entity>`, `errors:<hour>`, `overwritten:<pass start>`,
+  `summary:<pass start>`, `failed:<instant>`) under the partial unique index
+  `moderation_hooks_dedupe_idx (channel, dedupe_key) WHERE dedupe_key IS NOT
+  NULL`, inserted with `ON CONFLICT DO NOTHING`. Two scenes that derive the same
+  place id from different pages therefore notify once per entity, not every
+  pass. A key frees when the outbox's thirty-day retention deletes its row.
+- Bounds: at most 20 new and updated notices per pass, the rest counted in one
+  summary; a pass that starts with neither leg holding a derived row (one
+  `EXISTS` on each, only with notices on) holds its notices and posts them only
+  if there are at most 20. Read errors above 20 in a pass are one notice per
+  hour. The places mirror's rows (`raw.source` other than `content` or
+  `worlds`) are never returned by the derive upserts and never notify.
+- Delivery: the existing `moderation-hook` job, which runs when operator writes
+  are on or the ingestion webhook is set; the moderation channels are only
+  delivered with operator writes. Step `0103_explore_place_ingestion_notices`
+  adds `dedupe_key` (nullable, no rewrite) and replaces the channel and kind
+  checks by name; the object pass creates the index.
+
 ## Place removal feed
 
 `explore.place_removal_pending` (`schemas/10_explore.sql`) is a sparse outbox

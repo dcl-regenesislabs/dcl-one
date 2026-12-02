@@ -156,8 +156,11 @@ Slack-compatible notices of the events routes (`SLACK_WEBHOOK`) and of the place
 table, `explore.moderation_hooks`, told apart by a `channel` column, and posted by one
 leased job with bounded retries and retention. The job delivers each notice at least
 once. A crash after the Slack request and before the row completes sends the notice
-again, and Slack has no idempotency key that drops the copy. Places notices go to the one
-`PLACES_MODERATION_WEBHOOK`; the old places service posted to two channels. While the database has the
+again, and Slack has no idempotency key that drops the copy. Places moderation notices go to
+`PLACES_MODERATION_WEBHOOK`. The place ingestion notices of the derive job (new, updated and
+overwritten places, ingestion errors) go to `PLACES_INGESTION_WEBHOOK` on their own `places_ingestion`
+channel, keyed so each state change is queued once; the old places service also posted those to a
+separate webhook. Unset, nothing is queued for them. While the database has the
 table `explore.event_moderation_hooks`, every pass of the job first moves its pending
 rows into the outbox; the release `schemas/releases/explore-retired-hook-tables.sql`
 drops that table and the unused `explore.event_upcoming_hooks` once every replica

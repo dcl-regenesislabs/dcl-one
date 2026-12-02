@@ -288,7 +288,7 @@ impl Config {
         Ok(())
     }
 
-    pub(crate) fn secret_slots(&mut self) -> [(&'static str, &mut Option<String>); 90] {
+    pub(crate) fn secret_slots(&mut self) -> [(&'static str, &mut Option<String>); 91] {
         [
             ("SEGMENT_SIGNING_KEY", &mut self.social.segment_signing_key),
             ("ETH_RPC_URL", &mut self.content.eth_rpc_url),
@@ -334,6 +334,10 @@ impl Config {
             (
                 "PLACES_MODERATION_WEBHOOK",
                 &mut self.explore.places_moderation_webhook,
+            ),
+            (
+                "PLACES_INGESTION_WEBHOOK",
+                &mut self.explore.places_ingestion_webhook,
             ),
             (
                 "REWARDS_API_KEY_BY_REFERRAL_INVITED_USERS_5",
@@ -881,6 +885,7 @@ mod tests {
         "SIGNING_KEY",
         "SLACK_WEBHOOK",
         "PLACES_MODERATION_WEBHOOK",
+        "PLACES_INGESTION_WEBHOOK",
         "REWARDS_API_KEY_BY_REFERRAL_INVITED_USERS_5",
         "REWARDS_API_KEY_BY_REFERRAL_INVITED_USERS_10",
         "REWARDS_API_KEY_BY_REFERRAL_INVITED_USERS_20",

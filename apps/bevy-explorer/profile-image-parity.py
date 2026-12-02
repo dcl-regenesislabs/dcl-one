@@ -139,6 +139,10 @@ def _decode(data, alpha_only):
         raise ValueError('only 8-bit PNGs that are not interlaced are supported')
     if kind not in (0, 2, 3, 4, 6):
         raise ValueError(f'unsupported PNG colour type {kind}')
+    if trns is not None and kind in (0, 2):
+        # a colour key: the pixels of one colour are transparent. Both renderers write RGBA, so it is refused
+        # rather than read wrongly
+        raise ValueError('unsupported PNG (a transparent colour on a grey or RGB picture; use RGBA)')
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[kind]
     raw = zlib.decompress(b''.join(idat))
     line = width * channels + 1
@@ -173,6 +177,8 @@ def _decode(data, alpha_only):
     else:
         if palette is None:
             raise ValueError('palette PNG without a palette')
+        if len(palette) % 3:
+            raise ValueError('malformed PNG (the palette is not a whole number of RGB entries)')
         colours = [palette[i:i + 3] + b'\xff' for i in range(0, len(palette), 3)]
         if pixels and max(pixels) >= len(colours):
             raise ValueError('malformed PNG (a pixel names a palette entry that does not exist)')
@@ -614,9 +620,13 @@ def build_payload(profiles, catalyst, folders, supersample=SUPERSAMPLE):
 
 
 def assign_labels(profiles):
+    """Give each profile its label, `p1`, `p2`... by position unless it brings one. A label becomes part of
+    file names, so it may hold only letters, digits, `.`, `_` and `-`, and not start with a dot."""
     taken = set()
     for i, p in enumerate(profiles, 1):
         p['label'] = p.get('label') or f'p{i}'
+        if not isinstance(p['label'], str) or not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9._-]*', p['label']):
+            raise ValueError(f"label {p['label']!r} is not usable in a file name")
         if p['label'] in taken:
             raise ValueError(f"label {p['label']} is used twice")
         taken.add(p['label'])
@@ -679,7 +689,7 @@ def parse_arguments(argv=None):
     p.add_argument('--avatar-render', type=Path, help='avatar_render binary or wrapper; without it only existing pictures are compared')
     p.add_argument('--prod', type=Path, help='folder of production pictures <label>_face.png, _body.png (default OUT/prod)')
     p.add_argument('--bevy', type=Path, help='folder of renderer pictures (default OUT/bevy)')
-    p.add_argument('--bevy-4x', type=Path, dest='bevy_big', help=f'renderer pictures at {SUPERSAMPLE}x per side, the fit source (default OUT/bevy-4x; without it the fit uses the 1x pictures)')
+    p.add_argument('--bevy-4x', type=Path, dest='bevy_big', help=f'renderer pictures at {SUPERSAMPLE}x per side, the fit source (default OUT/bevy-4x unless --bevy is given; without it the fit uses the 1x pictures)')
     p.add_argument('--no-large', action='store_true', help=f'do not render the {SUPERSAMPLE}x pictures')
     p.add_argument('--shots', default='face,body', help='shots to measure, from face and body (default both)')
     p.add_argument('--close', type=int, default=0, metavar='PX', help='close gaps of this many pixels in the silhouettes before fitting, for wireframe avatars')
@@ -722,7 +732,8 @@ def run(args):
     out.mkdir(parents=True, exist_ok=True)
     prod_dir, bevy_dir = args.prod or out / 'prod', args.bevy or out / 'bevy'
     # without the large pictures nothing may be fitted from a folder an earlier run left
-    big_dir = None if args.no_large else args.bevy_big or out / 'bevy-4x'
+    # a folder of 1x pictures named with --bevy has no large pictures beside it unless --bevy-4x names them
+    big_dir = None if args.no_large else args.bevy_big or (None if args.bevy else out / 'bevy-4x')
     profiles = [{'address': a} for a in args.address] + (read_profile_list(args.profiles) if args.profiles else [])
     try:
         if profiles:

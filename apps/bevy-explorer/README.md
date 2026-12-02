@@ -287,7 +287,11 @@ It fetches `face.png` and `body.png` of that entity id from `--reference` (defau
 (the 4x pictures are the fit's source, so scaling does not blur the silhouette; `--no-large` skips them and
 fits from the 1x pictures). Production's pictures are kept under `--out/reference` by entity id. `--profiles` takes a file
 of addresses, one per line, or a JSON list of `{"entity", "avatar"}` objects. Without `--avatar-render` it
-compares existing folders: `--prod`, `--bevy` and `--bevy-4x` hold `<label>_face.png` and `<label>_body.png`.
+compares existing folders: `--prod`, `--bevy` and `--bevy-4x` hold `<label>_face.png` and `<label>_body.png`
+(`--bevy-4x` defaults to `--out/bevy-4x` only when `--bevy` is not given, so 1x pictures are never fitted
+against another run's 4x pictures). A label from a `--profiles` file is used in file names: letters, digits,
+`.`, `_` and `-`, not starting with a dot. The reader takes 8-bit PNGs; a grey or RGB picture with a
+transparent colour (`tRNS`) is refused, since both renderers write RGBA.
 The renderer takes its engine cache from `DCL_PROFILE_DIR`.
 All profiles go to one renderer process (a start costs several seconds), and the renderer stops every entry
 when one avatar fails to load, so a single broken profile leaves the whole batch without pictures. The command

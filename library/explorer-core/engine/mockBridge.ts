@@ -1133,6 +1133,10 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       for (let done = 0; done <= total; done++) setTimeout(() => reply(at(done, 'running')), 3000 + done * 500)
       setTimeout(() => reply(at(total, 'ready')), 3000 + (total + 1) * 500)
     }
+    // ?perfissue=1 → the engine detects a freeze: the performance issue report offer (the toast).
+    if (new URLSearchParams(location.search).get('perfissue') === '1') {
+      setTimeout(() => reply({ kind: 'performanceIssue', issue: { type: 'freeze', seconds: 2.5 } }), 3000)
+    }
     // ?mockpins=1 → two quest pins on both maps.
     if (new URLSearchParams(location.search).get('mockpins') === '1') reply({ kind: 'mapPins', pins: MOCK_MAP_PINS })
     // ?mockportables=1 → the portables list, so the rail button and its popover are exercisable.

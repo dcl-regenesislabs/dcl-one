@@ -69,6 +69,11 @@ export function showToast(content: ReactNode, options: ToastOptions = {}): void 
   if (duration != null) timers.set(id, setTimeout(() => remove(id), duration))
 }
 
+/** Whether a toast is shown under `key`. */
+export function isToastShown(key: string): boolean {
+  return items.some((t) => t.key === key)
+}
+
 /** Take down the toast shown under `key`, if any. */
 export function dismissToast(key: string): void {
   const item = items.find((t) => t.key === key)

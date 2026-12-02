@@ -1,12 +1,13 @@
 // The offer to report a freeze or a sustained low frame rate the engine detected
 // (src/perf/performance_issue_prompt.rs). A toast, not a popup: it takes no focus and never stands
-// between the player and the world. A later issue replaces the one shown. "Don't show this again"
-// is stored as it is ticked, so every way the toast goes away keeps the choice.
+// between the player and the world. While it is up, later issues are dropped; once it goes, the next
+// issue offers again. "Don't show this again" is stored as it is ticked, so every way the toast goes
+// away keeps the choice.
 
 import type { PerformanceIssue } from '@explorer-core/engine/generated'
 import { getPref, PREF, setPref } from '@explorer-core/lib/prefs'
 import { CheckboxLabel } from '@dcl/one-ui'
-import { showToast } from '../../design'
+import { isToastShown, showToast } from '../../design'
 import styles from './performanceIssueToast.module.css'
 
 export const PERFORMANCE_ISSUE_TOAST_KEY = 'performance-issue'
@@ -18,9 +19,10 @@ export function describePerformanceIssue(issue: PerformanceIssue): string {
     : `The frame rate averaged ${issue.fps.toFixed(0)} FPS.`
 }
 
-/** Offers the report unless the player opted out or a popup holds the screen. */
+/** Offers the report unless the player opted out, a popup holds the screen or the offer is up. */
 export function offerPerformanceIssueReport(issue: PerformanceIssue, options: { popupOpen: boolean; report: () => void }): void {
-  if (options.popupOpen || getPref(PREF.performanceIssuePromptDismissed) === '1') return
+  if (options.popupOpen || isToastShown(PERFORMANCE_ISSUE_TOAST_KEY)) return
+  if (getPref(PREF.performanceIssuePromptDismissed) === '1') return
   showToast(
     <div className={styles.content}>
       <strong>Performance issue detected</strong>

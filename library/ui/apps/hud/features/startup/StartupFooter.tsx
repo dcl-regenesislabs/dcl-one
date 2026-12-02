@@ -1,8 +1,8 @@
 // The sign-in screens' corner: Exit, mute the music,
 // help, and the build.
 import { Icon } from '../../design'
-import { bugReportUrl } from '@explorer-core/lib/bugReport'
-import { BUILD_VERSION, isNativeHud } from '@hud-host'
+import { BUILD_VERSION } from '@hud-host'
+import { openBugReport } from '../../lib/openBugReport'
 import { useSession } from '../session/SessionContext'
 import { exitApplication } from '../gate/exitApplication'
 import exitIcon from '../../assets/startup/exit.png'
@@ -14,11 +14,7 @@ import { Button, MaskIcon } from '@dcl/one-ui'
 
 export function StartupFooter({ music }: { music: LoginMusic }): React.JSX.Element {
   const session = useSession()
-  const native = isNativeHud()
-  const openHelp = (): void => {
-    if (native) session.nav('support')
-    else window.open(bugReportUrl(), '_blank', 'noopener')
-  }
+  const openHelp = (): void => openBugReport(session.nav)
   return (
     <footer className={styles.footer}>
       <div className={styles.buttons}>

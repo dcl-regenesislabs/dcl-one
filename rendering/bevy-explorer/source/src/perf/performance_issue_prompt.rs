@@ -1,16 +1,24 @@
-//! The performance issues the HUD offers the player to report: one sampled frame of a second or more (a freeze), or a window of 10 s of sampled frames whose
-//! mean frame rate is under 15 FPS. Only sampled frames count, so the loading screen, a window
-//! without focus and the first frame after either never read as an issue.
+//! The performance issues the HUD offers the player to report, by the thresholds of the issue log
+//! ([`super::performance_issue_log`]): one sampled frame of a second or more (a freeze), or a window
+//! of 10 s of sampled frames whose mean frame rate is under 15 FPS. Only sampled frames count, so
+//! the loading screen, a window without focus and the first frame after either never read as an
+//! issue.
 
 use bevy::prelude::*;
 use bevy_console::ConsoleCommand;
 use common::rpc::RpcStreamSender;
 use system_bridge::{PerformanceIssue, SystemApi};
 
-use super::{frame_inputs::FrameInputs, populating_sample::PerformancePopulatingSample};
+use super::{
+    frame_inputs::FrameInputs,
+    performance_issue_log::{LONG_FRAME_THRESHOLD_MS, LOW_MEAN_FPS_THRESHOLD},
+    populating_sample::PerformancePopulatingSample,
+};
 
-pub const FREEZE_FRAME_SECONDS: f64 = 1.0;
-pub const LOW_FRAME_RATE_FPS: f64 = 15.0;
+const FREEZE_FRAME_SECONDS: f64 = LONG_FRAME_THRESHOLD_MS as f64 / 1000.0;
+const LOW_FRAME_RATE_FPS: f64 = LOW_MEAN_FPS_THRESHOLD as f64;
+/// Shorter than the 15 s sample the log judges, so the offer follows the drop while the player
+/// still remembers it.
 pub const LOW_FRAME_RATE_WINDOW_SECONDS: f64 = 10.0;
 /// The frame `/simulate_freeze` feeds in place of the next sampled frame.
 const SIMULATED_FREEZE_SECONDS: f64 = 2.5;

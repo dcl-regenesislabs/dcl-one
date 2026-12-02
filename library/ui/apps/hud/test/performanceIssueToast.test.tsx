@@ -2,17 +2,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { getPref, PREF, setPref } from '@explorer-core/lib/prefs'
-import { dismissToast, ToastHost } from '../design'
+import type { UnattendedRun } from '@explorer-core/hostContract'
+import { dismissToast, openPopup, resetPopups, ToastHost } from '../design'
 import {
   describePerformanceIssue,
   offerPerformanceIssueReport,
   PERFORMANCE_ISSUE_TOAST_KEY
 } from '../features/performance/performanceIssueToast'
+import { enterAsGuest, renderSession } from './harness'
+
+const host = vi.hoisted(() => ({ native: false, unattended: false }))
+vi.mock('@hud-host', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  isNativeHud: () => host.native,
+  unattendedRun: () => (host.unattended ? ({} as UnattendedRun) : null)
+}))
 
 const freeze = { type: 'freeze', seconds: 2.5 } as const
 
 beforeEach(() => setPref(PREF.performanceIssuePromptDismissed, '0'))
-afterEach(() => act(() => dismissToast(PERFORMANCE_ISSUE_TOAST_KEY)))
+afterEach(() => {
+  act(() => dismissToast(PERFORMANCE_ISSUE_TOAST_KEY))
+  act(() => resetPopups())
+  host.native = false
+  host.unattended = false
+  vi.restoreAllMocks()
+})
 
 describe('performance issue report offer', () => {
   it('describes a freeze and a low frame rate', () => {
@@ -31,11 +46,14 @@ describe('performance issue report offer', () => {
     expect(screen.queryByText('Performance issue detected')).toBeNull()
   })
 
-  it('shows one offer, the latest issue', () => {
+  it('keeps the shown offer until it goes, then offers the next issue', async () => {
     render(<ToastHost />)
     act(() => offerPerformanceIssueReport(freeze, { popupOpen: false, report: () => undefined }))
     act(() => offerPerformanceIssueReport({ type: 'lowFrameRate', fps: 9 }, { popupOpen: false, report: () => undefined }))
     expect(screen.getAllByText('Performance issue detected')).toHaveLength(1)
+    expect(screen.getByText('The client froze for 2.5 seconds.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    act(() => offerPerformanceIssueReport({ type: 'lowFrameRate', fps: 9 }, { popupOpen: false, report: () => undefined }))
     expect(screen.getByText('The frame rate averaged 9 FPS.')).toBeTruthy()
   })
 
@@ -53,5 +71,50 @@ describe('performance issue report offer', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     act(() => offerPerformanceIssueReport(freeze, { popupOpen: false, report: () => undefined }))
     expect(screen.queryByText('Performance issue detected')).toBeNull()
+  })
+})
+
+describe('performance issue report offer in the session', () => {
+  const issue = { kind: 'performanceIssue', issue: freeze } as const
+  const report = () => screen.queryByRole('button', { name: 'Report the performance issue' })
+
+  it('Report opens the help page on the web', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const h = renderSession()
+    await enterAsGuest(h)
+    render(<ToastHost />)
+    act(() => h.driver.emit(issue))
+    await userEvent.click(report()!)
+    expect(open).toHaveBeenCalledWith('https://decentraland.org/help/', '_blank', 'noopener')
+  })
+
+  it('Report asks the engine for its support page on the native HUD', async () => {
+    host.native = true
+    const h = renderSession()
+    await enterAsGuest(h)
+    render(<ToastHost />)
+    act(() => h.driver.emit(issue))
+    await userEvent.click(report()!)
+    expect(h.driver.last('navAction')).toEqual({ kind: 'navAction', action: 'support' })
+  })
+
+  it('offers nothing on an unattended run', async () => {
+    host.unattended = true
+    const h = renderSession()
+    await enterAsGuest(h)
+    render(<ToastHost />)
+    act(() => h.driver.emit(issue))
+    expect(report()).toBeNull()
+  })
+
+  it('offers nothing while a popup is open', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    render(<ToastHost />)
+    act(() => {
+      openPopup(() => null)
+    })
+    act(() => h.driver.emit(issue))
+    expect(report()).toBeNull()
   })
 })

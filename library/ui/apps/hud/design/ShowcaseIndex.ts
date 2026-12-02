@@ -70,6 +70,7 @@ export const SHOWCASE_NOT_COMPONENTS: Readonly<Record<string, string>> = {
   closeTopPopup: 'the popup layer API, which PopupHost draws',
   dismissToast: 'the toast queue API, which ToastHost draws',
   hasOpenPopup: 'the popup layer API, which PopupHost draws',
+  isToastShown: 'the toast queue API, which ToastHost draws',
   openPopup: 'the popup layer API, which PopupHost draws',
   preloadRarityPanels: 'fetches the rarity art ahead; it draws nothing',
   rarityOf: 'a rarity art lookup the cards use',

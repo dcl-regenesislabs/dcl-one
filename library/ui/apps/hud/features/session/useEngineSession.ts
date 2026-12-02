@@ -35,8 +35,8 @@ import { clearRewardPopups, queueRewardPopups } from '../rewards/RewardPopup'
 import { portableKey, toastPortableChanges } from '../portables/portableToasts'
 import { showTextureOptimization } from '../preview/textureOptimizationToast'
 import { offerPerformanceIssueReport } from '../performance/performanceIssueToast'
-import { bootMode, IN_WORLD_SHOP, isNativeHud, unattendedRun } from '@hud-host'
-import { bugReportUrl } from '@explorer-core/lib/bugReport'
+import { bootMode, IN_WORLD_SHOP, unattendedRun } from '@hud-host'
+import { openBugReport } from '../../lib/openBugReport'
 import { notificationTimeMs } from '@explorer-core/lib/notificationTime'
 import { showHideUiToast, type UiHidden } from '../hideUi/hideUiToast'
 import { getBindingsSnapshot, isCancelKey, isEditableTarget, keyHintFor, setBindingsSnapshot, useBindingsSnapshot } from '../../lib/bindingLabels'
@@ -1883,6 +1883,8 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const skyboxSentAt = useRef(0)
   // Catalog fetches done once per session (cache; relays re-emit on change).
   const fetchedRef = useRef<Set<string>>(new Set())
+  // `nav` for the engine message handler, which is set up once, before `nav` is declared.
+  const navRef = useRef<(action: NavAction) => void>(() => undefined)
 
   useEffect(() => {
     const driver = createDriver()
@@ -2007,15 +2009,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           showTextureOptimization(msg, (scene) => driver.send({ kind: 'reloadScene', scene }))
           break
         case 'performanceIssue':
-          // an unattended run has nobody to ask; the native HUD reaches support through the engine
-          if (bootMode().autoLogin === 'unattended') break
-          offerPerformanceIssueReport(msg.issue, {
-            popupOpen: hasOpenPopup(),
-            report: () => {
-              if (isNativeHud()) driver.send({ kind: 'navAction', action: 'support' })
-              else window.open(bugReportUrl(), '_blank', 'noopener')
-            }
-          })
+          // an unattended run has nobody to ask
+          if (unattendedRun() != null) break
+          offerPerformanceIssueReport(msg.issue, { popupOpen: hasOpenPopup(), report: () => openBugReport(navRef.current) })
           break
         case 'hover': {
           const next = msg.actions
@@ -4709,6 +4705,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     closeAllPanels()
     driverRef.current?.send({ kind: 'navAction', action })
   }, [closeAllPanels])
+  navRef.current = nav
 
   const setEditorMode = useCallback((mode: EditorHudMode) => {
     if (mode !== 'off') panelSetters.forEach((set) => set(false))

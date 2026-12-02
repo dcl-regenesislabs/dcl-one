@@ -3,9 +3,10 @@
 //!
 //! An instance that draws something is one entity carrying its place and its colliders, with its
 //! model, its impostor or, around the distance where one takes over from the other, both as
-//! children. Each child carries the range of distances it shows over: over the last tenth of the
-//! model's range the model dithers out while the impostor dithers in, pixel for pixel, and the
-//! impostor dithers out the same way at the end of its own. A culled instance has no entity at
+//! children. Each child carries the range of distances it shows over, both measured from the
+//! instance's origin: over the last tenth of the model's range the model dithers out while the
+//! impostor dithers in, pixel for pixel, and the impostor dithers out the same way at the end of
+//! its own. A culled instance has no entity at
 //! all, so the far landscape costs nothing but its entry in the list. What is spawned is worked
 //! out again only when the camera has moved a step, the instances in range have changed, or
 //! impostors are switched. As in the reference, the switches do not follow the camera's zoom:
@@ -20,7 +21,9 @@ use bevy::{
 use common::structs::{PrimaryCamera, PLAYER_CAMERA_FOV};
 
 use super::{
-    impostor::TreeImpostor, prototypes::PROTOTYPES, LandscapeTreeAssets, Tree, SPAWN_BUDGET,
+    impostor::{box_centre, TreeImpostor},
+    prototypes::PROTOTYPES,
+    LandscapeTreeAssets, Tree, SPAWN_BUDGET,
 };
 use crate::{solids::prototype_solid, terrain::TerrainSurface};
 
@@ -46,14 +49,13 @@ pub(crate) const LOD_STEP: f32 = 1.0;
 pub(crate) const FADE: f32 = 0.1;
 
 /// How far past the range it shows over a child stays spawned, as a share of the range's end: a
-/// range is measured from the child's own origin and what is spawned from the level-of-detail
+/// range is measured from the instance's origin and what is spawned from the level-of-detail
 /// group's reference point, and an instance is worked out again only once the camera has moved
 /// [`LOD_TOLERANCE`] of its distance.
 const KEPT: f32 = 0.05;
 
 /// How much nearer than the model's fade the impostor's starts, as a share of the model's range:
-/// the two fades are measured from origins a little apart, and where they disagree a pixel
-/// shows both rather than neither.
+/// where the two fades round apart a pixel shows both rather than neither.
 const LEAD: f32 = 0.02;
 
 /// What a prototype's instance shows when it covers `screen_height` of the view.
@@ -123,15 +125,18 @@ pub(crate) fn impostor_range(prototype: usize, scale: f32) -> VisibilityRange {
     }
 }
 
-/// The transform under an instance that turns the unit cube its impostor draws on into the
-/// model's bounds.
+/// The transform under an instance that sizes the box its impostor draws on to the model's
+/// bounds. The box stays at the instance's origin, where the model's meshes stand: a child's
+/// range is measured from its origin, so the model's fade and the impostor's are measured from
+/// one point wherever the camera is, a tall tree seen from above included.
 pub(crate) fn impostor_transform(prototype: usize) -> Transform {
-    let prototype = &PROTOTYPES[prototype];
-    Transform {
-        translation: prototype.centre(),
-        rotation: Quat::IDENTITY,
-        scale: prototype.size(),
-    }
+    Transform::from_scale(PROTOTYPES[prototype].size())
+}
+
+/// The box a prototype's impostor draws on, under [`impostor_transform`]: a unit cube about the
+/// centre of the model's bounds.
+pub(crate) fn impostor_box(prototype: usize) -> Mesh {
+    Mesh::from(Cuboid::from_length(1.0)).translated_by(box_centre(prototype))
 }
 
 /// Whether instances past their model's range draw their impostor; without, they are culled.
@@ -144,11 +149,11 @@ impl Default for ImpostorsEnabled {
     }
 }
 
-/// What impostors draw with: the unit cube, per prototype its material (none for a prototype
+/// What impostors draw with: per prototype its box and its material (none for a prototype
 /// without an impostor), and the materials' atlases.
 #[derive(Resource, Default)]
 pub(crate) struct ImpostorDraw {
-    pub cube: Handle<Mesh>,
+    pub boxes: [Option<Handle<Mesh>>; 8],
     pub materials: [Option<Handle<TreeImpostor>>; 8],
     pub atlases: Vec<Handle<Image>>,
 }
@@ -526,7 +531,7 @@ fn spawn(
             // the impostor's shader has no shadow pass, and the scene impostors receive none
             // either
             let impostor = commands.spawn((
-                Mesh3d(draw.cube.clone()),
+                Mesh3d(draw.boxes[instance.prototype].clone().unwrap_or_default()),
                 MeshMaterial3d(material),
                 impostor_transform(instance.prototype),
                 impostor_range(instance.prototype, scale),

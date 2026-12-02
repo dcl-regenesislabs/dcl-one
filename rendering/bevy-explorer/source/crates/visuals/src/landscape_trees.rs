@@ -38,7 +38,7 @@ use impostor::{atlas_files, atlas_settings, tree_impostor_plugin, TreeImpostor};
 use layout::{
     hidden_by_occupancy, TreeLayout, TreeLayoutLoader, TreeLayouts, GENESIS_LABEL, WORLDS_LABEL,
 };
-use lod::{update_lods, ImpostorDraw, ImpostorsEnabled, ModelRange, TreeInstances};
+use lod::{impostor_box, update_lods, ImpostorDraw, ImpostorsEnabled, ModelRange, TreeInstances};
 use material::{
     stone_material, surface_material, StoneMaterial, Surface, SurfaceMaterial, TreeMaterial,
     TreeSway, ALL_SURFACES,
@@ -287,7 +287,10 @@ fn setup(
         })
     });
     commands.insert_resource(ImpostorDraw {
-        cube: meshes.add(Cuboid::from_length(1.0)),
+        boxes: std::array::from_fn(|index| {
+            let impostor = PROTOTYPES[index].lod.impostor;
+            impostor.map(|_| meshes.add(impostor_box(index)))
+        }),
         materials: impostors,
         atlases,
     });

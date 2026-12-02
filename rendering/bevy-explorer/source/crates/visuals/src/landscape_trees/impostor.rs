@@ -68,6 +68,12 @@ pub(crate) fn frame_radius(prototype: usize) -> f32 {
     PROTOTYPES[prototype].reach * 1.04
 }
 
+/// The centre of a prototype's bounds in the space of the box its impostor draws on: the box
+/// stands at the instance's own origin, a unit of it as large as the bounds.
+pub(crate) fn box_centre(prototype: usize) -> Vec3 {
+    PROTOTYPES[prototype].centre() / PROTOTYPES[prototype].size()
+}
+
 /// An impostor's two atlases, of [`GRID_SIZE`] views a side.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub(crate) struct TreeImpostor {
@@ -75,6 +81,9 @@ pub(crate) struct TreeImpostor {
     /// the half diagonal of the model's bounds, the box the impostor draws on.
     #[uniform(0)]
     pub grid: Vec4,
+    /// The centre of the model's bounds in the box's own space ([`box_centre`]).
+    #[uniform(0)]
+    pub centre: Vec4,
     /// sRGB base colour premultiplied by coverage, and coverage.
     #[texture(1)]
     #[sampler(2)]
@@ -119,6 +128,7 @@ impl TreeImpostor {
                 0.0,
                 0.0,
             ),
+            centre: box_centre(prototype).extend(0.0),
             colour,
             normal_depth,
         }

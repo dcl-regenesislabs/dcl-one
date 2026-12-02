@@ -39,6 +39,8 @@ struct TreeImpostorData {
     // the views along a side of the grid, in x; in y, the radius of the sphere they frame over
     // the half diagonal of the box
     grid: vec4<f32>,
+    // the centre of the model's bounds in the box's own space
+    centre: vec4<f32>,
 }
 
 @group(2) @binding(0) var<uniform> impostor: TreeImpostorData;
@@ -133,9 +135,10 @@ fn fragment(in: VertexOutput) -> ImpostorOutput {
     pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
 #endif
 
-    // the box is the model's bounds: its centre, its turn and its size are the model's
+    // the box is the model's bounds: its turn and its size are the model's, and it stands at the
+    // instance's origin, as the model does, so both fade over distances from one point
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
-    let centre = world_from_local[3].xyz;
+    let centre = (world_from_local * vec4(impostor.centre.xyz, 1.0)).xyz;
     let size = vec3(
         length(world_from_local[0].xyz),
         length(world_from_local[1].xyz),

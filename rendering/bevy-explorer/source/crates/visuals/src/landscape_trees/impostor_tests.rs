@@ -24,14 +24,14 @@ use super::{
         normal_tile_size, tile_size, ImpostorBake, Stage,
     },
     impostor::{
-        atlas_files, frame_radius, grid_position, tree_impostor_plugin, view_axes, view_direction,
-        TreeImpostor, GRID_SIZE,
+        atlas_files, box_centre, frame_radius, grid_position, tree_impostor_plugin, view_axes,
+        view_direction, TreeImpostor, GRID_SIZE,
     },
     layout::{TreeLayout, TreeLayouts},
     lod::{
-        impostor_range, impostor_transform, lod_for, model_range, range_ends, screen_height,
-        spawned_at, switch_distance, ImpostorDraw, ImpostorsEnabled, Lod, ModelRange, Spawned,
-        FADE,
+        impostor_box, impostor_range, impostor_transform, lod_for, model_range, range_ends,
+        screen_height, spawned_at, switch_distance, ImpostorDraw, ImpostorsEnabled, Lod,
+        ModelRange, Spawned, FADE,
     },
     material::{StoneMaterial, TreeMaterial},
     prototypes::PROTOTYPES,
@@ -131,17 +131,29 @@ fn view_grid_covers_the_upper_hemisphere() {
 }
 
 /// The impostor draws on the box of its model's bounds.
+/// An impostor's box is its model's bounds, and stands at the instance's origin as the model's
+/// meshes do: a range is measured from its entity's origin, so one origin keeps the model's
+/// fade and the impostor's in step from wherever the camera looks, high above a tall tree
+/// included.
 #[test]
 fn impostor_box_is_the_models_bounds() {
     for prototype in baked_prototypes() {
         let transform = impostor_transform(prototype);
         assert_eq!(transform.scale, PROTOTYPES[prototype].size());
-        assert_eq!(transform.translation, PROTOTYPES[prototype].centre());
+        assert_eq!(transform.translation, Vec3::ZERO);
+        let aabb = impostor_box(prototype).compute_aabb().unwrap();
+        let centre = transform.transform_point(aabb.center.into());
+        assert!(centre.abs_diff_eq(PROTOTYPES[prototype].centre(), 1e-4));
+        let size = Vec3::from(aabb.half_extents) * 2.0 * transform.scale;
+        assert!(size.abs_diff_eq(PROTOTYPES[prototype].size(), 1e-4));
+        // the shader finds the same centre from its material
+        assert!(box_centre(prototype).abs_diff_eq(aabb.center.into(), 1e-6));
         // the views frame a sphere inside the one around it, by the share its material holds
         let half_diagonal = (transform.scale * 0.5).length();
         assert!(frame_radius(prototype) < half_diagonal);
         let material = TreeImpostor::new(prototype, default(), default());
         assert!((material.grid.y * half_diagonal - frame_radius(prototype)).abs() < 1e-4);
+        assert_eq!(material.centre.truncate(), box_centre(prototype));
     }
 }
 
@@ -475,6 +487,9 @@ fn lod_follows_the_camera() {
         } else {
             let range = world.get::<bevy::render::view::VisibilityRange>(child);
             assert!(range == Some(&impostor_range(5, transform.scale.y)));
+            // measured from the instance's origin, as the model's is
+            let origin = world.get::<Transform>(child).unwrap().translation;
+            assert_eq!(origin, Vec3::ZERO);
         }
     }
 
@@ -773,9 +788,7 @@ fn tree_bake_shader_compiles() {
     let impostor = world
         .resource_mut::<Assets<TreeImpostor>>()
         .add(TreeImpostor::new(5, colour, normal_depth));
-    let unit = world
-        .resource_mut::<Assets<Mesh>>()
-        .add(Cuboid::from_length(1.0));
+    let unit = world.resource_mut::<Assets<Mesh>>().add(impostor_box(5));
     world.spawn((
         Mesh3d(unit),
         MeshMaterial3d(impostor),

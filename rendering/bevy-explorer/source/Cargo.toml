@@ -248,6 +248,7 @@ alloy-signer = { version = "2.4.2", default-features = false }
 alloy-signer-local = { version = "2.4.2", default-features = false }
 alloy-rpc-client = { version = "2.4.2", default-features = false }
 
+backtrace = "0.3.76"
 itertools = "0.14"
 libc = "0.2"
 tokio = { version = "1.44", features = ["sync", "macros", "rt"] }
@@ -501,6 +502,7 @@ bevy_simple_text_input = { workspace = true }
 
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+backtrace = { workspace = true }
 sysinfo = { workspace = true }
 dcl_deno = { workspace = true }
 dcl_deno_ipc = { workspace = true }
@@ -515,7 +517,14 @@ bevy = { workspace = true, features = ["sysinfo_plugin"] }
 ash = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true }
+# the hang detector's stack sampling and minidumps
+windows = { workspace = true, features = [
+  "Win32_Storage_FileSystem",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Kernel",
+  "Win32_System_Memory",
+  "Win32_System_Threading",
+] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ipfs = { workspace = true, features = ["web-worker"] }

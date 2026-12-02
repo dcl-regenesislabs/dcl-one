@@ -12,6 +12,8 @@
 // @magic-ext/oauth2 when upstream does.
 
 import { magicApiKey } from "./magic-config";
+import { signInKindFor } from "./signin-kind";
+import { WalletError } from "./wallet";
 
 type Eip1193 = { request(args: { method: string; params?: unknown[] }): Promise<unknown> };
 export type MagicClient = {
@@ -35,6 +37,22 @@ export function hasMagicSession(): boolean {
   } catch {
     return false;
   }
+}
+
+/** The browser's Magic marker can outlive a login, so it must accompany this account's managed sign-in. */
+export function magicSigningKeyFor(account: string): string {
+  return signInKindFor(account) === "managed" && hasMagicSession() ? magicApiKey() : "";
+}
+
+export async function requireMagicAccount(
+  magic: { rpcProvider: Eip1193; user: { isLoggedIn(): Promise<boolean> } },
+  account: string,
+): Promise<void> {
+  if (await magic.user.isLoggedIn()) {
+    const accounts = await magic.rpcProvider.request({ method: "eth_accounts" });
+    if (Array.isArray(accounts) && typeof accounts[0] === "string" && accounts[0].toLowerCase() === account.toLowerCase()) return;
+  }
+  throw new WalletError("Your sign-in has ended. Sign in again on this site.", 4100);
 }
 
 export async function magicClient(apiKey: string): Promise<MagicClient> {

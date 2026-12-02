@@ -65,6 +65,12 @@ describe('the gift wallet', () => {
     expect(w.reached('eth_signTypedData_v4')).toBe(false)
   })
 
+  it('asks to switch accounts for the gift without referring to a purchase', async () => {
+    const wallet = fakeWallet(OTHER)
+    await expect(guardedGiftProvider(wallet.provider, intent()).request({ method: 'eth_accounts' })).rejects.toThrow(/to send this gift/i)
+    expect(wallet.reached('eth_signTypedData_v4')).toBe(false)
+  })
+
   it('signs only the pinned nonce on TRY AGAIN', async () => {
     await expect(signTypedData(guardedGiftProvider(fakeWallet().provider, intent({ nonce: 7n })), FROM, typedFor(transferFrom(FROM, TO, 105n)), reviewAttempt())).resolves.toMatch(/^0x/)
     const w = fakeWallet()

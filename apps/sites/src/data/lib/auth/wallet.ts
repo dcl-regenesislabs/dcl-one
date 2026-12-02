@@ -166,8 +166,9 @@ export async function personalSign(
 export async function signTypedData(
   typedData: unknown,
   address: string,
+  signingProvider: Eip1193Provider = provider(),
 ): Promise<string> {
-  const sig = (await provider().request({
+  const sig = (await signingProvider.request({
     method: "eth_signTypedData_v4",
     params: [address, JSON.stringify(typedData)],
   })) as string;

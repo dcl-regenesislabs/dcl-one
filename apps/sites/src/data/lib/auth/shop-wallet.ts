@@ -1,13 +1,13 @@
 // The Shop's buyer wallet from sites' sign-in, for the web Shop's host (routes/shop/host.tsx) and for the
 // in-world Shop's purchases in the web Explorer's shell (routes/routes/play.tsx). How the account signs is
-// a fact of the sign-in, never inferred from an address or a balance: an in-app (thirdweb) session for the
-// same account is a managed wallet, which signs EIP-712 data through the in-app signer and holds no gas;
-// otherwise a browser wallet signs, when one is present.
+// a fact of the sign-in. Thirdweb and Magic accounts sign typed data through their managed wallets;
+// browser-wallet accounts use the provider selected at sign-in.
 
 import type { AuthIdentity } from "@web-core/auth/identity";
 import type { ShellShopWallet } from "@play/shell/shop/purchase";
 import type { WalletKind } from "@dcl/one-ui/apps/shop/session";
 
+import { magicSigningKeyFor } from "./magic-session";
 import { signInKindFor, type SignInKind } from "./signin-kind";
 import { getThirdwebSession, type ThirdwebSession } from "./thirdweb/session";
 import { signTypedData } from "./typed-data";
@@ -91,13 +91,13 @@ export function managedShopProvider(account: string, sign: (typedData: TypedData
 }
 
 /**
- * The in-world Shop's wallet in the web Explorer's shell (/play), for the login the shell holds: managed
- * when this browser's in-app session is that account's, web3 while a browser wallet is present, and none
- * otherwise (an identity whose signer isn't here can't confirm a purchase, so the Shop says so).
+ * The in-world Shop offers a purchase only when the login can sign on this page. A managed login
+ * needs its own session even when a browser wallet is installed.
  */
 export function playShopWallet(): ShellShopWallet {
   const kind = (account: string): WalletKind | null => {
     if (inAppSessionFor(account)) return "managed";
+    if (signInKindFor(account) === "managed") return magicSigningKeyFor(account) ? "managed" : null;
     return hasWallet() ? "web3" : null;
   };
   return {

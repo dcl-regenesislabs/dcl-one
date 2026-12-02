@@ -1,6 +1,6 @@
-//! The watchdog's state per poll, as unity-explorer's `DclAnrWatchDogMultiThreaded` keeps it: a
-//! stall is measured in polls without a heartbeat, so time the whole process spends suspended
-//! (a sleeping laptop) never counts.
+//! The watchdog's state per poll. A stall is measured in polls without a heartbeat, plus the time
+//! the watchdog spends capturing, so time the whole process spends suspended (a sleeping laptop)
+//! never counts.
 
 use std::time::Duration;
 
@@ -46,6 +46,13 @@ pub struct Watch {
 }
 
 impl Watch {
+    /// Adds `elapsed` to the stall in progress: the time a capture took between two polls.
+    pub fn extend_stall(&mut self, elapsed: Duration) {
+        if let Some((stalled_for, _)) = &mut self.stall {
+            *stalled_for += elapsed;
+        }
+    }
+
     pub fn advance(&mut self, poll: Poll) -> Step {
         match poll {
             Poll::NotStarted => Step::Nothing,
@@ -100,6 +107,33 @@ mod tests {
             }
         );
         assert_eq!(watch.advance(Poll::MainLoopRan), Step::Nothing);
+    }
+
+    // The time a capture takes counts toward the stall: after a 1 s capture at 2.5 s, the 3.75 s
+    // capture comes one poll later instead of five, and the stall ends 1 s longer.
+    #[test]
+    fn capture_time_counts_toward_the_stall() {
+        let mut watch = Watch::default();
+        watch.advance(Poll::MainLoopRan);
+        assert_eq!(
+            run(&mut watch, 10, Poll::NoHeartbeat),
+            vec![Step::Capture {
+                threshold: CAPTURE_THRESHOLDS[0]
+            }]
+        );
+        watch.extend_stall(Duration::from_secs(1));
+        assert_eq!(
+            watch.advance(Poll::NoHeartbeat),
+            Step::Capture {
+                threshold: CAPTURE_THRESHOLDS[1]
+            }
+        );
+        assert_eq!(
+            watch.advance(Poll::MainLoopRan),
+            Step::Ended {
+                stalled_for: Duration::from_millis(3750)
+            }
+        );
     }
 
     // A stall shorter than the first threshold is no hang, and the next stall counts from zero.

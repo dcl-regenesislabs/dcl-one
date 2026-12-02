@@ -9,7 +9,7 @@ mod deep_link;
 mod ext;
 mod gpu_memory;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod hang_detector;
+mod hang_detector;
 mod memory;
 #[cfg(test)]
 mod memory_tests;
@@ -801,7 +801,9 @@ impl DecentralandApp {
         // built here, on the main thread, which it samples; not in automated scene tests
         #[cfg(not(target_arch = "wasm32"))]
         if !decentraland_app_config.arguments.test_mode() {
-            app.add_plugins(hang_detector::HangDetectorPlugin);
+            app.add_plugins(hang_detector::HangDetectorPlugin {
+                preview: decentraland_app_config.arguments.launch.preview,
+            });
         }
 
         app.add_plugins(automation::AutomationPlugin);

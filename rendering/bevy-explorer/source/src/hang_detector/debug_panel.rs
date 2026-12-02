@@ -1,4 +1,5 @@
-//! The hang detector's debug panel section, and `/hang`, which freezes the main loop to test it.
+//! The hang detector's debug panel section and, in preview, `/hang`, which freezes the main loop
+//! to test it.
 
 use std::time::Duration;
 
@@ -7,17 +8,19 @@ use bevy_console::ConsoleCommand;
 use console::{AddDebugSection, DebugSection, DoAddConsoleCommand};
 use serde_json::{json, Value};
 
-use super::{watch::CAPTURE_THRESHOLDS, HangDetector, HangHistory};
+use super::{minidump, watch::CAPTURE_THRESHOLDS, HangDetector, MainLoopHang};
 
 /// The longest freeze `/hang` makes.
 const MAX_HANG_SECONDS: f32 = 30.0;
 
-pub(super) struct HangDebugPanelPlugin;
+pub(super) struct HangDebugPanelPlugin {
+    pub preview: bool,
+}
 
 impl Plugin for HangDebugPanelPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_non_send_resource(MainThreadOnly)
-            .add_console_command::<HangCommand, _>(hang)
+        app.init_resource::<HangHistory>()
+            .add_systems(Update, record_hangs_system)
             .add_console_command::<HangStateCommand, _>(hang_state)
             .add_debug_section(DebugSection {
                 title: "Hang detector",
@@ -25,14 +28,39 @@ impl Plugin for HangDebugPanelPlugin {
                 fields: &[
                     ("Main thread stack sampling", "stackSampling"),
                     ("Capture thresholds (ms)", "thresholdsMs"),
-                    ("Hangs reported this run", "reported"),
+                    ("Hangs this run", "hangs"),
                     ("Last hang (ms)", "lastHang.stalledMs"),
                     ("Last hang stack frames per capture", "lastHang.frames"),
                     ("Last hang minidumps", "lastHang.minidumps"),
                 ],
-                actions: &[("Freeze the main loop for 6 s", "/hang 6")],
+                actions: &[],
                 inputs: &[],
             });
+        if self.preview {
+            app.insert_non_send_resource(MainThreadOnly)
+                .add_preview_console_command::<HangCommand, _>(hang)
+                .add_debug_section(DebugSection {
+                    title: "Hang detector test",
+                    query: "/hang_state",
+                    fields: &[],
+                    actions: &[("Freeze the main loop for 6 s", "/hang 6")],
+                    inputs: &[],
+                });
+        }
+    }
+}
+
+/// The hangs of this run.
+#[derive(Resource, Default)]
+struct HangHistory {
+    hangs: u32,
+    last: Option<MainLoopHang>,
+}
+
+fn record_hangs_system(mut hangs: EventReader<MainLoopHang>, mut history: ResMut<HangHistory>) {
+    for hang in hangs.read() {
+        history.hangs += 1;
+        history.last = Some(hang.clone());
     }
 }
 
@@ -59,7 +87,7 @@ fn hang(mut cmd: ConsoleCommand<HangCommand>, _: NonSend<MainThreadOnly>) {
     cmd.reply_ok(format!("the main loop was blocked for {seconds} s"));
 }
 
-/// The hang detector's state and the last hang it reported.
+/// The hang detector's state and the last hang of this run.
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/hang_state")]
 struct HangStateCommand;
@@ -73,39 +101,47 @@ fn hang_state(
         return;
     };
     let last_hang = history.last.as_ref().map(|hang| {
-        json!({
-            "stalledMs": hang.stalled_for.as_millis() as u64,
-            "frames": hang.captures.iter().map(|capture| match &capture.stack {
+        let frames: Vec<Value> = hang
+            .captures
+            .iter()
+            .map(|capture| match &capture.stack {
                 Ok(stack) => json!(stack.lines().count()),
                 Err(e) => json!(e),
-            }).collect::<Vec<_>>(),
-            "minidumps": if cfg!(windows) {
-                json!(hang.captures.iter().filter_map(|capture| capture.minidump.as_ref().map(|dump| match dump {
-                    Ok(path) => json!(path.display().to_string()),
-                    Err(e) => json!(e),
-                })).collect::<Vec<_>>())
-            } else {
-                Value::Null
-            },
+            })
+            .collect();
+        let minidumps: Vec<Value> = hang
+            .captures
+            .iter()
+            .filter_map(|capture| capture.minidump.as_ref())
+            .map(|dump| match dump {
+                Ok(path) => json!(path.display().to_string()),
+                Err(e) => json!(e),
+            })
+            .collect();
+        json!({
+            "stalledMs": hang.stalled_for.as_millis() as u64,
+            "frames": frames,
+            "minidumps": if minidump::SUPPORTED { json!(minidumps) } else { Value::Null },
         })
     });
     let mut unavailable = serde_json::Map::new();
     if last_hang.is_none() {
-        unavailable.insert(
-            "lastHang".to_owned(),
-            json!("no hang reported since the start"),
-        );
-    } else if !cfg!(windows) {
+        unavailable.insert("lastHang".to_owned(), json!("no hang since the start"));
+    } else if !minidump::SUPPORTED {
         unavailable.insert(
             "lastHang.minidumps".to_owned(),
             json!("minidumps are written on Windows only"),
         );
     }
+    let thresholds: Vec<u64> = CAPTURE_THRESHOLDS
+        .iter()
+        .map(|threshold| threshold.as_millis() as u64)
+        .collect();
     cmd.reply_ok(
         json!({
             "stackSampling": detector.sampling_error.as_deref().unwrap_or("available"),
-            "thresholdsMs": CAPTURE_THRESHOLDS.iter().map(|threshold| threshold.as_millis() as u64).collect::<Vec<_>>(),
-            "reported": history.reported,
+            "thresholdsMs": thresholds,
+            "hangs": history.hangs,
             "lastHang": last_hang.unwrap_or(Value::Null),
             "unavailable": unavailable,
         })

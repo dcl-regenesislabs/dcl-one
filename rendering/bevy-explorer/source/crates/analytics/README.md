@@ -59,7 +59,10 @@ An engine crash on the web is reported by the page (`crash.rs`): the engine keep
 what an Explorer Error batch needs (user id, write key, consent, the common fields) in a static,
 and boot.js's crash watchdog calls `engine_crash_event` on the page thread, which shares the
 wasm memory, to build the request and post it with `keepalive`. Nothing before the terms are
-accepted. Natively the next run reports the previous one's log (`crash_report.rs`).
+accepted. Natively the next run reports the previous one's log (`crash_report.rs`). On desktop a main loop that stalls for
+2.5 s or more is reported once it runs again as an Explorer Error of type `Hang`, with the main
+thread's stack at each capture and, on Windows, the minidumps' file names (`src/hang_detector.rs`;
+at most 10 per run).
 
 The engine reads the session's rollout flags (`common::feature_flags`: Unleash's `explorer.json`
 under the `--ff` / `?ff=` overrides) and reports them once the read settles as `Feature Flags

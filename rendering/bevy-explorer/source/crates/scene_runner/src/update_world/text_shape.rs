@@ -2388,6 +2388,9 @@ pub struct TextExtras {
 
 pub type TextSpanData = (TextSpan, TextFont, TextColor, Option<TextExtras>);
 
+/// A `<size>` draws at most this many times the text's own font size.
+const MAX_SIZE_SCALE: f32 = 10.0;
+
 fn build_text_spans(
     text: &str,
     font_size: f32,
@@ -2404,13 +2407,28 @@ fn build_text_spans(
     // line start, LF advances a line) which we can't reproduce; strip CRs so
     // CRLF renders as a single line break and a lone CR collapses onto one line
     // (the realistic cases). A lone LF is left as a normal line break.
-    // `<br>` and the other character tags become their characters first, as in TextMeshPro, so a
-    // `<cr>` is stripped with the rest.
+    // `<br>` and the other character tags become their characters first, so a `<cr>` is
+    // stripped with the rest.
     let text = replace_character_tags(&text.replace("\\n", "\n")).replace('\r', "");
 
     // `font_size` is what the spans are drawn at for a text whose own font size is `base_size`:
-    // a `<size>` value is in the text's units.
-    let base_size = if base_size > 0.0 { base_size } else { 10.0 };
+    // a `<size>` value is in the text's units. A size or spacing that isn't a finite number
+    // falls back to the default.
+    let base_size = if base_size.is_finite() && base_size > 0.0 {
+        base_size
+    } else {
+        10.0
+    };
+    let font_size = if font_size.is_finite() && font_size > 0.0 {
+        font_size
+    } else {
+        base_size
+    };
+    let line_spacing = if line_spacing.is_finite() {
+        line_spacing
+    } else {
+        0.0
+    };
     let scale = font_size / base_size;
     let font_line_height = fonts.metrics(family).line_height;
 
@@ -2431,8 +2449,8 @@ fn build_text_spans(
     let mut spans: Vec<TextSpanData> = Vec::default();
 
     while section_start < text.len() {
-        // read the tags here; one TextMeshPro wouldn't read stays in the text, and inside
-        // `<noparse>` every tag but `</noparse>` does
+        // read the tags here; one that isn't read stays in the text, and inside `<noparse>`
+        // every tag but `</noparse>` does
         while let Some((markup, len)) = read_tag(&text[section_start..])
             .filter(|(markup, _)| !no_parse || *markup == Markup::EndNoParse)
         {
@@ -2515,11 +2533,18 @@ fn build_text_spans(
             maybe_extras.get_or_insert_default().mark = Some(**mark);
         }
 
-        // the span's own size, at least a sliver: a `<size>` of zero or less draws nothing
-        let span_size = sizes.last().copied().unwrap_or(base_size).max(0.01);
-        // TextMeshPro adds `lineSpacing` hundredths of the text's font size between lines
+        // the span's own size, at least a sliver (a `<size>` of zero or less draws nothing) and
+        // at most `MAX_SIZE_SCALE` times the text's, since glyphs are rastered at it
+        let span_size = sizes
+            .last()
+            .copied()
+            .unwrap_or(base_size)
+            .min(base_size * MAX_SIZE_SCALE)
+            .max(0.01);
+        // `lineSpacing` adds hundredths of the text's font size between lines; a line never
+        // closes up entirely
         let line_height = LineHeight::RelativeToFont(
-            font_line_height + line_spacing / 100.0 * base_size / span_size,
+            (font_line_height + line_spacing / 100.0 * base_size / span_size).max(0.01),
         );
         let font = TextFont {
             font: fonts.face(family, weight),
@@ -2528,8 +2553,8 @@ fn build_text_spans(
             ..Default::default()
         };
 
-        // the colour a tag set, with `<alpha>`'s opacity; as TextMeshPro, never more opaque
-        // than the text's own colour
+        // the colour a tag set, with `<alpha>`'s opacity, never more opaque than the text's own
+        // colour
         let mut span_color = override_colors.last().copied().unwrap_or(color);
         if let Some(alpha) = alpha {
             span_color.set_alpha(alpha);

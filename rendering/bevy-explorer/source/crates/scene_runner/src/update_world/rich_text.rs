@@ -1,18 +1,18 @@
-//! The rich text tags of `TextShape` and `UiText`, read as unity-explorer's TextMeshPro reads
-//! them. A tag TextMeshPro knows hides; one that it doesn't, or one whose value it refuses,
-//! stays in the text as written (`a <3 b` keeps its `<3`). Of the tags TextMeshPro knows, the
-//! explorer draws bold, italic, strikethrough, underline, mark, color, alpha, size, link, the
-//! case tags, nobr and noparse, and the characters `<br>`, `<nbsp>`, `<zwsp>`, `<zwj>` and
-//! `<shy>` stand for; the others hide without an effect.
+//! The rich text tags of `TextShape` and `UiText`. A known tag hides; an unknown one, or one
+//! whose value is refused, stays in the text as written (`a <3 b` keeps its `<3`). The explorer
+//! draws bold, italic, strikethrough, underline, mark, color, alpha, size, link, the case tags,
+//! nobr and noparse, and the characters `<br>`, `<nbsp>`, `<zwsp>`, `<zwj>` and `<shy>` stand
+//! for; the other known tags hide without an effect. `decisions.md` records where this differs
+//! from the reference client.
 
 use bevy::color::{Color, Srgba};
 
-/// TextMeshPro reads at most this many characters between `<` and `>` as a tag.
+/// At most this many characters between `<` and `>` make a tag.
 const MAX_TAG_CHARS: usize = 128;
 
 /// What a tag at the start of `text` (which begins with `<`) does.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Markup {
+pub(crate) enum Markup {
     Bold(bool),
     Italic(bool),
     Strike(bool),
@@ -36,25 +36,25 @@ pub enum Markup {
     /// `<noparse>`: the text up to `</noparse>` is drawn as written, tags included
     NoParse,
     EndNoParse,
-    /// a tag TextMeshPro knows that the explorer doesn't draw: hidden, without an effect
+    /// a known tag the explorer doesn't draw: hidden, without an effect
     Unsupported(String),
 }
 
 /// A case tag. When several are open, uppercase wins over lowercase, and lowercase over small caps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Case {
+pub(crate) enum Case {
     Upper,
     Lower,
     /// lowercase letters drawn as capitals at 80% of the size
     SmallCaps,
 }
 
-/// TextMeshPro draws a small capital at this share of the text's size.
-pub const SMALL_CAPS_SCALE: f32 = 0.8;
+/// A small capital is drawn at this share of the text's size.
+pub(crate) const SMALL_CAPS_SCALE: f32 = 0.8;
 
 /// A `<size>` value, in the text's own font size units.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum FontSize {
+pub(crate) enum FontSize {
     /// `<size=20>` or `<size=20px>`
     Absolute(f32),
     /// `<size=+5>` and `<size=-5>`: added to the text's font size
@@ -65,7 +65,7 @@ pub enum FontSize {
 
 impl FontSize {
     /// The size this value gives a text whose font size is `base`.
-    pub fn resolve(self, base: f32) -> f32 {
+    pub(crate) fn resolve(self, base: f32) -> f32 {
         match self {
             FontSize::Absolute(size) => size,
             FontSize::Offset(offset) => base + offset,
@@ -75,9 +75,9 @@ impl FontSize {
 }
 
 /// The tag at the start of `text`, and its length in bytes (`<` and `>` included). None when
-/// `text` doesn't start with a tag TextMeshPro would read: no `>` before the next `<` or within
-/// its length limit, an unknown name, or a value it refuses. Such text is drawn as written.
-pub fn read_tag(text: &str) -> Option<(Markup, usize)> {
+/// `text` doesn't start with a tag: no `>` before the next `<` or within the length limit, an
+/// unknown name, or a refused value. Such text is drawn as written.
+pub(crate) fn read_tag(text: &str) -> Option<(Markup, usize)> {
     let rest = text.strip_prefix('<')?;
     let mut close = None;
     for (count, (ix, c)) in rest.char_indices().enumerate() {
@@ -94,9 +94,8 @@ pub fn read_tag(text: &str) -> Option<(Markup, usize)> {
     Some((markup, close + 2))
 }
 
-/// The markup of a tag's content (between `<` and `>`), or None when TextMeshPro would draw
-/// the tag as text.
-pub fn parse_tag(raw: &str) -> Option<Markup> {
+/// The markup of a tag's content (between `<` and `>`), or None when the tag is drawn as text.
+fn parse_tag(raw: &str) -> Option<Markup> {
     let tag = raw.trim();
     // the short color form, `<#FF8000>`
     if let Some(hex) = tag.strip_prefix('#') {
@@ -135,8 +134,8 @@ pub fn parse_tag(raw: &str) -> Option<Markup> {
         "/nobr" => Markup::NoBreak(false),
         "noparse" => Markup::NoParse,
         "/noparse" => Markup::EndNoParse,
-        // TextMeshPro has no weight variants of the explorer's fonts: a weight draws nothing,
-        // but it needs a number
+        // the explorer's fonts have no weight variants: a weight draws nothing, but it needs a
+        // number
         "font-weight" => {
             value?.trim().parse::<f32>().ok()?;
             Markup::Unsupported("font-weight".to_owned())
@@ -153,7 +152,7 @@ pub fn parse_tag(raw: &str) -> Option<Markup> {
     })
 }
 
-/// The other tags TextMeshPro reads: hidden here, drawn by neither the explorer nor as text.
+/// The other known tags: hidden, drawn by neither the explorer nor as text.
 const KNOWN_UNSUPPORTED: &[&str] = &[
     "a",
     "action",
@@ -182,8 +181,8 @@ const KNOWN_UNSUPPORTED: &[&str] = &[
     "width",
 ];
 
-/// Those of them TextMeshPro also reads closed (`</align>`); a closing tag it doesn't read, like
-/// `</page>` or `</alpha>`, stays in the text.
+/// Those of them that also close (`</align>`); any other closing tag, like `</page>` or
+/// `</alpha>`, stays in the text.
 const KNOWN_UNSUPPORTED_CLOSING: &[&str] = &[
     "a",
     "action",
@@ -208,8 +207,8 @@ const KNOWN_UNSUPPORTED_CLOSING: &[&str] = &[
     "width",
 ];
 
-/// The tags TextMeshPro replaces with a character before it reads the others, and that
-/// character. As there, the tag must be written exactly (in any case), and `<noparse>` keeps them.
+/// The tags replaced with a character before the others are read, and that character. The tag
+/// must be written exactly (in any case), and `<noparse>` keeps them.
 const CHARACTER_TAGS: &[(&str, char)] = &[
     ("<br>", '\n'),
     ("<cr>", '\r'),
@@ -220,8 +219,8 @@ const CHARACTER_TAGS: &[(&str, char)] = &[
 ];
 
 /// `text` with `<br>`, `<cr>`, `<nbsp>`, `<zwsp>`, `<zwj>` and `<shy>` replaced by the characters
-/// they stand for, outside `<noparse>`, as TextMeshPro does before reading the other tags.
-pub fn replace_character_tags(text: &str) -> String {
+/// they stand for, outside `<noparse>`; done before the other tags are read.
+pub(crate) fn replace_character_tags(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut no_parse = false;
     let mut rest = text;
@@ -259,7 +258,12 @@ fn tag_name(text: &str) -> &str {
 }
 
 /// `text` as the open case tags draw it, in pieces of normal and small-capital size (true).
-pub fn apply_case(text: &str, upper: bool, lower: bool, small_caps: bool) -> Vec<(String, bool)> {
+pub(crate) fn apply_case(
+    text: &str,
+    upper: bool,
+    lower: bool,
+    small_caps: bool,
+) -> Vec<(String, bool)> {
     // a letter changes only where it has a one-letter counterpart, as in C#
     let to_upper = |c: char| {
         let mut up = c.to_uppercase();
@@ -294,8 +298,8 @@ pub fn apply_case(text: &str, upper: bool, lower: bool, small_caps: bool) -> Vec
     pieces
 }
 
-/// An `<alpha=…>` value: three characters, the last two hex digits (`#80`). As in TextMeshPro,
-/// the first isn't checked and a digit that isn't hex counts as F.
+/// An `<alpha=…>` value: three characters, the last two hex digits (`#80`). The first isn't
+/// checked, and a digit that isn't hex counts as F.
 fn alpha_value(value: &str) -> Option<f32> {
     let chars: Vec<char> = value.chars().collect();
     if chars.len() != 3 {
@@ -305,8 +309,8 @@ fn alpha_value(value: &str) -> Option<f32> {
     Some((hex(chars[1]) * 16 + hex(chars[2])) as f32 / 255.0)
 }
 
-/// A `<color=…>` value: `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`, or one of TextMeshPro's
-/// names, which may be quoted. A quoted hex value is refused, as TextMeshPro refuses it.
+/// A `<color=…>` value: `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`, or one of the named colours,
+/// which may be quoted. A quoted hex value is refused.
 fn color_value(value: &str) -> Option<Color> {
     if let Some(hex) = value.strip_prefix('#') {
         return hex_color(hex);
@@ -318,7 +322,7 @@ fn color_value(value: &str) -> Option<Color> {
     named_color(&name.to_ascii_lowercase())
 }
 
-/// Hex digits in one of TextMeshPro's four lengths.
+/// Hex digits in one of the four colour lengths.
 fn hex_color(hex: &str) -> Option<Color> {
     if !matches!(hex.len(), 3 | 4 | 6 | 8) || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
@@ -326,7 +330,7 @@ fn hex_color(hex: &str) -> Option<Color> {
     Srgba::hex(hex).ok().map(Color::from)
 }
 
-/// TextMeshPro's named colours.
+/// The named colours.
 fn named_color(name: &str) -> Option<Color> {
     let rgb = |r: u8, g: u8, b: u8| Some(Color::from(Srgba::rgb_u8(r, g, b)));
     match name {
@@ -339,15 +343,15 @@ fn named_color(name: &str) -> Option<Color> {
         "white" => rgb(255, 255, 255),
         "orange" => rgb(255, 128, 0),
         "purple" => rgb(160, 32, 240),
-        // Unity's Color.yellow is (1, 0.92, 0.016)
+        // yellow is (1, 0.92, 0.016), not pure yellow
         "yellow" => Some(Color::from(Srgba::new(1.0, 0.92, 0.016, 1.0))),
         _ => None,
     }
 }
 
 /// A `<size=…>` value: a number, optionally signed, then a unit (`px`, `em` or `%`; none is
-/// px). As in TextMeshPro only the unit's first letter counts, and a sign makes a px value
-/// relative to the text's font size.
+/// px). Only the unit's first letter counts, and a sign makes a px value relative to the
+/// text's font size. A value that isn't a finite number is refused.
 fn size_value(value: &str) -> Option<FontSize> {
     let value = value.trim();
     let number_end = value
@@ -357,7 +361,10 @@ fn size_value(value: &str) -> Option<FontSize> {
         })
         .map(|(ix, _)| ix)
         .unwrap_or(value.len());
-    let number: f32 = value[..number_end].parse().ok()?;
+    let number: f32 = value[..number_end]
+        .parse()
+        .ok()
+        .filter(|n: &f32| n.is_finite())?;
     let signed = value.starts_with('+') || value.starts_with('-');
     match value[number_end..].chars().next() {
         None | Some('p') if signed => Some(FontSize::Offset(number)),
@@ -424,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_what_textmeshpro_refuses() {
+    fn refuses_values_it_cannot_read() {
         // these stay in the text as written
         assert_eq!(parse_tag("color=#FF800"), None);
         assert_eq!(parse_tag("color=\"#FF8000\""), None);
@@ -462,6 +469,15 @@ mod tests {
         assert_eq!(
             parse_tag("size=50%"),
             Some(Markup::Size(FontSize::Scale(0.5)))
+        );
+        assert_eq!(
+            parse_tag("size=99999"),
+            Some(Markup::Size(FontSize::Absolute(99999.0)))
+        );
+        assert_eq!(parse_tag(&format!("size={}", "9".repeat(40))), None);
+        assert_eq!(
+            parse_tag("size=0"),
+            Some(Markup::Size(FontSize::Absolute(0.0)))
         );
         assert_eq!(FontSize::Offset(-2.0).resolve(10.0), 8.0);
         assert_eq!(FontSize::Scale(1.5).resolve(10.0), 15.0);
@@ -521,7 +537,7 @@ mod tests {
     }
 
     #[test]
-    fn closes_only_what_textmeshpro_closes() {
+    fn closes_only_the_tags_that_close() {
         assert_eq!(
             parse_tag("/align"),
             Some(Markup::Unsupported("/align".into()))
@@ -530,7 +546,7 @@ mod tests {
         assert_eq!(parse_tag("/page"), None);
         assert_eq!(parse_tag("/br"), None);
         assert_eq!(parse_tag("/margin-left"), None);
-        // read by TextMeshPro and refused
+        // known tags that never draw
         assert_eq!(parse_tag("class=x"), None);
         assert_eq!(parse_tag("table"), None);
     }

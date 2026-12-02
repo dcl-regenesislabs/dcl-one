@@ -44,8 +44,10 @@ file system, written in turn, so a write cut short by a closing tab leaves the p
 run reads them before it sends or saves anything; their events go ahead of its own, under the same
 2000 cap, without those already older than 36 h, and a batch that was in flight goes out again
 under its `messageId`s. Before the terms are accepted nothing is saved, so a run that never
-accepts them leaves nothing behind. A file that cannot be read after three tries turns saving off
-for that run rather than being overwritten. Client events keep their `context.auth_chain` in the
+accepts them leaves nothing behind. A file that cannot be read after three tries, or a read that
+has not answered in 5 s, turns saving off for that run rather than being overwritten; a failed
+write is retried in the same file, so the other keeps the latest whole queue. The debug panel's
+Analytics section shows the events restored, whether saving is on and the failed writes. Client events keep their `context.auth_chain` in the
 file: the public delegation, no key, so the node still accepts them on the next run while it is
 valid. Two instances running at once each save their own queue over the other's.
 

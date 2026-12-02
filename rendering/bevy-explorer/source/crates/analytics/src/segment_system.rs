@@ -38,6 +38,8 @@ impl Plugin for SegmentMetricPlugin {
                 ("Terms accepted", "consent"),
                 ("Events queued", "queued"),
                 ("Restored from the last run", "restored"),
+                ("Saving the queue", "saving"),
+                ("Failed queue writes", "writeFailures"),
                 ("Batch in flight", "inFlight"),
                 ("Rejected batches", "rejections"),
             ],
@@ -82,6 +84,7 @@ struct AnalyticsDebug {
 fn analytics_debug(
     mut cmd: ConsoleCommand<AnalyticsDebug>,
     events: Res<SegmentMetricsEvents>,
+    file: Res<QueueFile>,
     config: Res<AppConfig>,
     mut timer: ResMut<SegmentMetricTimer>,
 ) {
@@ -97,7 +100,8 @@ fn analytics_debug(
     } else {
         cmd.reply_ok(serde_json::json!({
             "service": "Segment", "consent": config.terms_accepted(), "queued": events.events.len(),
-            "restored": events.restored, "inFlight": events.in_flight.is_some(), "rejections": events.rejections
+            "restored": events.restored, "saving": !file.disabled,
+            "writeFailures": file.failures, "inFlight": events.in_flight.is_some(), "rejections": events.rejections
         }).to_string());
     }
 }
@@ -241,6 +245,9 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(1);
 /// hold a file briefly (the web's sync access handles are exclusive in some browsers).
 const QUEUE_READ_ATTEMPTS: u32 = 3;
 const QUEUE_READ_RETRY_PAUSE: Duration = Duration::from_millis(100);
+/// A read of the queue files that has not answered by then restores nothing and turns saving off,
+/// so that a stuck read does not hold back sending.
+const QUEUE_READ_DEADLINE: Duration = Duration::from_secs(5);
 /// Failed writes per error line after the first.
 const WRITE_FAILURES_PER_LOG: u32 = 30;
 
@@ -357,7 +364,9 @@ impl SegmentMetricsEvents {
             .into_iter()
             .filter(|queued| now - queued.happened_at <= MAX_EVENT_AGE)
             .collect();
-        self.restored = Some(saved.len());
+        // the cap drops the oldest, restored ones first
+        let over_cap = (saved.len() + queued_now.len()).saturating_sub(MAX_QUEUED_EVENTS);
+        self.restored = Some(saved.len().saturating_sub(over_cap));
         for queued in saved.into_iter().chain(queued_now) {
             self.push(queued);
         }
@@ -475,8 +484,20 @@ fn restore_queue(
     mut read: Local<Option<Task<Vec<std::io::Result<Option<String>>>>>>,
     mut attempts: Local<u32>,
     mut retry_at: Local<Duration>,
+    mut deadline: Local<Option<Duration>>,
 ) {
-    if metrics.restored.is_some() || time.elapsed() < *retry_at {
+    if metrics.restored.is_some() {
+        return;
+    }
+    let deadline = *deadline.get_or_insert(time.elapsed() + QUEUE_READ_DEADLINE);
+    if time.elapsed() >= deadline {
+        warn!("the analytics queue read did not answer, not saving it this run");
+        *read = None;
+        file.disabled = true;
+        metrics.restore(Vec::new(), Utc::now());
+        return;
+    }
+    if time.elapsed() < *retry_at {
         return;
     }
     let task = read.get_or_insert_with(|| {
@@ -526,26 +547,20 @@ fn save_queue(
     mut exit: EventReader<AppExit>,
 ) {
     let exiting = exit.read().last().is_some();
-    if let Some(mut write) = file.write.take() {
+    if let Some((seq, mut write)) = file.write.take() {
         #[cfg(not(target_arch = "wasm32"))]
         let result = if exiting {
-            Some(bevy::tasks::block_on(write))
+            Some(bevy::tasks::block_on(&mut write))
         } else {
             write.complete()
         };
         #[cfg(target_arch = "wasm32")]
         let result = write.complete();
         match result {
-            None => file.write = Some(write),
-            Some(Ok(())) => {}
-            Some(Err(e)) => {
-                metrics.unsaved = true;
-                file.failures += 1;
-                if file.failures == 1 || file.failures.is_multiple_of(WRITE_FAILURES_PER_LOG) {
-                    error!(
-                        "can't write the analytics queue ({} failed writes so far): {e}",
-                        file.failures
-                    );
+            None => file.write = Some((seq, write)),
+            Some(result) => {
+                if !file.finish_write(seq, result) {
+                    metrics.unsaved = true;
                 }
             }
         }
@@ -561,14 +576,11 @@ fn save_queue(
     if exiting {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            file.seq += 1;
-            let name = QUEUE_FILES[file.seq as usize % QUEUE_FILES.len()];
-            let json = metrics.saved_json(file.seq);
+            let (seq, name) = file.next_write();
+            let json = metrics.saved_json(seq);
             metrics.unsaved = false;
-            let write = platform::write_state_file(name, json.as_bytes());
-            if let Err(e) = bevy::tasks::block_on(write) {
-                error!("can't write the analytics queue: {e}");
-            }
+            let result = bevy::tasks::block_on(platform::write_state_file(name, json.as_bytes()));
+            file.finish_write(seq, result);
         }
         return;
     }
@@ -579,29 +591,57 @@ fn save_queue(
     {
         return;
     }
-    file.seq += 1;
-    let name = QUEUE_FILES[file.seq as usize % QUEUE_FILES.len()];
-    let json = metrics.saved_json(file.seq);
+    let (seq, name) = file.next_write();
+    let json = metrics.saved_json(seq);
     metrics.unsaved = false;
     file.last_write = Some(time.elapsed());
-    file.write = Some(
-        IoTaskPool::get()
-            .spawn(async move { platform::write_state_file(name, json.as_bytes()).await }),
-    );
+    let write = IoTaskPool::get()
+        .spawn(async move { platform::write_state_file(name, json.as_bytes()).await });
+    file.write = Some((seq, write));
 }
 
 /// The queue files' state for this run.
 #[derive(Resource, Default)]
 struct QueueFile {
-    /// The `seq` of the latest file written or read; the next write takes the one after.
+    /// The `seq` of the latest file read or written whole; the next write takes the one after.
     seq: u64,
     /// A file could not be read: none is written this run.
     disabled: bool,
-    write: Option<Task<std::io::Result<()>>>,
+    /// The write under way, with its `seq`.
+    write: Option<(u64, Task<std::io::Result<()>>)>,
     /// When the latest write started, in [`Time<Real>`].
     last_write: Option<Duration>,
     /// Failed writes, pacing the log: a full disk or quota fails every one.
     failures: u32,
+}
+
+impl QueueFile {
+    /// The `seq` and file of the next write: always the one after the latest whole file, so a
+    /// failed write is retried in the same file and never in the one holding the latest good copy.
+    fn next_write(&self) -> (u64, &'static str) {
+        let seq = self.seq + 1;
+        (seq, QUEUE_FILES[seq as usize % QUEUE_FILES.len()])
+    }
+
+    /// Records a write's outcome; `false` when it failed and the queue is still unsaved.
+    fn finish_write(&mut self, seq: u64, result: std::io::Result<()>) -> bool {
+        match result {
+            Ok(()) => {
+                self.seq = seq;
+                true
+            }
+            Err(e) => {
+                self.failures += 1;
+                if self.failures == 1 || self.failures.is_multiple_of(WRITE_FAILURES_PER_LOG) {
+                    error!(
+                        "can't write the analytics queue ({} failed writes so far): {e}",
+                        self.failures
+                    );
+                }
+                false
+            }
+        }
+    }
 }
 
 fn subscribe_analytics_listeners(
@@ -1257,6 +1297,41 @@ pub(crate) mod tests {
         let mut restored = SegmentMetricsEvents::default();
         restored.restore(events, Utc::now());
         assert_eq!(restored.next_batch("user", Utc::now()).len(), 1);
+    }
+
+    // A failed write is retried in the file it failed on, which a cut-short write has already
+    // spoiled, never in the one that holds the latest whole queue; a whole write moves on.
+    #[test]
+    fn a_failed_write_is_retried_in_the_same_file() {
+        let mut file = QueueFile {
+            seq: 5,
+            ..Default::default()
+        };
+        let (seq, name) = file.next_write();
+        assert_eq!(seq, 6);
+        assert!(!file.finish_write(seq, Err(std::io::ErrorKind::Other.into())));
+        assert_eq!(file.next_write(), (6, name));
+        assert_eq!(file.failures, 1);
+        assert!(file.finish_write(6, Ok(())));
+        assert_eq!(file.next_write().0, 7);
+        assert_eq!(file.next_write().1, QUEUE_FILES[7 % QUEUE_FILES.len()]);
+    }
+
+    // `restored` counts what the cap kept of the earlier runs' events.
+    #[test]
+    fn restored_counts_what_the_cap_kept() {
+        let common = common();
+        let mut earlier = SegmentMetricsEvents::default();
+        for _ in 0..MAX_QUEUED_EVENTS {
+            first_move(&mut earlier, &common);
+        }
+        let (_, saved) = newest_saved_queue(&[earlier.saved_json(1)]);
+        let mut next = SegmentMetricsEvents::default();
+        for _ in 0..3 {
+            first_move(&mut next, &common);
+        }
+        next.restore(saved, Utc::now());
+        assert_eq!(next.restored, Some(MAX_QUEUED_EVENTS - 3));
     }
 
     // An earlier run's event older than the warehouse reads is not brought back.

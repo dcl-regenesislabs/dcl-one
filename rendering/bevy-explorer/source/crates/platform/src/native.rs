@@ -138,11 +138,17 @@ pub async fn read_state_file(name: &str) -> std::io::Result<Option<String>> {
     }
 }
 
-/// Replaces `name` in the config directory, whole or not at all (`write_atomically`).
+/// Replaces `name` in the config directory, whole or not at all (`write_atomically_through`).
+/// The temporary file is named for this process, so another instance writing the same file never
+/// removes or renames this one's partial write: the last whole write wins.
 pub async fn write_state_file(name: &str, contents: &[u8]) -> std::io::Result<()> {
     let dirs = project_directories().ok_or(std::io::ErrorKind::NotFound)?;
     std::fs::create_dir_all(dirs.config_dir())?;
-    write_atomically(&dirs.config_dir().join(name), contents)
+    let path = dirs.config_dir().join(name);
+    let temporary = dirs
+        .config_dir()
+        .join(format!("{name}.{}.tmp", std::process::id()));
+    write_atomically_through(&path, &temporary, contents)
 }
 
 mod client_logins;
@@ -171,14 +177,22 @@ pub async fn client_logins_write(json: String) -> Result<String, String> {
 /// the platform has such modes (0600 on unix); on Windows it takes the user profile's access
 /// rules, which exclude other users.
 fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
-    let temporary = std::path::PathBuf::from(temporary);
+    write_atomically_through(path, std::path::Path::new(&temporary), bytes)
+}
+
+/// [`write_atomically`] through the given temporary file.
+fn write_atomically_through(
+    path: &std::path::Path,
+    temporary: &std::path::Path,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    use std::io::Write;
+
     // a leftover of a killed write; `create_new` below never writes through a file or link
     // that is already there
-    let _ = std::fs::remove_file(&temporary);
+    let _ = std::fs::remove_file(temporary);
 
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -187,12 +201,12 @@ fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
 
     // closed before the rename
     let written = options
-        .open(&temporary)
+        .open(temporary)
         .and_then(|mut file| file.write_all(bytes));
-    match written.and_then(|()| std::fs::rename(&temporary, path)) {
+    match written.and_then(|()| std::fs::rename(temporary, path)) {
         Ok(()) => Ok(()),
         Err(e) => {
-            let _ = std::fs::remove_file(&temporary);
+            let _ = std::fs::remove_file(temporary);
             Err(e)
         }
     }

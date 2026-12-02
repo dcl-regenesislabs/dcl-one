@@ -532,48 +532,81 @@ pub(super) async fn list(
     sale_page(&mut snap, nets, f, first, skip, false).await
 }
 
+#[derive(Default)]
+pub(super) struct ActivitySales {
+    pub bought: Vec<Sale>,
+    pub sold: Vec<Sale>,
+    pub partial: Option<&'static str>,
+}
+
+impl ActivitySales {
+    fn omitted(reason: &'static str) -> Self {
+        Self {
+            partial: Some(reason),
+            ..Self::default()
+        }
+    }
+}
+
 pub(super) async fn activity_sales(
     state: &MarketplaceState,
     address: &str,
     limit: i64,
-) -> (Vec<Sale>, Vec<Sale>) {
+) -> ActivitySales {
     if !enabled(state) {
-        return (Vec::new(), Vec::new());
+        return ActivitySales::omitted("disabled");
     }
     let Ok(_slot) = seller_slot(state).await else {
         tracing::warn!("activity omitted sales while seller sales queries were busy");
-        return (Vec::new(), Vec::new());
+        return ActivitySales::omitted("busy");
     };
     let (mut snap, nets) = match snapshot(state, None).await {
         Ok(snapshot) => snapshot,
         Err(response) => {
             tracing::debug!(status=%response.status(), "activity omitted sales without a usable publication");
-            return (Vec::new(), Vec::new());
+            return ActivitySales::omitted("snapshot");
         }
     };
+    // A SQL error on the buyer read aborts its transaction. A savepoint lets
+    // the seller read continue on the same publication.
+    if let Err(error) = sqlx::query("SAVEPOINT activity_buyer")
+        .execute(&mut *snap.transaction)
+        .await
+    {
+        tracing::warn!(%error, "activity could not start the buyer sales read");
+        return ActivitySales::omitted("read");
+    }
+    let mut result = ActivitySales::default();
     let bought = SaleFilters {
         buyer: Some(address.to_owned()),
         ..Default::default()
     };
+    match sale_page(&mut snap, nets, &bought, limit, 0, true).await {
+        Ok((rows, _)) => result.bought = rows,
+        Err(response) => {
+            tracing::warn!(status=%response.status(), "activity omitted buyer sales");
+            result.partial = Some("read");
+            if let Err(error) = sqlx::query("ROLLBACK TO SAVEPOINT activity_buyer")
+                .execute(&mut *snap.transaction)
+                .await
+            {
+                tracing::warn!(%error, "activity could not restore the sales snapshot");
+                return result;
+            }
+        }
+    }
     let sold = SaleFilters {
         seller: Some(address.to_owned()),
         ..Default::default()
     };
-    let mut legs = [Vec::new(), Vec::new()];
-    for (sales, filters) in legs.iter_mut().zip([bought, sold]) {
-        match sale_page(&mut snap, nets, &filters, limit, 0, true).await {
-            Ok((rows, _)) => *sales = rows,
-            Err(response) => {
-                tracing::warn!(
-                    status=%response.status(),
-                    buyer=filters.buyer.is_some(),
-                    "activity omitted a failed sales read"
-                );
-            }
+    match sale_page(&mut snap, nets, &sold, limit, 0, true).await {
+        Ok((rows, _)) => result.sold = rows,
+        Err(response) => {
+            tracing::warn!(status=%response.status(), "activity omitted seller sales");
+            result.partial = Some("read");
         }
     }
-    let [buyers, sellers] = legs;
-    (buyers, sellers)
+    result
 }
 
 async fn sale_page(

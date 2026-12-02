@@ -1336,6 +1336,21 @@ fn face_images<'a>(
 #[derive(Component, Debug)]
 pub struct AvatarFailedFaceImages(pub Vec<String>);
 
+/// Whether a model's textures (its glTF's dependencies) are still loading. The asset server
+/// reports a model failed at its first failed texture, so that one releases the build while the
+/// model's other textures may still be loading.
+fn models_textures_loading<'a>(
+    models: impl IntoIterator<Item = &'a WearableModel>,
+    load_state: impl Fn(&Handle<Gltf>) -> Option<bevy::asset::RecursiveDependencyLoadState>,
+) -> bool {
+    models.into_iter().any(|model| {
+        matches!(
+            load_state(&model.gltf),
+            Some(bevy::asset::RecursiveDependencyLoadState::Loading)
+        )
+    })
+}
+
 #[derive(Component)]
 pub struct AvatarLoaded {
     body_instance: InstanceId,
@@ -1441,30 +1456,28 @@ fn spawn_scenes(
     for (ent, def, parent) in query.iter() {
         let def = &def.render;
         let body_urn = || WearableUrn::new(&def.body_shape).ok();
-        let any_loading = def
-            .body
-            .model
-            .iter()
-            .chain(
+        let models = || {
+            def.body.model.iter().chain(
                 def.wearables
                     .iter()
                     .flat_map(|(_, wearable)| wearable.model.as_ref()),
             )
-            .any(|model| {
-                let h_model = &model.gltf;
-                match asset_server.get_load_state(h_model) {
-                    Some(bevy::asset::LoadState::Loading) => true,
-                    // a model whose `glb` variant failed loads again from its original: wait
-                    // for it rather than build the avatar without that piece
-                    Some(bevy::asset::LoadState::Failed(_)) => ipfs
-                        .as_ref()
-                        .zip(h_model.path())
-                        .is_some_and(|(ipfs, path)| {
-                            ipfs.bevy_variant_model_reload_pending(path.path())
-                        }),
-                    _ => false,
-                }
-            });
+        };
+        let any_loading = models().any(|model| {
+            let h_model = &model.gltf;
+            match asset_server.get_load_state(h_model) {
+                Some(bevy::asset::LoadState::Loading) => true,
+                // a model whose `glb` variant failed loads again from its original: wait
+                // for it rather than build the avatar without that piece
+                Some(bevy::asset::LoadState::Failed(_)) => ipfs
+                    .as_ref()
+                    .zip(h_model.path())
+                    .is_some_and(|(ipfs, path)| {
+                        ipfs.bevy_variant_model_reload_pending(path.path())
+                    }),
+                _ => false,
+            }
+        });
 
         // the face's textures and masks too: the avatar on show stays until this one can draw its
         // eyes, eyebrows and mouth, instead of showing a bare face while they load
@@ -1473,7 +1486,13 @@ fn spawn_scenes(
             |image| asset_server.get_load_state(image),
         );
 
-        if any_loading || face.loading {
+        // a mesh is not drawn until its material's images load: a build before then shows the
+        // avatar in parts
+        let textures_loading = models_textures_loading(models(), |gltf| {
+            asset_server.get_recursive_dependency_load_state(gltf)
+        });
+
+        if any_loading || face.loading || textures_loading {
             continue;
         }
 

@@ -8,6 +8,7 @@
 //   - the failure panel, with a retry.
 // Purchase complete is the success page the cart navigates to, as upstream's.
 import { createPortal } from "react-dom";
+import { useReviewAttempts } from "../useReviewAttempts";
 
 import type { CartLineDisplay } from "@shop/model/purchase";
 import { DialogAsset, DialogAssetList, DialogHead, DialogShell, ErrorBody, NoFundsBody, ProcessingBody, useDialog } from "./CheckoutDialog";
@@ -51,6 +52,7 @@ export default function CartCheckoutModal(props: {
     if (!busy) props.onClose();
   };
   const dialog = useDialog(busy, close);
+  const packs = useReviewAttempts();
   if (typeof document === "undefined") return null;
   const title = phase.kind === "error" ? TEXT.titleError : phase.kind === "nofunds" ? TEXT.titleNoFunds : TEXT.titleBuy;
   const units = props.lines.reduce((n, l) => n + l.quantity, 0);
@@ -70,6 +72,8 @@ export default function CartCheckoutModal(props: {
               ))}
             </DialogAssetList>
           }
+          // The cart's pack checkout is its own confirmation, ended when this dialog goes.
+          review={() => packs.begin()}
           onLeave={() => {
             props.onLeave();
             return null;

@@ -101,6 +101,18 @@ Peer downloads use temporary staging. The blob collector can reclaim old
 peer snapshot files once their final owning reference is gone. A local
 published snapshot continues to retain its blob.
 
+Several processes can share one blob store. Each store writes staging files
+under a name with a random token of its own (`<cid>.<token>.<seq>.tmp`), so
+two processes never pick the same staging file, and a hash that is already
+stored with the expected length is kept in place, with its modified time set
+to now, rather than replaced. Opening the store sweeps nothing: the leased
+`storage-staging-sweep` job, run by `serve` every six hours (by one process
+per lease namespace; with leases off, by every `serve` that runs fleet
+jobs), removes staging
+files older than an hour. A process that keeps a staging file open longer,
+as the sync leader does with a peer snapshot while it reads it, refreshes
+its modified time every ten minutes so the sweep leaves it.
+
 New local deployments require an array when `content` is present. Peer replay
 reads an explicit null as an empty list for compatibility with legacy manifests.
 Both paths accept at most 25,000 declarations per entity, counted before hashes
@@ -3563,6 +3575,17 @@ the next fold rebuilds every bid. The range is about 15 million blocks in
 windows of at most 10,000. Completion:
 SELECT position, ceiling FROM shop.worker_progress
 WHERE worker = 'ethereum_bid_history' AND scope = 1;
+
+The completing refold runs inline after publication and holds the Ethereum
+sales cursor through commit. The supervisor runs one task per projection
+at a time. Completion therefore extends this close once and delays the
+start of the next pass. At 24,875 Ethereum bid keys on PostgreSQL 17.6,
+the refold took 3.405 s cold and a median 5.454 s warm (maximum 8.271 s).
+A process taking over the lease needs the same cursor lock to claim its
+generation and can hit the claim's 1.5 s lock timeout. Resumable bid-key
+batches could bound both the close extension and the lock hold, at the
+cost of keeping the bid book gated across more passes.
+See the [completion measurement](METRICS.md#ethereum-bid-history-completion).
 
 With `INDEX_METRICS_BIND` set, each index process reads these bounded cursor
 tables once per minute. It samples the height, stored history mode, fold

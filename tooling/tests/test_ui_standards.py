@@ -80,7 +80,7 @@ class UiStandardsTest(unittest.TestCase):
 
     def test_only_shop_preview_adapters_import_its_public_entry(self):
         web = 'apps/ui3/src/shop/detail/components/AvatarStage.tsx'
-        hud = 'apps/ui3/src/play/host.ts'
+        hud = 'apps/bevy-explorer/src/play/host.ts'
         entry = 'import { AvatarStage } from "@dcl/one-ui/apps/shop/preview"'
         private = 'import { AvatarStage } from "@dcl/one-ui/apps/shop/preview/AvatarStage"'
         self.assertEqual(ui_standards.shared_import_issues([web], {web: entry}.__getitem__), [])

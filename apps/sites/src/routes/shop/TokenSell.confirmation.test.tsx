@@ -4,8 +4,8 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { BOOK } from "@shop/payment/fixtures";
-import { nftRow } from "@ui/shop/market/fixtures";
-import { fakeWallet } from "@ui/shop/market/testing";
+import { nftRow } from "@/features/shop/market/fixtures";
+import { fakeWallet } from "@/features/shop/market/testing";
 import { mountShop } from "./market-test-harness";
 
 describe("when an owner confirms a listing price", () => {

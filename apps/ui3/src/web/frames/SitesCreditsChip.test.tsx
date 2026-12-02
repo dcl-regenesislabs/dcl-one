@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { createShopClient } from "../../shop/api";
 import { ShopServicesProvider } from "../../shop/checkout/services";
-import { catalogTransport } from "../../shop/discovery/fixtures";
+import { catalogTransport } from "../../../../sites/src/features/shop/discovery/fixtures";
 import SitesCreditsChip from "./SitesCreditsChip";
 
 const ACCOUNT = "0x0000000000000000000000000000000000000b0b";

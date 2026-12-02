@@ -8,7 +8,7 @@ import { Button, EmptyState, ShopSkeletonCards, ShopBrowseLayout as BrowseLayout
 import { shortAddress } from "@shop/model/address";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { fetchCatalogItems, fetchCreatorCollections, type CollectionSummary } from "@shop/discovery/api";
-import AssetCard from "@ui/shop/discovery/components/AssetCard";
+import AssetCard from "@/features/shop/discovery/components/AssetCard";
 import CollectionCard from "../components/CollectionCard";
 import Filters from "../components/Filters";
 import { SORTS, STATUSES, type FilterStatus } from "@shop/discovery/lib/itemsGrid";

@@ -2,8 +2,8 @@ import "@testing-library/jest-dom/vitest";
 import { configure } from "@testing-library/react";
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import { resetProfileCache } from "@web-core/catalyst/shopProfileCache";
-import { primeRemoteFlags } from "../shop/discovery/lib/remoteFlags";
-import { FIXTURE_NOW } from "../shop/market/fixtureNow";
+import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
+import { FIXTURE_NOW } from "../../../sites/src/features/shop/market/fixtureNow";
 
 configure({ asyncUtilTimeout: 10_000 });
 

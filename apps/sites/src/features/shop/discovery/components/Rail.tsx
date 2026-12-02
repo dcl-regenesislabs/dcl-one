@@ -8,7 +8,7 @@ import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { listingKey } from "@shop/discovery/lib/listingKey";
 import { railPageCount, railPageFromScroll } from "@shop/discovery/lib/pagedRail";
-import AssetCard, { type CardSource } from "@ui/shop/discovery/components/AssetCard";
+import AssetCard, { type CardSource } from "@/features/shop/discovery/components/AssetCard";
 import { ShopGlyph as Icon, ShopSkeletonCards } from "@dcl/one-ui";
 import navChevronLeft from "../icons/nav-chevron-left.svg?url";
 import navChevronRight from "../icons/nav-chevron-right.svg?url";

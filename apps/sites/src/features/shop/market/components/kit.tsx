@@ -15,7 +15,7 @@ import { formatMana, type ManaWei } from "@shop/model/money";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { isWrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import { dataUnavailable } from "@shop/market/lib/api";
-import { declined, isTxPending, isTxReverted } from "@ui/shop/market/lib/tx";
+import { declined, isTxPending, isTxReverted } from "@/features/shop/market/lib/tx";
 import "../market.css";
 
 let fallbackClient: QueryClient | null = null;

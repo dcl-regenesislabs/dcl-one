@@ -11,8 +11,8 @@ import { useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";
-import { fetchFavoriteStats } from "@ui/shop/market/lib/favoriteStats";
-import { shopFavorites, useFavorites } from "@ui/shop/market/store/favorites";
+import { fetchFavoriteStats } from "@/features/shop/market/lib/favoriteStats";
+import { shopFavorites, useFavorites } from "@/features/shop/market/store/favorites";
 import SavedBy from "./SavedBy";
 
 export default function FavoriteButton({

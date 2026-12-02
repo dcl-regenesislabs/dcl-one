@@ -4,10 +4,10 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { BOOK } from "@shop/payment/fixtures";
-import { LISTS, list, MANA } from "@ui/shop/market/fixtures";
+import { LISTS, list, MANA } from "@/features/shop/market/fixtures";
 import { DEFAULT_LIST_ID } from "@shop/market/lib/favorites";
-import { createFavoritesStore } from "@ui/shop/market/store/favorites";
-import { fakeWallet, type FakeRoute } from "@ui/shop/market/testing";
+import { createFavoritesStore } from "@/features/shop/market/store/favorites";
+import { fakeWallet, type FakeRoute } from "@/features/shop/market/testing";
 import { mountShop } from "./market-test-harness";
 
 const catalogRow = (itemId: string, over: Record<string, unknown> = {}) => ({
@@ -41,7 +41,7 @@ beforeEach(() => localStorage.clear());
 
 describe("My favorites", () => {
   it("signed in: the default list's items, priced in credits, and an explicit outage for a missing quote (never MANA)", async () => {
-    const { shopFavorites } = await import("@ui/shop/market/store/favorites");
+    const { shopFavorites } = await import("@/features/shop/market/store/favorites");
     shopFavorites.reloadFor(null);
     mountShop({ path: "/shop/my-favorites", who: "web2", routes: [picks([`${BOOK.collection}-7`, `${BOOK.collection}-8`]), catalog] });
     const cards = await screen.findAllByTestId("shop-item-card");
@@ -64,7 +64,7 @@ describe("My favorites", () => {
   });
 
   it("saves an item into several lists with one bulk pick of the difference", async () => {
-    const { shopFavorites } = await import("@ui/shop/market/store/favorites");
+    const { shopFavorites } = await import("@/features/shop/market/store/favorites");
     shopFavorites.reloadFor(null);
     const key = `${BOOK.collection}-7`;
     const m = mountShop({
@@ -181,7 +181,7 @@ describe("One list: a private list is never rendered to another account", () => 
 
 describe("loading states", () => {
   it("each page says what it is loading while its reads are in flight", async () => {
-    const { PENDING } = await import("@ui/shop/market/testing");
+    const { PENDING } = await import("@/features/shop/market/testing");
     const pending = (path: RegExp, method = "GET"): FakeRoute => ({ method, path, reply: PENDING });
     let view = mountShop({ path: "/shop/my-items", who: "web3", routes: [pending(/^\/v1\/nfts$/), pending(/^\/v3\/catalog\/importable$/)] });
     expect(await screen.findByText("Loading your wearables…")).toBeInTheDocument();

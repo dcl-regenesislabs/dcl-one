@@ -6,24 +6,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BOOK } from "@shop/payment/fixtures";
 import type { EvmAddress } from "@shop/model/address";
-import { catalogClient, fixtureHost, RESELLER, ShopHarness } from "@ui/shop/discovery/fixtures";
+import { catalogClient, fixtureHost, RESELLER, ShopHarness } from "@/features/shop/discovery/fixtures";
 import { invalidateShopQueries, peekShopQuery } from "@shop/discovery/queryCache";
-import { APPROVAL_STILL_PENDING, TxPendingError } from "@ui/shop/market/lib/tx";
-import type { Trade } from "@ui/shop/market/lib/trades";
-import { buyTradeWithMana, executeLegacyOrder } from "@ui/shop/market/purchase/executeOrder";
-import { fakeWallet } from "@ui/shop/market/testing";
+import { APPROVAL_STILL_PENDING, TxPendingError } from "@/features/shop/market/lib/tx";
+import type { Trade } from "@/features/shop/market/lib/trades";
+import { buyTradeWithMana, executeLegacyOrder } from "@/features/shop/market/purchase/executeOrder";
+import { fakeWallet } from "@/features/shop/market/testing";
 import LandBranch from "./LandBranch";
 
 // The wallet's side of the trade is not under test here: each test says how it ends.
-vi.mock("@ui/shop/market/purchase/executeOrder", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@ui/shop/market/purchase/executeOrder")>()),
+vi.mock("@/features/shop/market/purchase/executeOrder", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shop/market/purchase/executeOrder")>()),
   buyTradeWithMana: vi.fn(async () => `0x${"e".repeat(64)}`),
   executeLegacyOrder: vi.fn(async () => `0x${"e".repeat(64)}`),
 }));
 
 const { PRICE } = vi.hoisted(() => ({ PRICE: "4000000000000000000000" }));
-vi.mock("@ui/shop/market/lib/trades", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@ui/shop/market/lib/trades")>();
+vi.mock("@/features/shop/market/lib/trades", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/shop/market/lib/trades")>();
   // The listing the dialog reads: the order's own trade, priced in MANA on Ethereum.
   const trade = (id: string) => ({ id, contract: `0x${"4".repeat(40)}`, chainId: 1, sent: [], received: [{ assetType: actual.TRADE_ASSET.ERC20, amount: PRICE }] }) as unknown as Trade;
   return { ...actual, fetchTrade: vi.fn(async (id: string) => trade(id)) };

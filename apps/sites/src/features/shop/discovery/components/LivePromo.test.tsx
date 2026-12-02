@@ -14,7 +14,7 @@ const EMOTE = "urn:decentraland:matic:collections-v2:0x0c956c74518ed34afb7b137d9
 const HOODIE = "urn:decentraland:matic:collections-v2:0xe9f388ae27c726c4772c85a194e9791b1a0a913c:0";
 
 const env = vi.hoisted(() => ({ device: "full" as "full" | "lite", linkUndecided: false, probes: 0 }));
-vi.mock("@ui/shop/detail/lib/pickRenderer", () => ({
+vi.mock("@/features/shop/detail/lib/pickRenderer", () => ({
   pickRenderer: (measuredMbps: number | null = null) =>
     env.linkUndecided && measuredMbps === null ? { renderer: "full", reason: "optimistic-default" } : { renderer: env.device, reason: "connection-ok" },
 }));
@@ -34,7 +34,7 @@ vi.mock("@dcl/one-ui/components/AnimatedBackground/AnimatedBackground", () => ({
   AnimatedBackground: (props: { patternTiling?: number }) => <div data-testid="backdrop" data-tiling={props.patternTiling} />,
 }));
 
-import { resetMeasuredLinkForTests } from "@ui/shop/detail/lib/previewDevice";
+import { resetMeasuredLinkForTests } from "@/features/shop/detail/lib/previewDevice";
 import LivePromo from "./LivePromo";
 
 type Observed = { cb: IntersectionObserverCallback; el?: Element; init?: IntersectionObserverInit };

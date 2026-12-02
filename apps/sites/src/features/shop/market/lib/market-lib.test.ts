@@ -4,12 +4,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
-import { LISTS, MANA, OWNED_NAMES, OWNED_WEARABLES, RECEIVED_BIDS, MADE_BIDS, SALES, list } from "@ui/shop/market/fixtures";
+import { LISTS, MANA, OWNED_NAMES, OWNED_WEARABLES, RECEIVED_BIDS, MADE_BIDS, SALES, list } from "@/features/shop/market/fixtures";
 import { setShopClient } from "@shop/api/document-client";
-import { fakeShop } from "@ui/shop/market/testing";
+import { fakeShop } from "@/features/shop/market/testing";
 import { fetchUserSales } from "@shop/market/activityReads";
 import { dataUnavailable, fetchBidsByAddress, fetchMyAssets, fetchOwnedToken, fetchVolume, fetchRankings } from "@shop/market/lib/api";
-import { fetchFavoriteStats } from "@ui/shop/market/lib/favoriteStats";
+import { fetchFavoriteStats } from "@/features/shop/market/lib/favoriteStats";
 import {
   bulkPick,
   canEditList,

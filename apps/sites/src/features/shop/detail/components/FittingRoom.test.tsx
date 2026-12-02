@@ -17,7 +17,7 @@ const HOODIE = "urn:decentraland:matic:collections-v2:0x0768847951fddd4e73e67080
 const HAT = "urn:decentraland:matic:collections-v2:0x0768847951fddd4e73e670800da26d953a77059b:1";
 
 const device = vi.hoisted(() => ({ webgl: true }));
-vi.mock("@ui/shop/detail/lib/pickRenderer", () => ({
+vi.mock("@/features/shop/detail/lib/pickRenderer", () => ({
   pickRenderer: () => (device.webgl ? { renderer: "full", reason: "connection-ok" } : { renderer: "lite", reason: "no-webgl" }),
 }));
 vi.mock("@ui/wearable-preview/WearablePreview", () => ({

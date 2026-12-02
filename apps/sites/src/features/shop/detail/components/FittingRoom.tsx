@@ -9,7 +9,7 @@ import { useMemo, useState } from "react";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { conflictingIds, defaultWorn, isWearable, toggleWorn, wornUrns } from "@shop/discovery/lib/outfit";
 import { BASE_MALE, dominantShape, isCompatible, itemShapes, requiredShape, shapeLabel } from "@shop/detail/lib/bodyShape";
-import AvatarStage from "@ui/shop/detail/components/AvatarStage";
+import AvatarStage from "@/features/shop/detail/components/AvatarStage";
 
 export default function FittingRoom({ items, onClose }: { items: CatalogItem[]; onClose: () => void }) {
   const target = useMemo(() => requiredShape(items) ?? dominantShape(items), [items]);

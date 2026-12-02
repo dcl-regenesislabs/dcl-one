@@ -6,7 +6,7 @@ import "../../test-setup";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setShopClient } from "@shop/api/document-client";
-import { catalogClient } from "@ui/shop/discovery/fixtures";
+import { catalogClient } from "@/features/shop/discovery/fixtures";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { loadTopCreators } from "./TopCreators";
 

@@ -13,7 +13,7 @@ import { patchManageCaches } from "../../seller/lib/manage-cache";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { EnsureQueryClient, NetworkNotice, shortAddr, useShopProvider, useWrite, WalletGate, WriteStatus } from "../components/kit";
 import { TokenFrame, useIsOwner, WithRouteToken, type TokenRecord } from "../components/TokenAction";
-import { transferItem, transferProblem, type TransferProblem } from "@ui/shop/market/purchase/transfer";
+import { transferItem, transferProblem, type TransferProblem } from "@/features/shop/market/purchase/transfer";
 import { categoryLabel, ConfirmValueModal, RequireSignIn, TaButton, TaField, TokenActionRoot } from "./tokenActionUi";
 
 const PROBLEM_TEXT: Record<TransferProblem, string> = {

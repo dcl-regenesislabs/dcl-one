@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 
 import type { NftResult } from "@catalyst-api/market/NftResult";
 import { withOpenOrder } from "./LandBranch";
-import { tradeManaPrice } from "@ui/shop/detail/components/LandTradeBuy";
-import type { Trade } from "@ui/shop/market/lib/trades";
+import { tradeManaPrice } from "@/features/shop/detail/components/LandTradeBuy";
+import type { Trade } from "@/features/shop/market/lib/trades";
 
 const OWNER = "0x6d8c33438a95b380914066e55fd3dc4bbfc7ddd6";
 const ESTATE = "0x959e104e1a4db6317fa58f8295f586e1a978c297";

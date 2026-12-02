@@ -4,7 +4,7 @@ import "../../test-setup";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PRIMARY_WEARABLE, ShopHarness, type CatalogAnswers } from "@ui/shop/discovery/fixtures";
+import { PRIMARY_WEARABLE, ShopHarness, type CatalogAnswers } from "@/features/shop/discovery/fixtures";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import OverviewOutfitsRow, { orderOutfitsByRecency } from "./OverviewOutfitsRow";
 

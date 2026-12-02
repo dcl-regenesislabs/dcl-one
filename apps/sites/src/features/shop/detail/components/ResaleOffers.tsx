@@ -8,7 +8,7 @@ import { Link } from "react-router";
 import { shortAddress } from "@shop/model/address";
 import { parseManaWei } from "@shop/model/money";
 import type { UnifiedListing } from "@shop/discovery/api";
-import { ManaAmount } from "@ui/shop/discovery/components/PriceTag";
+import { ManaAmount } from "@/features/shop/discovery/components/PriceTag";
 import { t } from "@shop/discovery/intl";
 import { tokenRoute } from "@shop/discovery/lib/routes";
 

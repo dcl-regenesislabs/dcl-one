@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createShopClient } from "@shop/api/shop";
 import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
-import { catalogClient, catalogTransport, COLLECTION, defaultAnswers, ShopHarness, type CatalogAnswers, type CatalogScenario } from "@ui/shop/discovery/fixtures";
+import { catalogClient, catalogTransport, COLLECTION, defaultAnswers, ShopHarness, type CatalogAnswers, type CatalogScenario } from "@/features/shop/discovery/fixtures";
 import OutfitDetail, { readEmoteDefinition } from "./OutfitDetail";
 
 const OUTFIT = {
@@ -29,9 +29,9 @@ const preview = vi.hoisted(() => ({
   stall: false,
   aborted: false,
 }));
-vi.mock("@ui/shop/detail/lib/pickRenderer", () => ({ pickRenderer: () => ({ renderer: "full", reason: "connection-ok" }) }));
-vi.mock("@ui/shop/detail/lib/emoteBase64", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@ui/shop/detail/lib/emoteBase64")>()),
+vi.mock("@/features/shop/detail/lib/pickRenderer", () => ({ pickRenderer: () => ({ renderer: "full", reason: "connection-ok" }) }));
+vi.mock("@/features/shop/detail/lib/emoteBase64", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shop/detail/lib/emoteBase64")>()),
   fetchEmoteBase64: (_urn: string, _peer: string | undefined, signal?: AbortSignal) =>
     new Promise((resolve) => {
       preview.emote = resolve;

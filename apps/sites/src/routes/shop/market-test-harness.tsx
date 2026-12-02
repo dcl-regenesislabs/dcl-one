@@ -8,7 +8,7 @@ import type { AuthIdentity } from "@web-core/auth/identity";
 import { nativeShopPages } from "./native-pages";
 import { ShopWalletProvider } from "@dcl/one-ui/apps/shop/wallet-account";
 import type { ShopWalletHost, WalletKind } from "@dcl/one-ui/apps/shop/session";
-import { fakeShop, fakeWallet, type FakeRoute, type FakeShop, type FakeWallet } from "@ui/shop/market/testing";
+import { fakeShop, fakeWallet, type FakeRoute, type FakeShop, type FakeWallet } from "@/features/shop/market/testing";
 import { marketplaceOn } from "@/features/shop/market/testing-flags";
 import { setShopClient } from "@shop/api/document-client";
 

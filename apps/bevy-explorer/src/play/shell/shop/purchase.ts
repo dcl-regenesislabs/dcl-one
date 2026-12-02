@@ -37,11 +37,11 @@ import { fetchShopItems } from '@shop/discovery/api'
 import { isResale } from '@shop/market/access-rule'
 import { ethereumChainId, settlementChainId } from '@ui/shop/checkout/chain/config'
 import { rpcReader } from '@ui/shop/land/evm'
-import { readBannedNames } from '@ui/shop/names/reads'
+import { readBannedNames } from '../../../../../sites/src/features/shop/names/reads'
 import { checkNameAvailability } from '@shop/names/name'
 import { quoteNameCredits } from '@shop/names/api'
 import type { CatalogItem } from '@shop/discovery/lib/catalogItem'
-import { primeRemoteFlags, readRemoteFlags, remoteFlag } from '@ui/shop/discovery/lib/remoteFlags'
+import { primeRemoteFlags, readRemoteFlags, remoteFlag } from '@dcl/one-ui/apps/shop/remote-flags'
 import { parseEvmAddress } from '@shop/model/address'
 import { chainLabel, type ChainId } from '@shop/model/chain'
 import { friendlyError, isRejection } from '@shop/checkout/lib/errors'
@@ -93,7 +93,7 @@ import { assertWalletAccount, guardedProvider, WalletRefusal, type PurchaseInten
 import { hostApiOptions } from '@ui/shop/api/host'
 import { loginSigner } from '../loginSigner'
 import { webLock } from '../webLock'
-import { hostOr, shopFlags } from '@ui/shop/discovery/flags'
+import { hostOr, shopFlags } from '@dcl/one-ui/apps/shop/flags'
 
 /** The buyer's wallet, as the page hosting the shell resolves it (Sites: its sign-in session). */
 export interface ShellShopWallet {

@@ -4,16 +4,16 @@
 import { ShopManaAmount } from "@dcl/one-ui";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 
-import { needsMarketplace, useMarketplaceAccess } from "../../market/access";
-import Icon from "../../discovery/components/Icon";
-import CategoryFlap from "../../discovery/components/CategoryFlap";
-import { CreditsAmount } from "../../discovery/components/PriceTag";
-import { categoryIcon } from "../../discovery/lib/itemIcons";
+import { needsMarketplace, useMarketplaceAccess } from "../../../../../sites/src/features/shop/market/access";
+import Icon from "../../../../../sites/src/features/shop/discovery/components/Icon";
+import CategoryFlap from "../../../../../sites/src/features/shop/discovery/components/CategoryFlap";
+import { CreditsAmount } from "../../../../../sites/src/features/shop/discovery/components/PriceTag";
+import { categoryIcon } from "../../../../../sites/src/features/shop/discovery/lib/itemIcons";
 import { rarityCardPalette } from "@shop/discovery/lib/rarity";
-import { DetailCreator } from "../../detail/components/DetailBadges";
+import { DetailCreator } from "../../../../../sites/src/features/shop/detail/components/DetailBadges";
 import { shopClient } from "../../api/host";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";
-import { shopFavorites, useFavorites } from "../../market/store/favorites";
+import { shopFavorites, useFavorites } from "../../../../../sites/src/features/shop/market/store/favorites";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import type { LineChange } from "@shop/cart/revalidate";
 import type { LineRefusal } from "@shop/cart/partition";

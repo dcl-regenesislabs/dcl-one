@@ -21,7 +21,7 @@ import { patchManageCaches } from "../../seller/lib/manage-cache";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchBidsByAsset, type Bid } from "@shop/market/lib/api";
-import { acceptBid, bidPrice, cancelBid, isBidExpired } from "@ui/shop/market/purchase/bids";
+import { acceptBid, bidPrice, cancelBid, isBidExpired } from "@/features/shop/market/purchase/bids";
 import { EnsureQueryClient, LoadFailure, Loading, ManaAmount, manaNetworkOf, NetworkNotice, shortAddr, useShopProvider, useWrite, WalletGate, WriteStatus } from "../components/kit";
 import { useIsOwner, WithRouteToken, type TokenRecord } from "../components/TokenAction";
 import { ConfirmValueModal, distanceToNow, TaButton, TokenActionRoot } from "../pages/tokenActionUi";

@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { catalogClient, ShopHarness, SUGGESTIONS, type CatalogAnswers } from "@ui/shop/discovery/fixtures";
+import { catalogClient, ShopHarness, SUGGESTIONS, type CatalogAnswers } from "@/features/shop/discovery/fixtures";
 import { clearRecentSearches, recordSearch } from "./recent-searches";
 import SearchDropdown from "./SearchDropdown";
 

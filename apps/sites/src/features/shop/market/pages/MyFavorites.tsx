@@ -14,7 +14,7 @@ import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchLists } from "@shop/market/lib/favorites";
-import { shopFavorites, useFavorites } from "@ui/shop/market/store/favorites";
+import { shopFavorites, useFavorites } from "@/features/shop/market/store/favorites";
 import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import ItemCard from "../components/ItemCard";
 import { ListEditor } from "../components/ListEditor";

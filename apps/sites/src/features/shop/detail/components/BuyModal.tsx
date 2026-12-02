@@ -50,8 +50,8 @@ import type { CartLineDisplay } from "@shop/model/purchase";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { backpackDeepLink, jumpUrl } from "../lib/jump";
 import styles from "./BuyModal.module.css";
-import { useCombinedBuy } from "@ui/shop/detail/components/CombinedBuy";
-import PaymentMethodStep, { type StepRail, type StepRails } from "@ui/shop/detail/components/PaymentMethodStep";
+import { useCombinedBuy } from "@/features/shop/detail/components/CombinedBuy";
+import PaymentMethodStep, { type StepRail, type StepRails } from "@/features/shop/detail/components/PaymentMethodStep";
 
 const TEXT = {
   titleBuy: "Buy Item",

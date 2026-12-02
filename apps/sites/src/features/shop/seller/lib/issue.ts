@@ -11,8 +11,8 @@ import { encodeFunctionData } from "viem";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ChainId } from "@shop/model/chain";
 import { COLLECTION_V2_ABI, collectionV2 } from "@shop/market/lib/contracts";
-import { MetaTransactionError, sendMetaTransaction } from "@ui/shop/market/lib/metaTx";
-import { declined, isTxPending, sendCall, waitForReceipt, type WaitOptions } from "@ui/shop/market/lib/tx";
+import { MetaTransactionError, sendMetaTransaction } from "@/features/shop/market/lib/metaTx";
+import { declined, isTxPending, sendCall, waitForReceipt, type WaitOptions } from "@/features/shop/market/lib/tx";
 
 /** Upstream `issueTokens`: one batch, gasless first; resolves with the confirmed hash. */
 export async function issueTokens(opts: {

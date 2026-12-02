@@ -3,8 +3,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { encodeFunctionData, parseAbi } from 'viem'
 import { collectionV2, ERC721_ABI } from '@shop/market/lib/contracts'
-import { metaTransactionTypedData } from '@ui/shop/market/lib/metaTx'
-import { signTypedData } from '@ui/shop/market/lib/tx'
+import { metaTransactionTypedData } from '../../../../sites/src/features/shop/market/lib/metaTx'
+import { signTypedData } from '../../../../sites/src/features/shop/market/lib/tx'
 import type { Eip1193Provider } from '@ui/data/auth/wallet'
 import { guardedGiftProvider, type GiftIntent } from '../shell/gift/guard'
 

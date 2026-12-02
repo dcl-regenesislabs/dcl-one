@@ -572,13 +572,7 @@ impl TransactionComponent {
         session_id: &str,
         tx_hash: &str,
     ) -> Result<(), ApiError> {
-        sqlx::query(
-            "UPDATE economy.transactions SET tx_hash = $1, session_id = NULL WHERE session_id = $2",
-        )
-        .bind(tx_hash)
-        .bind(session_id)
-        .execute(&self.pool)
-        .await?;
+        confirm_reservation_with(&self.pool, session_id, tx_hash).await?;
         Ok(())
     }
 
@@ -1002,6 +996,23 @@ fn is_session_id(s: &str) -> bool {
 
 fn hex_to_bytes(s: &str) -> Option<Vec<u8>> {
     crate::auth::decode_hex_0x(s).ok()
+}
+
+/// Records `tx_hash` on the quota reservation `session_id` took, on `executor`: the pool, or a
+/// transaction it must commit with (an approval request's settlement).
+pub(crate) async fn confirm_reservation_with<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    session_id: &str,
+    tx_hash: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE economy.transactions SET tx_hash = $1, session_id = NULL WHERE session_id = $2",
+    )
+    .bind(tx_hash)
+    .bind(session_id)
+    .execute(executor)
+    .await
+    .map(drop)
 }
 
 /// What a meta-transaction's signature was verified against: the account's nonce on the target

@@ -5361,27 +5361,49 @@ identities (100 per network). No production rate is measured.
   stale ones in its 30-second sweep.
   - **Claim.** A post names its request in `X-Auth-Request-Id`. The relay
     first answers it from an existing claim, without reading the chain, when
-    it is signed by the request's sender for the reviewed call and its
-    signature verifies against what the claim's call was verified against
-    (`verified_as`: the nonce and domain, so the same signed call, or another
-    signature over that nonce, is answered once the first is mined). Any
-    other post goes through every check, then claims the request before any
-    quota reservation or send, only on a node that verified the signature
-    itself (a node that leaves it to an upstream refuses a named post before
-    writing), for the request's sender, a pending request and a transaction
-    the page could relay: `eth_sendTransaction` of one transaction to the
-    meta-transaction's contract (any case), with its inner call as `data`
-    (byte for byte), no value and no chain but the relay's. The row keeps
-    that reviewed call (`reviewed_call`), so a held claim answers only the
-    same call. Other posts send nothing: the first call's hash once `sent`
-    (`deduplicated`, `same_call`), or 409 `relay_in_flight` /
-    `relay_unknown`; a request answered without a relay gets 409
-    `request_answered` with `not_sent`.
+    it is signed by the request's sender for the reviewed call, its `from` is
+    that account, and its signature verifies against what the claim's call
+    was verified against (`verified_as`: the nonce and domain, so the same
+    signed call, or another signature over that nonce, is answered once the
+    first is mined). Any other post goes through every check, then claims
+    the request before any quota reservation or send, only on a node that
+    verified the signature itself (a node that leaves it to an upstream
+    refuses a named post before writing), for the request's sender, a
+    pending request and a transaction the page could relay, read by the
+    page's rules: `eth_sendTransaction` of one transaction object, its
+    calldata in `data` alone (no `input` or `extraCallData`), `to` an
+    address equal to the meta-transaction's contract (any case), `data` the
+    inner call (whole hex bytes, at most 96 KiB, byte for byte), `value`
+    absent or a zero quantity string (`0x` and 1 to 64 hex digits, or 1 to
+    78 decimal digits), and `chainId` absent or the relay's (a positive safe
+    integer, `0x` and 1 to 16 hex digits, or decimal without a leading
+    zero). The row keeps that reviewed call (`reviewed_call`), so a held
+    claim answers only the same call. Other posts send nothing: the first
+    call's hash once `sent` (`deduplicated`, `same_call`), or 409
+    `relay_in_flight` / `relay_unknown`; a request answered without a relay
+    gets 409 `request_answered` with `not_sent`.
+  - **No false `not_sent`.** A named post refused by a check of the chain's
+    current state (its nonce, gas or guards) may have lost the request to
+    another device meanwhile: before it is told `not_sent` it reads the
+    claim again once the request row's lock is held, so a claim being taken
+    has committed, and is answered from that claim when it authenticates as
+    above. A post that cannot read or write the claim (a database error) is
+    never told `not_sent`: another post's claim may stand.
   - **Settlement.** The relay settles the row as it settles the call's quota
     slot, fenced by its session's `token`: `sent` only with a 32-byte hash
     from an answer that reports success (an upstream 2xx not `ok: false`),
     stored lowercased; deleted when the error proves nothing went out (the
     request can be relayed again); `unknown` otherwise, never released.
+    A `sent` commits in one transaction with the quota slot's confirmation
+    and the node's outcome, so a hash is never recorded on the slot alone. A
+    failed attempt is retried: three times inline, then in the background
+    every 2 seconds until one commits or the request expires. Each retry is
+    logged and counted in `catalyst_auth_relay_settle_retries_total` by
+    `result` (`failed`, `settled`, or `expired` when it stops at the
+    request's expiry). A retry writes only its own settlement: its session's
+    quota slot and the claim its token holds, with the hash the relayer
+    answered it; a claim already settled, or another session's, is left as
+    it is. Until it commits, other posts get `relay_in_flight`.
   - **Outcome.** A claimed request's outcome is the node's: settling `sent`
     stores `{requestId, sender, result: <hash>}`, settling `unknown` stores
     the page's indeterminate error (code 999). While no outcome is stored, a
@@ -5392,8 +5414,12 @@ identities (100 per network). No production rate is measured.
     time plus the relay's send ceiling, from its OZ and upstream settings)
     ends as `unknown`, in the auth API's 30-second sweep or in the next claim
     or outcome for the request, and the node stores the indeterminate
-    outcome for a pending request: the app gets an answer within the ceiling
-    instead of waiting for the request to expire. The timer only ever writes
+    outcome for a pending request: the app gets an answer at most one sweep
+    (30 seconds) after the ceiling, unless the request expires first,
+    instead of waiting for the request to expire. A settlement applies the
+    ceiling first, under the same lock, so it ends the same whether or not
+    the sweep ran before it: past the ceiling a release leaves the claim
+    `unknown`, and only a hash changes it. The timer only ever writes
     the indeterminate outcome, never a decline or a hash, so it never
     contradicts what was relayed. A late `sent` from the session that took
     the claim (it was still sending) replaces that outcome while the app has

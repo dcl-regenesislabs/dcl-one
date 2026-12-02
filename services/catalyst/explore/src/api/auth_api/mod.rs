@@ -3472,25 +3472,29 @@ mod tests {
     // A request whose call the transactions relay took (`shared::auth_relays`).
 
     const RELAY_SENDER: &str = "0x1234567890123456789012345678901234567890";
+    /// The contract `relayed_request` reviews a call to.
+    const RELAY_CONTRACT: &str = "0x00000000000000000000000000000000000000c1";
 
     /// A relay claim to seed: its state, its hash, and how long it stays in flight.
     type ClaimSeed<'a> = (&'a str, Option<&'a str>, Duration);
 
-    /// A pending request for `RELAY_SENDER` reviewing a call to `0x01` with data `0x02`, with a
-    /// relay claim seeded as `claim` when one is given; its id.
+    /// A pending request for `RELAY_SENDER` reviewing a call to `RELAY_CONTRACT` with data
+    /// `0x02`, with a relay claim seeded as `claim` when one is given; its id.
     async fn relayed_request(state: &AppState, claim: Option<ClaimSeed<'_>>) -> String {
         let id = Uuid::new_v4().to_string();
         let now = now_micros();
+        let params = json!([{ "to": RELAY_CONTRACT, "data": "0x02" }]);
         sqlx::query(
             "INSERT INTO explore_api.auth_requests (request_id, method, params, sender, code, \
              challenge, created_at, expiration, requires_validation, status, source) \
-             VALUES ($1, 'eth_sendTransaction', '[{\"to\":\"0x01\",\"data\":\"0x02\"}]', $2, 1, \
-                     'c', $3, $4, false, 'pending', NULL)",
+             VALUES ($1, 'eth_sendTransaction', $5::json, $2, 1, 'c', $3, $4, false, 'pending', \
+                     NULL)",
         )
         .bind(&id)
         .bind(RELAY_SENDER)
         .bind(naive(now))
         .bind(naive(now + Duration::minutes(5)))
+        .bind(params.to_string())
         .execute(&state.pool)
         .await
         .unwrap();
@@ -3522,7 +3526,7 @@ mod tests {
                 request_id: id,
                 sender: RELAY_SENDER,
                 call: auth_relays::RelayedCall {
-                    contract: "0x01",
+                    contract: RELAY_CONTRACT,
                     inner: &[2],
                     chain_id: 137,
                 },
@@ -3534,7 +3538,10 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(claimed, auth_relays::Claim::Taken);
+        assert!(
+            matches!(claimed, auth_relays::Claim::Taken { .. }),
+            "{claimed:?}"
+        );
     }
 
     fn outcome_post(id: &str, body: Value) -> Request {
@@ -3663,6 +3670,66 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{body}");
         let (_, outcome) = polled(&app, &released).await;
         assert_eq!(outcome["error"]["code"], 4001, "{outcome}");
+    }
+
+    /// A release its session reports past the claim's ceiling (the call proven not sent, too late)
+    /// ends the same whether the sweeper ran first or not: the claim stays unknown, with the
+    /// node's indeterminate outcome, and no page's decline is taken. Before the ceiling a release
+    /// lets go of the request, and a page answers it.
+    #[tokio::test]
+    async fn a_release_past_the_ceiling_ends_as_unknown_whichever_runs_first() {
+        let Some((_db, state)) = replica().await else {
+            return;
+        };
+        let app = app(&state);
+        let claim_state = |id: String| {
+            let pool = state.pool.clone();
+            async move {
+                sqlx::query_scalar::<_, String>(
+                    "SELECT state FROM explore_api.auth_request_relays WHERE request_id = $1",
+                )
+                .bind(id)
+                .fetch_optional(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        for swept_first in [true, false] {
+            let id = relayed_request(&state, None).await;
+            claim_relayed(&state, &id, Duration::minutes(-1)).await;
+            if swept_first {
+                assert!(auth_relays::expire_stale(&state.pool).await.unwrap() >= 1);
+            }
+            auth_relays::settle(&state.pool, &id, "session", auth_relays::Settled::Released)
+                .await
+                .unwrap();
+            assert_eq!(
+                claim_state(id.clone()).await.as_deref(),
+                Some("unknown"),
+                "swept first: {swept_first}"
+            );
+            let (status, body) = call(&app, outcome_post(&id, declined())).await;
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "swept first: {swept_first}: {body}"
+            );
+            let (status, outcome) = polled(&app, &id).await;
+            assert_eq!(status, StatusCode::OK, "swept first: {swept_first}");
+            assert_eq!(
+                outcome["error"]["code"], 999,
+                "swept first: {swept_first}: {outcome}"
+            );
+        }
+
+        let id = relayed_request(&state, None).await;
+        claim_relayed(&state, &id, Duration::minutes(3)).await;
+        auth_relays::settle(&state.pool, &id, "session", auth_relays::Settled::Released)
+            .await
+            .unwrap();
+        assert_eq!(claim_state(id.clone()).await, None, "released");
+        let (status, body) = call(&app, outcome_post(&id, declined())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
     }
 
     /// Past its ceiling a claim in flight ends as unknown (the sweeper, or the next outcome
@@ -3796,7 +3863,7 @@ mod tests {
                     request_id: &answered,
                     sender: RELAY_SENDER,
                     call: auth_relays::RelayedCall {
-                        contract: "0x01",
+                        contract: RELAY_CONTRACT,
                         inner: &[2],
                         chain_id: 137,
                     },

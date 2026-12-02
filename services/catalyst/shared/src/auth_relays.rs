@@ -137,11 +137,12 @@ pub struct RelayedCall<'a> {
     pub chain_id: u64,
 }
 
-/// Whether a request (its `method` and `params`, as stored) reviewed `call`:
-/// an `eth_sendTransaction` of exactly one transaction, to `call.contract` (in
-/// any case), with `call.inner` as its data (byte for byte), carrying no value
-/// and naming no chain but `call.chain_id`. The page that answers the request
-/// relays nothing else (`apps/sites`, `auth-request-route.ts`).
+/// Whether a request (its `method` and `params`, as stored) reviewed `call`, by the rules the
+/// page that answers it reads the request with (`apps/sites`, `auth-request-params.ts` and
+/// `auth-request-route.ts`): an `eth_sendTransaction` of exactly one transaction object, with no
+/// `input` or `extraCallData`, to `call.contract` (an address, in any case), with `call.inner` as
+/// its `data` (whole hex bytes, at most 96 KiB, byte for byte), carrying no value (absent, or a zero quantity
+/// string) and naming no chain but `call.chain_id`.
 pub fn reviews(method: &str, params: &Value, call: &RelayedCall<'_>) -> bool {
     if method != "eth_sendTransaction" {
         return false;
@@ -149,19 +150,26 @@ pub fn reviews(method: &str, params: &Value, call: &RelayedCall<'_>) -> bool {
     let Some([Value::Object(reviewed)]) = params.as_array().map(Vec::as_slice) else {
         return false;
     };
-    let to = reviewed.get("to").and_then(Value::as_str);
+    if reviewed.contains_key("input") || reviewed.contains_key("extraCallData") {
+        return false;
+    }
+    let to = reviewed
+        .get("to")
+        .and_then(Value::as_str)
+        .filter(|to| is_address(to));
     let data = reviewed
         .get("data")
         .and_then(Value::as_str)
-        .and_then(|d| d.strip_prefix("0x").or_else(|| d.strip_prefix("0X")))
+        .and_then(|d| d.strip_prefix("0x"))
+        .filter(|d| d.len() % 2 == 0 && d.len() / 2 <= MAX_CALLDATA_BYTES)
         .and_then(|d| hex::decode(d).ok());
     let no_value = match reviewed.get("value") {
         None => true,
-        Some(value) => quantity(value) == Some(0),
+        Some(value) => value_quantity(value) == Some(0),
     };
     let on_chain = match reviewed.get("chainId") {
         None => true,
-        Some(chain) => quantity(chain) == Some(u128::from(call.chain_id)),
+        Some(chain) => chain_id(chain) == Some(call.chain_id),
     };
     to.is_some_and(|to| to.eq_ignore_ascii_case(call.contract))
         && data.as_deref() == Some(call.inner)
@@ -169,17 +177,78 @@ pub fn reviews(method: &str, params: &Value, call: &RelayedCall<'_>) -> bool {
         && on_chain
 }
 
-/// A JSON-RPC quantity: a `0x` hex string, a decimal string or a number.
-fn quantity(value: &Value) -> Option<u128> {
-    match value {
-        Value::Number(n) => n.as_u64().map(u128::from),
+/// The most calldata the page reviews (`MAX_CALLDATA_BYTES`).
+const MAX_CALLDATA_BYTES: usize = 96 * 1024;
+
+/// `0x` (any case) and 40 hex digits, as the page's `ADDRESS_RE`.
+fn is_address(s: &str) -> bool {
+    s.strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .is_some_and(|hex| hex.len() == 40 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// A transaction's `value`, as the page reads it: a string, `0x` and 1 to 64 hex digits or 1 to
+/// 78 decimal digits; anything else (a number, a bare `0x`) is no value it relays.
+fn value_quantity(value: &Value) -> Option<u128> {
+    let s = value.as_str()?;
+    match s.strip_prefix("0x") {
+        Some(hex) => {
+            (!hex.is_empty() && hex.len() <= 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+                .then(|| {
+                    let significant = hex.trim_start_matches('0');
+                    if significant.is_empty() {
+                        Some(0)
+                    } else {
+                        u128::from_str_radix(significant, 16).ok()
+                    }
+                })
+                .flatten()
+        }
+        None => (!s.is_empty() && s.len() <= 78 && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| {
+                let significant = s.trim_start_matches('0');
+                if significant.is_empty() {
+                    Some(0)
+                } else {
+                    significant.parse().ok()
+                }
+            })
+            .flatten(),
+    }
+}
+
+/// A transaction's `chainId`, as the page reads it (`requestedChain`): a positive safe integer (a
+/// JSON number, `137.0` and `1.37e2` included), `0x` and 1 to 16 hex digits (any case), or a
+/// decimal string without a leading zero.
+fn chain_id(chain: &Value) -> Option<u64> {
+    const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+    let parsed = match chain {
+        Value::Number(n) => n.as_u64().or_else(|| {
+            let whole = n
+                .as_f64()
+                .filter(|f| f.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(f))?;
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a whole number between 1 and 2^53 - 1"
+            )]
+            let id = whole as u64;
+            Some(id)
+        }),
         Value::String(s) => match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-            Some("") => Some(0),
-            Some(hex) => u128::from_str_radix(hex, 16).ok(),
-            None => s.parse().ok(),
+            Some(hex) if (1..=16).contains(&hex.len()) => u64::from_str_radix(hex, 16).ok(),
+            Some(_) => None,
+            None if (1..=16).contains(&s.len())
+                && !s.starts_with('0')
+                && s.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                s.parse().ok()
+            }
+            None => None,
         },
         _ => None,
-    }
+    };
+    parsed.filter(|id| (1..=MAX_SAFE_INTEGER).contains(id))
 }
 
 /// A transaction that orders its writes with a claim's: READ COMMITTED,
@@ -225,8 +294,10 @@ pub enum Refusal {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Claim {
-    /// The request is this call's to relay.
-    Taken,
+    /// The request is this call's to relay, until the request expires (`expires_at`, UTC).
+    Taken {
+        expires_at: NaiveDateTime,
+    },
     /// Another post holds it, for this same reviewed call: this call is not
     /// sent.
     Held(RelayClaim),
@@ -268,6 +339,7 @@ struct Locked {
     sender: Option<String>,
     params: String,
     status: String,
+    expiration: NaiveDateTime,
     /// Past its expiration on the clock read once the lock was held.
     expired: bool,
     claim: Option<Stored>,
@@ -342,6 +414,7 @@ async fn lock(tx: &mut PgConnection, request_id: &str) -> sqlx::Result<Option<Lo
         sender,
         params,
         status,
+        expiration,
         expired: expiration < naive(now),
         claim,
         now,
@@ -480,7 +553,9 @@ pub async fn claim(pool: &PgPool, call: &CallClaim<'_>) -> sqlx::Result<Claim> {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Claim::Taken)
+    Ok(Claim::Taken {
+        expires_at: locked.expiration,
+    })
 }
 
 /// A claimed request as a later post of it is answered from: the request's sender, its claim and
@@ -495,6 +570,27 @@ pub struct Recovery {
 /// The claim on an unexpired `request_id`, with its request's sender, read in one statement;
 /// `None` when it is not claimed. It writes nothing.
 pub async fn recover(pool: &PgPool, request_id: &str) -> sqlx::Result<Option<Recovery>> {
+    read_recovery(pool, request_id).await
+}
+
+/// [`recover`], read once the request row's lock is held (then let go): a claim another post is
+/// taking meanwhile has committed or rolled back by then, so `None` means no post holds the
+/// request. A post its own checks refused reads this before it is told nothing was sent.
+pub async fn recover_settled(pool: &PgPool, request_id: &str) -> sqlx::Result<Option<Recovery>> {
+    let mut tx = begin(pool).await?;
+    sqlx::query("SELECT 1 FROM explore_api.auth_requests WHERE request_id = $1 FOR UPDATE")
+        .bind(request_id)
+        .execute(&mut *tx)
+        .await?;
+    let recovery = read_recovery(&mut *tx, request_id).await?;
+    tx.commit().await?;
+    Ok(recovery)
+}
+
+async fn read_recovery<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    request_id: &str,
+) -> sqlx::Result<Option<Recovery>> {
     type Row = (
         Option<String>,
         NaiveDateTime,
@@ -513,7 +609,7 @@ pub async fn recover(pool: &PgPool, request_id: &str) -> sqlx::Result<Option<Rec
          WHERE r.request_id = $1",
     )
     .bind(request_id)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await?;
     let now = Utc::now();
     Ok(row.and_then(
@@ -538,57 +634,106 @@ pub enum Settled<'a> {
     Released,
 }
 
-/// Settles the claim `token` took on `request_id`, under the request row's lock, and stores the
-/// request's outcome for the app: the hash once sent (in place of the node's own indeterminate
-/// outcome, while it is undelivered), the indeterminate outcome once unknown. A claim still in
-/// flight takes any settlement; one already unknown (past its ceiling) takes only its hash; a
-/// claim another session holds is left as it is.
+/// A settlement in progress: a transaction (READ COMMITTED) holding `request_id`'s row lock, in
+/// which the relay also writes what must commit with the settlement (its quota reservation's
+/// confirmation), then [`Settlement::finish`]es it. Only `token`'s claim is settled.
+pub struct Settlement {
+    tx: Transaction<'static, Postgres>,
+    request_id: String,
+    token: String,
+    locked: Option<Locked>,
+}
+
+/// Opens [`Settlement`] for the claim `token` took on `request_id`: it holds the request row's
+/// lock, and has applied the ceiling (a claim in flight past it is unknown from here on, with
+/// the node's indeterminate outcome for a pending request), so a settlement after the ceiling is
+/// the same whether or not the sweeper ran first.
+pub async fn begin_settlement(
+    pool: &PgPool,
+    request_id: &str,
+    token: &str,
+) -> sqlx::Result<Settlement> {
+    let mut tx = begin(pool).await?;
+    let mut locked = lock(&mut tx, request_id).await?;
+    if let Some(locked) = locked.as_mut() {
+        expire_if_stale(&mut tx, request_id, locked).await?;
+    }
+    Ok(Settlement {
+        tx,
+        request_id: request_id.to_string(),
+        token: token.to_string(),
+        locked,
+    })
+}
+
+impl Settlement {
+    /// The settlement's transaction, for what must commit with it.
+    pub fn conn(&mut self) -> &mut PgConnection {
+        &mut self.tx
+    }
+
+    /// Settles the claim and commits, storing the request's outcome for the app: the hash once
+    /// sent (in place of the node's own indeterminate outcome while the app has not read it,
+    /// `signed`), the indeterminate outcome once unknown. A claim still in flight takes any
+    /// settlement; one unknown (past its ceiling) takes only its hash, never a release; a claim
+    /// another session holds is left as it is.
+    pub async fn finish(mut self, settled: Settled<'_>) -> sqlx::Result<()> {
+        let request_id = self.request_id.as_str();
+        let Some(locked) = self.locked.as_ref() else {
+            return self.tx.commit().await;
+        };
+        let Some(claim) = locked.claim.as_ref().filter(|c| c.token == self.token) else {
+            return self.tx.commit().await;
+        };
+        let state = claim.state.as_str();
+        match settled {
+            Settled::Sent(hash) if matches!(state, "in_flight" | "unknown") => {
+                sqlx::query(
+                    "UPDATE explore_api.auth_request_relays SET state = 'sent', tx_hash = $2 \
+                     WHERE request_id = $1",
+                )
+                .bind(request_id)
+                .bind(hash)
+                .execute(&mut *self.tx)
+                .await?;
+                store_node_outcome(&mut self.tx, request_id, locked, Some(hash)).await?;
+            }
+            Settled::Unknown if state == "in_flight" => {
+                sqlx::query(
+                    "UPDATE explore_api.auth_request_relays SET state = 'unknown' \
+                     WHERE request_id = $1",
+                )
+                .bind(request_id)
+                .execute(&mut *self.tx)
+                .await?;
+                if locked.status == "pending" {
+                    store_node_outcome(&mut self.tx, request_id, locked, None).await?;
+                }
+            }
+            Settled::Released if state == "in_flight" => {
+                sqlx::query("DELETE FROM explore_api.auth_request_relays WHERE request_id = $1")
+                    .bind(request_id)
+                    .execute(&mut *self.tx)
+                    .await?;
+            }
+            _ => {}
+        }
+        self.tx.commit().await
+    }
+}
+
+/// Settles the claim `token` took on `request_id` ([`begin_settlement`], then
+/// [`Settlement::finish`]), with nothing else to commit with it.
 pub async fn settle(
     pool: &PgPool,
     request_id: &str,
     token: &str,
     settled: Settled<'_>,
 ) -> sqlx::Result<()> {
-    let mut tx = begin(pool).await?;
-    let Some(locked) = lock(&mut tx, request_id).await? else {
-        return Ok(());
-    };
-    let Some(claim) = locked.claim.as_ref().filter(|c| c.token == token) else {
-        return Ok(());
-    };
-    let state = claim.state.as_str();
-    match settled {
-        Settled::Sent(hash) if matches!(state, "in_flight" | "unknown") => {
-            sqlx::query(
-                "UPDATE explore_api.auth_request_relays SET state = 'sent', tx_hash = $2 \
-                 WHERE request_id = $1",
-            )
-            .bind(request_id)
-            .bind(hash)
-            .execute(&mut *tx)
-            .await?;
-            store_node_outcome(&mut tx, request_id, &locked, Some(hash)).await?;
-        }
-        Settled::Unknown if state == "in_flight" => {
-            sqlx::query(
-                "UPDATE explore_api.auth_request_relays SET state = 'unknown' WHERE request_id = $1",
-            )
-            .bind(request_id)
-            .execute(&mut *tx)
-            .await?;
-            if locked.status == "pending" {
-                store_node_outcome(&mut tx, request_id, &locked, None).await?;
-            }
-        }
-        Settled::Released if state == "in_flight" => {
-            sqlx::query("DELETE FROM explore_api.auth_request_relays WHERE request_id = $1")
-                .bind(request_id)
-                .execute(&mut *tx)
-                .await?;
-        }
-        _ => {}
-    }
-    tx.commit().await
+    begin_settlement(pool, request_id, token)
+        .await?
+        .finish(settled)
+        .await
 }
 
 /// What became of an outcome an approval page posted.
@@ -724,39 +869,69 @@ mod tests {
             }
             json!([tx])
         };
-        assert!(reviews(
-            send,
-            &with(json!({ "value": "0x0", "chainId": "0x89" })),
-            &call(&[1])
-        ));
-        assert!(reviews(
-            send,
-            &with(json!({ "value": 0, "chainId": 137 })),
-            &call(&[1])
-        ));
-        assert!(reviews(
-            send,
-            &with(json!({ "value": "0x", "chainId": "137" })),
-            &call(&[1])
-        ));
-        assert!(
-            !reviews(send, &with(json!({ "value": "0x1" })), &call(&[1])),
-            "a value"
-        );
-        assert!(
-            !reviews(send, &with(json!({ "chainId": "0x1" })), &call(&[1])),
-            "another chain"
-        );
-        assert!(
-            !reviews(send, &with(json!({ "value": "x" })), &call(&[1])),
-            "no quantity"
-        );
+        let accepted = [
+            json!({}),
+            json!({ "value": "0x0", "chainId": "0x89" }),
+            json!({ "value": "0x00", "chainId": 137 }),
+            json!({ "value": "0", "chainId": "137" }),
+            json!({ "value": "000", "chainId": "0X89" }),
+            json!({ "chainId": 137.0 }),
+            json!({ "chainId": 1.37e2 }),
+        ];
+        for extra in accepted {
+            assert!(reviews(send, &with(extra.clone()), &call(&[1])), "{extra}");
+        }
+        let refused = [
+            ("a value", json!({ "value": "0x1" })),
+            ("a numeric value", json!({ "value": 0 })),
+            ("a bare 0x value", json!({ "value": "0x" })),
+            ("no quantity", json!({ "value": "x" })),
+            ("another chain", json!({ "chainId": "0x1" })),
+            ("a chain with a leading zero", json!({ "chainId": "0137" })),
+            ("a bare 0x chain", json!({ "chainId": "0x" })),
+            ("a zero chain", json!({ "chainId": 0 })),
+            ("a fractional chain", json!({ "chainId": 137.5 })),
+            ("a negative chain", json!({ "chainId": -137 })),
+            ("input beside data", json!({ "input": "0x01" })),
+            (
+                "extraCallData beside data",
+                json!({ "extraCallData": "0x" }),
+            ),
+            ("a null input", json!({ "input": null })),
+        ];
+        for (case, extra) in refused {
+            assert!(!reviews(send, &with(extra), &call(&[1])), "{case}");
+        }
         assert!(
             !reviews("personal_sign", &with(json!({})), &call(&[1])),
             "another method"
         );
         let two = json!([{ "to": CONTRACT, "data": "0x01" }, { "to": CONTRACT, "data": "0x01" }]);
         assert!(!reviews(send, &two, &call(&[1])), "two transactions");
+        let short_to = json!([{ "to": "0xabcd", "data": "0x01" }]);
+        let short = RelayedCall {
+            contract: "0xabcd",
+            inner: &[1],
+            chain_id: 137,
+        };
+        assert!(
+            !reviews(send, &short_to, &short),
+            "a `to` that is no address"
+        );
+        let big = vec![1u8; MAX_CALLDATA_BYTES + 1];
+        let oversized = json!([{ "to": CONTRACT, "data": format!("0x{}", hex::encode(&big)) }]);
+        assert!(
+            !reviews(send, &oversized, &call(&big)),
+            "more calldata than the page reviews"
+        );
+        let most = &big[..MAX_CALLDATA_BYTES];
+        let largest = json!([{ "to": CONTRACT, "data": format!("0x{}", hex::encode(most)) }]);
+        assert!(reviews(send, &largest, &call(most)), "the most it reviews");
+        let upper_prefix = json!([{ "to": CONTRACT, "data": "0X01" }]);
+        assert!(
+            !reviews(send, &upper_prefix, &call(&[1])),
+            "data must be 0x-prefixed hex"
+        );
     }
 
     #[test]

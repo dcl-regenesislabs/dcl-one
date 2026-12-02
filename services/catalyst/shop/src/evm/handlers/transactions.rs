@@ -10,7 +10,8 @@ use crate::evm::SharedState;
 use crate::evm::errors::ApiError;
 use crate::evm::transaction::{
     MetaTxSender, ReservationDisposition, TransactionData, TransactionRow, VerifiedSignature,
-    is_paid_call, meta_tx_inner_call, parse_send_transaction_request, reservation_disposition,
+    confirm_reservation_with, is_paid_call, meta_tx_inner_call, parse_send_transaction_request,
+    reservation_disposition,
 };
 use crate::evm::upstream::UpstreamForwarder;
 use crate::shared::auth_relays::{
@@ -52,19 +53,29 @@ async fn relay(
     // A later post of a request already relayed is answered from its claim before anything reads
     // the chain's current state: once the first call is mined its nonce is spent, so the same
     // signed call, or another signature over that nonce, would read as a refused signature.
+    // A claim this node cannot read leaves the request's fate unknown: never `not_sent`.
     if let Some(request_id) = named.as_deref()
-        && let Some(answer) = recovered(state, request_id, &tx).await.map_err(NotSent)?
+        && let Some(answer) = recovered(state, request_id, &tx, ClaimRead::Current)
+            .await
+            .map_err(Failure::MaybeSent)?
     {
         return answer;
     }
 
-    let (sender, verified) = state
+    // A named post that fails the checks of the chain's current state may have lost to another
+    // device that claimed and sent the request meanwhile (spending the nonce, changing what gas
+    // or the guard see): it is answered from that claim, not `not_sent`, when it is the same
+    // reviewed call by the same sender.
+    let (sender, verified) = match state
         .transaction
         .check_data(&state.settings, &state.contracts, &tx)
         .await
-        .map_err(NotSent)?;
+    {
+        Ok(checked) => checked,
+        Err(err) => return reconciled(state, named.as_deref(), &tx, err).await,
+    };
 
-    crate::guards::relay::guard_meta_transaction(
+    if let Err(err) = crate::guards::relay::guard_meta_transaction(
         &state.pool,
         state.settings.collections_chain_id,
         sender.as_str(),
@@ -72,7 +83,9 @@ async fn relay(
         &tx.params[1],
     )
     .await
-    .map_err(NotSent)?;
+    {
+        return reconciled(state, named.as_deref(), &tx, err).await;
+    }
 
     let session_id = uuid::Uuid::new_v4().to_string();
 
@@ -144,6 +157,8 @@ struct RequestClaim {
     request_id: String,
     /// The relay session's id: only it settles the claim.
     token: String,
+    /// When the request expires (UTC): nothing is settled for it past then.
+    expires_at: chrono::NaiveDateTime,
 }
 
 enum Claimed {
@@ -196,6 +211,45 @@ fn held_answer(request_id: &str, held: RelayClaim, call_hash: &str) -> Result<Re
     }
 }
 
+/// A post refused by a check before any claim (`err`, proving nothing of this post went out):
+/// for a named request, answered from the request's claim if another post holds it for this same
+/// call ([`recovered`]), read once the request row's lock is held ([`ClaimRead::Settled`]), so a
+/// post that lost to another device's claim is never told `not_sent`; a claim it cannot read
+/// leaves the answer uncertain (no `not_sent`). Otherwise `err`, not sent.
+async fn reconciled(
+    state: &SharedState,
+    named: Option<&str>,
+    tx: &TransactionData,
+    err: ApiError,
+) -> Result<Response, Failure> {
+    let Some(request_id) = named else {
+        return Err(Failure::NotSent(err));
+    };
+    match recovered(state, request_id, tx, ClaimRead::Settled).await {
+        Ok(Some(answer)) => answer,
+        Ok(None) => Err(Failure::NotSent(err)),
+        Err(unread) => {
+            tracing::warn!(
+                %request_id,
+                error = %unread,
+                refused = %err,
+                "auth relay: a refused post's request could not be read; answering without not_sent"
+            );
+            Err(Failure::MaybeSent(unread))
+        }
+    }
+}
+
+/// How [`recovered`] reads a request's claim.
+#[derive(Debug, Clone, Copy)]
+enum ClaimRead {
+    /// As it stands: a post's first look, before its checks.
+    Current,
+    /// Once the request row's lock is held, so a claim another post is taking has committed
+    /// ([`auth_relays::recover_settled`]): before a post its checks refused is told `not_sent`.
+    Settled,
+}
+
 /// A post of a request that is already claimed, answered from the claim without reading the
 /// chain: when it is signed by the request's sender for the call the request reviewed, its
 /// signature authenticated against what the claim's own call was verified against (the same
@@ -205,8 +259,13 @@ async fn recovered(
     state: &SharedState,
     request_id: &str,
     tx: &TransactionData,
+    read: ClaimRead,
 ) -> Result<Option<Result<Response, Failure>>, ApiError> {
-    let Some(recovery) = auth_relays::recover(&state.pool, request_id).await? else {
+    let recovery = match read {
+        ClaimRead::Current => auth_relays::recover(&state.pool, request_id).await?,
+        ClaimRead::Settled => auth_relays::recover_settled(&state.pool, request_id).await?,
+    };
+    let Some(recovery) = recovery else {
         return Ok(None);
     };
     let (contract, calldata) = (&tx.params[0], &tx.params[1]);
@@ -216,6 +275,13 @@ async fn recovered(
     let Some(sender) = recovery.sender.as_deref() else {
         return Ok(None);
     };
+    // The post's own `from` must be the account its calldata is signed for, as every relay
+    // checks ([`MetaTxSender::from_meta_tx_calldata`]).
+    if MetaTxSender::from_meta_tx_calldata(&tx.from, calldata)
+        .map_or(true, |signed| !signed.as_str().eq_ignore_ascii_case(sender))
+    {
+        return Ok(None);
+    }
     let authentic = auth_relays::reviewed_call(contract, &inner) == recovery.claim.reviewed_call
         && VerifiedSignature::decode(&recovery.verified_as)
             .is_some_and(|verified| verified.authenticates(calldata, sender));
@@ -275,11 +341,13 @@ async fn claim_request(
         },
     )
     .await
-    .map_err(|e| NotSent(ApiError::Database(e)))?;
+    // Another post's claim may stand: the request's fate is unknown to this one.
+    .map_err(|e| Failure::MaybeSent(ApiError::Database(e)))?;
     match claimed {
-        Claim::Taken => Ok(Claimed::Taken(RequestClaim {
+        Claim::Taken { expires_at } => Ok(Claimed::Taken(RequestClaim {
             request_id,
             token: session_id.to_string(),
+            expires_at,
         })),
         Claim::Held(held) => held_answer(&request_id, held, &call_hash).map(Claimed::Answer),
         Claim::Refused(refusal) => Err(NotSent(match refusal {
@@ -321,12 +389,19 @@ async fn settle_claim(state: &SharedState, claim: Option<&RequestClaim>, settled
 
 /// The reservation still counts toward the buyer's quota if recording the hash fails.
 /// Preserve the observed relayer outcome because the signed transaction can still land.
+///
+/// For an approval request's claim and a valid hash, the confirmation, the claim's settlement
+/// and the node's outcome for the app commit together ([`settle_named_sent`]).
 async fn record_relay_hash(
     state: &SharedState,
     session_id: &str,
     claim: Option<&RequestClaim>,
     tx_hash: &str,
 ) {
+    if let (Some(claim), Some(hash)) = (claim, auth_relays::tx_hash(tx_hash)) {
+        settle_named_sent(&state.pool, session_id, claim, &hash).await;
+        return;
+    }
     if let Err(err) = state
         .transaction
         .confirm_reservation(session_id, tx_hash)
@@ -339,6 +414,189 @@ async fn record_relay_hash(
         );
     }
     settle_sent(state, claim, Some(tx_hash)).await;
+}
+
+/// Inline attempts of a named settlement before it is left to [`retry_named_sent`].
+const SETTLE_ATTEMPTS: u32 = 3;
+/// How often [`retry_named_sent`] tries again, until the request expires.
+const SETTLE_RETRY_EVERY: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(50)
+} else {
+    std::time::Duration::from_secs(2)
+};
+/// Counts the named settlements retried after a failed attempt, by `result`: `failed` (an
+/// attempt that failed again), `settled` (one that committed) or `expired` (given up at the
+/// request's expiry, with the claim unsettled).
+const SETTLE_RETRIES: &str = "catalyst_auth_relay_settle_retries_total";
+
+/// Settles an approval request's claim as sent with `hash` (a validated one) in one transaction
+/// with the quota reservation's confirmation: the claim, the node's outcome for the app and the
+/// reservation commit together, so a known hash is never recorded on the reservation alone.
+///
+/// A failed attempt is retried, first inline, then in the background ([`retry_named_sent`]),
+/// until one commits or the request expires; each retry is logged and counted
+/// ([`SETTLE_RETRIES`]). Every attempt writes only this settlement: the confirmation of this
+/// session's own reservation and the claim this session holds (its token), settled with the hash
+/// the relayer answered it. One that finds the claim settled, or another session's, writes
+/// nothing.
+async fn settle_named_sent(
+    pool: &sqlx::PgPool,
+    session_id: &str,
+    claim: &RequestClaim,
+    hash: &str,
+) {
+    for attempt in 0..SETTLE_ATTEMPTS {
+        match try_settle_named_sent(pool, session_id, claim, hash).await {
+            Ok(()) => {
+                if attempt > 0 {
+                    settle_retried(claim, "settled");
+                }
+                return;
+            }
+            Err(err) => {
+                tracing::warn!(
+                    request_id = %claim.request_id,
+                    attempt,
+                    error = %err,
+                    "auth relay: settling a sent approval request failed; retrying"
+                );
+                if attempt > 0 {
+                    settle_retried(claim, "failed");
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50 << attempt)).await;
+    }
+    let (pool, session_id, hash) = (pool.clone(), session_id.to_string(), hash.to_string());
+    let claim = RequestClaim {
+        request_id: claim.request_id.clone(),
+        token: claim.token.clone(),
+        expires_at: claim.expires_at,
+    };
+    tokio::spawn(async move { retry_named_sent(pool, session_id, claim, hash).await });
+}
+
+/// [`settle_named_sent`]'s background retries, until the request expires.
+async fn retry_named_sent(
+    pool: sqlx::PgPool,
+    session_id: String,
+    claim: RequestClaim,
+    hash: String,
+) {
+    let mut attempt = SETTLE_ATTEMPTS;
+    loop {
+        tokio::time::sleep(SETTLE_RETRY_EVERY).await;
+        if chrono::Utc::now().naive_utc() > claim.expires_at {
+            settle_retried(&claim, "expired");
+            tracing::error!(
+                request_id = %claim.request_id,
+                %hash,
+                attempts = attempt,
+                "auth relay: the approval request expired before its sent call could be settled"
+            );
+            return;
+        }
+        match try_settle_named_sent(&pool, &session_id, &claim, &hash).await {
+            Ok(()) => {
+                settle_retried(&claim, "settled");
+                tracing::info!(
+                    request_id = %claim.request_id,
+                    attempt,
+                    "auth relay: settled a sent approval request on a retry"
+                );
+                return;
+            }
+            Err(err) => {
+                settle_retried(&claim, "failed");
+                tracing::warn!(
+                    request_id = %claim.request_id,
+                    attempt,
+                    error = %err,
+                    "auth relay: settling a sent approval request failed again; retrying"
+                );
+            }
+        }
+        attempt += 1;
+    }
+}
+
+/// Counts a retried settlement of `claim` ([`SETTLE_RETRIES`]).
+fn settle_retried(claim: &RequestClaim, result: &'static str) {
+    dcl_metrics::counter!(SETTLE_RETRIES, "result" => result).increment(1);
+    #[cfg(test)]
+    failpoint::record(&claim.request_id, result);
+    #[cfg(not(test))]
+    let _ = claim;
+}
+
+async fn try_settle_named_sent(
+    pool: &sqlx::PgPool,
+    session_id: &str,
+    claim: &RequestClaim,
+    hash: &str,
+) -> sqlx::Result<()> {
+    let mut settlement =
+        auth_relays::begin_settlement(pool, &claim.request_id, &claim.token).await?;
+    confirm_reservation_with(settlement.conn(), session_id, hash).await?;
+    // A failure between the confirmation and the settlement drops the transaction: neither
+    // commits.
+    #[cfg(test)]
+    if failpoint::fails(&claim.request_id) {
+        return Err(sqlx::Error::PoolTimedOut);
+    }
+    settlement.finish(Settled::Sent(hash)).await
+}
+
+/// Transient settlement failures a test injects, per approval request.
+#[cfg(test)]
+pub(crate) mod failpoint {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    static FAILURES: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+
+    /// Fails the next `times` settlements of `request_id` (0 heals it).
+    pub(crate) fn fail_settlements(request_id: &str, times: usize) {
+        FAILURES
+            .lock()
+            .unwrap()
+            .get_or_insert_with(HashMap::new)
+            .insert(request_id.to_string(), times);
+    }
+
+    static RESULTS: Mutex<Vec<(String, &'static str)>> = Mutex::new(Vec::new());
+
+    /// The retry results counted for `request_id`, in order.
+    pub(crate) fn retry_results(request_id: &str) -> Vec<&'static str> {
+        RESULTS
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(id, _)| id == request_id)
+            .map(|(_, result)| *result)
+            .collect()
+    }
+
+    pub(super) fn record(request_id: &str, result: &'static str) {
+        RESULTS
+            .lock()
+            .unwrap()
+            .push((request_id.to_string(), result));
+    }
+
+    pub(super) fn fails(request_id: &str) -> bool {
+        let mut failures = FAILURES.lock().unwrap();
+        match failures
+            .get_or_insert_with(HashMap::new)
+            .get_mut(request_id)
+        {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Settles the claim as sent with `answer`, the hash a relayer answered, when it is one

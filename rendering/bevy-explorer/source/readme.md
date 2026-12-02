@@ -65,13 +65,13 @@ just wasm     # builds the wasm into deploy/web/engine/pkg, then serves react-we
 
 With Nix, `nix develop .#wasm` from the repository root replaces the two installs: the shell carries the pinned nightly with the wasm target, `just`, `wasm-pack`, `wasm-bindgen` at the `Cargo.lock` version, `wasm-opt`, node, pnpm and protoc.
 
-`just wasm` is the whole loop: `just ts-bindings` (the HUD imports the generated types), `wasm-pack build` on the pinned nightly for the engine and for the scene runtime (`crates/dcl_scene_wasm`, into `pkg-scene`), re-bundle the sandbox worker (it inlines the wasm glue, so it must be rebuilt with the wasm), a frozen pnpm install in `react-web` and in `react-web/bridge-scene`, then `pnpm run dev`.
+`just wasm` is the whole loop: `just ts-bindings` (the HUD imports the generated types), `wasm-pack build` on the pinned nightly for the engine and for the scene runtime (`crates/dcl_scene_wasm`, into `pkg-scene`), re-bundle the sandbox worker (it inlines the wasm glue, so it must be rebuilt with the wasm), a frozen pnpm install in `react-web` and in `react-web/bridge-scene`, the movement scene's export (`export-web`, into `deploy/web/movement-scene`; it stops while the scene's Git LFS files are pointers), then `pnpm run dev`. The page always runs that export as its default portable, in dev as in the build.
 
 Useful URLs once the dev server is up:
 
 - `http://localhost:5173/` — real engine + live bridge-scene preview on :8100
 - `http://localhost:5173/?mock=1` — full HUD on a fake bridge, **no engine build needed**
-- `http://localhost:5173/?bundled=1` — engine loads the exported static bridge scene and movement scene, i.e. exactly what ships; export the movement scene first (`corepack pnpm@12.21.0 --dir movement-scene run export-web`)
+- `http://localhost:5173/?bundled=1` — engine loads the exported static bridge scene, i.e. exactly what ships
 
 Requires a WebGPU-capable browser. Deployment topology (versioned CDN base, same-origin rules, COEP service worker) is documented in [`react-web/README.md`](react-web/README.md).
 

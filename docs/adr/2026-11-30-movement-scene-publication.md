@@ -34,8 +34,8 @@ read from. The export refuses a Git LFS pointer anywhere in the scene outside `n
   requires `movement-scene/static/MovementScene/about`, Sites serves it at `/play/movement-scene/`,
   and `tooling/image-smoke.py` checks the served realm and entity against the build), and the CDN
   package job copies it into the package directory beside the bridge scene. The npm package leaves
-  the scene out (`deploy/web/.npmignore`), and its consumers load the world. The HUD's dev server
-  serves the export under `?bundled`, as it serves the bridge scene's.
+  the scene out (`deploy/web/.npmignore`), and its consumers load the world. For the HUD's dev
+  server `just wasm` exports it the same way, and the page always runs it, with no switch.
 - **Desktop.** Bevy Explorer / Desktop exports it into `assets/movement-scene`, which every
   package copies beside the executable.
 

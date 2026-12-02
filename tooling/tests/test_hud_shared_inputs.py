@@ -264,6 +264,16 @@ class CheckedGraphTests(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertEqual('warning: no movement scene export' in result.stdout, status == 3)
 
+    def test_web_dev_serves_only_after_the_movement_scene_is_exported(self):
+        recipe = (Path(__file__).parents[2] / 'rendering/bevy-explorer/source/justfile').read_text()
+        lines = [line.strip() for line in recipe.split('\nwasm: ts-bindings\n', 1)[1].split('\n\n', 1)[0].splitlines()]
+        export = [i for i, line in enumerate(lines) if line.startswith('cd movement-scene') and line.endswith('run export-web')]
+        serve = [i for i, line in enumerate(lines) if line.endswith('run dev --open')]
+        self.assertEqual(len(export), 1, lines)
+        self.assertLess(export[0], serve[0])
+        # the page always names the export: a refused one stops the recipe instead of serving without it
+        self.assertNotIn('||', lines[export[0]])
+
     def test_native_owned_root_deletion_and_rename_are_safe_misses_but_strict_reads_fail(self):
         source, calls, tools, recipe, env = self.native_recipe()
         name = WEB + 'src/main.ts'

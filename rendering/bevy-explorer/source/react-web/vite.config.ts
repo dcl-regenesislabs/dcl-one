@@ -146,10 +146,9 @@ export function serveStatic(prefix: string, dirFromConfig: string): Plugin {
   }
 }
 
-// The exported scenes the engine loads under `?bundled` (lib/systemScene.ts, lib/engineLaunch.ts),
-// where the package has them: our headless super-user bridge scene, the trusted --system-scene,
-// and the movement scene, the default portable (`pnpm --dir ../movement-scene run export-web`
-// writes its export).
+// The exported scenes the engine loads, where the package has them: our headless super-user
+// bridge scene, the trusted --system-scene, under `?bundled` (lib/systemScene.ts), and the
+// movement scene, the default portable, always (lib/engineLaunch.ts; `just wasm` exports it).
 export function bundledScenes(): Plugin[] {
   return [
     serveStatic('/bridge-scene/static/', './bridge-scene/static'),

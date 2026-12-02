@@ -1,5 +1,6 @@
-// DOMAIN: the exported scenes the dev server (vite.config.ts) serves same-origin, which the engine
-// loads under `?bundled` (lib/systemScene.ts, lib/engineLaunch.ts).
+// DOMAIN: the exported scenes the dev server (vite.config.ts) serves same-origin: the bridge scene,
+// which the engine loads under `?bundled` (lib/systemScene.ts), and the movement scene, which it
+// always loads (lib/engineLaunch.ts).
 
 import { describe, expect, it } from 'vitest'
 import { bundledScenes } from '../../vite.config'

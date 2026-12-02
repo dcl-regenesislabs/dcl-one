@@ -233,10 +233,12 @@ describe('the default portables', () => {
     expect(engineLaunch(new URLSearchParams('?bundledPortables=a')).options.bundledPortables).toBe(MOVEMENT_SCENE)
   })
 
-  it("is left to the engine on the dev server, which has no export: the scene's world", async () => {
+  it('is the export the dev server serves, with no switch, while the bridge scene stays its live preview', async () => {
     vi.resetModules()
     const { engineLaunch, MOVEMENT_SCENE } = await import('../lib/engineLaunch')
-    expect(MOVEMENT_SCENE).toBeUndefined()
-    expect(engineLaunch(new URLSearchParams('')).options).toMatchObject({ portables: undefined, bundledPortables: undefined })
+    const { SYSTEM_SCENE } = await import('../lib/systemScene')
+    expect(MOVEMENT_SCENE).toBe(new URL('/movement-scene/static/MovementScene', location.href).href)
+    expect(engineLaunch(new URLSearchParams('')).options).toMatchObject({ portables: undefined, bundledPortables: MOVEMENT_SCENE })
+    expect(SYSTEM_SCENE).toBe('http://localhost:8100')
   })
 })

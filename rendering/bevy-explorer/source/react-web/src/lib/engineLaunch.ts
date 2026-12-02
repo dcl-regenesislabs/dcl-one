@@ -29,16 +29,11 @@ export function entryEngineOptions(
   }
 }
 
-/** The movement scene this package ships (`deploy/web/movement-scene`, exported by the web build),
- *  from the same base as the bridge scene, so the engine runs the scene of its own build. It goes
- *  as `bundledPortables`, a host option no link sets: the engine runs it only when the link names
- *  no `?portables=`, and never writes it to the url. The dev server names it only under
- *  `?bundled`, and serves it once `pnpm --dir ../movement-scene run export-web` has written it
- *  (vite.config.ts). Without `?bundled` the engine keeps its own default, the scene's world. */
-export const MOVEMENT_SCENE: string | undefined =
-  import.meta.env.PROD || new URLSearchParams(location.search).has('bundled')
-    ? new URL('movement-scene/static/MovementScene', new URL(import.meta.env.BASE_URL, PAGE_DIR)).href
-    : undefined
+/** The movement scene this package ships (`deploy/web/movement-scene`, exported by the web build
+ *  and, for the dev server, by `just wasm`), from the same base as the bridge scene, so the engine
+ *  runs the scene of its own build. It goes as `bundledPortables`, a host option no link sets: the
+ *  engine runs it only when the link names no `?portables=`, and never writes it to the url. */
+export const MOVEMENT_SCENE = new URL('movement-scene/static/MovementScene', new URL(import.meta.env.BASE_URL, PAGE_DIR)).href
 
 /** This host's engine runs without a bridge session of its own. */
 export function seedBridgeSession(): void {}

@@ -75,7 +75,8 @@ builds run the scene of their own commit.
   `movement-scene/static/`. Sites serves it at `/play/movement-scene/`, the CDN package carries it
   beside the bridge scene (the npm package does not), and the web pages pass it as
   `bundledPortables`, which the engine runs when the url has no `?portables=`. A pull request's
-  web preview therefore runs that pull request's scene.
+  web preview therefore runs that pull request's scene. `just wasm` exports it the same way for
+  the HUD's dev server.
 - **Desktop.** Bevy Explorer / Desktop runs `export-native` into `assets/movement-scene`, which
   the engine reads beside the executable, as it reads the bridge scene, when `--portables` is
   absent.

@@ -17,8 +17,9 @@ pnpm := env_var_or_default("PNPM", "corepack pnpm@12.21.0")
 # nixos: cef's bundled libvulkan.so.1 can't find the system's vulkan drivers without this
 nixos_vulkan := if path_exists("/run/opengl-driver/share") == "true" { 'XDG_DATA_DIRS="/run/opengl-driver/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"' } else { "" }
 
-# build the wasm engine into deploy/web/engine/pkg, then serve the react-web page (which hosts
-# the engine + live bridge-scene preview) and open a browser at the vite dev server.
+# build the wasm engine into deploy/web/engine/pkg and export the movement scene, then serve the
+# react-web page (which hosts the engine + live bridge-scene preview) and open a browser at the
+# vite dev server.
 wasm: ts-bindings
     RUSTUP_TOOLCHAIN={{wasm_toolchain}} wasm-pack build --target web --out-dir ./deploy/web/engine/pkg --no-default-features --features="{{wasm_features}}"
     rm -f ./deploy/web/engine/pkg/.gitignore
@@ -30,6 +31,8 @@ wasm: ts-bindings
     cd react-web && {{pnpm}} install --frozen-lockfile --ignore-scripts
     node ./react-web/node_modules/esbuild/bin/esbuild ./deploy/web/engine/sandbox_worker.js --bundle --format=esm --log-level=error --outfile=./deploy/web/engine/pkg/sandbox_worker.bundle.js
     cd react-web/bridge-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts && {{pnpm}} --filter @dcl/hashing build
+    # the page's default portable, exported as the web build exports it
+    cd movement-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts && {{pnpm}} run export-web
     cd react-web && {{pnpm}} run dev --open
 
 # regenerate the TypeScript bindings for the ~system/BevyExplorerApi boundary from the Rust

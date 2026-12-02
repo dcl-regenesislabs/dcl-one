@@ -22,6 +22,7 @@ chrono = { workspace = true }
 uuid = { workspace = true }
 wallet = { workspace = true }
 system_bridge = { workspace = true }
+platform = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }

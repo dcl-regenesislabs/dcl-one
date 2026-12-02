@@ -180,6 +180,28 @@ pub fn write_config_file<T: Serialize>(config: &T) {
         .detach();
 }
 
+/// The contents of `name` in the origin's private file system; `None` when there is no such file.
+pub async fn read_state_file(name: &str) -> std::io::Result<Option<String>> {
+    use futures_lite::io::AsyncReadExt;
+    let mut file = match web_fs::File::open(name).await {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut contents = String::new();
+    file.read_to_string(&mut contents).await?;
+    Ok(Some(contents))
+}
+
+/// Replaces `name` in the origin's private file system. A write cut short can leave it partial;
+/// readers treat an unreadable file as empty.
+pub async fn write_state_file(name: &str, contents: &[u8]) -> std::io::Result<()> {
+    use futures_lite::io::AsyncWriteExt;
+    let mut file = web_fs::File::create(name).await?;
+    file.write_all(contents).await?;
+    file.flush().await
+}
+
 #[derive(Default)]
 pub struct AsyncRwLock<T>(spin::RwLock<T>);
 

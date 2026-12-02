@@ -10,6 +10,7 @@ use common::{
     util::{is_loopback_url, reqwest_client, TaskCompat, TaskExt},
 };
 use console::{AddDebugSection, DebugSection, DoAddConsoleCommand};
+use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, time::Duration};
 use system_bridge::{AnalyticsEvent, SystemApi};
 use uuid::Uuid;
@@ -26,6 +27,7 @@ impl Plugin for SegmentMetricPlugin {
             TimerMode::Repeating,
         )))
         .init_resource::<SegmentMetricsEvents>()
+        .init_resource::<QueueFile>()
         .add_console_command::<AnalyticsDebug, _>(analytics_debug)
         .add_debug_section(DebugSection {
             title: "Analytics",
@@ -34,6 +36,7 @@ impl Plugin for SegmentMetricPlugin {
                 ("Service", "service"),
                 ("Terms accepted", "consent"),
                 ("Events queued", "queued"),
+                ("Restored from the last run", "restored"),
                 ("Batch in flight", "inFlight"),
                 ("Rejected batches", "rejections"),
             ],
@@ -45,10 +48,12 @@ impl Plugin for SegmentMetricPlugin {
             (
                 subscribe_analytics_listeners,
                 mark_local_scene,
+                restore_queue,
                 send_segment_metric_event,
             )
                 .chain(),
-        );
+        )
+        .add_systems(Last, save_queue);
     }
 }
 
@@ -91,31 +96,42 @@ fn analytics_debug(
     } else {
         cmd.reply_ok(serde_json::json!({
             "service": "Segment", "consent": config.terms_accepted(), "queued": events.events.len(),
-            "inFlight": events.in_flight.is_some(), "rejections": events.rejections
+            "restored": events.restored, "inFlight": events.in_flight.is_some(), "rejections": events.rejections
         }).to_string());
     }
 }
 
-/// An event with the moment and the common fields it was queued with, what it carries when it
-/// goes out later: behind the consent gate a queue can hold the whole sign-in, and a batch sent
-/// after it must not stamp the pre-login screens with the wallet.
+/// An event as it goes out, built with the common fields of the moment it was queued: behind the
+/// consent gate a queue can hold the whole sign-in, and a batch sent after it must not stamp the
+/// pre-login screens with the wallet. This is what the queue file holds.
+#[derive(Serialize, Deserialize, Clone)]
 struct QueuedEvent {
-    event: SegmentEvent,
-    queued_at: DateTime<Utc>,
-    message_id: String,
-    common: SegmentEventCommonExplorerFields,
+    /// The page's time for a page event (which can predate the engine), the queue time for the
+    /// engine's own.
+    happened_at: DateTime<Utc>,
+    /// The Segment batch item, its `userId` set when it is sent.
+    item: serde_json::Value,
 }
 
 impl QueuedEvent {
-    /// When it happened: the page's time for a page event (which can predate the engine), the
-    /// queue time for the engine's own.
-    fn happened_at(&self) -> DateTime<Utc> {
-        match &self.event {
+    fn new(
+        event: &SegmentEvent,
+        common: &SegmentEventCommonExplorerFields,
+        message_id: String,
+        queued_at: DateTime<Utc>,
+    ) -> Result<Self, serde_json::Error> {
+        let happened_at = match event {
             SegmentEvent::Page { timestamp, .. } => DateTime::parse_from_rfc3339(timestamp)
                 .map(|at| at.to_utc())
-                .unwrap_or(self.queued_at),
-            _ => self.queued_at,
-        }
+                .unwrap_or(queued_at),
+            _ => queued_at,
+        };
+        let item =
+            build_segment_event_batch_item(String::new(), common, event, queued_at, message_id)?;
+        Ok(Self {
+            happened_at,
+            item: serde_json::to_value(item)?,
+        })
     }
 }
 
@@ -123,6 +139,8 @@ impl QueuedEvent {
 /// refuses it or all of it is older than the warehouse reads.
 struct InFlight {
     batch: Vec<String>,
+    /// The batch's events, kept in the queue file until the batch is settled.
+    events: Vec<QueuedEvent>,
     attempts: u32,
     /// The latest moment in the batch: once it is past the horizon, nothing in the batch is young.
     newest: DateTime<Utc>,
@@ -134,6 +152,11 @@ pub struct SegmentMetricsEvents {
     events: VecDeque<QueuedEvent>,
     in_flight: Option<InFlight>,
     overflow_logged: bool,
+    /// How many events the queue file brought back from earlier runs; `None` until it has been
+    /// read. Nothing is sent or saved before then: the file would be overwritten unread.
+    restored: Option<usize>,
+    /// The queue changed since the queue file was last written.
+    unsaved: bool,
     /// Batches Segment refused, pacing the log: a wrong key refuses every one.
     rejections: u32,
     /// System scenes watching the engine's events as they are queued
@@ -154,6 +177,11 @@ const MAX_EVENT_AGE: chrono::Duration = chrono::Duration::hours(36);
 const SEND_TIMEOUT: Duration = Duration::from_secs(15);
 /// Rejections per error line after the first.
 const REJECTIONS_PER_LOG: u32 = 30;
+/// The queue and the batch in flight, in the config directory natively and in the origin's private
+/// file system on the web, so that what a crash or a quit leaves unsent goes out on the next run.
+const QUEUE_FILE: &str = "analytics-queue.json";
+/// A changed queue is written at most this often: what a crash loses.
+const SAVE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// `prod` or `dev`, on every event: prod only against Decentraland's production site, unless the
 /// build was made with `BEVY_ANALYTICS_DEV=1` (CI does for a desktop build of a ref other than main
@@ -229,13 +257,6 @@ impl SegmentMetricsEvents {
         common: &SegmentEventCommonExplorerFields,
         message_id: String,
     ) {
-        if self.events.len() >= MAX_QUEUED_EVENTS {
-            self.events.pop_front();
-            if !self.overflow_logged {
-                warn!("segment queue exceeded {MAX_QUEUED_EVENTS} events; dropping the oldest");
-                self.overflow_logged = true;
-            }
-        }
         if !self.listeners.is_empty() {
             if let Some((event, properties)) = event.name_and_properties() {
                 self.listeners.retain(|l| !l.is_closed());
@@ -247,12 +268,41 @@ impl SegmentMetricsEvents {
                 }
             }
         }
-        self.events.push_back(QueuedEvent {
-            event,
-            queued_at: Utc::now(),
-            message_id,
-            common: common.clone(),
-        });
+        match QueuedEvent::new(&event, common, message_id, Utc::now()) {
+            Ok(queued) => self.push(queued),
+            Err(e) => error!("Event not serializable: {e}"),
+        }
+    }
+
+    /// Queues behind what is there, dropping the oldest past the cap.
+    fn push(&mut self, queued: QueuedEvent) {
+        if self.events.len() >= MAX_QUEUED_EVENTS {
+            self.events.pop_front();
+            if !self.overflow_logged {
+                warn!("segment queue exceeded {MAX_QUEUED_EVENTS} events; dropping the oldest");
+                self.overflow_logged = true;
+            }
+        }
+        self.events.push_back(queued);
+        self.unsaved = true;
+    }
+
+    /// What the queue file held: earlier runs' events, ahead of this run's, under the same cap.
+    /// The batch a run had in flight is among them and goes out again under its messageIds.
+    fn restore(&mut self, saved: Vec<QueuedEvent>) {
+        let queued_now = std::mem::take(&mut self.events);
+        self.restored = Some(saved.len());
+        for queued in saved.into_iter().chain(queued_now) {
+            self.push(queued);
+        }
+        self.unsaved = true;
+    }
+
+    /// The queue file's contents: the batch in flight, then the queue.
+    fn saved_json(&self) -> String {
+        let in_flight = self.in_flight.iter().flat_map(|f| f.events.iter());
+        let all: Vec<&QueuedEvent> = in_flight.chain(self.events.iter()).collect();
+        serde_json::to_string(&all).expect("queued events serialize")
     }
 
     pub fn add_listener(&mut self, listener: RpcStreamSender<AnalyticsEvent>) {
@@ -272,32 +322,23 @@ impl SegmentMetricsEvents {
             };
         }
         let mut batch = Vec::new();
+        let mut events = Vec::new();
         let mut size = 0;
         let mut newest = DateTime::<Utc>::MIN_UTC;
         while let Some(queued) = self.events.front() {
-            let happened_at = queued.happened_at();
+            let happened_at = queued.happened_at;
             if now - happened_at > MAX_EVENT_AGE {
                 self.events.pop_front();
+                self.unsaved = true;
                 continue;
             }
-            let item = match build_segment_event_batch_item(
-                user_id.to_owned(),
-                &queued.common,
-                &queued.event,
-                queued.queued_at,
-                queued.message_id.clone(),
-            ) {
-                Ok(item) => item,
-                Err(e) => {
-                    error!("Event not serializable: {e}");
-                    self.events.pop_front();
-                    continue;
-                }
-            };
-            let json = serde_json::to_string(&item).expect("Failed to serialize event body");
+            let mut item = queued.item.clone();
+            item["userId"] = user_id.into();
+            let json = item.to_string();
             if json.len() > SEGMENT_EVENT_SIZE_LIMIT_BYTES {
                 error!("Event too large: {}", json.len());
                 self.events.pop_front();
+                self.unsaved = true;
                 continue;
             }
             if size + json.len() > SEGMENT_BATCH_SIZE_LIMIT_BYTES {
@@ -306,11 +347,12 @@ impl SegmentMetricsEvents {
             size += json.len();
             newest = newest.max(happened_at);
             batch.push(json);
-            self.events.pop_front();
+            events.extend(self.events.pop_front());
         }
         if !batch.is_empty() {
             self.in_flight = Some(InFlight {
                 batch: batch.clone(),
+                events,
                 attempts: 0,
                 newest,
                 retry_at: now,
@@ -321,11 +363,13 @@ impl SegmentMetricsEvents {
 
     fn sent(&mut self) {
         self.in_flight = None;
+        self.unsaved = true;
     }
 
     /// Segment refused the batch: it would never get better, the next one goes out instead.
     fn send_rejected(&mut self) {
         self.in_flight = None;
+        self.unsaved = true;
         self.rejections += 1;
     }
 
@@ -343,12 +387,100 @@ impl SegmentMetricsEvents {
                 in_flight.attempts + 1
             );
             self.in_flight = None;
+            self.unsaved = true;
             return;
         }
         in_flight.attempts += 1;
         let doublings = (in_flight.attempts - 1).min(16);
         in_flight.retry_at = now + (RETRY_DELAY * (1 << doublings)).min(MAX_RETRY_DELAY);
     }
+}
+
+/// Reads the queue file once, at the start of the run, into the queue. A missing file restores
+/// nothing; an unreadable one is logged and restores nothing.
+fn restore_queue(
+    mut metrics: ResMut<SegmentMetricsEvents>,
+    mut read: Local<Option<Task<std::io::Result<Option<String>>>>>,
+) {
+    if metrics.restored.is_some() {
+        return;
+    }
+    let task = read.get_or_insert_with(|| {
+        IoTaskPool::get().spawn(async { platform::read_state_file(QUEUE_FILE).await })
+    });
+    let Some(contents) = task.complete() else {
+        return;
+    };
+    *read = None;
+    let saved = match contents {
+        Ok(Some(json)) => serde_json::from_str(&json).unwrap_or_else(|e| {
+            warn!("ignoring an unreadable {QUEUE_FILE}: {e}");
+            Vec::new()
+        }),
+        Ok(None) => Vec::new(),
+        Err(e) => {
+            warn!("can't read {QUEUE_FILE}: {e}");
+            Vec::new()
+        }
+    };
+    metrics.restore(saved);
+}
+
+/// Writes the changed queue to the queue file, one write at a time and at most once a
+/// [`SAVE_INTERVAL`]; on exit, natively, it waits for that write and writes what is left.
+fn save_queue(
+    time: Res<Time<Real>>,
+    mut metrics: ResMut<SegmentMetricsEvents>,
+    mut file: ResMut<QueueFile>,
+    mut exit: EventReader<AppExit>,
+) {
+    if exit.read().last().is_some() {
+        // the web has no last frame to rely on: there the latest write is what the next run reads
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use bevy::tasks::block_on;
+            if let Some(write) = file.write.take() {
+                block_on(write);
+            }
+            if metrics.restored.is_some() && metrics.unsaved {
+                let json = metrics.saved_json();
+                metrics.unsaved = false;
+                if let Err(e) = block_on(platform::write_state_file(QUEUE_FILE, json.as_bytes())) {
+                    error!("can't write {QUEUE_FILE}: {e}");
+                }
+            }
+        }
+        return;
+    }
+    if metrics.restored.is_none() || !metrics.unsaved {
+        return;
+    }
+    if file
+        .write
+        .as_ref()
+        .is_some_and(|write| !write.is_finished())
+        || file
+            .last_write
+            .is_some_and(|at| time.elapsed() - at < SAVE_INTERVAL)
+    {
+        return;
+    }
+    let json = metrics.saved_json();
+    metrics.unsaved = false;
+    file.last_write = Some(time.elapsed());
+    file.write = Some(IoTaskPool::get().spawn(async move {
+        if let Err(e) = platform::write_state_file(QUEUE_FILE, json.as_bytes()).await {
+            error!("can't write {QUEUE_FILE}: {e}");
+        }
+    }));
+}
+
+/// The queue file's latest write.
+#[derive(Resource, Default)]
+struct QueueFile {
+    write: Option<Task<()>>,
+    /// When it started, in [`Time<Real>`].
+    last_write: Option<Duration>,
 }
 
 fn subscribe_analytics_listeners(
@@ -547,8 +679,9 @@ fn send_segment_metric_event(
         }
     }
 
-    // nothing leaves before the user accepted the terms; events keep queuing meanwhile
-    if !app_config.terms_accepted() {
+    // nothing leaves before the user accepted the terms, or before the queue file is read (its
+    // older events go first); events keep queuing meanwhile
+    if !app_config.terms_accepted() || metrics.restored.is_none() {
         return;
     }
 
@@ -924,6 +1057,54 @@ pub(crate) mod tests {
             .is_empty());
     }
 
+    // What a run leaves unsent, the batch in flight among it, comes back on the next run ahead of
+    // what that run queued, under the same messageIds, its moment and fields kept.
+    #[test]
+    fn the_queue_file_brings_back_an_earlier_runs_events_first() {
+        let mut common = common();
+        let mut earlier = SegmentMetricsEvents::default();
+        common.dcl_eth_address = "0xabc".into();
+        first_move(&mut earlier, &common);
+        let in_flight = earlier.next_batch("user", Utc::now());
+        earlier.send_failed(Utc::now());
+        first_move(&mut earlier, &common);
+        let saved: Vec<QueuedEvent> = serde_json::from_str(&earlier.saved_json()).unwrap();
+        assert_eq!(saved.len(), 2);
+
+        let mut next = SegmentMetricsEvents::default();
+        first_move(&mut next, &super::tests::common());
+        assert!(next.restored.is_none());
+        next.restore(saved);
+        assert_eq!(next.restored, Some(2));
+        assert!(next.unsaved);
+
+        let batch = batch_items(&mut next, Utc::now());
+        assert_eq!(batch.len(), 3);
+        let first: serde_json::Value = serde_json::from_str(&in_flight[0]).unwrap();
+        assert_eq!(batch[0], first);
+        assert_eq!(batch[0]["userId"], "user");
+        assert_eq!(batch[1]["properties"]["dcl_eth_address"], "0xabc");
+        assert_eq!(batch[2]["properties"]["dcl_eth_address"], "unauthenticated");
+    }
+
+    // Restored events count against the cap like any others: the oldest go first.
+    #[test]
+    fn restored_events_share_the_cap() {
+        let common = common();
+        let mut earlier = SegmentMetricsEvents::default();
+        for _ in 0..MAX_QUEUED_EVENTS {
+            first_move(&mut earlier, &common);
+        }
+        let saved: Vec<QueuedEvent> = serde_json::from_str(&earlier.saved_json()).unwrap();
+        let oldest_kept = saved[1].item["messageId"].clone();
+
+        let mut next = SegmentMetricsEvents::default();
+        first_move(&mut next, &common);
+        next.restore(saved);
+        assert_eq!(next.events.len(), MAX_QUEUED_EVENTS);
+        assert_eq!(next.events.front().unwrap().item["messageId"], oldest_kept);
+    }
+
     // Held events go out oldest first; past the cap the oldest are the ones dropped.
     #[test]
     fn queue_is_fifo_and_capped() {
@@ -939,14 +1120,11 @@ pub(crate) mod tests {
             );
         }
         assert_eq!(metrics.events.len(), MAX_QUEUED_EVENTS);
-        let spent = |q: &QueuedEvent| match &q.event {
-            SegmentEvent::TimeSpentInWorld(e) => e.time_spent,
-            _ => unreachable!(),
-        };
+        let spent = |q: &QueuedEvent| q.item["properties"]["time_spent"].as_f64().unwrap();
         assert_eq!(spent(metrics.events.front().unwrap()), 1.0);
         assert_eq!(
             spent(metrics.events.back().unwrap()),
-            MAX_QUEUED_EVENTS as f32
+            MAX_QUEUED_EVENTS as f64
         );
         assert!(metrics.overflow_logged);
     }

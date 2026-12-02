@@ -128,6 +128,23 @@ pub fn write_config_file<T: Serialize>(config: &T) {
     }
 }
 
+/// The contents of `name` in the config directory; `None` when there is no such file.
+pub async fn read_state_file(name: &str) -> std::io::Result<Option<String>> {
+    let dirs = project_directories().ok_or(std::io::ErrorKind::NotFound)?;
+    match std::fs::read_to_string(dirs.config_dir().join(name)) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Replaces `name` in the config directory, whole or not at all (`write_atomically`).
+pub async fn write_state_file(name: &str, contents: &[u8]) -> std::io::Result<()> {
+    let dirs = project_directories().ok_or(std::io::ErrorKind::NotFound)?;
+    std::fs::create_dir_all(dirs.config_dir())?;
+    write_atomically(&dirs.config_dir().join(name), contents)
+}
+
 mod client_logins;
 
 fn login_queue_now() -> u64 {

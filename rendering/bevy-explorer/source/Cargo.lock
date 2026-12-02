@@ -692,6 +692,7 @@ dependencies = [
  "common",
  "console 0.1.0",
  "js-sys",
+ "platform",
  "serde",
  "serde_json",
  "system_bridge",

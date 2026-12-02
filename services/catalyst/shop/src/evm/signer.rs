@@ -389,9 +389,7 @@ impl DirectSigner {
                     signed.hash
                 )));
             }
-            self.send_raw(&signed.raw)
-                .await
-                .map_err(|e| send_failure(&signed.hash, e))
+            self.send_signed(&signed).await
         }
         .await;
         self.release_nonce(lock).await;
@@ -711,6 +709,45 @@ impl DirectSigner {
         Ok(format!("{tx_hash:#x}"))
     }
 
+    /// Sends a just-signed, unrecorded transaction; a failure is read by [`send_failure`]. When
+    /// the node refused it in a way that could still be about a copy of it the node took first,
+    /// the hash is looked up before the refusal is believed.
+    async fn send_signed(&self, signed: &SignedTx) -> Result<String, ApiError> {
+        let e = match self.send_raw(&signed.raw).await {
+            Ok(hash) => return Ok(hash),
+            Err(e) => e,
+        };
+        let lookup = match read_send_error(&e) {
+            SendAnswer::Refused => Some(self.look_up(&signed.hash).await),
+            SendAnswer::Held | SendAnswer::Unclear => None,
+        };
+        send_failure(&signed.hash, e, lookup)
+    }
+
+    /// Whether the node knows `tx_hash`, pending or mined. [`Lookup::Absent`] needs an explicit
+    /// `"result": null` from both `eth_getTransactionByHash` and `eth_getTransactionReceipt`; an
+    /// error or a reply without a result is [`Lookup::Unclear`].
+    async fn look_up(&self, tx_hash: &str) -> Lookup {
+        match self
+            .chain
+            .rpc()
+            .call_result("eth_getTransactionByHash", json!([tx_hash]))
+            .await
+        {
+            Ok(Some(serde_json::Value::Null)) => {}
+            Ok(Some(_)) => return Lookup::Found,
+            Ok(None) | Err(_) => return Lookup::Unclear,
+        }
+        let Ok(hash) = parse_tx_hash(tx_hash) else {
+            return Lookup::Unclear;
+        };
+        match self.receipt(hash).await {
+            Ok(None) => Lookup::Absent,
+            Ok(Some(_)) => Lookup::Found,
+            Err(_) => Lookup::Unclear,
+        }
+    }
+
     fn sign(
         &self,
         nonce: u64,
@@ -805,19 +842,118 @@ pub(super) fn nonce_lock_key(chain_id: u64, relayer: Address) -> String {
     format!("relayer-nonce:{chain_id}:{relayer:#x}")
 }
 
-/// What a failed `eth_sendRawTransaction` of a just-signed transaction (`hash`) tells the caller:
-/// never that it was not sent. The failure comes after the send was attempted, and nothing in it
-/// proves the transaction did not go out. No answer at all (a timeout, a cut connection, a gateway
-/// error, an unreadable body) can follow the node taking it. An error the node answers can be about
-/// a retry of a send it already took: a gateway that retried gets "already known", "nonce too low",
-/// or a revert from a node that simulates. So every send failure is `RelayerTimeout` (504): the
-/// buyer's quota slot is kept and a client follows the purchase instead of signing again. The
-/// refusals that prove nothing was sent come before this, from validation and gas estimation.
-fn send_failure(hash: &str, e: RpcError) -> ApiError {
+/// What the node's error to `eth_sendRawTransaction` says about the transaction it was asked to
+/// take ([`read_send_error`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SendAnswer {
+    /// The node holds this exact transaction already ("already known", [`holds_it`]).
+    Held,
+    /// The node refused it. That holds only for the copy the node judged: a gateway that retried
+    /// the send may have delivered a first copy that was taken, so the hash is looked up before
+    /// the refusal is believed.
+    Refused,
+    /// Nothing is known: no answer from the node, or an answer that does not say.
+    Unclear,
+}
+
+/// What a lookup of a transaction's hash found (`DirectSigner::look_up`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lookup {
+    /// The node knows the transaction, pending or mined.
+    Found,
+    /// The node answered that it knows neither the transaction nor a receipt for it.
+    Absent,
+    /// The lookup failed or its answer was not explicit.
+    Unclear,
+}
+
+/// The refusals that, for the copy the node judged, mean the node did not take it. Each is a check
+/// the node makes only after finding that it does not already hold the transaction (it answers
+/// "already known" first), and each is about the transaction's own bytes or the relayer wallet,
+/// never about another transaction, so an earlier copy of this same transaction cannot cause it:
+///
+/// - "insufficient funds": the relayer wallet cannot pay for the gas;
+/// - "intrinsic gas too low", "exceeds block gas limit": the gas limit is outside what a block
+///   can carry;
+/// - "invalid sender": the signature does not recover to a sender.
+///
+/// "nonce too low", "transaction underpriced" and "replacement transaction underpriced" are not
+/// here: our own first copy can cause each of them (a gateway retry reaching a node after the first
+/// copy mined, or a node with a higher price floor while another node holds the first copy), and a
+/// lookup through a load-balanced endpoint can miss that copy. They stay [`SendAnswer::Unclear`].
+///
+/// Only the wording of the geth family (geth, Bor) is matched, lowercased. Other clients' wording
+/// for a refusal stays [`SendAnswer::Unclear`], which keeps the slot. Any other message, a revert
+/// (a node that simulates the send), and a rate limit or an internal error stay
+/// [`SendAnswer::Unclear`] too.
+const REFUSALS: [&str; 4] = [
+    "insufficient funds",
+    "intrinsic gas too low",
+    "exceeds block gas limit",
+    "invalid sender",
+];
+
+/// The answers that mean the node already holds this exact transaction, lowercased: geth and Bor
+/// ("already known", and "known transaction: <hash>" from older versions), Nethermind
+/// ("AlreadyKnown") and Erigon ("existing tx with same hash").
+fn holds_it(message: &str) -> bool {
+    message.contains("already known")
+        || message.starts_with("known transaction")
+        || message.contains("alreadyknown")
+        || message.contains("existing tx with same hash")
+}
+
+/// Reads the node's error to a send. Only an error object the node answered can say anything: a
+/// transport failure (a timeout, a cut connection, a gateway status, an unreadable body) can
+/// follow the node taking the transaction.
+fn read_send_error(e: &RpcError) -> SendAnswer {
+    let RpcError::Response { message, .. } = e else {
+        return SendAnswer::Unclear;
+    };
+    if e.is_execution_revert() {
+        return SendAnswer::Unclear;
+    }
+    let message = message.to_ascii_lowercase();
+    if holds_it(&message) {
+        SendAnswer::Held
+    } else if REFUSALS.iter().any(|refusal| message.contains(refusal)) {
+        SendAnswer::Refused
+    } else {
+        SendAnswer::Unclear
+    }
+}
+
+/// What a failed `eth_sendRawTransaction` of a just-signed transaction (`hash`) answers the
+/// caller, given the hash `lookup` made after a [`SendAnswer::Refused`]:
+///
+/// - the node holds the transaction ("already known"), or refused it but the lookup finds it:
+///   `Ok(hash)`, as a send it took;
+/// - the node refused it and the lookup finds neither it nor a receipt: `RelayerFailed`, which
+///   the relay answers with `"not_sent": true` and which releases the buyer's quota slot;
+/// - anything else: `RelayerTimeout` (504), which keeps the slot, so a client follows the
+///   transaction instead of signing again.
+///
+/// A not-sent answer is final for the buyer: the client signs a new meta-transaction (at the next
+/// meta-transaction nonce) or pays from its own wallet, so a wrong one can buy twice. That is why
+/// only the [`REFUSALS`] an earlier copy of this transaction cannot cause are believed, and only
+/// after the lookup answers an explicit `null` for both the transaction and its receipt.
+fn send_failure(hash: &str, e: RpcError, lookup: Option<Lookup>) -> Result<String, ApiError> {
     log_an_unfunded_send(hash, &e);
-    ApiError::RelayerTimeout(format!(
-        "transaction {hash} may have been broadcast: eth_sendRawTransaction failed ({e})"
-    ))
+    match (read_send_error(&e), lookup) {
+        (SendAnswer::Held, _) | (SendAnswer::Refused, Some(Lookup::Found)) => {
+            tracing::info!(tx_hash = %hash, error = %e, "the node already holds the transaction");
+            Ok(hash.to_string())
+        }
+        (SendAnswer::Refused, Some(Lookup::Absent)) => {
+            tracing::warn!(tx_hash = %hash, error = %e, "the node refused the transaction; it was not sent");
+            Err(ApiError::RelayerFailed(format!(
+                "the node refused transaction {hash} and does not hold it ({e}); it was not sent"
+            )))
+        }
+        _ => Err(ApiError::RelayerTimeout(format!(
+            "transaction {hash} may have been broadcast: eth_sendRawTransaction failed ({e})"
+        ))),
+    }
 }
 
 /// Logs a send the relayer wallet could not fund (`cannot_pay_for_gas`) on its own, apart from a
@@ -835,9 +971,8 @@ fn log_an_unfunded_send(hash: &str, e: &RpcError) {
 }
 
 /// Whether the node refused the send because the relayer's wallet held too little to pay for this
-/// transaction's gas. A relayed call still answers a 504 that keeps the slot (`send_failure`);
-/// this only lets the send be logged on its own (`log_an_unfunded_send`), so a wallet running dry
-/// is seen. Matched on the error message nodes answer for it ("insufficient funds for gas * price
+/// transaction's gas. It lets the send be logged on its own (`log_an_unfunded_send`), so a wallet
+/// running dry is seen; what a relayed call answers is `send_failure`'s. Matched on the error message nodes answer for it ("insufficient funds for gas * price
 /// + value").
 fn cannot_pay_for_gas(e: &RpcError) -> bool {
     matches!(e, RpcError::Response { message, .. } if message.to_ascii_lowercase().contains("insufficient funds"))
@@ -865,26 +1000,23 @@ fn parse_tx_hash(tx_hash_hex: &str) -> Result<TxHash, ApiError> {
 mod tests {
     use super::*;
 
-    /// No failure of the send itself proves the transaction never went out: no answer, an answer
-    /// that the node already holds it, a revert, or a plain refusal all keep the slot and answer 504.
+    /// A failed send is indeterminate unless the node itself says otherwise. No answer, a revert,
+    /// a refusal our own earlier copy can cause ("nonce too low", "underpriced"), or an error that
+    /// names no refusal keeps the slot and answers 504, whatever the lookup; so does a refusal
+    /// whose hash lookup was not explicit. "Already known" (in each client's wording), or a
+    /// refusal whose lookup finds the transaction, is a send the node took. Only a refusal about
+    /// the transaction's own bytes or the wallet, whose lookup finds nothing, releases the slot.
     #[test]
-    fn a_failed_send_is_indeterminate_never_a_refusal() {
+    fn a_failed_send_is_indeterminate_unless_the_node_refused_it_and_holds_nothing() {
         use crate::evm::transaction::{ReservationDisposition, reservation_disposition};
         let answered = |code: i64, message: &str| RpcError::Response {
             code,
             message: message.into(),
         };
-        for failure in [
-            RpcError::Transport("operation timed out".into()),
-            RpcError::Transport("rpc responded with status 502".into()),
-            answered(3, "execution reverted"),
-            answered(-32000, "already known"),
-            answered(-32000, "nonce too low: next nonce 6, tx nonce 5"),
-            answered(-32000, "replacement transaction underpriced"),
-            answered(-32000, "insufficient funds for gas * price + value"),
-        ] {
-            let what = failure.to_string();
-            let error = send_failure("0x01", failure);
+        let hash = "0x01";
+        let kept = |failure: RpcError, lookup: Option<Lookup>| {
+            let what = format!("{failure} / {lookup:?}");
+            let error = send_failure(hash, failure, lookup).unwrap_err();
             assert!(
                 matches!(error, ApiError::RelayerTimeout(_)),
                 "{what}: {error}"
@@ -899,6 +1031,154 @@ mod tests {
                 ReservationDisposition::Keep,
                 "{what}"
             );
+        };
+        let refusals = [
+            answered(-32000, "insufficient funds for gas * price + value"),
+            answered(-32000, "intrinsic gas too low"),
+            answered(-32000, "exceeds block gas limit"),
+            answered(-32000, "invalid sender"),
+        ];
+
+        for unclear in [
+            RpcError::Transport("operation timed out".into()),
+            RpcError::Transport("rpc responded with status 502".into()),
+            answered(3, "execution reverted"),
+            answered(-32000, "execution reverted: nonce too low"),
+            answered(-32000, "upstream request timeout"),
+            answered(-32005, "rate limit exceeded"),
+            answered(-32603, "internal error"),
+            answered(-32000, "unknown transaction"),
+            answered(-32000, "nonce too low: next nonce 6, tx nonce 5"),
+            answered(-32000, "replacement transaction underpriced"),
+            answered(-32000, "transaction underpriced"),
+            answered(-32010, "OldNonce"),
+        ] {
+            assert_eq!(read_send_error(&unclear), SendAnswer::Unclear, "{unclear}");
+            for lookup in [None, Some(Lookup::Absent), Some(Lookup::Unclear)] {
+                kept(
+                    RpcError::Response {
+                        code: 0,
+                        message: unclear.message().into(),
+                    },
+                    lookup,
+                );
+            }
+            kept(unclear, None);
+        }
+
+        for held in [
+            answered(-32000, "already known"),
+            answered(-32000, "ALREADY KNOWN"),
+            answered(-32000, "known transaction: 0xabc"),
+            answered(-32010, "AlreadyKnown"),
+            answered(-32000, "existing tx with same hash"),
+        ] {
+            assert_eq!(read_send_error(&held), SendAnswer::Held, "{held}");
+            assert_eq!(send_failure(hash, held, None).unwrap(), hash);
+        }
+
+        for refused in refusals {
+            let what = refused.to_string();
+            assert_eq!(read_send_error(&refused), SendAnswer::Refused, "{what}");
+            let copy = || RpcError::Response {
+                code: -32000,
+                message: refused.message().into(),
+            };
+            assert_eq!(
+                send_failure(hash, copy(), Some(Lookup::Found)).unwrap(),
+                hash,
+                "{what}: a first copy the node took"
+            );
+            kept(copy(), Some(Lookup::Unclear));
+            kept(copy(), None);
+            let error = send_failure(hash, copy(), Some(Lookup::Absent)).unwrap_err();
+            assert!(
+                matches!(error, ApiError::RelayerFailed(_)),
+                "{what}: {error}"
+            );
+            assert_eq!(
+                reservation_disposition(&error),
+                ReservationDisposition::Release,
+                "{what}"
+            );
+        }
+    }
+
+    /// How the fake node answers one lookup method.
+    #[derive(Clone, Copy)]
+    enum Reply {
+        Null,
+        Present,
+        Error,
+    }
+
+    /// A signer whose node answers `eth_getTransactionByHash` with `tx` and
+    /// `eth_getTransactionReceipt` with `receipt`.
+    async fn signer_over(tx: Reply, receipt: Reply) -> DirectSigner {
+        async fn handle(
+            axum::extract::State((tx, receipt)): axum::extract::State<(Reply, Reply)>,
+            axum::Json(req): axum::Json<serde_json::Value>,
+        ) -> axum::Json<serde_json::Value> {
+            let reply = match req["method"].as_str().unwrap_or("") {
+                "eth_getTransactionByHash" => tx,
+                "eth_getTransactionReceipt" => receipt,
+                _ => Reply::Error,
+            };
+            let id = req["id"].clone();
+            axum::Json(match reply {
+                Reply::Null => json!({ "jsonrpc": "2.0", "id": id, "result": null }),
+                Reply::Present => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": { "hash": req["params"][0], "status": "0x1", "blockNumber": "0x10", "logs": [] }
+                }),
+                Reply::Error => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": { "code": -32000, "message": "header not found" }
+                }),
+            })
+        }
+        let app = axum::Router::new()
+            .route("/", axum::routing::post(handle))
+            .with_state((tx, receipt));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let chain = Arc::new(ChainComponent::new(
+            crate::http::Outbound::for_tests(),
+            &url,
+            Duration::from_secs(5),
+        ));
+        let key = PrivateKeySigner::random();
+        DirectSigner::new(
+            chain,
+            &hex::encode(key.to_bytes()),
+            137,
+            1,
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+        )
+        .unwrap()
+    }
+
+    /// The lookup behind a refusal: the transaction or its receipt found is `Found` (a receipt
+    /// alone is a first copy that already mined), an explicit `null` for both is `Absent`, and an
+    /// error from either call is `Unclear`.
+    #[tokio::test]
+    async fn the_lookup_after_a_refusal_needs_an_explicit_null_from_both_calls() {
+        let hash = format!("0x{}", "ab".repeat(32));
+        for (tx, receipt, expected) in [
+            (Reply::Present, Reply::Error, Lookup::Found),
+            (Reply::Null, Reply::Present, Lookup::Found),
+            (Reply::Null, Reply::Null, Lookup::Absent),
+            (Reply::Null, Reply::Error, Lookup::Unclear),
+            (Reply::Error, Reply::Null, Lookup::Unclear),
+        ] {
+            let signer = signer_over(tx, receipt).await;
+            assert_eq!(signer.look_up(&hash).await, expected);
         }
     }
 

@@ -275,6 +275,10 @@ export interface BackpackState {
   /** Zoom the preview avatar's camera: `zoom` × the framing in use, 1 to PREVIEW_MAX_ZOOM, keeping the height
    *  `anchor` (0 top, 1 bottom of the camera's view) where it is (the wheel over it). */
   zoom: (zoom: number, anchor: number) => void
+  /** The wheel over the Backpack's preview avatar (previewScroll). */
+  scroll: (delta: number) => void
+  /** The right button's drag over the Backpack's preview avatar (previewPan). */
+  pan: (dy: number) => void
   /** Categories shown even though an equipped item hides them. */
   forceRender: string[]
   /** Replace the force-render list (shown at once, deployed with the look on close). */
@@ -1243,6 +1247,8 @@ export interface EngineSession {
   connectivity: ReturnType<typeof useConnectivity>
   /** One 0–100 value for the whole loader, across every stage it waits on; it only rises. */
   loadingProgress: number
+  /** Counts each step the loading moves forward (`LoadingProgress.advances`). */
+  loadingAdvances: number
   /** Why the last in-world travel failed (the engine kept the player where they were), shown as a notice. */
   travelError: string | null
   dismissTravelError: () => void
@@ -4338,6 +4344,12 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const zoomPreview = useCallback((zoom: number, anchor: number) => {
     driverRef.current?.send({ kind: 'previewZoom', zoom, anchor })
   }, [])
+  const scrollPreview = useCallback((delta: number) => {
+    driverRef.current?.send({ kind: 'previewScroll', delta })
+  }, [])
+  const panPreview = useCallback((dy: number) => {
+    driverRef.current?.send({ kind: 'previewPan', dy })
+  }, [])
   const setForceRender = useCallback((categories: string[]) => {
     setForceRenderState(categories)
     driverRef.current?.send({ kind: 'setForceRender', categories })
@@ -5222,6 +5234,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       ? MOCK_HOLD_LOADING_PROGRESS
       : loadingTracker.current.next({ scene: sceneLoading, playerReady, revealing, travelling: travellingTo != null })
     : 100
+  const loadingAdvances = loadingTracker.current.advances()
 
   const phase: SessionPhase = !submitted
     ? 'login'
@@ -5280,8 +5293,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     settleHudLogin(new Error(fatalError.message))
   }, [fatalError, settleHudLogin, restoreHudSignIn])
 
-  // The shell's question before the page goes (apps/ui3 shell/mount.ts) is for a session (the
-  // start screen has none to lose), and only for a player who turned it on in Settings.
+  // The shell's question before the page goes (apps/bevy-explorer/src/play/shell/mount.ts) is for
+  // a session (the start screen has none to lose), and only for a player who turned it on in
+  // Settings.
   const askBeforeLeaving = useAskBeforeLeaving()
   const sessionLive = phase !== 'login' && askBeforeLeaving
   useEffect(() => {
@@ -5656,6 +5670,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     sceneLoading,
     connectivity,
     loadingProgress,
+    loadingAdvances,
     travelError,
     dismissTravelError,
     platformBan: { notice: platformBan, travelRefused: banRefusedTravel, dismissTravelRefused: dismissBanRefusedTravel },
@@ -5756,7 +5771,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     queryGifting,
     backpack: {
       list: catalogItems, total: catalogTotal, loading: catalogLoading, failed: catalogFailed, query: queryCatalog, retry: retryCatalog,
-      equipped: equippedWearables, open: backpackOpen, toggle: toggleBackpack, bodyShape, colors: avatarColors, setColor: setAvatarColor, equip: equipWearables, saveError, retrySave, revertSave, preview: previewWearables, focus: focusPreview, stage: stagePreview, nametag: nametagPreview, emote: emotePreview, rotate: rotatePreview, zoom: zoomPreview, forceRender, setForceRender,
+      equipped: equippedWearables, open: backpackOpen, toggle: toggleBackpack, bodyShape, colors: avatarColors, setColor: setAvatarColor, equip: equipWearables, saveError, retrySave, revertSave, preview: previewWearables, focus: focusPreview, stage: stagePreview, nametag: nametagPreview, emote: emotePreview, rotate: rotatePreview, zoom: zoomPreview, scroll: scrollPreview, pan: panPreview, forceRender, setForceRender,
       outfits: outfits.outfits, outfitSlots: extraOutfitSlots ? 10 : 5, outfitsLoaded, outfitOperation, outfitEquipping, warnAboutClearingExtraOutfits,
       saveOutfit, deleteOutfit, outfitError, dismissOutfitError, equipOutfit, previewOutfit, restoreOutfitPreview, showOutfits,
       outfitHistory, randomizeOutfit, undoOutfit, redoOutfit

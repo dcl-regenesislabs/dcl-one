@@ -17904,6 +17904,28 @@ CREATE TABLE shop.worker_progress (
     CHECK (cardinality(key_position) <= 2 AND cardinality(key_ceiling) <= 2)
 );
 
+-- The verified last archive window is durable while the public bid-history
+-- marker stays below its ceiling. A page and its resume key commit together.
+CREATE TABLE shop.ethereum_bid_refold (
+    worker text PRIMARY KEY CHECK (worker = 'ethereum_bid_history'),
+    scope bigint NOT NULL DEFAULT 1 CHECK (scope = 1),
+    FOREIGN KEY (worker, scope) REFERENCES shop.worker_progress(worker, scope) ON DELETE CASCADE,
+    run_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    archive_position bigint NOT NULL,
+    archive_ceiling bigint NOT NULL,
+    end_hash text NOT NULL,
+    rewinds integer NOT NULL,
+    rebuilds integer NOT NULL,
+    upper_contract varchar(42) NOT NULL,
+    upper_token numeric(78,0) NOT NULL,
+    upper_bidder varchar(42) NOT NULL,
+    last_contract varchar(42) NOT NULL DEFAULT '',
+    last_token numeric(78,0) NOT NULL DEFAULT 0,
+    last_bidder varchar(42) NOT NULL DEFAULT '',
+    pages bigint NOT NULL DEFAULT 0,
+    page_size integer NOT NULL DEFAULT 256 CHECK (page_size BETWEEN 1 AND 256)
+);
+
 -- Provider state after each Polygon registry event. Keep previous versions
 -- for readers on the published cursor and for rewind.
 CREATE TABLE shop.third_party_registry_event (

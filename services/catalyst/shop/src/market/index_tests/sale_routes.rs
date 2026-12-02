@@ -1043,6 +1043,19 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
         .bind(v1_block).bind(ALICE).bind(DAVE).execute(&db.pool).await.unwrap();
     sqlx::query("UPDATE shop.mirror_state SET last_complete_pass_at=NULL WHERE network='ethereum' AND mirror='collections'")
         .execute(&db.pool).await.unwrap();
+    for network in ["", "&network=ETHEREUM"] {
+        let path = format!("/v1/sales?category=wearable&first=0{network}");
+        let (code, page) = get_json(&app, &path).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{page}");
+        assert_eq!(page["source"], "collections-mirror");
+    }
+    for path in [
+        "/v1/sales?category=emote&network=ETHEREUM&first=0",
+        "/v1/sales?category=wearable&network=MATIC&first=0",
+    ] {
+        let (code, page) = get_json(&app, path).await;
+        assert_eq!(code, StatusCode::OK, "{page}");
+    }
     let (code, incomplete) = get_json(&app, &format!("/v1/sales/summary?seller={CARL}")).await;
     assert_eq!(code, StatusCode::OK, "{incomplete}");
     assert_eq!(incomplete["data"]["royalties"]["royaltiesWei"], Value::Null);
@@ -1253,6 +1266,12 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
         .unwrap();
     // With the catalogue published, a missing Issue still leaves attribution
     // unresolved for an item creator who does not own the collection.
+    let v1_wearables =
+        format!("/v1/sales?network=ETHEREUM&contractAddress={CARL}&tokenId=42&category=wearable");
+    let (code, wearable) = get_json(&app, &v1_wearables).await;
+    assert_eq!(code, StatusCode::OK, "{wearable}");
+    assert_eq!(wearable["total"], 1);
+    assert_eq!(wearable["data"][0]["tokenId"], "42");
     let move_issue = "UPDATE shop.nft_event SET block_number=$1
         WHERE network='ethereum' AND kind='issue_v1' AND contract_address=$2";
     sqlx::query(move_issue)
@@ -1261,6 +1280,9 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
         .execute(&db.pool)
         .await
         .unwrap();
+    let (code, no_issue) = get_json(&app, &v1_wearables).await;
+    assert_eq!(code, StatusCode::OK, "{no_issue}");
+    assert_eq!(no_issue, json!({"data": [], "total": 0}));
     let (code, incomplete) = get_json(&app, &format!("/v1/sales/summary?seller={CARL}")).await;
     assert_eq!(code, StatusCode::OK, "{incomplete}");
     assert_eq!(incomplete["data"]["royalties"]["royaltiesWei"], Value::Null);
@@ -1537,6 +1559,91 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
 }
 
 #[tokio::test]
+async fn sales_category_pages_count_only_classified_rows() {
+    use sale_fold::test_support::{Sale, insert, publish};
+
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let mut settings = index_settings(100, 10);
+    settings.sales_enabled = true;
+    let app = market_router(state_over(
+        db.pool.clone(),
+        "http://127.0.0.1",
+        settings,
+        false,
+    ));
+    let net = ChainNet::Matic;
+    publish(&db.pool, net, 100).await;
+    for id in 1..=3 {
+        insert(
+            &db.pool,
+            &Sale {
+                net,
+                block: 100,
+                log: id,
+                ordinal: 0,
+                time: i64::from(id),
+                execution: "order",
+                kind: "order",
+                contract: DAVE.into(),
+                item_id: Some(id.to_string()),
+                token_id: Some(id.to_string()),
+                price: "10".into(),
+                currency: None,
+                buyer: ALICE.into(),
+                seller: Some(BOB.into()),
+            },
+        )
+        .await;
+    }
+    seed_item(
+        &db.pool,
+        "matic",
+        DAVE,
+        1,
+        "hat",
+        "Hat",
+        "wearable_v2",
+        "hat",
+    )
+    .await;
+    seed_item(
+        &db.pool, "matic", DAVE, 2, "dance", "Dance", "emote_v1", "dance",
+    )
+    .await;
+
+    let base = format!("/v1/sales?network=MATIC&contractAddress={DAVE}&first=1");
+    for (filter, total, item) in [
+        ("&category=wearable", 1, "1"),
+        ("&category=emote", 1, "2"),
+        ("", 3, "3"),
+    ] {
+        let (code, page) = get_json(&app, &format!("{base}{filter}")).await;
+        assert_eq!(code, StatusCode::OK, "{page}");
+        assert_eq!(page["total"], total);
+        assert_eq!(page["data"][0]["itemId"], item);
+    }
+    let (code, count) = get_json(&app, "/v1/sales?network=MATIC&category=emote&first=0").await;
+    assert_eq!(code, StatusCode::OK, "{count}");
+    assert_eq!(count, json!({"data": [], "total": 1}));
+    let path = format!("{base}&category=emote&skip=1");
+    let (code, empty) = get_json(&app, &path).await;
+    assert_eq!(code, StatusCode::OK, "{empty}");
+    assert_eq!(empty, json!({"data": [], "total": 1}));
+
+    seed_item(
+        &db.pool, "matic", DAVE, 3, "wave", "Wave", "emote_v1", "dance",
+    )
+    .await;
+    let (code, page) = get_json(&app, &path).await;
+    assert_eq!(code, StatusCode::OK, "{page}");
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["data"][0]["itemId"], "2");
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn deep_sales_pages_keep_equal_timestamps_in_id_order_across_networks() {
     let Some(db) = ScratchDb::create().await else {
         return;
@@ -1670,8 +1777,9 @@ async fn deep_sales_pages_keep_equal_timestamps_in_id_order_across_networks() {
         assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{path} {busy}");
         assert_eq!(busy["message"], "seller sales queries are busy");
     }
-    let (bought, sold) = crate::market::sale_reads::activity_sales(&state, BOB, 100).await;
-    assert!(bought.is_empty() && sold.is_empty());
+    let sales = crate::market::sale_reads::activity_sales(&state, BOB, 100).await;
+    assert!(sales.bought.is_empty() && sales.sold.is_empty());
+    assert_eq!(sales.partial, Some("busy"));
     drop((one, two, three, four));
     // Aggregates cover every published sale, including a seller beyond the
     // list's 25,000-row paging window on a single network.
@@ -2817,5 +2925,96 @@ async fn folded_marketplace_trades_reach_the_trending_signal() {
     assert_eq!(trending[&sale("3", "500").item()].sales, 1);
     assert_eq!(crate::market::shop::creator_tally(&signal)[CARL], (1000, 3));
     drop(conn);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn activity_reports_busy_and_failed_sales_and_keeps_the_other_role() {
+    use crate::market::activity::{UNAVAILABLE_SOURCES_HEADER, get_activity};
+    use crate::shared::signed_fetch::test_support::{address, signed_headers};
+    use axum::extract::{Query, State};
+    use sale_fold::test_support::{Sale, insert, publish};
+
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let mut settings = index_settings(100, 10);
+    settings.sales_enabled = true;
+    let state = state_over(db.pool.clone(), "http://127.0.0.1", settings, false);
+    for net in ChainNet::ALL {
+        publish(&db.pool, net, 100).await;
+    }
+    let recorder = dcl_metrics::PrometheusBuilder::new().build_recorder();
+    let metrics = recorder.handle();
+    let _local = dcl_metrics::set_default_local_recorder(&recorder);
+    let read = || async {
+        let headers = signed_headers(
+            "get",
+            "/v1/activity",
+            r#"{"signer":"dcl:marketplace"}"#,
+            true,
+        )
+        .await;
+        let response = get_activity(State(state.clone()), headers, Query(vec![])).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let partial = response
+            .headers()
+            .get(UNAVAILABLE_SOURCES_HEADER)
+            .is_some_and(|v| v.to_str().unwrap().split(", ").any(|s| s == "sales-index"));
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (partial, serde_json::from_slice::<Value>(&bytes).unwrap())
+    };
+    let (partial, empty) = read().await;
+    assert!(!partial, "{empty}");
+    assert_eq!(empty["total"], 0);
+
+    let held = state.sales_seller_slots.acquire_many(4).await.unwrap();
+    let (partial, _) = read().await;
+    assert!(partial, "a busy sales slot must mark the activity partial");
+    drop(held);
+
+    let me = address();
+    for (log, buyer, seller, time) in [(1, me.as_str(), BOB, i64::MAX), (2, BOB, me.as_str(), 2)] {
+        insert(
+            &db.pool,
+            &Sale {
+                net: ChainNet::Matic,
+                block: 100,
+                log,
+                ordinal: 0,
+                time,
+                execution: "order",
+                kind: "order",
+                contract: DAVE.into(),
+                token_id: Some(log.to_string()),
+                item_id: None,
+                price: "10".into(),
+                currency: None,
+                buyer: buyer.into(),
+                seller: Some(seller.into()),
+            },
+        )
+        .await;
+    }
+    // Converting only the buyer sale to milliseconds raises SQLSTATE 22003.
+    let (partial, body) = read().await;
+    assert!(partial, "{body}");
+    assert_eq!(body["total"], 1, "{body}");
+    assert_eq!(body["data"][0]["type"], "sale_seller");
+    sqlx::query("UPDATE shop.sale_execution SET block_time=1 WHERE log_index=1")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let (partial, body) = read().await;
+    assert!(!partial, "{body}");
+    assert_eq!(body["total"], 2);
+    let rendered = metrics.render();
+    for reason in ["busy", "read"] {
+        let series =
+            format!(r#"catalyst_shop_activity_partial_sales_total{{reason="{reason}"}} 1"#);
+        assert!(rendered.lines().any(|line| line == series), "{rendered}");
+    }
     db.drop().await;
 }

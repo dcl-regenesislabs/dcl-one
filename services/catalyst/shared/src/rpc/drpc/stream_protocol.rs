@@ -427,10 +427,27 @@ impl<M> GeneratorYielder<M> {
     where
         M: prost::Message,
     {
+        self.yield_guarded_for(
+            item,
+            guard,
+            self.deadline.ok_or(GeneratorError::UnableToInsert)?,
+        )
+        .await
+    }
+
+    /// Keep a final eligibility check on an individual item of an ordinary event stream.
+    pub async fn yield_guarded_for(
+        &self,
+        item: M,
+        guard: DeliveryGuard,
+        deadline: std::time::Duration,
+    ) -> Result<(), GeneratorError>
+    where
+        M: prost::Message,
+    {
         if item.encoded_len() > self.max_frame_bytes - 256 {
             return Err(GeneratorError::UnableToInsert);
         }
-        let deadline = self.deadline.ok_or(GeneratorError::UnableToInsert)?;
         self.yield_item(Item {
             value: item,
             delivery: Some(GuardedDelivery {

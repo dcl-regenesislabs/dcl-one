@@ -498,8 +498,14 @@ transition, valid RPC and JSON WebSocket upgrade requests receive an empty HTTP
 503 before authentication, socket admission, or a 101 response. Other HTTP routes,
 ordinary fallback requests, and local mode remain available. The retained Social
 subscription and readiness poll run in the existing fanout job. Admission stays
-open through later outages; publication and delivery retain transient, at-most-once
-behavior, with no replay guarantee.
+open through later outages. Bus publication remains transient and at most once.
+On a ready link, each replica also checks PostgreSQL for unanswered calls
+addressed to its open private-voice subscriptions. It checks every brokered
+requested ring at delivery, including live hints. Calls already ended,
+rejected, accepted or past their lifetime stay
+silent. Each subscription can receive its own requested update with the original
+call ID and caller. A publisher-only interruption can be repaired while the
+recipient stays connected. See the [private-ring decision](../../../../docs/adr/2026-12-02-pending-private-call-rings.md).
 
 The pinned source starts its standalone RPC listener only after Redis connects
 and all nine subscription registrations finish. Executed component/lifecycle
@@ -537,7 +543,7 @@ Delivery remains transient and at most once, as Redis pub/sub in
 `decentraland/social-service-ea` at `b6b2cefefdf727b2ed47ddb887e77d226a41eea6`.
 A disconnect may lose hints; the existing broker reconnects and restores its
 subscriptions. There is no per-event retry, forced client closure, sequence ledger,
-or promise to replay missed updates. A new friend-connectivity subscription starts
+or promise to replay missed bus updates. Private rings are derived from current pending state. A new friend-connectivity subscription starts
 with online friends only; community connectivity starts with live events.
 
 Community START facts are Social-owned rows in

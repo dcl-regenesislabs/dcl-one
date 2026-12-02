@@ -1,5 +1,5 @@
 // The in-world cart model with a fake host: what the core does with no browser behind it. The browser host
-// (library/ui/apps/shop/cartStore.ts) is covered by apps/ui3/src/play/test/inWorldCart.test.ts.
+// (library/ui/apps/shop/cartStore.ts) is covered by apps/bevy-explorer/src/play/test/inWorldCart.test.ts.
 import { beforeEach, describe, expect, it } from "vitest";
 import { createInWorldCart, localCartLock, type CartStorage, type InWorldCartInput } from "./inWorld";
 import { MAX_PURCHASE_UNITS } from "./lines";

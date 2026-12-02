@@ -691,13 +691,15 @@ class DevelopmentWorkflowTest(unittest.TestCase):
         self.assertIn('app: [sites, ui3]', web)
         steps = re.split(r'^      - ', web, flags=re.M)[1:]
         selected = [step for step in steps if 'needs.changes.outputs.web-units' in step]
-        self.assertEqual(len(selected), 4)
-        for app, command in [('ui3', 'ui3 test'), ('ui3', 'ui3 test:browser'),
+        self.assertEqual(len(selected), 6)
+        for app, command in [('ui3', 'ui3 test'), ('ui3', 'ui3 test:browser'), ('ui3', 'bevy-explorer/src/play test'),
+                             ('ui3', 'bevy-explorer/src/play test:browser'),
                              ('ui3', 'ui3/editor-scene test'), ('sites', 'sites test')]:
             step = next(step for step in selected if f'pnpm --dir apps/{command}\n' in step)
             self.assertIn(f"if: matrix.app == '{app}' && needs.changes.outputs.web-units != 'false'", step)
-        for app in ('ui3', 'sites'):
-            contracts = next(step for step in steps if f'pnpm --dir apps/{app} typecheck\n' in step)
+        # The /play web host's types are checked in the UI3 leg, which installs and tests it.
+        for package, app in (('ui3', 'ui3'), ('bevy-explorer/src/play', 'ui3'), ('sites', 'sites')):
+            contracts = next(step for step in steps if f'pnpm --dir apps/{package} typecheck\n' in step)
             self.assertIn(f"if: matrix.app == '{app}'\n", contracts)
         self.assertIn('typecheck:scripts', contracts)
         self.assertIn('gen:schemas:check', contracts)

@@ -747,7 +747,11 @@ pub mod test_support {
             axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
                 let values: Vec<_> = current
                     .lock()
-                    .get(body["room"].as_str().unwrap())
+                    .get(
+                        body.get("room")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap(),
+                    )
                     .cloned()
                     .into_iter()
                     .collect();

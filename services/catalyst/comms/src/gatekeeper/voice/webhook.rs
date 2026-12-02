@@ -65,7 +65,7 @@ async fn members_on(
     };
     let mut rows = sqlx::query_as::<_, (Uuid, Option<String>, Uuid)>(query)
         .bind(scopes)
-        .bind(durable::MAX_PAYLOAD_BYTES as i64)
+        .bind(crate::casts::len_i64(durable::MAX_PAYLOAD_BYTES))
         .fetch(conn);
     let mut members = Vec::new();
     let mut bytes = 0;
@@ -166,7 +166,7 @@ pub(in crate::gatekeeper) async fn prepare_webhook_on(
         let mut rows = Vec::new();
         {
             let mut stream = sqlx::query_as::<_,(Option<String>,bool,String,chrono::NaiveDateTime,chrono::NaiveDateTime,Option<String>)>("SELECT CASE WHEN octet_length(address)+COALESCE(octet_length(sid),0)<=$2 THEN address END,is_moderator,status,joined_at,status_updated_at,CASE WHEN octet_length(sid)<=$2 THEN sid END FROM social.community_voice_chat_users WHERE community_id=$1 ORDER BY address FOR UPDATE")
-                .bind(community).bind(durable::MAX_PAYLOAD_BYTES as i64).fetch(&mut *conn);
+                .bind(community).bind(crate::casts::len_i64(durable::MAX_PAYLOAD_BYTES)).fetch(&mut *conn);
             let mut bytes = 0;
             while let Some((address, moderator, status, joined, updated, sid)) =
                 stream.try_next().await?
@@ -230,7 +230,7 @@ pub(in crate::gatekeeper) async fn prepare_webhook_on(
         // Lock calls before participants in the same order as direct admission.
         let limit = durable::MAX_PAYLOAD_BYTES / 36 + 1;
         let calls:Vec<Uuid>=sqlx::query_scalar("SELECT id FROM social.private_voice_chats WHERE id=$1 OR id IN(SELECT call_id FROM social.private_voice_chat_participants WHERE address=$2) ORDER BY id LIMIT $3 FOR UPDATE")
-            .bind(target).bind(&p.voice_address).bind(limit as i64).fetch_all(&mut *conn).await?;
+            .bind(target).bind(&p.voice_address).bind(crate::casts::len_i64(limit)).fetch_all(&mut *conn).await?;
         if calls.len() == limit {
             return Err(ApiError::http(503, "Private call snapshot too large"));
         }

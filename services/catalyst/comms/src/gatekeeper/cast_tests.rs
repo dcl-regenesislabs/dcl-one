@@ -19,11 +19,13 @@ use crate::world_identity::{Parcel, RealmId, SceneId, WorldName};
 
 const SCENE_SIGNER: &str = crate::gatekeeper::auth::SCENE_SIGNER;
 
+type PhysicalParticipants = HashMap<String, Vec<(String, i64, String)>>;
+
 #[derive(Default)]
 struct LiveKitFixture {
     rooms: Mutex<HashMap<String, String>>,
     /// Connected participants per room: identity, join time and physical SID.
-    participants: Mutex<HashMap<String, Vec<(String, i64, String)>>>,
+    participants: Mutex<PhysicalParticipants>,
     removed: Mutex<Vec<String>>,
     /// CreateIngress and CreateRoom answer 500 while set.
     fail_ingress: std::sync::atomic::AtomicBool,

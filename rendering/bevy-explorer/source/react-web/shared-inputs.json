@@ -10617,6 +10617,10 @@
           "kind": "regular"
         },
         {
+          "name": "StarWalletIcon.test.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "StarWalletIcon.tsx",
           "kind": "regular"
         }
@@ -18907,7 +18911,7 @@
     },
     {
       "path": "library/ui/components/Dropdown/Dropdown.module.css",
-      "sha256": "c8fda075c228084094cde760a90919f21051ca0d9c3baeaad01a67593467f6d0"
+      "sha256": "afcae5692e8c6aad2b6888c094b25323b412155dc2c92b13acd4e4dee501d771"
     },
     {
       "path": "library/ui/components/Dropdown/Dropdown.tsx",

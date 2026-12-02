@@ -22,6 +22,7 @@ import { itemAsset } from "@shop/model/asset";
 import { evmAddress } from "@shop/model/address";
 import { marketplaceOn } from "@/features/shop/market/testing-flags";
 import { catalogTransport, ShopHarness, type SessionKind } from "@ui/shop/discovery/fixtures";
+import ChromeNavBridge from "@/features/components/chrome/ChromeNavBridge";
 import ShopChrome, { shopTabs } from "./ShopChrome";
 import ShopCreditsChip from "./ShopCreditsChip";
 import { formatCreditsBalance } from "@shop/credits/balance-query";
@@ -49,6 +50,8 @@ function Where() {
 async function chrome(entry: string, session: SessionKind = "signedOut", client?: ShopClient, withHeader = false) {
   render(
     <ShopHarness path="/shop/*" entry={entry} session={session} client={client}>
+      {/* Production mounts the bridge in root.tsx and native-routes.tsx; ChromeLink routes through it. */}
+      <ChromeNavBridge>
       <ShopChrome footer={false} topbar={withHeader ? (
         <NavBar
           sections={[]}
@@ -59,6 +62,7 @@ async function chrome(entry: string, session: SessionKind = "signedOut", client?
       ) : undefined}>
         <Where />
       </ShopChrome>
+      </ChromeNavBridge>
     </ShopHarness>,
   );
   await act(async () => {});

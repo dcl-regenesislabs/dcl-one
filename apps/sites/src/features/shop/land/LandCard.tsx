@@ -2,8 +2,7 @@
 // (formatWeiToAssetCard)}, webapp/src/components/AssetCard/{ParcelTags,EstateTags}/*.tsx (the LAND badges
 // of the browse card)
 // Copyright 2020 Metaverse Holdings Ltd. Licensed under the Apache License, Version 2.0.
-import { ShopLandCard } from "@dcl/one-ui";
-import { ShopRouteLink } from "../components/ShopRouteLink";
+import { ShopLandCard, ChromeLink } from "@dcl/one-ui";
 
 import type { NftResult } from "@catalyst-api/market/NftResult";
 import { nodeMapImage } from "@web-core/thumbnail";
@@ -37,7 +36,7 @@ export default function LandCard({ result, position }: { result: NftResult; posi
   const d = landData(result);
   const network = nft.network === "MATIC" ? "polygon" : "ethereum";
   const location = d.kind === "parcel" ? landBadge(result) : d.kind === "estate" ? `${d.size.toLocaleString("en-US")} LAND` : undefined;
-  return <ShopLandCard name={nft.name} href={landHref(result)} linkLabel={`${nft.name}, ${landBadge(result)}`} linkComponent={ShopRouteLink}
+  return <ShopLandCard name={nft.name} href={landHref(result)} linkLabel={`${nft.name}, ${landBadge(result)}`} linkComponent={ChromeLink}
     image={nft.image ? nodeMapImage(nft.image) : undefined} position={position} network={network}
     sale={onSale ? cardManaText(onSale.price) : undefined} rent={rental ? cardManaText(maxPriceOfPeriods(rental)) : undefined} location={location} />;
 }

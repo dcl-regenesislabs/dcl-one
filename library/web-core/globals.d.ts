@@ -25,10 +25,6 @@ interface ImportMeta {
     readonly VITE_SATELLITE_URL?: string;
     readonly VITE_MARKET_URL?: string;
     readonly VITE_DCL_WALLETCONNECT_PROJECT_ID?: string;
-    readonly VITE_SHOP_RPC_ETHEREUM?: string;
-    readonly VITE_SHOP_RPC_POLYGON?: string;
-    readonly VITE_SHOP_RPC_SEPOLIA?: string;
-    readonly VITE_SHOP_RPC_AMOY?: string;
     readonly VITE_SHOP_CMS_URL?: string;
     readonly VITE_SHOP_CMS_SPACE_ID?: string;
     readonly VITE_SHOP_CMS_ENVIRONMENT?: string;

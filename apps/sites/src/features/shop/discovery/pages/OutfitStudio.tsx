@@ -5,8 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
-import { Button, EmptyState, Modal, ShopOutfitItemPicker, ShopOutfitStudioList, Spinner } from "@dcl/one-ui";
-import { ShopRouteLink } from "../../components/ShopRouteLink";
+import { Button, EmptyState, Modal, ShopOutfitItemPicker, ShopOutfitStudioList, Spinner, ChromeLink } from "@dcl/one-ui";
 import { isShopApiError } from "@shop/api/client";
 import { BASE_FEMALE, BASE_MALE } from "@shop/detail/lib/bodyShape";
 import AvatarStage from "@ui/shop/detail/components/AvatarStage";
@@ -196,7 +195,7 @@ function StudioList({ outfits, error, onRetry }: { outfits: Outfit[]; error: unk
   return (
     <div className="shop-page shop-studio" data-testid="outfit-studio-list">
       <ShopOutfitStudioList
-        newHref={`${SHOP_BASE}/outfits/new`} linkComponent={ShopRouteLink}
+        newHref={`${SHOP_BASE}/outfits/new`} linkComponent={ChromeLink}
         entries={outfits.map(outfit=>({id:outfit.id,name:outfit.name, image:thumbnailUrl(outfit.thumbnailHash),gradient:outfitGradient(outfit),published:outfit.published,count:outfit.items.length,viewHref:`${SHOP_BASE}/items/outfits/${outfit.id}`,editHref:`${SHOP_BASE}/outfits/${outfit.id}/edit`}))}
         status={notice} error={error ? OUTFIT_ERRORS.generic : undefined} busyId={busyId} onRetry={onRetry}
         onRemove={id=>setConfirming(outfits.find(outfit=>outfit.id===id) ?? null)}/>

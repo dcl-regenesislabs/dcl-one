@@ -20,8 +20,9 @@ export type WalletReturn = {
   at: number;
 };
 
-function sameOriginPath(path: string): boolean {
-  return path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\");
+// The URL parser drops tabs and newlines and reads a backslash as "/", so "/\t/host" and "/\\host" both leave the origin.
+function sameOriginPath(path: unknown): path is string {
+  return typeof path === "string" && path.startsWith("/") && !/^\/[/\\]/.test(path) && !/[\t\n\r]/.test(path);
 }
 
 export function stashWalletReturn(storage: CartStorage | null, entry: Omit<WalletReturn, "at">, now: number = Date.now()): void {

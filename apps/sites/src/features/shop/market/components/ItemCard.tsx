@@ -2,10 +2,9 @@
 //       (the favorites grid's card: artwork on the rarity wash, name, "By {creator}", price, rarity and category chips, heart)
 
 import type { ReactNode } from "react";
-import { ShopRouteLink } from "../../components/ShopRouteLink";
 
 import { rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
-import { ShopCard, ShopCardFavorite, ShopThumbnailImage, useThumbnailPublicBase, ShopGlyph as Icon } from "@dcl/one-ui";
+import { ShopCard, ShopCardFavorite, ShopThumbnailImage, useThumbnailPublicBase, ShopGlyph as Icon, ChromeLink } from "@dcl/one-ui";
 import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import { ShopCatalogueCreditsAmount as CreditsAmount } from "@dcl/one-ui";
 import { useCreatorName } from "@dcl/one-ui/apps/shop/useShopProfiles";
@@ -60,7 +59,7 @@ export default function ItemCard({
         aria-label={item.name}
         data-testid="shop-item-card"
         href={href}
-        linkComponent={ShopRouteLink}
+        linkComponent={ChromeLink}
         rarity={item.rarity}
         rarityLabel={rarityLabel(item.rarity)}
         rarityDescription={rarityDescription(item.rarity)}

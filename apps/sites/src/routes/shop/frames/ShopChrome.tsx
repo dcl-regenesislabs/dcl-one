@@ -8,10 +8,9 @@
 // upstream Marketplace has.
 
 import { useMemo, type ReactNode } from "react";
-import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
 import { Link, useLocation } from "react-router";
 
-import { ShopChrome, ShopNavigation, ShopCart, ShopCartFilled, ShopCredits, GeneralHistory, GeneralFavorites, GeneralFavoritesFilled, type ShopNavTab, type ShopNavSet, type ShopSection } from "@dcl/one-ui";
+import { ShopChrome, ShopNavigation, ShopCart, ShopCartFilled, ShopCredits, GeneralHistory, GeneralFavorites, GeneralFavoritesFilled, type ShopNavTab, type ShopNavSet, type ShopSection, ChromeLink } from "@dcl/one-ui";
 import { shopCartDrawer } from "@shop/cart/drawer";
 import { useCart, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import CartDrawer from "@/features/shop/checkout/components/CartDrawer";
@@ -99,7 +98,7 @@ function ShopSubnav({ tabs, active, iap, signedIn, set }: { tabs: ShopNavTab[]; 
       iap={iap}
       set={set}
       label={t("nav.sections")}
-      Link={ShopRouteLink}
+      Link={ChromeLink}
       search={hidesSearch || market ? null : <SearchDropdown />}
     >
       {signedIn ? <ShopHeldCredits /> : null}

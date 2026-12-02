@@ -1,9 +1,8 @@
 // from: shop@2d3bf62:app/src/pages/OutfitDetail.tsx, app/src/pages/OutfitDetail.styles.ts,
 //       app/src/hooks/useOutfits.ts (useOutfitItems, useOutfitCart), app/src/lib/outfits.ts (classifyOutfitItem)
 
-import { ShopIndexNotice as IndexNotice, ShopOutfitDetail, ShopGlyph as Icon, useShopQuery } from "@dcl/one-ui";
+import { ShopIndexNotice as IndexNotice, ShopOutfitDetail, ShopGlyph as Icon, useShopQuery, ChromeLink } from "@dcl/one-ui";
 import { useEffect, useMemo, useState } from "react";
-import { ShopRouteLink } from "../../components/ShopRouteLink";
 import { Link, useParams } from "react-router";
 
 import { isShopApiError } from "@shop/api/client";
@@ -317,7 +316,7 @@ function OutfitContent({ outfit }: { outfit: Outfit }) {
 
   return (
     <ShopOutfitDetail
-      name={outfit.name} count={outfit.items.length} overviewHref={`${SHOP_BASE}/overview`} linkComponent={ShopRouteLink}
+      name={outfit.name} count={outfit.items.length} overviewHref={`${SHOP_BASE}/overview`} linkComponent={ChromeLink}
       previewBackground={outfitRadialGradient(outfit)}
       preview={!show3d ? (
             thumb && !loading ? <img className="shop-outfit__fallback" src={thumb} alt={outfit.name} /> : null

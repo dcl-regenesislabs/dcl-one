@@ -24,6 +24,9 @@ import jumpInIcon from '../../assets/friends/jump-in.png'
 import styles from './FriendsPanel.module.css'
 import { getHudScale } from '@explorer-core/lib/hudScale'
 
+/** The bar's Friends button (Sidebar marks it), whose own press toggles the panel. */
+const FRIENDS_BUTTON = '[data-rail-friends]'
+
 type Tab = 'friends' | 'requests' | 'blocked'
 /** Open the user menu for `address` above the element that was clicked. */
 type MenuAt = (address: string, el: HTMLElement, context?: MenuContext) => void
@@ -369,19 +372,21 @@ export function FriendsPanel({
         })
       }
 
-  // Clicking anywhere outside (except the rail's own toggle and popups opened from here) closes it.
-  const toggle = friends.toggle
+  // A press anywhere outside it (and outside popups opened from here) closes it, the bar's other
+  // buttons included, so it leaves the place beside the bar to the panel they open. Its own button
+  // is the exception: that button toggles it.
+  const close = friends.close
   useEffect(() => {
     if (!friends.open) return
     const onDown = (e: PointerEvent): void => {
       const t = e.target as Node | null
       if (t == null || rootRef.current?.contains(t) || hasOpenPopup()) return
-      if (t instanceof Element && t.closest('nav[aria-label="Main navigation"]')) return
-      toggle()
+      if (t instanceof Element && t.closest(FRIENDS_BUTTON)) return
+      close()
     }
     document.addEventListener('pointerdown', onDown, true)
     return () => document.removeEventListener('pointerdown', onDown, true)
-  }, [friends.open, toggle])
+  }, [friends.open, close])
   // Row click opens the shared profile card at the click (same card the chat + world open).
   // The menu opens up from the clicked button (its bottom-left 5px right of and 10px above the
   // button's centre); the row stays highlighted until it closes.

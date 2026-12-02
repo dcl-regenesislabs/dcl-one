@@ -2,7 +2,10 @@
 //! middleware (the creator plane's, reused by camera-reel), the data plane's [`DataWrites`] (`DATA_WRITES_ENABLED`) and the
 //! operator plane's [`OPS_WRITES_ENABLED`]. Off, a gated mutating request
 //! answers 503 with a `Retry-After`; the reads keep answering. On, the
-//! plane's writes go through.
+//! plane's writes go through. Authenticated operator sync controls and snapshot
+//! rebuild requests are deliberate emergency exceptions: they persist audited
+//! fleet intent even from an OPS_WRITES_ENABLED=false replica. Cache flushes
+//! and operator data edits remain gated (the write-switch ADR defines this policy).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,8 +17,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde_json::json;
 
-/// Every authoritative write of the operator slice answers 503 until this is
-/// set; the twin of `SOCIAL_WRITES_ENABLED`.
+/// Gated operator writes answer 503 until this is set; the twin of
+/// `SOCIAL_WRITES_ENABLED`. Authenticated emergency relayer controls remain open.
 pub const OPS_WRITES_ENABLED: &str = "OPS_WRITES_ENABLED";
 
 pub const WRITES_DISABLED_MESSAGE: &str =
@@ -107,10 +110,11 @@ pub fn guard_with(router: Router, gate: Gate) -> Router {
 /// and `Retry-After`; the reads keep answering. `POST /v1/payments/verify`
 /// reads a receipt and changes nothing, so it stays open, as do the
 /// economy's two relayer controls (`/v1/admin/relayer/{toggle,signer}`):
-/// they flip process-local atomics behind `CATALYRST_ECONOMY_ADMIN_TOKEN`
-/// and write no durable row, the social gate's `disconnect` rule, so an
-/// operator can pause broadcasting or pick the signer before turning
-/// writes on.
+/// they deliberately remain emergency authority behind
+/// `CATALYRST_ECONOMY_ADMIN_TOKEN`, even with DATA and OPS writes disabled.
+/// They write `shop.relayer_control` and `ops.admin_audit` atomically and affect
+/// every replica sharing the database. A process without this credential has
+/// no relayer operator authority. Write gates alone do not remove it.
 pub struct DataWrites;
 
 impl DataWrites {
@@ -332,15 +336,15 @@ mod tests {
     /// copy of upstream bytes, fetched again on a miss.
     #[cfg(unix)]
     const STORAGE_WRITERS: &[(&str, &str)] = &[
-        ("builder/src/catalog.rs", "create"),
-        ("builder/src/drafts.rs", "create"),
-        ("builder/src/projects.rs", "create"),
+        ("builder/src/items/upload.rs", "create"),
+        ("builder/src/items/video.rs", "create"),
         ("camera-reel/src/handlers/images.rs", "create"),
         ("camera-reel/src/import.rs", "create"),
         ("comms/src/gatekeeper/reports.rs", "social"),
         ("content/src/deploy_remote_entity.rs", "content"),
         ("content/src/read_through.rs", "mirror"),
         ("content/src/snapshot_gen.rs", "content"),
+        ("content/src/sync_deployer.rs", "content"),
         ("content/src/write_deployer.rs", "content"),
         ("explore/src/api/posters.rs", "mirror"),
         ("explore/src/api/satellite.rs", "mirror"),

@@ -1,3 +1,8 @@
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test fixtures use small literal values"
+)]
+
 use super::*;
 use crate::wait_for_staging_cleanup;
 
@@ -547,9 +552,10 @@ async fn a_destroyed_shard_is_reported_to_every_concurrent_reader() {
 async fn cancelled_store_leaves_no_staging_file() {
     let (tmp, storage) = fresh("cancel").await;
     let tasks = tokio::runtime::Handle::current().metrics();
-    assert!(
-        catalyst_shared::test_wait::until(async || tasks.num_alive_tasks() == 0).await,
-        "the startup sweep never finished"
+    assert_eq!(
+        tasks.num_alive_tasks(),
+        0,
+        "opening the store spawns nothing"
     );
     let payload = Bytes::from(vec![3u8; 64 * 1024 * 1024]);
     let mut store = Box::pin(storage.store(HASH, payload));
@@ -920,6 +926,226 @@ async fn touch_needs_no_write_permission_on_an_owned_blob() {
         .elapsed()
         .unwrap_or_default();
     assert!(age < std::time::Duration::from_secs(60), "{age:?}");
+
+    let _ = tokio::fs::remove_dir_all(&tmp).await;
+}
+
+/// Two stores over one root stand for two processes sharing it: both counters start at the same
+/// sequence, and only the per-instance token keeps their staging names apart.
+#[tokio::test]
+async fn stores_sharing_a_root_never_share_a_staging_path() {
+    let (tmp, a) = fresh("shared-root").await;
+    let b = Storage::from_config(&tmp).await.unwrap();
+    let path = resolve_file_path(a.root(), HASH).unwrap();
+    assert_ne!(
+        a.staging_path(&path, "content"),
+        b.staging_path(&path, "content"),
+        "the same hash at the same sequence"
+    );
+
+    let scratch = a.scratch_dir();
+    tokio::fs::create_dir_all(&scratch).await.unwrap();
+    let src = scratch.join("part-0");
+    let bytes = vec![7u8; 256 * 1024];
+    tokio::fs::write(&src, &bytes).await.unwrap();
+    let mut writes: Vec<futures::future::BoxFuture<'_, Result<(), StorageError>>> = Vec::new();
+    for _ in 0..16 {
+        for store in [&a, &b] {
+            writes.push(Box::pin(store.store(HASH, Bytes::from(bytes.clone()))));
+            writes.push(Box::pin(store.store_file(HASH, &src)));
+        }
+    }
+    for result in futures::future::join_all(writes).await {
+        result.unwrap();
+    }
+    assert_eq!(a.retrieve(HASH).await.unwrap().unwrap(), bytes);
+    let leaked = wait_for_staging_cleanup(&shard_dir_of(&a, HASH)).await;
+    assert!(leaked.is_empty(), "{leaked:?}");
+
+    let _ = tokio::fs::remove_dir_all(&tmp).await;
+}
+
+/// A staging name that is already taken belongs to another writer: neither the link nor the
+/// copy may replace it.
+#[test]
+fn link_or_copy_never_replaces_an_existing_file() {
+    let dir = std::env::temp_dir().join(format!("catalyst-link-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (src, dst) = (dir.join("src"), dir.join("dst"));
+    std::fs::write(&src, b"mine").unwrap();
+    std::fs::write(&dst, b"theirs").unwrap();
+    let copies = store_file_copy_fallbacks();
+
+    let error = link_or_copy(|a, b| std::fs::hard_link(a, b), &src, &dst).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&dst).unwrap(), b"theirs");
+    assert_eq!(
+        store_file_copy_fallbacks(),
+        copies,
+        "no copy over an existing file"
+    );
+
+    // The copy a store without hard links takes: a fresh name gets the bytes, a taken one is
+    // refused and keeps its own.
+    let fresh = dir.join("fresh");
+    copy_new(&src, &fresh).unwrap();
+    assert_eq!(std::fs::read(&fresh).unwrap(), b"mine");
+    let error = copy_new(&src, &dst).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&dst).unwrap(), b"theirs");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn only_errors_a_link_cannot_overcome_fall_back_to_a_copy() {
+    let os = std::io::Error::from_raw_os_error;
+    for code in [
+        libc::EXDEV,
+        libc::EPERM,
+        libc::ENOTSUP,
+        libc::EOPNOTSUPP,
+        libc::ENOSYS,
+        libc::EMLINK,
+        // The Linux kernel's internal ENOTSUPP, which an NFS client can leak.
+        524,
+    ] {
+        assert!(link_unsupported(&os(code)), "{code}");
+    }
+    for code in [
+        libc::EEXIST,
+        libc::ENOENT,
+        libc::EACCES,
+        libc::EIO,
+        libc::ENOSPC,
+    ] {
+        assert!(!link_unsupported(&os(code)), "{code}");
+    }
+}
+
+/// On a store without hard links (`link(2)` answers `EPERM`), `store_file` copies: the blob holds
+/// the bytes in an inode of its own, the source stays, and no staging file is left.
+#[cfg(unix)]
+#[tokio::test]
+async fn store_file_copies_where_a_hard_link_cannot_work() {
+    use std::os::unix::fs::MetadataExt;
+
+    let (tmp, mut storage) = fresh("copy-fallback").await;
+    storage.hard_link = |_, _| Err(std::io::Error::from_raw_os_error(libc::EPERM));
+    let scratch = storage.scratch_dir();
+    tokio::fs::create_dir_all(&scratch).await.unwrap();
+    let src = scratch.join("part-0");
+    tokio::fs::write(&src, b"copied bytes").await.unwrap();
+    let copies = store_file_copy_fallbacks();
+
+    storage.store_file(HASH, &src).await.unwrap();
+    assert_eq!(
+        storage.retrieve(HASH).await.unwrap().unwrap(),
+        "copied bytes"
+    );
+    let stored = storage.file_path(HASH).await.unwrap().unwrap();
+    assert_ne!(
+        std::fs::metadata(&stored).unwrap().ino(),
+        std::fs::metadata(&src).unwrap().ino(),
+        "copied, not linked"
+    );
+    assert!(store_file_copy_fallbacks() > copies);
+    assert!(src.is_file());
+    let leaked = wait_for_staging_cleanup(&shard_dir_of(&storage, HASH)).await;
+    assert!(leaked.is_empty(), "{leaked:?}");
+
+    let _ = tokio::fs::remove_dir_all(&tmp).await;
+}
+
+fn age_to_two_hours(path: &Path) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200))
+        .unwrap();
+}
+
+fn age_of(path: &Path) -> std::time::Duration {
+    std::fs::metadata(path)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .elapsed()
+        .unwrap_or_default()
+}
+
+/// Storing a hash that is already present keeps the live file (same inode, so a reader holding it
+/// open is undisturbed) and makes it young again for the collector, through both writers.
+#[cfg(unix)]
+#[tokio::test]
+async fn storing_a_present_hash_keeps_the_file_and_refreshes_its_age() {
+    use std::os::unix::fs::MetadataExt;
+
+    let (tmp, storage) = fresh("keep").await;
+    let data = Bytes::from_static(b"stored once");
+    storage.store(HASH, data.clone()).await.unwrap();
+    let path = storage.file_path(HASH).await.unwrap().unwrap();
+    let inode = std::fs::metadata(&path).unwrap().ino();
+
+    age_to_two_hours(&path);
+    storage.store(HASH, data.clone()).await.unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode, "kept");
+    assert!(age_of(&path) < std::time::Duration::from_secs(60));
+
+    let scratch = storage.scratch_dir();
+    tokio::fs::create_dir_all(&scratch).await.unwrap();
+    let src = scratch.join("part-0");
+    tokio::fs::write(&src, &data).await.unwrap();
+    age_to_two_hours(&path);
+    storage.store_file(HASH, &src).await.unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode, "kept");
+    assert!(age_of(&path) < std::time::Duration::from_secs(60));
+    assert!(
+        wait_for_staging_cleanup(&shard_dir_of(&storage, HASH))
+            .await
+            .is_empty()
+    );
+
+    let _ = tokio::fs::remove_dir_all(&tmp).await;
+}
+
+/// A stored file of another length (a truncated copy) is replaced, not kept.
+#[tokio::test]
+async fn storing_over_a_short_file_replaces_it() {
+    let (tmp, storage) = fresh("short").await;
+    storage
+        .store(HASH, Bytes::from_static(b"trunc"))
+        .await
+        .unwrap();
+    storage
+        .store(HASH, Bytes::from_static(b"truncated no more"))
+        .await
+        .unwrap();
+    assert_eq!(
+        storage.retrieve(HASH).await.unwrap().unwrap(),
+        "truncated no more"
+    );
+
+    let _ = tokio::fs::remove_dir_all(&tmp).await;
+}
+
+/// A blob removed between the probe and the refresh is not kept: the refresh fails by path and
+/// the store writes the file again.
+#[tokio::test]
+async fn a_blob_removed_after_the_probe_is_written_again() {
+    let (tmp, storage) = fresh("vanish").await;
+    let data = Bytes::from_static(b"here, then gone");
+    storage.store(HASH, data.clone()).await.unwrap();
+    let path = storage.file_path(HASH).await.unwrap().unwrap();
+
+    assert!(storage.holds(&path, data.len() as u64).await);
+    tokio::fs::remove_file(&path).await.unwrap();
+    assert!(!refresh_stored(&path).await, "nothing left to keep");
+
+    storage.store(HASH, data.clone()).await.unwrap();
+    assert_eq!(storage.retrieve(HASH).await.unwrap().unwrap(), data);
 
     let _ = tokio::fs::remove_dir_all(&tmp).await;
 }

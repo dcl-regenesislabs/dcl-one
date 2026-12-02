@@ -1,24 +1,30 @@
 //! The shop's settings: the marketplace, the economy, credits and the shop fold.
 
+use std::num::NonZeroU32;
+
 use clap::Args;
 
-use crate::config::DEFAULT_MANA_PRICE_MAX_STALENESS_SECS;
+use crate::config::{DEFAULT_MANA_PRICE_MAX_STALENESS_SECS, DEFAULT_WERT_SIGN_REQUESTS_PER_MINUTE};
 
 /// The marketplace's upstreams: the subgraph readers, the trades mirror and the profile CDN.
 #[derive(Args, Clone, Debug)]
 pub struct MarketUpstreamsConfig {
     // marketplace: subgraph readers, the trades mirror and the profile CDN.
-    /// L1 collections subgraph; unset answers owned wearables/emotes unfiltered.
+    /// L1 collections subgraph, read by the collections mirror and the
+    /// Builder's on-chain routes (Builder and the web Shop's Sell page).
+    /// `NODE_POSTURE=mirror` sets it on every chain pair; on mainnet the
+    /// Builder routes keep it until they read the collections index (#2806).
     #[arg(long, env = "ETH_COLLECTIONS_SUBGRAPH_URL")]
     pub eth_collections_subgraph_url: Option<String>,
 
-    /// L2 collections subgraph.
+    /// L2 collections subgraph; `NODE_POSTURE=mirror` sets it as it sets
+    /// the L1 one, for Polygon.
     #[arg(long, env = "MATIC_COLLECTIONS_SUBGRAPH_URL")]
     pub matic_collections_subgraph_url: Option<String>,
 
     /// L1 marketplace subgraph (LAND before the indexes publish, and DCL
     /// NAMEs on a node that does not walk the nft index);
-    /// `NODE_POSTURE=mirror` sets lamb2's default. A node that walks the
+    /// `NODE_POSTURE=mirror` sets lamb2's default off mainnet. A node that walks the
     /// index reads its NAMEs there and never asks it. Without either, the
     /// NAME routes answer the 503 envelope, profiles and outfits claim no
     /// name, and `WORLDS_WRITES_ENABLED=true` refuses to start unless
@@ -84,6 +90,7 @@ pub struct MarketplaceConfig {
     // collections and items mirrors, the ownership RPCs of POST /v1/trades,
     // the operator bearer, the catalog page cache and the MANA/USD fallback.
     /// Run the collections and items mirrors over the configured collections subgraphs.
+    /// `NODE_POSTURE=mirror` turns it on unless the collections index owns both networks.
     #[arg(long, env = "MARKETPLACE_MIRRORS_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
     pub marketplace_mirrors_enabled: bool,
 
@@ -137,6 +144,10 @@ pub struct MarketplaceConfig {
     /// are default and publicationFees.
     #[arg(long, env = "WERT_EXTRA_CONTRACTS")]
     pub wert_extra_contracts: Option<String>,
+
+    /// Wert signing budget per verified wallet and replica, with a 60-second refill window.
+    #[arg(long, env = "WERT_SIGN_REQUESTS_PER_MINUTE", default_value_t = DEFAULT_WERT_SIGN_REQUESTS_PER_MINUTE)]
+    pub wert_sign_requests_per_minute: NonZeroU32,
 
     // The Transak card on-ramp (`/v1/transak/*`): all six, or none (the routes
     // then answer 503 naming them).
@@ -219,7 +230,7 @@ pub struct MarketplaceConfig {
     #[arg(long, env = "MARKETPLACE_SALES_INDEX_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
     pub marketplace_sales_index_enabled: bool,
 
-    /// Walk the Polygon Committee contracts' MemberSet logs (builder's curation committee)
+    /// Walk the Polygon Committee contracts' MemberSet logs into `shop.committee_event`
     /// over the `TRADE_RPC_URLS` 137 entry, else on mainnet `RPC_ENDPOINT_POLYGON`.
     #[arg(long, env = "MARKETPLACE_COMMITTEE_INDEX_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
     pub marketplace_committee_index_enabled: bool,
@@ -650,6 +661,10 @@ pub struct ShopConfig {
     /// The CREDITS_REVOKER_ROLE signer of revokeCredits (`_FILE` only); unset, revocations queue in credits.revocations.
     #[arg(long, env = "CREDITS_REVOKER_KEY", hide_env_values = true)]
     pub credits_revoker_key: Option<String>,
+
+    /// The EXTERNAL_CALL_SIGNER_ROLE signer of the createCollection call a publication credit pays for (`_FILE` only); unset, the publication authorization answers 503.
+    #[arg(long, env = "CREDITS_EXTERNAL_CALL_SIGNER_KEY", hide_env_values = true)]
+    pub credits_external_call_signer_key: Option<String>,
 
     /// A closed trial of on-chain credits: only CREDITS_TRIAL_BUYERS get new credit
     /// authorizations, the MANA top-up routes refuse, and the node refuses to start with a card

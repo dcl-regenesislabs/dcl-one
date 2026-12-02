@@ -6,7 +6,7 @@
 // | TestOpenCommunitiesWithShortcut (O) | O opens Communities                    | Port    |
 // | TestOpenMapWithShortcut (M)         | M opens the Map                        | Port    |
 // | TestOpenBackpackWithShortcut (I)    | I opens the Backpack                   | Port    |
-// | TestOpenGalleryWithShortcut (K)     | G opens the Gallery (the engine's key) | Partial |
+// | TestOpenGalleryWithShortcut (K)     | K opens the Gallery                    | Port    |
 // | TestOpenSettingsWithShortcut (P)    | P opens Settings                       | Port    |
 import assert from 'node:assert/strict'
 import { spec } from '../driver/index.ts'

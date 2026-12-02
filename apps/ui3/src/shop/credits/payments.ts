@@ -5,6 +5,7 @@
 // one credit is $0.10, and the charge (`usd`) is what the card pays while `credits` is what the balance
 // gains; they differ on purpose (the Stripe fee). Nothing here exposes Stripe, cards or USDC.
 
+import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import { type ShopClient } from "@shop/api/shop";
 import type { PackOrderStatus } from "@shop/api/types";
 import { createPackCheckoutReal, pollCreditGrantReal } from "./payments-stripe";
@@ -114,11 +115,21 @@ export function isMockPayments(): boolean {
   return typeof window !== "undefined" && (window as PaymentsWindow).__SHOP_PAYMENTS__ === "mock";
 }
 
+/** Where a pack order is placed from, as the node records it: the web Shop, or the Explorer's own Buy Credits. */
+export type PackOrderSource = "website" | "client";
+
 /** Start a pack purchase: a Stripe hosted Checkout (real) or a local order that grants after a moment (mock). */
-export async function createPackCheckout(packId: string, client: ShopClient = shopClient()): Promise<CheckoutSession> {
+/**
+ * A pack's checkout, for the buyer's confirmation `review`: read right before the order is created, and again once it is,
+ * so a review that ended while it was created (a dialog closed, a listing changed) leaves for no checkout
+ * (`ReviewEndedError`); the order it created is simply never paid.
+ */
+export async function createPackCheckout(packId: string, review: ReviewToken, client: ShopClient = shopClient(), source: PackOrderSource = "website"): Promise<CheckoutSession> {
   if (!packId) throw new Error("Unknown pack");
-  if (isMockPayments()) return { orderId: `${MOCK_ORDER_PREFIX}${packId}_${Date.now()}`, mock: true };
-  return createPackCheckoutReal(packId, client);
+  assertReviewLive(review);
+  const session = isMockPayments() ? { orderId: `${MOCK_ORDER_PREFIX}${packId}_${Date.now()}`, mock: true } : await createPackCheckoutReal(packId, client, source);
+  assertReviewLive(review);
+  return session;
 }
 
 /**

@@ -28,6 +28,8 @@ import type {
   WorldAccessVerdict,
   ItemPurchaseItem,
   ItemPurchaseState,
+  ShopRefusal,
+  ShopSection,
 } from './generated'
 import type { AvatarLook } from './avatarEquip'
 
@@ -232,15 +234,22 @@ export type PageToScene =
   | PreviewAvatarRequest
   | PreviewFocusRequest
   | PreviewStageRequest
+  | PreviewNametagRequest
   | PreviewEmoteRequest
   | PreviewRotateRequest
   | PreviewZoomRequest
+  | PreviewScrollRequest
+  | PreviewPanRequest
+  | PassportPreviewRequest
+  | PassportPreviewDragRequest
+  | PassportPreviewEmoteRequest
   | GetOutfitsRequest
   | SaveOutfitRequest
   | DeleteOutfitRequest
   | EquipOutfitRequest
   | PreviewOutfitRequest
   | RestoreOutfitPreviewRequest
+  | ShowOutfitsRequest
   | RandomizeOutfitRequest
   | UndoOutfitRequest
   | RedoOutfitRequest
@@ -303,6 +312,7 @@ export type PageToScene =
   | GetPermissionRulesRequest
   | WorldPasswordResolveRequest
   | ItemPurchaseStateRequest
+  | ShopRequestRefusedRequest
   | EditorSceneRequest
   | EngineViewportRequest
   | InteractableAreaMessage
@@ -754,8 +764,11 @@ export interface Profile {
   description?: string
   links?: { title: string; url: string }[]
   // --- rich passport fields (optional; populated by the passport fetch) -----
-  /** Full-body avatar snapshot (catalyst `avatar.snapshots.body`) — the passport hero image. */
+  /** Full-body avatar snapshot (catalyst `avatar.snapshots.body`): what the passport shows when it cannot
+   *  draw the avatar itself. */
   bodyImage?: string
+  /** What the avatar wears, for the passport to draw it; absent when the profile has no avatar. */
+  look?: AvatarLook
   badges?: Badge[]
   info?: ProfileInfo
   /** An official Decentraland wallet; set by the passport fetch. */
@@ -1269,6 +1282,24 @@ export interface ItemPurchaseStateRequest {
   kind: 'itemPurchaseState'
   id: number
   state: ItemPurchaseState
+}
+
+/** A scene asked to open the Shop on one of its sections (scene → page). The engine has applied its
+ *  gates. A HUD that opens it reports the Shop in uiFocus's `menu`, which is the engine's answer to
+ *  the scene; one that does not answers with shopRequestRefused. */
+export interface ShopRequestMessage {
+  kind: 'shopRequest'
+  /** Engine-assigned request id, echoed in a shopRequestRefused. */
+  id: number
+  section: ShopSection
+}
+
+/** The HUD did not open the Shop for a shop request (page → scene → SystemApi): `unavailable` where
+ *  this host has no Shop with these sections, `busy` where another HUD surface holds the screen. */
+export interface ShopRequestRefusedRequest {
+  kind: 'shopRequestRefused'
+  id: number
+  reason: ShopRefusal
 }
 
 /** Which scope an Allow/Deny applies to. `once` = just this request (dismissing the prompt);
@@ -1954,7 +1985,8 @@ export interface CommunityPresenceMessage {
 /** Play a UI sound (page → scene → engine). A chat line landing in the selected conversation
  *  (`chatMessage`, or `chatMention` when it mentions the user) or in any other one
  *  (`chatUnfocused`), a line sent, a change of the chat input's text, an emoji or suggestion
- *  taken or the emoji panel opening, and the chat's buttons. */
+ *  taken or the emoji panel opening, the chat's buttons, and a gift's "sent" and "received"
+ *  popups showing (`giftPopup`). */
 export type UiSound =
   | 'chatMessage'
   | 'chatMention'
@@ -1965,6 +1997,7 @@ export type UiSound =
   | 'buttonPress'
   | 'buttonHover'
   | 'buttonClose'
+  | 'giftPopup'
 export interface PlayUiSoundRequest {
   kind: 'playUiSound'
   sound: UiSound
@@ -2253,6 +2286,9 @@ export interface CatalogPageMessage {
   catalog: CatalogKind
   items: Wearable[]
   total: number
+  /** The page could not be read (the catalyst request failed, or there is no player yet): its empty
+   *  `items` say nothing about the inventory. */
+  failed: boolean
   requestId: number
 }
 
@@ -2346,8 +2382,24 @@ export interface PreviewStageRequest {
  *  over the head for the nametag). */
 export type PreviewStageFraming = 'catalog' | 'names'
 
-/** Play an emote on the preview avatar once (the Shop trying one on); asked again, it plays again.
- *  `null` stops it. */
+/** The Shop's nametag over its preview avatar: the Explorer's own tag, which the engine draws over the head and
+ *  what the avatar wears, at the size the Shop's design draws it. `null` takes it away. */
+export interface PreviewNametagRequest {
+  kind: 'previewNametag'
+  nametag: PreviewNametag | null
+}
+
+/** What the Shop's nametag reads. A claimed NAME carries the verified badge; one that isn't is followed by `#`
+ *  and the end of the player's address. `color` is the name's (a claimed NAME's chosen one), else the engine's
+ *  for that name. */
+export interface PreviewNametag {
+  name: string
+  claimed: boolean
+  color?: { r: number; g: number; b: number }
+}
+
+/** Play an emote on the preview avatar (the Shop trying one on, the Backpack showing the selected one);
+ *  asked again, it plays again. `null` stops it. */
 export interface PreviewEmoteRequest {
   kind: 'previewEmote'
   urn: string | null
@@ -2371,8 +2423,79 @@ export interface PreviewZoomRequest {
   anchor: number
 }
 
+/** The wheel over the Backpack's preview avatar: `delta` is how far it turned, PREVIEW_SCROLL_PER_NOTCH a
+ *  notch, positive to zoom in. The scene owns the camera: it zooms between its own bounds whatever the
+ *  category framed, follows the wheel smoothly, and brings the view back to the whole body as it zooms out. */
+export interface PreviewScrollRequest {
+  kind: 'previewScroll'
+  delta: number
+}
+
+/** A drag up or down over the Backpack's preview avatar (the right button's): `dy` pixels down, measured on the
+ *  1080-high menu canvas. The scene moves the view with it while it is zoomed in, between its own bounds. */
+export interface PreviewPanRequest {
+  kind: 'previewPan'
+  dy: number
+}
+
+/** On screen, in CSS pixels of the viewport. */
+export interface ScreenRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export type PassportBackground = 'overview' | 'photos' | 'creations'
+
+/** The passport's avatar: the scene draws `look` in `rect` (the passport's avatar column, which the page
+ *  leaves see-through), over the part of the panel's `background` that lies there. It is a stage of its
+ *  own, over any other preview, which stops drawing while this one is up.
+ *  Sent again with the same `id` when the rect, the background or the look changes; a new `id` is a new
+ *  passport, whose avatar faces front and, with `wave`, waves once it has loaded. `open: null` closes it. */
+export interface PassportPreviewRequest {
+  kind: 'passportPreview'
+  open: {
+    id: number
+    look: AvatarLook
+    rect: ScreenRect
+    dpr: number
+    background: PassportBackground
+    wave: boolean
+  } | null
+}
+
+/** The pointer's drag over the passport's avatar since the last one sent: `dx` in screen pixels, over
+ *  `seconds`. The scene turns the avatar by it and lets it coast when the drags stop. */
+export interface PassportPreviewDragRequest {
+  kind: 'passportPreviewDrag'
+  id: number
+  dx: number
+  seconds: number
+}
+
+/** Play an emote on the passport's avatar once; asked again, it plays again. */
+export interface PassportPreviewEmoteRequest {
+  kind: 'passportPreviewEmote'
+  id: number
+  urn: string
+}
+
+export type PassportPreviewMessage = PassportPreviewRequest | PassportPreviewDragRequest | PassportPreviewEmoteRequest
+
+/** The passport's avatar has loaded and been drawn (`ready`), or cannot be (`failed`: its load ended in an
+ *  error or never ended), so the page shows the picture it has instead. */
+export interface PassportPreviewStateMessage {
+  kind: 'passportPreviewState'
+  id: number
+  state: 'ready' | 'failed'
+}
+
 /** The furthest the preview avatar's camera zooms in: the head framing is 2.5× the whole body. */
 export const PREVIEW_MAX_ZOOM = 2.5
+
+/** What one notch of the wheel counts for in previewScroll's `delta`. */
+export const PREVIEW_SCROLL_PER_NOTCH = 6
 
 /** RGB color, components 0..1 (matches PBAvatarBase / the deployed avatar entity). */
 export interface RGBColor {
@@ -2447,6 +2570,13 @@ export interface PreviewOutfitRequest {
 /** Put back the look from before the first outfit preview, unless an outfit was equipped since. */
 export interface RestoreOutfitPreviewRequest {
   kind: 'restoreOutfitPreview'
+}
+
+/** Whether the Backpack's Saved Outfits are on screen. While they are, the scene pictures each saved
+ *  outfit that has none, off screen (re-emits outfits per picture). */
+export interface ShowOutfitsRequest {
+  kind: 'showOutfits'
+  shown: boolean
 }
 
 /** Put a random look from the owned and base wearables on the Backpack's look, keeping the body
@@ -2542,8 +2672,9 @@ export interface CaptureInputRequest {
  *  Scroll for the HUD to drive the hovered panel. `covered`: a full-screen HUD surface (a
  *  menu page, the loading overlay) hides the world — the engine tells scenes they are hidden
  *  (EngineInfo.scene_hidden). `menu`: the open full-screen menu page, named by the engine
- *  SystemAction that toggles it ('Map', 'Backpack', ...), else null — the engine answers a
- *  scene's openExplorerUi from it and writes the page's opened/closed events. */
+ *  SystemAction that toggles it ('Map', 'Backpack', ...) or 'Shop', which has none, else null —
+ *  the engine answers a scene's openExplorerUi from it and writes the page's opened/closed
+ *  events. */
 export interface UiFocusMessage {
   kind: 'uiFocus'
   ui: boolean
@@ -2771,6 +2902,7 @@ export type SceneToPage =
   | LobbyStageReadyMessage
   | SigninStageReadyMessage
   | AvatarPreviewReadyMessage
+  | PassportPreviewStateMessage
   | MinimapReadyMessage
   | GalleryMessage
   | MapPlayersMessage
@@ -2784,6 +2916,7 @@ export type SceneToPage =
   | WorldPasswordRequestMessage
   | WorldPasswordWithdrawnMessage
   | ItemPurchaseRequestMessage
+  | ShopRequestMessage
   | PlatformBanMessage
   | EditorSceneResultMessage
   | PortablesMessage

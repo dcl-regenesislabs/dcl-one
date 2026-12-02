@@ -12,7 +12,7 @@ engine pin). Sites runs the same shared HUD as the Explorer, so it has no separa
 ## What runs where
 
 - `/play`, `/play/app`: Sites routes (`apps/sites/src/routes/routes/play*.tsx`) mounting
-  `apps/ui3/src/play`. `/play/app` sends COOP `same-origin` and COEP `credentialless`; the service
+  `apps/bevy-explorer/src/play`. `/play/app` sends COOP `same-origin` and COEP `credentialless`; the service
   worker keeps the `/play` shell unisolated so it alone holds the sign-in key.
 - `/play/engine/`, `/play/bridge-scene/`, `/play/service_worker.js`, `/play/preview_realm.js`: the
   web artifact imported by `tooling/fetch-play.py` into `.cache/play/<manifest-hash>` (production:
@@ -29,7 +29,7 @@ The HUD both hosts share lives in `library/ui/apps/hud` (`@hud/*`, the UI) and `
 (`@explorer-core/*`, the page's core with no React); where they differ, it reads
 the behaviour from `@hud-host`, each host's `host.ts` (`docs/ui-standards.md`, "Explorer HUD
 transition"). Each host's `App.tsx` renders the shared `HudApp` with its own drivers and Shop page.
-The rest of `apps/ui3/src/play` adapts `source/react-web/src` with these changes:
+The rest of `apps/bevy-explorer/src/play` adapts `source/react-web/src` with these changes:
 
 - `main.tsx` → `mount.tsx` (`mountPlayApp`), `shell/main.ts` → `shell/mount.ts` (`mountPlayShell`).
 - Same-origin paths resolve against `/play/`: `lib/engineLaunch.ts` (the engine artifact under
@@ -37,13 +37,11 @@ The rest of `apps/ui3/src/play` adapts `source/react-web/src` with these changes
   (`apps/ui3/public/play`).
 - Off `decentraland.org`, service URLs come from the gateway's prefix table (`lib/baseDomain.ts`);
   `?baseDomain=decentraland.org` selects the Foundation deployments.
-- `lib/editorEmbed.ts`: the Creator Hub editor frames `/play/` with its trusted scene, the session
-  fragment becomes the sandbox channel suffix, the engine runs with `editor`, and no bridge is
-  reported. The shell mounts its app once per document.
+- The shell mounts its app once per document.
 - The native CEF HUD and its SDK bridge receive gateway service URLs from the desktop engine.
   CEF routes eligible snapshot images when displaying profiles and notifications (`@hud-host`'s
   `nativeProfileImage`, `react-web/src/host.ts`). Sites uses its web service configuration and the
-  snapshot URLs returned by its backend (`apps/ui3/src/play/host.ts` returns them as given).
+  snapshot URLs returned by its backend (`apps/bevy-explorer/src/play/host.ts` returns them as given).
 - The shared UI foundations: `react-web` loads `@dcl/one-ui/foundations.css` in `main.tsx`; `/play`
   does not load them yet (`docs/ui-standards.md`, "Explorer HUD transition").
 - The Shop page and its query cache, each host's `App.tsx`: `react-web` renders the catalogue inside
@@ -51,8 +49,8 @@ The rest of `apps/ui3/src/play` adapts `source/react-web/src` with these changes
   or a sign-out replaces it); `/play` renders its in-world Shop, with the app-wide
   `QueryClientProvider` it uses, until that Shop moves to `react-web`.
 - Tests of the shared HUD live once, in `library/ui/apps/hud` and `library/explorer-core`, and
-  `react-web`'s `pnpm test` runs them; `/play` keeps the tests of its own files, run with `pnpm test` in `apps/ui3` under
-  `tsconfig.play.json`. `?native=1` is not built.
+  `react-web`'s `pnpm test` runs them; `/play` keeps the tests of its own files, run with `pnpm test` in
+  `apps/bevy-explorer/src/play` under its own `tsconfig.json`. `?native=1` is not built.
 - The benchmark's unattended run is not carried. The shared session only knows that a host may
   have an unattended run (`@hud-host`'s `bootMode` and `unattendedRun`); react-web's `host.ts`
   supplies the autopilot's (`?autopilot` read by `lib/bootMode.ts`, the local guest's sign-in, the
@@ -107,7 +105,7 @@ or `python3 tooling/fetch-play.py` (main CI artifact); see the
 
 When the HUD changes: regenerate the bindings and the shared inputs
 (`pnpm --dir rendering/bevy-explorer/source/react-web run gen:shared-inputs`), then run both hosts'
-tests and typechecks (`pnpm test` in react-web and in `apps/ui3`, whose `play-shared`
+tests and typechecks (`pnpm test` in react-web and in `apps/bevy-explorer/src/play`, whose `play-shared`
 project runs the shared HUD against `/play`'s host). Record browser and multiplayer acceptance evidence for the target
 revision in the task report; a matching fingerprint alone does not establish acceptance.
 

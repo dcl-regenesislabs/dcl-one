@@ -14,6 +14,8 @@ WORKFLOW = '.github/workflows/bevy-explorer-ci.yml'
 SOURCE = 'rendering/bevy-explorer/source/'
 SCENES_WORKFLOW = '.github/workflows/bevy-explorer-scenes.yml'
 SCENE_SUITE = 'apps/bevy-explorer/scene-tests.txt'
+# The Sites /play web host. Sites compiles it into its image; no Explorer lane or scene builds it.
+PLAY_HOST = 'apps/bevy-explorer/src/play/'
 SNAPSHOT_SCENES = ('52,-62', '52,-64', '52,-66')
 PRODUCERS = {'web': 'Web engine, HUD and bridge scene', 'headless': 'Headless Smoke'}
 LANES = ('clippy', 'test', 'headless', 'web')
@@ -22,7 +24,11 @@ LANES = ('clippy', 'test', 'headless', 'web')
 HELD_ON_DRAFT = ('test', 'headless')
 ENGINE_LABEL = 'ci:engine'
 NATIVE_JOBS = {'Test Suite (ubuntu-24.04)', 'Test Suite (windows-2025)', 'Test Suite (macos-15)'}
-GATEWAY_HUD_INPUTS = ('apps/ui3/src/play/lib/baseDomain.ts',
+GATEWAY_HUD_INPUTS = (PLAY_HOST + 'lib/baseDomain.ts',
+                      'rendering/bevy-explorer/source/react-web/src/lib/baseDomain.ts',
+                      'rendering/bevy-explorer/source/react-web/src/lib/bootMode.ts',
+                      'rendering/bevy-explorer/source/react-web/src/lib/loopbackHost.ts',
+                      'library/explorer-core/lib/gateway.ts',
                       'library/explorer-core/engine/generated/serviceTable.ts')
 # Sources the web HUD compiles from library/: the ones tooling/play-artifact.py fingerprints with it.
 _ARTIFACT = importlib.util.spec_from_file_location('play_artifact', Path(__file__).with_name('play-artifact.py'))
@@ -57,6 +63,9 @@ IMAGES_INPUTS = (
     'flake.*',
     'rendering/bevy-explorer/source/**',
     'rendering/bevy-explorer/vendor/**',
+    # Sites serves the avatar preview from the same Explorer build (infra/packages/sites.nix), so a
+    # change to its page or crate alone has to rebuild the image too.
+    'rendering/avatar-preview/**',
     'apps/bevy-explorer/build-web.py',
     'apps/bevy-explorer/install-*',
     '.github/workflows/bevy-explorer-ci.yml',
@@ -65,6 +74,7 @@ IMAGES_INPUTS = (
     'tooling/bevy-ci.py',
     'tooling/play-artifact.py',
     'tooling/hud_shared_inputs.py',
+    'tooling/check-local-hashing.mjs',
     'tooling/tests/hud_manifest_fixture.py',
     'tooling/tests/hud_manifest_invalid_cases.json',
     'tooling/tests/check_hud_manifest_nix.py',
@@ -79,6 +89,7 @@ IMAGES_INPUTS = (
     '.cargo/**',
     'apps/sites/**',
     'apps/ui3/**',
+    PLAY_HOST + '**',
     'apps/creator-hub/packages/zip-extract/**',
     'tooling/image-*',
     'tooling/ci-publication.py',
@@ -99,6 +110,7 @@ IMAGES_PACKAGING = (
     'services/catalyst/cast-bot/Cargo.lock', 'rendering/bevy-explorer/patches/client-sdk-rust/**',
     'tooling/patched-sources.py',
     'apps/sites/package.json', 'apps/sites/pnpm-lock.yaml', 'apps/sites/pnpm-workspace.yaml', 'apps/sites/.npmrc',
+    PLAY_HOST + 'package.json', PLAY_HOST + 'pnpm-lock.yaml',
     # The UI gallery Sites serves (infra/packages/ui-gallery.nix) pins library/ui's dependency set.
     'library/ui/package.json', 'library/ui/pnpm-lock.yaml', 'library/ui/pnpm-workspace.yaml',
     'tooling/image-*', 'tooling/ci-publication.py', 'tooling/ci_paths.py', 'tooling/bevy-ci.py',
@@ -129,6 +141,9 @@ RELAY_WAKE_INPUTS = (*RELAY_WAKE_CRATE_DIRS, 'library/protocol/proto/',
                      PATCHES + '/bevy/', SOURCE + 'Cargo.toml', SOURCE + 'Cargo.lock', SOURCE + '.cargo/',
                      '.cargo/', 'apps/bevy-explorer/install-web-tools.py', 'apps/bevy-explorer/install-tools.sh',
                      'tooling/bevy-target-cache.py', 'tooling/bevy-mtimes.py', WORKFLOW, *TOOLS_INPUTS)
+# What the movement scene's checks (job "Movement scene": its type check and unit tests) read: the scene's directory
+# and the workflow. It is not a lane: on main it follows the web lane's baseline.
+MOVEMENT_SCENE_INPUTS = (SOURCE + 'movement-scene/', WORKFLOW)
 # Unknown app inputs remain conservative. Only named integration boundaries narrow work.
 APP_INPUTS = {
     'README.md': (),
@@ -274,7 +289,7 @@ def ensure_commit(sha):
 
 
 def full_selection(reason):
-    return {**dict.fromkeys((*LANES, 'native-matrix', 'scenes', 'relay-wake'), True), 'reason': reason}
+    return {**dict.fromkeys((*LANES, 'native-matrix', 'scenes', 'relay-wake', 'movement-scene'), True), 'reason': reason}
 
 
 def platform_input(path):
@@ -319,7 +334,7 @@ def select(base, head):
         previous, bootstrap = {}, True
     shared_paths = set(shared) | set(previous)
     paths = changed_inputs(base, head, (*INPUTS, *(':(literal)' + path for path in sorted(shared_paths | set(HARNESS_WEB_READS)))))
-    selected = dict.fromkeys((*LANES, 'native-matrix', 'scenes', 'relay-wake'), False)
+    selected = dict.fromkeys((*LANES, 'native-matrix', 'scenes', 'relay-wake', 'movement-scene'), False)
     if bootstrap:
         selected['web'] = True
     for path in paths:
@@ -355,8 +370,9 @@ def select(base, head):
             # build takes a patched source by the revision that Cargo.lock names.
             affected = ('test', 'clippy', 'native-matrix')
         elif path.startswith('infra/gateway/') or path in GATEWAY_HUD_INPUTS:
-            # The Linux Test Suite compares Explorer and HUD routing with the nginx map.
-            affected = ('test',)
+            # Gateway inputs select the Test Suite; shared or Explorer source paths select the web
+            # lane too.
+            affected = ('test', 'web') if path in shared_paths or path.startswith(SOURCE) else ('test',)
         elif path in HARNESS_WEB_READS:
             # The web lane builds and tests these files; the Test Suite runs the harness tests,
             # which read them (the sender the benchmark runner's receiver must accept, the guest's
@@ -382,6 +398,10 @@ def select(base, head):
             # The end-to-end suite drives a built client; its own workflow (bevy-explorer-e2e.yml)
             # checks it and runs it against the web app this workflow built.
             affected = ()
+        elif path.startswith(PLAY_HOST):
+            # Sites compiles the /play web host into its image (IMAGES_INPUTS); the Explorer's
+            # lanes, its web artifact and the scenes do not read it.
+            affected = ()
         elif path.startswith('apps/bevy-explorer/') and path.removeprefix('apps/bevy-explorer/') in APP_INPUTS:
             affected = APP_INPUTS[path.removeprefix('apps/bevy-explorer/')]
         elif path == SOURCE + 'Cargo.lock':
@@ -397,6 +417,8 @@ def select(base, head):
             selected[lane] = True
         if path.startswith(RELAY_WAKE_INPUTS):
             selected['relay-wake'] = True
+        if path.startswith(MOVEMENT_SCENE_INPUTS):
+            selected['movement-scene'] = True
     names = [name for name, enabled in selected.items() if enabled]
     return {**selected, 'base': base,
             'reason': 'Selected: ' + ', '.join(names) if names else 'Inputs unchanged; integrity checks only'}
@@ -417,6 +439,7 @@ def plan(event, base, head, repo):
                 result[lane] = selections[previous][lane]
             result['native-matrix'] = result['test']
             result['relay-wake'] = selections[baselines.get('web')]['relay-wake']
+            result['movement-scene'] = selections[baselines.get('web')]['movement-scene']
             result['reason'] = 'Compared each job with its latest successful main execution'
             return result
         if event not in ('pull_request', 'local'):

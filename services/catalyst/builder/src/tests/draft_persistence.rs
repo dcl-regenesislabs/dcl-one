@@ -1,49 +1,59 @@
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test fixtures use small literal values"
+)]
+
+use crate::access::granted;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::drafts::{CollectionDraft, ItemDraft};
-use crate::items::ItemsComponent;
+use crate::drafts::CollectionDraft;
 use dcl_auth::{hash_bytes_v1, verify_hash};
 
-use super::support::{cleanup, scratch_component, temp_storage, unique};
+use super::support::{
+    cleanup, contents_of, off_chain, on_chain, read_item, save_collection, save_item, saved_item,
+    scratch_component, unique, upload,
+};
 
 const OWNER: &str = "0x1111111111111111111111111111111111111111";
 const OTHER: &str = "0x2222222222222222222222222222222222222222";
 
 #[tokio::test]
-async fn draft_delete_preserves_shared_uploads_and_serializes_with_publication() {
+async fn draft_delete_keeps_an_upload_another_item_names_and_serializes_with_publication() {
     let Some(store) = scratch_component().await else {
         return;
     };
     let collection = Uuid::new_v4();
-    let draft =
-        serde_json::from_value(json!({ "id": collection, "name": "Delete fixture" })).unwrap();
-    store.save_collection_draft(OWNER, &draft).await.unwrap();
-    let mut item: ItemDraft = serde_json::from_value(json!({
-        "id": Uuid::new_v4(), "name": "Delete me", "type": "wearable", "collection_id": collection,
-        "data": { "category": "upper_body" },
-    }))
+    save_collection(
+        &store,
+        OWNER,
+        json!({ "id": collection, "name": "Delete fixture" }),
+    )
+    .await
     .unwrap();
-    store.save_item_draft(OWNER, &item).await.unwrap();
     let bytes = unique("shared model");
-    let files = store
-        .save_item_files(OWNER, item.id, vec![("model.glb".into(), bytes.clone())])
-        .await
-        .unwrap();
-    let deleted_id = item.id;
-    item.id = Uuid::new_v4();
-    item.contents = files.clone();
-    store.save_item_draft(OWNER, &item).await.unwrap();
-    let survivor = store.item_draft(OWNER, item.id).await.unwrap();
+    let hash = hash_bytes_v1(&bytes);
+    let deleted_id = Uuid::new_v4();
+    let mut item = json!({
+        "id": deleted_id, "name": "Delete me", "collection_id": collection,
+        "data": { "category": "upper_body" }, "contents": contents_of(&[("model.glb", &bytes)]),
+    });
+    save_item(&store, OWNER, &item).await.unwrap();
+    upload(&store, OWNER, deleted_id, &[&bytes]).await.unwrap();
+    let survivor_id = Uuid::new_v4();
+    item["id"] = json!(survivor_id);
+    save_item(&store, OWNER, &item).await.unwrap();
+    let survivor = read_item(&store, survivor_id).await.unwrap();
     assert_eq!(
         store
-            .delete_item_draft(OTHER, deleted_id)
+            .delete_item(&granted::change(OTHER, deleted_id))
             .await
             .unwrap_err()
             .status(),
         403
     );
-    let before = store.item_draft(OWNER, deleted_id).await.unwrap();
+    let before = read_item(&store, deleted_id).await.unwrap();
 
     let mut publishing = store.pool().begin().await.unwrap();
     let publisher: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
@@ -55,7 +65,8 @@ async fn draft_delete_preserves_shared_uploads_and_serializes_with_publication()
         .execute(&mut *publishing)
         .await
         .unwrap();
-    let delete = store.delete_item_draft(OWNER, deleted_id);
+    let change = granted::change(OWNER, deleted_id);
+    let delete = store.delete_item(&change);
     tokio::pin!(delete);
     tokio::select! {
         biased;
@@ -71,70 +82,61 @@ async fn draft_delete_preserves_shared_uploads_and_serializes_with_publication()
         }) => assert!(queued, "delete never queued behind the publishing parent"),
     }
     publishing.commit().await.unwrap();
-    assert_eq!(delete.await.unwrap_err().status(), 403);
-    assert_eq!(store.item_draft(OWNER, deleted_id).await.unwrap(), before);
+    assert_eq!(delete.await.unwrap_err().status(), 423);
+    assert_eq!(read_item(&store, deleted_id).await.unwrap(), before);
 
-    sqlx::query(
-        "UPDATE builder.collections SET publication_pending=false, is_published=true WHERE id=$1",
-    )
-    .bind(collection)
-    .execute(store.pool())
-    .await
-    .unwrap();
-    assert_eq!(
-        store
-            .delete_item_draft(OWNER, deleted_id)
-            .await
-            .unwrap_err()
-            .status(),
-        403
-    );
-    sqlx::query("UPDATE builder.collections SET is_published=false WHERE id=$1")
+    sqlx::query("UPDATE builder.collections SET publication_pending=false WHERE id=$1")
         .bind(collection)
         .execute(store.pool())
         .await
         .unwrap();
+    let contract = on_chain(store.pool(), collection, false).await;
+    assert_eq!(
+        store
+            .delete_item(&granted::change(OWNER, deleted_id))
+            .await
+            .unwrap_err()
+            .status(),
+        409
+    );
+    off_chain(store.pool(), &contract).await;
     sqlx::query("UPDATE builder.items SET is_published=true, urn_suffix='0', blockchain_item_id='0' WHERE id=$1")
         .bind(deleted_id).execute(store.pool()).await.unwrap();
     assert_eq!(
         store
-            .delete_item_draft(OWNER, deleted_id)
+            .delete_item(&granted::change(OWNER, deleted_id))
             .await
             .unwrap_err()
             .status(),
-        403
+        409
     );
-    sqlx::query("UPDATE builder.items SET is_published=false WHERE id=$1")
+    sqlx::query("UPDATE builder.items SET is_published=false, urn_suffix=NULL, blockchain_item_id=NULL WHERE id=$1")
         .bind(deleted_id)
         .execute(store.pool())
         .await
         .unwrap();
 
-    store.delete_item_draft(OWNER, deleted_id).await.unwrap();
+    store
+        .delete_item(&granted::change(OWNER, deleted_id))
+        .await
+        .unwrap();
+    assert_eq!(
+        read_item(&store, deleted_id).await.unwrap_err().status(),
+        404
+    );
     assert_eq!(
         store
-            .item_draft(OWNER, deleted_id)
+            .delete_item(&granted::change(OWNER, deleted_id))
             .await
             .unwrap_err()
             .status(),
         404
     );
+    assert_eq!(read_item(&store, survivor_id).await.unwrap(), survivor);
     assert_eq!(
-        store
-            .delete_item_draft(OWNER, deleted_id)
-            .await
-            .unwrap_err()
-            .status(),
-        404
-    );
-    assert_eq!(store.item_draft(OWNER, item.id).await.unwrap(), survivor);
-    assert_eq!(
-        store
-            .uploaded_content(&files["model.glb"])
-            .await
-            .unwrap()
-            .as_deref(),
-        Some(bytes.as_slice())
+        store.uploaded_content(&hash).await.unwrap().as_deref(),
+        Some(bytes.as_slice()),
+        "the upload stays while another item names it"
     );
     let links: i64 =
         sqlx::query_scalar("SELECT count(*) FROM builder.item_contents WHERE item_id=$1")
@@ -143,7 +145,15 @@ async fn draft_delete_preserves_shared_uploads_and_serializes_with_publication()
             .await
             .unwrap();
     assert_eq!(links, 0);
-    cleanup(&store, &[collection], &[files["model.glb"].clone()]).await;
+    store
+        .delete_item(&granted::change(OWNER, survivor_id))
+        .await
+        .unwrap();
+    assert!(
+        !store.uploaded_content_exists(&hash).await.unwrap(),
+        "once no item names it, its upload records go"
+    );
+    cleanup(&store, &[collection], &[hash]).await;
 }
 
 #[tokio::test]
@@ -152,17 +162,34 @@ async fn drafts_and_files_persist_with_owner_and_publication_guards() {
         return;
     };
     let collection = Uuid::new_v4();
-    let draft: CollectionDraft =
-        serde_json::from_value(json!({ "id": collection, "name": "Collection draft" })).unwrap();
-    let saved = store.save_collection_draft(OWNER, &draft).await.unwrap();
-    assert_eq!(saved.name, "Collection draft");
-    assert!(!saved.is_published);
-    assert!(saved.contract_address.is_none());
-    assert!(store.save_collection_draft(OTHER, &draft).await.is_err());
-    assert!(store.collection_drafts(OTHER).await.unwrap().is_empty());
+    let draft = json!({ "id": collection, "name": "Collection draft" });
+    let saved = save_collection(&store, OWNER, draft.clone()).await.unwrap();
+    assert_eq!(saved["name"], "Collection draft");
+    assert_eq!(saved["is_published"], false);
+    assert_eq!(
+        saved["salt"],
+        format!(
+            "{:#x}",
+            crate::collections::contract::salt(&collection.to_string())
+        ),
+        "the salt is computed from the id"
+    );
+    assert!(
+        saved["contract_address"]
+            .as_str()
+            .is_some_and(dcl_auth::is_eth_address)
+    );
+    assert!(save_collection(&store, OTHER, draft.clone()).await.is_err());
     assert!(
         store
-            .collection_drafts(OWNER)
+            .collection_drafts(&granted::wallet(OTHER))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .collection_drafts(&granted::wallet(OWNER))
             .await
             .unwrap()
             .iter()
@@ -170,21 +197,21 @@ async fn drafts_and_files_persist_with_owner_and_publication_guards() {
     );
 
     let id = Uuid::new_v4();
-    let mut item: ItemDraft = serde_json::from_value(json!({
-        "id": id, "name": "My wearable", "collection_id": collection,
-        "type": "wearable", "data": { "category": "upper_body" }, "rarity": "common", "price": "0",
-        "metrics": { "triangles": 42, "meshes": 1 }
-    }))
-    .unwrap();
-    store.save_item_draft(OWNER, &item).await.unwrap();
-    assert!(store.save_item_draft(OTHER, &item).await.is_err());
-    assert!(store.item_draft(OTHER, id).await.is_err());
     let bytes = unique("actual model bytes");
-    let files = store
-        .save_item_files(OWNER, id, vec![("model.glb".into(), bytes.clone())])
-        .await
-        .unwrap();
-    let hash = files["model.glb"].clone();
+    let hash = hash_bytes_v1(&bytes);
+    let metrics = json!({ "meshes": 1, "bodies": 0, "materials": 1, "textures": 0, "triangles": 42, "entities": 1 });
+    let mut item = json!({
+        "id": id, "name": "My wearable", "collection_id": collection,
+        "data": { "category": "upper_body" }, "rarity": "common", "price": "0",
+        "metrics": metrics, "contents": contents_of(&[("model.glb", &bytes)]),
+    });
+    save_item(&store, OWNER, &item).await.unwrap();
+    assert!(save_item(&store, OTHER, &item).await.is_err());
+    assert!(
+        upload(&store, OTHER, id, &[&bytes]).await.is_err(),
+        "only a wallet that may change the item uploads its files"
+    );
+    upload(&store, OWNER, id, &[&bytes]).await.unwrap();
     assert!(verify_hash(&bytes, &hash));
     assert_eq!(
         store.uploaded_content(&hash).await.unwrap().as_deref(),
@@ -203,72 +230,76 @@ async fn drafts_and_files_persist_with_owner_and_publication_guards() {
         (bytes.len(), OWNER),
         "the acceptance record"
     );
-    assert!(
-        store
-            .save_item_files(OTHER, id, vec![("model.glb".into(), unique("overwrite"))])
+    assert_eq!(
+        upload(&store, OWNER, id, &[&unique("not named")])
             .await
-            .is_err()
+            .unwrap_err()
+            .status(),
+        400,
+        "a file the item doesn't name is refused"
     );
-    item.name = "Edited wearable".into();
-    item.metrics = None;
-    item.contents = files;
-    store.save_item_draft(OWNER, &item).await.unwrap();
-    let reopened = ItemsComponent::new(store.pool().clone(), store.blobs.clone())
-        .item_draft(OWNER, id)
-        .await
-        .unwrap();
+    item["name"] = json!("Edited wearable");
+    save_item(&store, OWNER, &item).await.unwrap();
+    let reopened = read_item(&store, id).await.unwrap();
     assert!(
         store
-            .item_drafts(OWNER)
+            .item_drafts(&granted::wallet(OWNER))
             .await
             .unwrap()
             .iter()
             .any(|d| d["id"] == id.to_string()),
         "the draft is listed among the owner's item drafts"
     );
-    assert!(store.item_drafts(OTHER).await.unwrap().is_empty());
-    assert_eq!(reopened["name"], "Edited wearable");
-    assert_eq!(reopened["metrics"], json!({ "triangles": 42, "meshes": 1 }));
     assert!(
-        reopened["created_at"].as_str().unwrap().ends_with("+00:00"),
-        "the draft document keeps the old timestamptz rendering: {}",
+        store
+            .item_drafts(&granted::wallet(OTHER))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(reopened["name"], "Edited wearable");
+    assert_eq!(reopened["metrics"], metrics);
+    assert!(
+        is_iso(reopened["created_at"].as_str().unwrap()),
+        "{}",
         reopened["created_at"]
     );
-    item.metrics = Some(json!({ "triangles": -1 }));
-    assert!(store.save_item_draft(OWNER, &item).await.is_err());
-    item.metrics = None;
+    let mut negative = item.clone();
+    negative["metrics"]["triangles"] = json!(-1);
+    assert_eq!(
+        save_item(&store, OWNER, &negative)
+            .await
+            .unwrap_err()
+            .status(),
+        400
+    );
     assert_eq!(reopened["data"]["category"], "upper_body");
     assert_eq!(reopened["contents"]["model.glb"], hash);
 
-    item.contents
-        .insert("missing.glb".into(), hash_bytes_v1(&unique("not uploaded")));
-    let refused = store.save_item_draft(OWNER, &item).await.unwrap_err();
+    let mut named = item.clone();
+    let never_uploaded = hash_bytes_v1(&unique("not uploaded"));
+    named["contents"]["missing.glb"] = json!(never_uploaded);
+    let saved = saved_item(&store, OWNER, &named).await;
     assert_eq!(
-        refused.status(),
-        400,
-        "a hash this node never accepted is refused by the FK as the old probe did: {refused}"
+        saved["contents"]["missing.glb"], never_uploaded,
+        "an item may name a hash before its file is uploaded"
     );
-    assert_eq!(
-        store.item_draft(OWNER, id).await.unwrap(),
-        reopened,
-        "invalid writes roll back metadata and content links"
-    );
-    item.contents.remove("missing.glb");
-    sqlx::query("UPDATE builder.collections SET is_published=true WHERE id=$1")
-        .bind(collection)
-        .execute(store.pool())
-        .await
-        .unwrap();
-    assert!(store.save_collection_draft(OWNER, &draft).await.is_err());
     assert!(
-        store
-            .save_item_files(OWNER, id, vec![("model.glb".into(), unique("overwrite"))])
+        !store
+            .uploaded_content_exists(&never_uploaded)
             .await
-            .is_err()
+            .unwrap()
     );
-    item.collection_id = None;
-    assert!(
-        store.save_item_draft(OWNER, &item).await.is_err(),
+    save_item(&store, OWNER, &item).await.unwrap();
+    let contract = on_chain(store.pool(), collection, true).await;
+    assert!(save_collection(&store, OWNER, draft.clone()).await.is_err());
+    upload(&store, OWNER, id, &[&bytes])
+        .await
+        .expect("the owner uploads the files an item of a published collection names");
+    item["collection_id"] = json!(null);
+    assert_eq!(
+        save_item(&store, OWNER, &item).await.unwrap_err().status(),
+        409,
         "cannot detach an item to bypass publication protection"
     );
     assert_eq!(
@@ -278,163 +309,257 @@ async fn drafts_and_files_persist_with_owner_and_publication_guards() {
     let linked_id = Uuid::new_v4();
     let provider = "urn:decentraland:matic:collections-thirdparty:example";
     let urn = format!("{provider}:{linked_id}");
-    let mut linked: CollectionDraft =
-        serde_json::from_value(json!({ "id": linked_id, "name": "Linked draft", "urn": urn }))
-            .unwrap();
-    let saved = store.save_collection_draft(OWNER, &linked).await.unwrap();
-    assert_eq!(saved.urn.as_deref(), Some(urn.as_str()));
-    assert_eq!(saved.third_party_id.as_deref(), Some(provider));
-    assert!(!saved.is_published);
-    linked.name = "Renamed linked draft".into();
+    let mut linked = json!({ "id": linked_id, "name": "Linked draft", "urn": urn });
+    let saved = save_collection(&store, OWNER, linked.clone())
+        .await
+        .unwrap();
+    assert_eq!(saved["urn"], urn.as_str());
     assert_eq!(
-        store
-            .save_collection_draft(OWNER, &linked)
-            .await
-            .unwrap()
-            .name,
-        linked.name
+        saved["eth_address"], "",
+        "a third-party collection has no owner"
     );
-    assert!(store.save_collection_draft(OTHER, &linked).await.is_err());
-    linked.urn = None;
-    assert!(store.save_collection_draft(OWNER, &linked).await.is_err());
-    linked.urn = Some(format!(
+    assert_eq!(saved["is_published"], false);
+    linked["name"] = json!("Renamed linked draft");
+    assert_eq!(
+        save_collection(&store, OWNER, linked.clone())
+            .await
+            .unwrap()["name"],
+        "Renamed linked draft"
+    );
+    assert!(
+        save_collection(&store, OTHER, linked.clone())
+            .await
+            .is_err()
+    );
+    linked["urn"] = json!(null);
+    assert!(
+        save_collection(&store, OWNER, linked.clone())
+            .await
+            .is_err()
+    );
+    linked["urn"] = json!(format!(
         "urn:decentraland:matic:collections-thirdparty:other:{linked_id}"
     ));
-    assert!(store.save_collection_draft(OWNER, &linked).await.is_err());
-    assert_eq!(
-        store
-            .collection_by_id(&linked_id)
+    assert!(
+        save_collection(&store, OWNER, linked.clone())
             .await
-            .unwrap()
-            .unwrap()
-            .urn_suffix
-            .as_deref(),
-        Some(urn.as_str())
+            .is_err()
     );
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT urn_suffix FROM builder.collections WHERE id = $1")
+            .bind(linked_id)
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    assert_eq!(stored.as_deref(), Some(urn.as_str()));
+    let mut linked: CollectionDraft = serde_json::from_value(linked).unwrap();
     linked.urn = Some("urn:decentraland:matic:collections-v2:forged".into());
-    assert!(linked.validate(linked_id, OWNER).is_err());
+    assert!(linked.validate(linked_id).is_err());
     linked.urn = Some(format!("{provider}:bad suffix"));
-    assert!(linked.validate(linked_id, OWNER).is_err());
+    assert!(linked.validate(linked_id).is_err());
+    off_chain(store.pool(), &contract).await;
     cleanup(&store, &[collection, linked_id], &[hash]).await;
 }
 
-/// A file found stored is not unlinked between the upload's existence check
-/// and its rows: the upload waits while an unlink batch holds the exclusive
-/// store lock, then stores again what the batch removed.
 #[tokio::test]
-async fn item_files_wait_for_an_unlink_batch_and_store_what_it_removed() {
+async fn an_item_draft_answers_iso_timestamps() {
     let Some(store) = scratch_component().await else {
         return;
     };
     let collection = Uuid::new_v4();
-    let draft =
-        serde_json::from_value(json!({ "id": collection, "name": "Unlink fixture" })).unwrap();
-    store.save_collection_draft(OWNER, &draft).await.unwrap();
-    let item: ItemDraft = serde_json::from_value(json!({
-        "id": Uuid::new_v4(), "name": "Staged elsewhere", "type": "wearable",
-        "collection_id": collection, "data": { "category": "upper_body" },
-    }))
+    let saved = save_collection(
+        &store,
+        OWNER,
+        json!({ "id": collection, "name": "Timestamps" }),
+    )
+    .await
     .unwrap();
-    store.save_item_draft(OWNER, &item).await.unwrap();
-    let bytes = unique("staged model");
-    let hash = hash_bytes_v1(&bytes);
-    store
-        .blobs
-        .store(&hash, bytes.clone().into())
-        .await
-        .unwrap();
-
-    let batch = crate::storage::gc::lock_store_exclusive(store.pool())
-        .await
-        .unwrap();
-    let upload = store.save_item_files(OWNER, item.id, vec![("model.glb".into(), bytes)]);
-    tokio::pin!(upload);
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(300), &mut upload)
-            .await
-            .is_err(),
-        "the upload waits for the unlink batch"
-    );
-    store.blobs.delete_strict(&hash).await.unwrap();
-    batch.commit().await.unwrap();
-    let files = upload.await.unwrap();
-    assert_eq!(files["model.glb"], hash);
-    assert!(
-        store.blobs.exist(&hash).await.unwrap(),
-        "the row names a stored file"
-    );
-    cleanup(&store, &[collection], &[hash]).await;
-}
-
-/// Behind an unlink batch that outlasts the store lock wait, an item file
-/// upload answers 503 and releases the item's row lock.
-#[tokio::test]
-async fn item_files_behind_a_long_unlink_batch_answer_503() {
-    // A database of its own: the held lock would turn other tests' uploads away.
-    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
-        return;
-    };
-    let store = ItemsComponent::new(pool, temp_storage().await);
-    let collection = Uuid::new_v4();
-    let draft =
-        serde_json::from_value(json!({ "id": collection, "name": "Blocked fixture" })).unwrap();
-    store.save_collection_draft(OWNER, &draft).await.unwrap();
-    let item: ItemDraft = serde_json::from_value(json!({
-        "id": Uuid::new_v4(), "name": "Blocked", "type": "wearable",
-        "collection_id": collection, "data": { "category": "upper_body" },
-    }))
-    .unwrap();
-    store.save_item_draft(OWNER, &item).await.unwrap();
-    let bytes = unique("blocked model");
-    let hash = hash_bytes_v1(&bytes);
-
-    let batch = crate::storage::gc::lock_store_exclusive(store.pool())
-        .await
-        .unwrap();
-    let upload = store.save_item_files(OWNER, item.id, vec![("model.glb".into(), bytes)]);
-    let answered = tokio::time::timeout(std::time::Duration::from_secs(10), upload)
-        .await
-        .expect("bounded wait");
-    batch.commit().await.unwrap();
-    assert_eq!(answered.err().map(|e| e.status()), Some(503));
-    assert!(
-        !store.blobs.exist(&hash).await.unwrap(),
-        "nothing was stored"
-    );
-    cleanup(&store, &[collection], &[hash]).await;
-}
-
-#[tokio::test]
-async fn collection_item_totals_survive_empty_offsets_and_name_filters() {
-    let Some(store) = scratch_component().await else {
-        return;
-    };
-    let collection = Uuid::new_v4();
-    let draft = serde_json::from_value(json!({"id":collection,"name":"Query fixture"})).unwrap();
-    store.save_collection_draft(OWNER, &draft).await.unwrap();
-    for status in ["pending", "approved", "rejected"] {
-        let item: ItemDraft = serde_json::from_value(json!({"id":Uuid::new_v4(),"name":"Query hat","type":"wearable","collection_id":collection,"data":{"category":"upper_body"}})).unwrap();
-        store.save_item_draft(OWNER, &item).await.unwrap();
-        store
-            .set_item_curation_status(&collection, &item.id, status)
-            .await
-            .unwrap();
-    }
-    for (name, expected) in [(None, 3), (Some("hat"), 3), (Some("absent"), 0)] {
-        for page in [1, 100] {
-            let query = crate::items::ItemQuery {
-                name: name.map(str::to_string),
-                page: Some(page),
-                limit: Some(1),
-                ..Default::default()
-            };
-            let (rows, total) = store
-                .items_for_collection(&collection, &query)
-                .await
-                .unwrap();
-            assert_eq!(total, expected);
-            assert_eq!(rows.len(), if page == 1 && expected > 0 { 1 } else { 0 });
+    let item_id = Uuid::new_v4();
+    let written = saved_item(
+        &store,
+        OWNER,
+        &json!({
+            "id": item_id, "name": "Stamped", "collection_id": collection,
+            "data": { "category": "upper_body" },
+        }),
+    )
+    .await;
+    let read = read_item(&store, item_id).await.unwrap();
+    for (what, body) in [
+        ("collection", &saved),
+        ("saved item", &written),
+        ("read item", &read),
+    ] {
+        for field in ["created_at", "updated_at"] {
+            let value = body[field].as_str().unwrap_or_default();
+            assert!(is_iso(value), "{what} {field}: {}", body[field]);
         }
     }
     cleanup(&store, &[collection], &[]).await;
+}
+
+fn is_iso(value: &str) -> bool {
+    chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.3fZ").is_ok()
+        && value.len() == "2026-01-01T00:00:00.000Z".len()
+}
+
+#[tokio::test]
+async fn a_name_another_save_is_claiming_is_refused_once_that_save_commits() {
+    let Some(store) = scratch_component().await else {
+        return;
+    };
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    let name = format!("Claimed {}", &first.simple().to_string()[..8]);
+    let mut claim = store.pool().begin().await.unwrap();
+    let claimer = super::support::backend_pid(&mut claim).await;
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('builder.collections name:' || lower($1), 0))",
+    )
+    .bind(&name)
+        .execute(&mut *claim)
+        .await
+        .unwrap();
+    let waiting = {
+        let pool = store.pool().clone();
+        let name = name.to_uppercase();
+        tokio::spawn(async move {
+            let store =
+                crate::items::ItemsComponent::new(pool, super::support::temp_storage().await);
+            save_collection(&store, OTHER, json!({ "id": second, "name": name })).await
+        })
+    };
+    assert!(
+        super::support::blocked_by(store.pool(), claimer, 1).await && !waiting.is_finished(),
+        "the second save waits for the name"
+    );
+    sqlx::query("INSERT INTO builder.collections (id, name, eth_address) VALUES ($1, $2, $3)")
+        .bind(first)
+        .bind(&name)
+        .bind(OWNER)
+        .execute(&mut *claim)
+        .await
+        .unwrap();
+    claim.commit().await.unwrap();
+    let refused = waiting.await.unwrap().unwrap_err();
+    assert_eq!(
+        (refused.status(), refused.to_string().as_str()),
+        (409, "Name already in use")
+    );
+    cleanup(&store, &[first, second], &[]).await;
+}
+
+#[tokio::test]
+async fn a_submitted_third_party_collection_keeps_its_urn_but_takes_other_edits() {
+    let Some(store) = scratch_component().await else {
+        return;
+    };
+    let id = Uuid::new_v4();
+    let provider = format!(
+        "urn:decentraland:matic:collections-thirdparty:kept{}",
+        &id.simple().to_string()[..8]
+    );
+    let urn = format!("{provider}:hats");
+    save_collection(
+        &store,
+        OWNER,
+        json!({ "id": id, "name": "Kept", "urn": urn }),
+    )
+    .await
+    .unwrap();
+    let item = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO builder.items (id, collection_id, eth_address, name, type) VALUES ($1, $2, $3, 'Hat', 'wearable')",
+    )
+    .bind(item)
+    .bind(id)
+    .bind(OWNER)
+    .execute(store.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO builder.item_curations (id, item_id, status, content_hash) VALUES ($1, $2, 'pending', repeat('ab', 32))",
+    )
+    .bind(Uuid::new_v4())
+    .bind(item)
+    .execute(store.pool())
+    .await
+    .unwrap();
+    let renamed = save_collection(
+        &store,
+        OWNER,
+        json!({ "id": id, "name": "Renamed", "urn": urn }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(renamed["name"], "Renamed");
+    let moved = save_collection(
+        &store,
+        OWNER,
+        json!({ "id": id, "name": "Renamed", "urn": format!("{provider}:caps") }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        (moved.status(), moved.to_string().as_str()),
+        (
+            409,
+            "The third party collection already has published items. It can't be updated or inserted."
+        )
+    );
+    cleanup(&store, &[id], &[]).await;
+}
+
+#[tokio::test]
+async fn a_provider_links_a_contract_to_one_collection_and_never_unlinks_it() {
+    let Some(store) = scratch_component().await else {
+        return;
+    };
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    let provider = format!(
+        "urn:decentraland:matic:collections-thirdparty:linked{}",
+        &first.simple().to_string()[..8]
+    );
+    let linked = |id: Uuid, suffix: &str, address: Option<&str>| {
+        json!({ "id": id, "name": format!("Linked {suffix}"), "urn": format!("{provider}:{suffix}"),
+            "linked_contract_address": address, "linked_contract_network": address.map(|_| "mainnet") })
+    };
+    let contract = format!("0x{}", "Ab".repeat(20));
+    save_collection(&store, OWNER, linked(first, "one", Some(&contract)))
+        .await
+        .unwrap();
+    let taken = save_collection(&store, OWNER, linked(second, "two", Some(&contract)))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (taken.status(), taken.to_string().as_str()),
+        (
+            200,
+            "duplicate key value violates unique constraint \"linkedContract_linkedNetwork_thirdPartyId_unique\""
+        )
+    );
+    let cleared = save_collection(&store, OWNER, linked(first, "one", None))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (cleared.status(), cleared.to_string().as_str()),
+        (
+            200,
+            "Columns linked_contract_address, linked_contract_network cannot be set to null if they were previously not null"
+        )
+    );
+    let kept: (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT linked_contract_address, linked_contract_network FROM builder.collections WHERE id = $1",
+    )
+    .bind(first)
+    .fetch_one(store.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        kept,
+        (Some(contract.to_lowercase()), Some("mainnet".into()))
+    );
+    save_collection(&store, OWNER, linked(second, "two", None))
+        .await
+        .unwrap();
+    cleanup(&store, &[first, second], &[]).await;
 }

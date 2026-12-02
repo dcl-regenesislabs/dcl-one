@@ -161,6 +161,12 @@ impl Rig {
         ));
         let storage = Arc::new(Storage::from_config(&dir).await.unwrap());
         storage.store(&corpus.hash, blob.clone()).await.unwrap();
+        storage
+            .item_files()
+            .unwrap()
+            .store(&corpus.hash, blob.clone())
+            .await
+            .unwrap();
 
         let content = Arc::new(crate::content::ContentState::new(
             pool.clone(),
@@ -173,8 +179,10 @@ impl Rig {
                 storage.clone(),
                 storage.denylist().clone(),
                 crate::http::Outbound::for_tests(),
+                crate::http::Outbound::for_tests(),
                 None,
                 None,
+                std::sync::Arc::default(),
                 crate::builder::Settings::default(),
             )
             .unwrap(),
@@ -238,7 +246,36 @@ impl Rig {
             "INSERT INTO builder.uploaded_contents (hash, size, uploaded_by) VALUES ($1, $2, $3)",
         )
         .bind(&corpus.hash)
-        .bind(blob.len() as i64)
+        .bind(i64::try_from(blob.len()).unwrap())
+        .bind(&user)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO builder.collections (id, name, eth_address, contract_address) VALUES ($1, 'served routes', $2, $3)",
+        )
+        .bind(corpus.community)
+        .bind(&user)
+        .bind(format!("0x{}", corpus.community.simple().to_string()[..20].repeat(2)))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let item = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO builder.items (id, collection_id, eth_address, name, type, blockchain_item_id) \
+             VALUES ($1, $2, $3, 'served routes', 'wearable', '0')",
+        )
+        .bind(item)
+        .bind(corpus.community)
+        .bind(&user)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO builder.item_contents (item_id, file, hash, named_by) VALUES ($1, 'model.glb', $2, $3)",
+        )
+        .bind(item)
+        .bind(&corpus.hash)
         .bind(&user)
         .execute(&pool)
         .await
@@ -365,6 +402,16 @@ impl Rig {
             .execute(&self.pool)
             .await
             .unwrap();
+        sqlx::query("DELETE FROM builder.items WHERE collection_id = $1")
+            .bind(corpus.community)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM builder.collections WHERE id = $1")
+            .bind(corpus.community)
+            .execute(&self.pool)
+            .await
+            .unwrap();
         sqlx::query("DELETE FROM builder.uploaded_contents WHERE hash = $1")
             .bind(&corpus.hash)
             .execute(&self.pool)
@@ -414,11 +461,6 @@ fn blob_routes(corpus: &Corpus) -> Vec<(&'static str, &'static str, String)> {
             "builder",
             "/builder-api",
             format!("/builder-api/v1/storage/contents/{hash}"),
-        ),
-        (
-            "builder",
-            "/builder-api",
-            format!("/builder-api/contents/{hash}"),
         ),
         (
             "camera_reel",

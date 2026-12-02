@@ -22,6 +22,7 @@ pub async fn get_pointer_changes(
 ) -> AppResult<impl IntoResponse> {
     let query_string = request.uri().query().unwrap_or("").to_string();
     let cache_key = format!("pc:{}", normalize_query_string(&query_string));
+    let cache_key = state.cache_epoch.key(&cache_key);
     let state_in_fetch = state.clone();
     let body = state
         .deployments_cache
@@ -136,6 +137,10 @@ async fn fetch_pointer_changes(state: &SharedState, query_string: &str) -> AppRe
     .map_err(|e| AppError::Internal(e.to_string()))
 }
 
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,5 +411,171 @@ mod tests {
         assert_eq!(desc, expected);
 
         sqlx::query(wipe).execute(&pool).await.unwrap();
+    }
+
+    /// The `test-pchorizon-` ids of a page and its `moreData`.
+    async fn horizon_page(router: axum::Router, query: &str) -> (Vec<String>, bool) {
+        let body = get(router, &format!("/pointer-changes?{query}")).await;
+        let ids = body["deltas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|d| d["entityId"].as_str())
+            .filter(|id| id.starts_with("test-pchorizon-"))
+            .map(str::to_owned)
+            .collect();
+        (ids, body["pagination"]["moreData"].as_bool().unwrap())
+    }
+
+    /// Needs Postgres (an isolated database: another test's open transaction
+    /// would move the horizon). A writer holds the store lock and has stamped
+    /// its row with its start; a row committed after it, stamped later, is
+    /// withheld until the writer ends, so a reader paging by `local_timestamp`
+    /// that resumes from the newest row it saw (`from` + `lastId`, as the sync
+    /// client does) still gets the writer's row. The cap applies to an
+    /// `entity_timestamp` page too, but that order carries no such guarantee:
+    /// the signer sets the entity timestamp, so a row can land behind a cursor
+    /// on it at any time.
+    #[tokio::test]
+    async fn local_timestamp_paging_waits_for_an_open_writer() {
+        use crate::tests::support::TestNode;
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            eprintln!("skipping: CATALYST_TEST_DATABASE_URL not set");
+            return;
+        };
+        let node =
+            TestNode::with_pool_settings("pchorizon", pool.clone(), crate::Settings::for_tests())
+                .await;
+        let insert = "INSERT INTO content.deployments
+                (deployer_address, version, entity_type, entity_id, entity_timestamp,
+                 entity_pointers, local_timestamp, auth_chain)
+             VALUES ('0x0', 'v3', 'scene', $1, to_timestamp(1700000000), ARRAY[$1], now(), '[]')";
+        seed(&pool, "test-pchorizon-before", 1_700_000_000_000).await;
+
+        let mut writer = pool.begin().await.unwrap();
+        crate::storage::gc::lock_store_shared(&mut writer)
+            .await
+            .unwrap();
+        sqlx::query(insert)
+            .bind("test-pchorizon-held")
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        sqlx::query(insert)
+            .bind("test-pchorizon-after")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let from = "from=1699999999000";
+        let asc = format!("sortingOrder=ASC&sortingField=local_timestamp&{from}");
+        let by_entity = format!("sortingOrder=ASC&sortingField=entity_timestamp&{from}");
+        for query in [asc.as_str(), from, by_entity.as_str()] {
+            let (ids, more) = horizon_page(node.router(), &format!("{query}&limit=1")).await;
+            assert_eq!(ids, ["test-pchorizon-before"], "{query}");
+            assert!(!more, "{query}: nothing past the horizon is announced");
+        }
+
+        // The reader's cursor: the newest row it saw.
+        writer.commit().await.unwrap();
+        let resume = "sortingOrder=ASC&sortingField=local_timestamp&from=1700000000000\
+                      &lastId=test-pchorizon-before&limit=10";
+        let (ids, more) = horizon_page(node.router(), resume).await;
+        assert_eq!(ids, ["test-pchorizon-held", "test-pchorizon-after"]);
+        assert!(!more);
+        let (ids, _) = horizon_page(node.router(), &format!("{from}&limit=10")).await;
+        assert_eq!(
+            ids,
+            [
+                "test-pchorizon-after",
+                "test-pchorizon-held",
+                "test-pchorizon-before"
+            ]
+        );
+    }
+
+    /// The `test-pchnext-` ids met following `next` links from `query`.
+    async fn walk_next(router: axum::Router, query: &str) -> Vec<String> {
+        let mut uri = format!("/pointer-changes?{query}");
+        let mut seen = Vec::new();
+        for _ in 0..10 {
+            let body = get(router.clone(), &uri).await;
+            seen.extend(
+                body["deltas"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|d| d["entityId"].as_str())
+                    .filter(|id| id.starts_with("test-pchnext-"))
+                    .map(str::to_owned),
+            );
+            match body["pagination"]["next"].as_str() {
+                Some(next) => uri = format!("/pointer-changes{next}"),
+                None => return seen,
+            }
+        }
+        panic!("next links never ended; seen {seen:?}");
+    }
+
+    /// Needs Postgres (an isolated database). A reader walks the descending
+    /// `next` links while a writer is open: the walk ends at the horizon, with
+    /// the rows committed after the writer started left out. Its next walk,
+    /// from the newest row it saw, returns the writer's row and those later
+    /// ones once the writer commits, so the two walks together hold every row.
+    #[tokio::test]
+    async fn next_links_resume_past_a_held_back_page_once_the_writer_commits() {
+        use crate::tests::support::TestNode;
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            eprintln!("skipping: CATALYST_TEST_DATABASE_URL not set");
+            return;
+        };
+        let node =
+            TestNode::with_pool_settings("pchnext", pool.clone(), crate::Settings::for_tests())
+                .await;
+        const TS: i64 = 1_700_000_000_000;
+        for (offset, id) in [(0, "b1"), (1, "b2"), (2, "b3")] {
+            seed(&pool, &format!("test-pchnext-{id}"), TS + offset).await;
+        }
+        let insert = "INSERT INTO content.deployments
+                (deployer_address, version, entity_type, entity_id, entity_timestamp,
+                 entity_pointers, local_timestamp, auth_chain)
+             VALUES ('0x0', 'v3', 'scene', $1, to_timestamp(1700000000), ARRAY[$1], now(), '[]')";
+        let mut writer = pool.begin().await.unwrap();
+        crate::storage::gc::lock_store_shared(&mut writer)
+            .await
+            .unwrap();
+        sqlx::query(insert)
+            .bind("test-pchnext-held")
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+        for id in ["a1", "a2"] {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            sqlx::query(insert)
+                .bind(format!("test-pchnext-{id}"))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+
+        let first = walk_next(node.router(), &format!("from={TS}&limit=2")).await;
+        assert_eq!(
+            first,
+            ["test-pchnext-b3", "test-pchnext-b2", "test-pchnext-b1"]
+        );
+
+        writer.commit().await.unwrap();
+        let newest = TS + 2;
+        let second = walk_next(node.router(), &format!("from={newest}&limit=2")).await;
+        assert_eq!(
+            second,
+            [
+                "test-pchnext-a2",
+                "test-pchnext-a1",
+                "test-pchnext-held",
+                "test-pchnext-b3"
+            ]
+        );
     }
 }

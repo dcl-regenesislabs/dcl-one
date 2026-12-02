@@ -69,50 +69,30 @@ pub(crate) mod support {
     }
 
     /// A schema-applied database of its own, for tests that own singleton
-    /// rows; `None` (skip) without CATALYST_TEST_DATABASE_URL.
+    /// rows; `None` (skip) without CATALYST_TEST_DATABASE_URL. It is a
+    /// [`crate::db::scratch::OwnedDatabase`] (`catalyst_test_lib_<pid>_<tag>_*`),
+    /// so a test that panics or is killed before [`OwnDb::drop`] leaves it to
+    /// the next test process's sweep.
     pub struct OwnDb {
         pub pool: sqlx::PgPool,
-        admin: sqlx::PgPool,
-        name: String,
+        db: crate::db::scratch::OwnedDatabase,
     }
 
     impl OwnDb {
         pub async fn create(tag: &str) -> Option<Self> {
-            use sqlx::postgres::PgConnectOptions;
-            let base = std::env::var("CATALYST_TEST_DATABASE_URL").ok()?;
-            let opts: PgConnectOptions = base.parse().unwrap();
-            let admin = PgPoolOptions::new()
-                .max_connections(1)
-                .connect_with(opts.database("postgres"))
-                .await
-                .unwrap();
-            let name = format!(
-                "catalyst_z_{tag}_{}",
-                &uuid::Uuid::new_v4().simple().to_string()[..12]
-            );
-            crate::db::scratch::create_database_with_schema(&admin, &name).await;
-            let mut url = url::Url::parse(&base).unwrap();
-            url.set_path(&format!("/{name}"));
-            let pool = crate::db::connect_pool(
-                url.as_str(),
-                &crate::db::PoolSettings {
-                    max_connections: 4,
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-            Some(Self { pool, admin, name })
+            let db =
+                crate::db::scratch::OwnedDatabase::new(tag, crate::db::scratch::Schema::Full, 4)
+                    .await?;
+            Some(Self {
+                pool: db.pool.clone(),
+                db,
+            })
         }
 
+        /// Closes the pool, every clone of it included, and drops the
+        /// database.
         pub async fn drop(self) {
-            self.pool.close().await;
-            let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
-                "DROP DATABASE \"{}\" WITH (FORCE)",
-                self.name
-            )))
-            .execute(&self.admin)
-            .await;
+            self.db.drop().await;
         }
     }
 
@@ -2240,7 +2220,7 @@ mod data_plane_shared_types {
         assert!(!DataWrites::is_gated(&Method::POST, "/v1/payments/verify"));
         assert!(
             !DataWrites::is_gated(&Method::POST, "/v1/admin/relayer/toggle"),
-            "process-local relayer controls stay open, behind their bearer"
+            "relayer operator controls stay open, behind their bearer"
         );
         assert!(!DataWrites::is_gated(
             &Method::POST,
@@ -2339,6 +2319,58 @@ async fn polygon_mainnet_walks_use_the_polygon_endpoint_if_no_chain_137_override
         sepolia.polygon_mainnet_rpc_url(),
         None,
         "off mainnet RPC_ENDPOINT_POLYGON is another chain"
+    );
+}
+
+/// The committee index is walked, and the Builder's curation console reads a
+/// missing publication as this deployment's own lag, only where its job runs:
+/// the switch on a node serving mainnet Polygon with a Polygon mainnet RPC.
+#[tokio::test]
+async fn the_committee_is_walked_only_where_its_job_can_run() {
+    let state = |network: &str, committee: bool, polygon: Option<&str>| {
+        let mut s = Settings::for_tests();
+        s.eth_network = network.to_string();
+        s.polygon_rpc_url = polygon.map(str::to_string);
+        s.market.indexes.committee_enabled = committee;
+        if network == "sepolia" {
+            s.market.indexes.chain_id_ethereum = 11_155_111;
+            s.market.indexes.chain_id_matic = 80_002;
+        }
+        support::state_without_db_settings(s)
+    };
+    let rpc = Some("https://polygon.example/");
+    assert!(state("mainnet", true, rpc).walks_committee());
+    assert!(
+        !state("mainnet", true, None).walks_committee(),
+        "no Polygon RPC: the job is not scheduled"
+    );
+    assert!(!state("mainnet", false, rpc).walks_committee());
+    assert!(
+        !state("sepolia", true, rpc).walks_committee(),
+        "a testnet schedules no committee walk"
+    );
+    // Without the RPC nothing is scheduled, but the cursor stays monitored
+    // (its URL unset): the misconfiguration is an alertable gap.
+    use super::chain_walk::{ChainNet, INDEXER_COMMITTEE};
+    let missing = state("mainnet", true, None);
+    assert!(
+        super::chain_jobs::projections(&missing, ChainNet::Matic, Some(false))
+            .iter()
+            .all(|job| !job.lease.starts_with("committee-index")),
+        "no committee job without an RPC"
+    );
+    let monitored = super::chain_jobs::expected_cursors(&missing, ChainNet::Matic, Some(false));
+    assert!(
+        monitored
+            .iter()
+            .any(|(index, url)| index.indexer() == INDEXER_COMMITTEE && url.is_none()),
+        "the committee cursor is monitored with no URL"
+    );
+    let walked = state("mainnet", true, rpc);
+    assert!(
+        super::chain_jobs::projections(&walked, ChainNet::Matic, Some(false))
+            .iter()
+            .any(|job| job.lease.starts_with("committee-index"))
     );
 }
 

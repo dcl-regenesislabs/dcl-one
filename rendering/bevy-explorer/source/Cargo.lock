@@ -1360,6 +1360,7 @@ dependencies = [
  "scene_runner",
  "serde_json",
  "system_bridge",
+ "test_logging",
  "thiserror 2.0.18",
  "tokio",
  "urlencoding",
@@ -7904,6 +7905,7 @@ dependencies = [
  "bevy",
  "common",
  "dcl_component",
+ "test_logging",
  "tokio",
  "wasm-bindgen-test",
 ]
@@ -10578,6 +10580,7 @@ version = "0.1.0"
 dependencies = [
  "alloy-core",
  "anyhow",
+ "base64 0.22.1",
  "bevy",
  "bevy_console",
  "bevy_dui",
@@ -10600,6 +10603,7 @@ dependencies = [
  "scene_runner",
  "serde",
  "serde_json",
+ "sha2",
  "system_bridge",
  "tokio",
  "ui_core",
@@ -11069,7 +11073,6 @@ dependencies = [
  "itertools 0.14.0",
  "multihash-codetable",
  "nalgebra",
- "once_cell",
  "petgraph 0.7.1",
  "platform",
  "prost 0.11.9",
@@ -11082,6 +11085,7 @@ dependencies = [
  "spin_sleep",
  "swash",
  "system_bridge",
+ "test_logging",
  "tokio",
  "ttf-parser 0.21.1",
  "ui_core",
@@ -12353,6 +12357,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "test_logging"
+version = "0.1.0"
+dependencies = [
+ "bevy",
 ]
 
 [[package]]

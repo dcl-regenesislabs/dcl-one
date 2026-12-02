@@ -9,6 +9,14 @@
 //! dropped at the end; the profile contract runs on the process's scratch
 //! database. Both skip without the variable.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -479,6 +487,27 @@ async fn serve_unsynced_takes_deploys_only_with_no_sync_source() {
                 "{source:?}"
             );
         }
+    }
+}
+
+/// Only a node serving unsynced with no `SYNC_SOURCE` (an island or a
+/// journey node) holds the whole of its content: a sync leader, a follower and
+/// an unsynced copy of a peer do not.
+#[test]
+fn only_an_unsynced_node_with_no_source_is_its_own_content_authority() {
+    for (source, own) in [
+        (None, false),
+        (Some("https://peer.example/content"), false),
+        (Some(""), true),
+    ] {
+        let mut argv = vec!["x", "--database-url", "postgres:///c", "--serve-unsynced"];
+        argv.extend(source.map(|s| ["--sync-source", s]).into_iter().flatten());
+        let config = crate::config::Config::parse_for_tests(&argv).unwrap();
+        let status = crate::SyncStatus::default();
+        status.set_authority(true);
+        assert!(!status.is_own_content_authority(), "{source:?}");
+        crate::sync::worker::serve_unsynced(&config, &status);
+        assert_eq!(status.is_own_content_authority(), own, "{source:?}");
     }
 }
 

@@ -142,7 +142,7 @@ describe("a Shop page's head", () => {
     tags.filter((t) => ("property" in t && t.property === key) || ("name" in t && t.name === key)).map((t) => (t as { content: string }).content);
   const data = (page: "itemDetail" | "tokenDetail" | "overview" | "cart", seo: object) => ({ page, seo: { description: "A hat.", noindex: false, ...seo }, queries: [] });
 
-  it("an item with a thumbnail is a small product card under the Shop's name, canonical to the item", () => {
+  it("an item with a thumbnail is a small product card under Decentraland's site name, canonical to the item", () => {
     const canonical = `https://dcl.test/shop/item/${C}/7`;
     const tags = shopMeta("itemDetail")({ loaderData: data("itemDetail", { title: "Pirate Hat", image: "https://img.test/7.png", canonical }), matches });
     expect(tags[0]).toEqual({ title: "Pirate Hat | Decentraland Shop" });
@@ -156,7 +156,7 @@ describe("a Shop page's head", () => {
     expect(content(tags, "twitter:site")).toEqual(["@decentraland"]);
     expect(content(tags, "twitter:creator")).toEqual(["@decentraland"]);
     expect(content(tags, "og:type")).toEqual(["product"]);
-    expect(content(tags, "og:site_name")).toEqual(["Decentraland Shop"]);
+    expect(content(tags, "og:site_name")).toEqual(["Decentraland"]);
     expect(content(tags, "og:locale")).toEqual(["en_US"]);
     expect(content(tags, "og:url")).toEqual([canonical]);
     expect(tags).toContainEqual({ tagName: "link", rel: "canonical", href: canonical });
@@ -170,6 +170,19 @@ describe("a Shop page's head", () => {
       expect(content(tags, "og:image")).toEqual([DEFAULT_SOCIAL_IMAGE]);
       expect(content(tags, "twitter:card")).toEqual(["summary_large_image"]);
       expect(content(tags, "og:type")).toEqual(["product"]);
+      expect(content(tags, "og:site_name")).toEqual(["Decentraland"]);
+    }
+  });
+
+  it("an item or token without loader data still carries Decentraland's site name", () => {
+    for (const page of ["itemDetail", "tokenDetail"] as const) {
+      expect(content(shopMeta(page)({ loaderData: null, matches }), "og:site_name")).toEqual(["Decentraland"]);
+    }
+  });
+
+  it("every page other than an item or a token keeps the Shop's own site name", () => {
+    for (const page of ["overview", "items", "cart", "event"] as const) {
+      expect(content(shopMeta(page)({ loaderData: null, matches }), "og:site_name")).toEqual(["Decentraland Shop"]);
     }
   });
 

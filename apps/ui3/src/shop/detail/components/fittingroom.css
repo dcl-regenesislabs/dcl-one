@@ -1,5 +1,9 @@
 /* from: shop@94584a5c:app/src/components/FittingRoom/FittingRoom.styles.ts */
+.shop-fitting-modal {
+  width: min(880px, calc(100vw - var(--dcl-space-32)));
+}
 .shop-fitting {
+  text-align: start;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
   gap: 20px;

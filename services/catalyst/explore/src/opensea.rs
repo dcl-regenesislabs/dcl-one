@@ -224,6 +224,9 @@ struct Found {
     animation: Value,
     metadata_url: Value,
     standard: &'static str,
+    /// Built without a fact this node could not read (a LAND's data
+    /// document): served, never stored.
+    provisional: bool,
 }
 
 fn render(req: &NftRequest, f: Found) -> String {
@@ -322,7 +325,10 @@ pub fn decode_abi_string(hex_result: Option<&str>) -> Option<String> {
         let end = at.checked_add(32)?;
         let w = raw.get(at..end)?;
         let v = U256::from_be_slice(w);
-        (v.bit_len() <= 48).then(|| v.to::<u64>() as usize)
+        if v.bit_len() > 48 {
+            return None;
+        }
+        usize::try_from(v.to::<u64>()).ok()
     };
     let off = word(0)?;
     let len = word(off).unwrap_or(0);
@@ -446,20 +452,31 @@ async fn local(state: &Shared, req: &NftRequest) -> anyhow::Result<Option<Found>
         let Some(grid) = state.map.snapshot() else {
             return Ok(None);
         };
-        let nft = if req.contract == s.land_contract_address {
-            meta::decode_land_token_id(&req.id)
-                .and_then(|(x, y)| meta::parcel_nft(state, &grid, x, y))
+        let (nft, provisional) = if req.contract == s.land_contract_address {
+            let Some((x, y)) = meta::decode_land_token_id(&req.id) else {
+                return Ok(None);
+            };
+            match meta::parcel_nft(state, &grid, x, y).await {
+                Some((nft, read)) => (Some(nft), !read),
+                None => (None, false),
+            }
         } else {
-            meta::estate_nft(state, &grid, &req.id)
+            (meta::estate_nft(state, &grid, &req.id), false)
         };
         return Ok(nft.map(|n| Found {
             name: Value::String(n.name),
+            description: if n.description.is_empty() {
+                Value::Null
+            } else {
+                Value::String(n.description)
+            },
             image: Value::String(n.image),
             metadata_url: Value::String(format!(
                 "{}/api/v2/contracts/{}/tokens/{}",
                 s.public_url, req.contract, req.id
             )),
             standard: "erc721",
+            provisional,
             ..Found::default()
         }));
     }
@@ -554,6 +571,7 @@ async fn on_chain(state: &Shared, req: &NftRequest) -> Option<Found> {
         animation: to_http(meta.get("animation_url"), &gw),
         metadata_url: to_http(Some(&Value::String(uri.clone())), &gw),
         standard,
+        provisional: false,
     })
 }
 
@@ -576,18 +594,32 @@ impl Source {
     }
 }
 
-/// The resolver alone (no cache, no fallback): the rendered envelope and
-/// the leg that produced it, `Ok(None)` for "NFT not found".
-pub async fn resolve(state: &Shared, req: &NftRequest) -> anyhow::Result<Option<(String, Source)>> {
+/// What the resolver answered: the rendered envelope, the leg that
+/// produced it, and whether it may be stored.
+pub struct Resolved {
+    pub document: String,
+    pub source: Source,
+    /// `false` for an answer built without a fact this node could not read.
+    pub cacheable: bool,
+}
+
+/// The resolver alone (no cache, no fallback), `Ok(None)` for "NFT not
+/// found".
+pub async fn resolve(state: &Shared, req: &NftRequest) -> anyhow::Result<Option<Resolved>> {
+    let resolved = |found: Found, source| Resolved {
+        cacheable: !found.provisional,
+        document: render(req, found),
+        source,
+    };
     if let Some(found) = local(state, req).await? {
-        return Ok(Some((render(req, found), Source::Local)));
+        return Ok(Some(resolved(found, Source::Local)));
     }
     if let Some(found) = cryptokitty(state, req).await {
-        return Ok(Some((render(req, found), Source::CryptoKitties)));
+        return Ok(Some(resolved(found, Source::CryptoKitties)));
     }
     Ok(on_chain(state, req)
         .await
-        .map(|found| (render(req, found), Source::Chain)))
+        .map(|found| resolved(found, Source::Chain)))
 }
 
 struct Cached {
@@ -754,11 +786,16 @@ pub async fn answer(state: &Shared, req: &NftRequest, now: NaiveDateTime) -> Res
             return json_response(StatusCode::OK, c.document);
         }
         let resolved = resolve(state, req).await;
-        if let Ok(Some((doc, source))) = &resolved {
-            if let Err(e) = write_cache(&state.pool, req, doc, *source).await {
+        if let Ok(Some(r)) = &resolved {
+            if !r.cacheable {
+                // A stored answer, even stale, was built from every fact.
+                let doc = cached.as_ref().map_or(&r.document, |c| &c.document);
+                return json_response(StatusCode::OK, doc.clone());
+            }
+            if let Err(e) = write_cache(&state.pool, req, &r.document, r.source).await {
                 tracing::warn!(error = %e, "writing explore.opensea_nft");
             }
-            return json_response(StatusCode::OK, doc.clone());
+            return json_response(StatusCode::OK, r.document.clone());
         }
         if let Err(e) = &resolved {
             tracing::warn!(error = %format!("{e:#}"), key = %key, "the OpenSea resolver failed");

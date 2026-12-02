@@ -22,6 +22,7 @@ not JSON fails: nothing is published unscanned.
 import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -46,6 +47,10 @@ GALLERY_INPUTS = ('library/ui', 'library/explorer-core', 'infra/packages/ui-gall
 CANDIDATES_PER_INPUT = 100
 PAGE = 100
 MAX_PAGES = 10
+RETRIES = 4
+RATE_BUDGET = 660
+SERVER_ERRORS = (500, 502, 503, 504)
+RATE_HEADERS = ('x-ratelimit-remaining', 'x-ratelimit-reset', 'retry-after')
 # A scan run is created when its Shared UI library run ends; a rerun moves the window with the run's latest attempt.
 SCAN_MARGIN = timedelta(hours=1)
 RECONCILE = ('The hosted gallery the Shared UI library run scanned and the one Nix built for the image differ. Both '
@@ -116,25 +121,76 @@ class _NoAuthOnRedirect(urllib.request.HTTPRedirectHandler):
         return new
 
 
+def _failure(error):
+    """Never error.url: after a redirect it is the signed storage URL."""
+    try:
+        with error:
+            body = error.read(2048).decode('utf-8', errors='replace')
+    except Exception:
+        body = ''
+    headers = error.headers or {}
+    limits = [f'{name}={headers[name]}' for name in RATE_HEADERS if headers.get(name) is not None]
+    detail = (f'HTTP {error.code} {error.reason}' + (f': {body[:300]}' if body.strip() else '')
+              + (f' ({", ".join(limits)})' if limits else ''))
+    return ' '.join(detail.split())
+
+
+def _rate_wait(headers, now):
+    retry_after = headers.get('retry-after') or ''
+    if retry_after.isdigit():
+        return int(retry_after)
+    reset = headers.get('x-ratelimit-reset') or ''
+    if headers.get('x-ratelimit-remaining') == '0' and reset.isdigit():
+        return max(0, int(reset) - int(now))
+    return 0
+
+
 class GitHub:
     """The REST API over HTTPS with the job's token. Logs come back as bytes, escape sequences included."""
 
-    def __init__(self, repo, token, api='https://api.github.com'):
-        self.repo, self.token, self.base = repo, token, api
+    def __init__(self, repo, token, api='https://api.github.com', sleep=time.sleep, now=time.time):
+        self.repo, self.token, self.base, self.sleep, self.now = repo, token, api, sleep, now
         self.opener = urllib.request.build_opener(_NoAuthOnRedirect)
+        self.throttled = self.waited = 0
 
     def _url(self, path):
         return f'{self.base}/repos/{self.repo}/{path}' if path else f'{self.base}/repos/{self.repo}'
 
-    def _get(self, path):
+    def _open(self, path):
+        # A new request each attempt: urllib counts redirects on the request, so a reused one fails its fifth.
         request = urllib.request.Request(self._url(path), headers={
             'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
             'Authorization': f'Bearer {self.token}', 'User-Agent': 'ui-gallery-receipt'})
-        try:
-            with self.opener.open(request, timeout=60) as response:
-                body = response.read()
-        except (urllib.error.URLError, OSError) as error:
-            raise FetchError(f'GET {path} failed: {error}') from error
+        with self.opener.open(request, timeout=60) as response:
+            return response.read()
+
+    def _get(self, path):
+        attempt = 0
+        while True:
+            try:
+                body = self._open(path)
+                break
+            except urllib.error.HTTPError as error:
+                detail, headers = _failure(error), error.headers or {}
+                limited = error.code == 429 or error.code == 403 and (
+                    headers.get('x-ratelimit-remaining') == '0' or 'rate limit' in detail.lower())
+                transient = error.code in SERVER_ERRORS
+            except (OSError, http.client.HTTPException) as error:
+                detail = ' '.join(f'{type(error).__name__}: {error}'.split())
+                limited, transient = False, True
+            if limited:
+                delay = max(60 * 2 ** min(self.throttled, 2), _rate_wait(headers, self.now()))
+                if self.waited + delay > RATE_BUDGET:
+                    raise FetchError(f"GET {path} failed: {detail}; rerun once the repository's API budget resets")
+                self.throttled += 1
+                self.waited += delay
+            elif transient and attempt < RETRIES:
+                attempt += 1
+                delay = 2 ** attempt
+            else:
+                raise FetchError(f'GET {path} failed: {detail}')
+            print(f'GET {path}: {detail}; retry in {delay}s.', flush=True)
+            self.sleep(delay)
         if not body:
             raise FetchError(f'GET {path} answered nothing')
         return body
@@ -278,7 +334,7 @@ def candidates(gh, head):
     return [head] + sorted(commits, key=lambda sha: commits[sha], reverse=True)
 
 
-def require_receipt(gh, head, digest, wait=2700, poll=30, sleep=time.sleep,
+def require_receipt(gh, head, digest, wait=2700, poll=60, sleep=time.sleep,
                     now=lambda: datetime.now(timezone.utc)):
     default_branch = gh.api('')['default_branch']
     tried = candidates(gh, head)

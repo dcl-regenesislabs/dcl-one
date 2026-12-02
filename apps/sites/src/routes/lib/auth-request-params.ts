@@ -68,7 +68,13 @@ export type RejectionKind =
   | "unsupported_method"
   | "impersonated_sign_in"
   | "malformed_signature"
-  | "malformed_transaction";
+  | "malformed_transaction"
+  /** A call to a Decentraland contract this page relays, but not one of the calls it sends (auth-request-route.ts). */
+  | "unrelayed_call"
+  /** A relayed call whose request names another chain than the one the site relays on. */
+  | "wrong_chain"
+  /** A credits purchase whose credit the ledger debits differently than the signed purchase says. */
+  | "charge_mismatch";
 
 export type RequestRejection = {
   code: typeof RPC_METHOD_NOT_SUPPORTED | typeof RPC_INVALID_PARAMS;
@@ -82,7 +88,8 @@ type ValidationResult =
   | { ok: true; request: ValidatedRequest }
   | { ok: false; rejection: RequestRejection };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** A plain object: neither null nor an array. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -111,6 +118,30 @@ const EIP712_DOMAIN_FIELD_TYPES: ReadonlyMap<string, string> = new Map([
   ["salt", "bytes32"],
 ]);
 
+/** Whether a domain names only fields EIP-712 defines. */
+export function domainUsesEip712Fields(domainKeys: string[]): boolean {
+  return domainKeys.every((key) => EIP712_DOMAIN_FIELD_TYPES.has(key));
+}
+
+/**
+ * Whether an explicit `types.EIP712Domain` declares exactly the domain's fields: each one once, with EIP-712's type for
+ * it. EIP-712 hashes the declared struct, so a field the domain shows but the declaration leaves out isn't signed.
+ */
+export function declaresDomainExactly(domainType: unknown, domainKeys: string[]): boolean {
+  return (
+    Array.isArray(domainType) &&
+    domainType.length === domainKeys.length &&
+    new Set(domainType.map((field) => (isRecord(field) ? field.name : undefined))).size === domainKeys.length &&
+    domainType.every(
+      (field) =>
+        isRecord(field) &&
+        typeof field.name === "string" &&
+        domainKeys.includes(field.name) &&
+        field.type === EIP712_DOMAIN_FIELD_TYPES.get(field.name),
+    )
+  );
+}
+
 const META_TRANSACTION_PRIMARY_TYPE = "MetaTransaction";
 
 // Wire into signatureParamsProblem only alongside a Decentraland contract registry: upstream refuses
@@ -123,24 +154,12 @@ export function metaTransactionDomainProblem(typedData: unknown): string | null 
     return "the MetaTransaction is missing its types, domain or message";
   }
   const domainKeys = Object.keys(domain);
-  if (domainKeys.some((key) => !EIP712_DOMAIN_FIELD_TYPES.has(key))) {
+  if (!domainUsesEip712Fields(domainKeys)) {
     return "the MetaTransaction domain has a field EIP-712 does not define";
   }
   const domainType = types.EIP712Domain;
   if (domainType === undefined) return "the MetaTransaction does not declare its domain struct";
-  const declaresDomainExactly =
-    Array.isArray(domainType) &&
-    domainType.length === domainKeys.length &&
-    new Set(domainType.map((field) => (isRecord(field) ? field.name : undefined))).size ===
-      domainKeys.length &&
-    domainType.every(
-      (field) =>
-        isRecord(field) &&
-        typeof field.name === "string" &&
-        domainKeys.includes(field.name) &&
-        field.type === EIP712_DOMAIN_FIELD_TYPES.get(field.name),
-    );
-  return declaresDomainExactly
+  return declaresDomainExactly(domainType, domainKeys)
     ? null
     : "the MetaTransaction domain type does not match the domain fields";
 }

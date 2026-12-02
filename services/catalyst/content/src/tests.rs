@@ -6,6 +6,12 @@
 //! `CATALYST_TEST_DATABASE_URL` (a `catalyst` database with schema.sql
 //! applied, e.g. the lab one) and are skipped without it.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
+
 use std::path::PathBuf;
 
 use axum::Router;
@@ -43,7 +49,8 @@ pub(crate) mod support {
 
     impl TestNode {
         /// A node over a lazy pool that never connects: every route that
-        /// does not touch Postgres works, the others answer 500.
+        /// does not touch Postgres works; database-backed routes report their
+        /// unavailable dependency.
         pub async fn without_db(tag: &str) -> Self {
             Self::build(tag, None, Settings::for_tests()).await
         }
@@ -707,10 +714,10 @@ async fn content_paths_match_case_insensitively() {
     assert_eq!(status, StatusCode::OK);
     assert!(body["synchronizationStatus"].is_object(), "{body}");
 
-    // The history read reaches its handler (the absent database's 500), not
-    // the 404 fallback.
-    let (status, _) = get_json(node.router(), "/content/Deployments?limit=1").await;
+    // The history handler reaches SQL instead of falling through to a 404.
+    let (status, body) = get_json(node.router(), "/content/Deployments?limit=1").await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body, json!({ "error": "Internal Server Error" }));
 
     // A GET keeps `/entities/{type}` and echoes the type as sent, as
     // upstream's `/entities/:type` does.

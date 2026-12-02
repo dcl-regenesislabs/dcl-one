@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getAvatarBackgroundColor, getDisplayName } from "@web-core/profile/avatarColor";
 
@@ -46,6 +46,74 @@ describe("mapProfile", () => {
     describe("and there is no snapshot", () => {
       it("should leave the body URL empty", () => {
         expect(mapProfile(avatar(), A).bodyUrl).toBe("");
+      });
+    });
+  });
+
+  describe("when the server reads the catalyst at an address the browser cannot reach", () => {
+    const ENTITY = "bafkreigijf2olnoso5vjz3sgnuj7p4twclu5fdbe32ujjkhu35cvjptwcm";
+    const snapshots = {
+      face256: `https://profile-images.decentraland.org/entities/${ENTITY}/face.png`,
+      body: `https://profile-images.decentraland.org/entities/${ENTITY}/body.png`,
+    };
+
+    beforeEach(() => {
+      vi.stubEnv("CATALYST_URL", "http://catalyst.internal:5210");
+      vi.stubEnv("PUBLIC_CATALYST_URL", "");
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    describe("and no public catalyst address is configured", () => {
+      let vm: ReturnType<typeof mapProfile>;
+
+      beforeEach(() => {
+        vm = mapProfile(avatar({ avatar: { snapshots } }), A);
+      });
+
+      it("should point the header face at the page's own origin", () => {
+        expect(vm.avatarUrl).toBe(`/profile-images/entities/${ENTITY}/face.png`);
+      });
+
+      it("should point the full-body image at the page's own origin", () => {
+        expect(vm.bodyUrl).toBe(`/profile-images/entities/${ENTITY}/body.png`);
+      });
+    });
+
+    describe("and the snapshots are content hashes", () => {
+      it("should read them from this site's content store", () => {
+        const vm = mapProfile(avatar({ avatar: { snapshots: { face256: "bafyface", body: "bafybody" } } }), A);
+        expect([vm.avatarUrl, vm.bodyUrl]).toEqual(["/content/contents/bafyface", "/content/contents/bafybody"]);
+      });
+    });
+
+    describe("and a public catalyst address is configured", () => {
+      it("should point both images at the public address", () => {
+        vi.stubEnv("PUBLIC_CATALYST_URL", "https://dcl.example/");
+        const vm = mapProfile(avatar({ avatar: { snapshots } }), A);
+        expect([vm.avatarUrl, vm.bodyUrl]).toEqual([
+          `https://dcl.example/profile-images/entities/${ENTITY}/face.png`,
+          `https://dcl.example/profile-images/entities/${ENTITY}/body.png`,
+        ]);
+      });
+    });
+
+    describe("and the profile has no face or body snapshot", () => {
+      it("should leave both images empty", () => {
+        const vm = mapProfile(avatar(), A);
+        expect([vm.avatarUrl, vm.bodyUrl]).toEqual(["", ""]);
+      });
+    });
+
+    describe("and a snapshot is another host's absolute URL", () => {
+      it("should keep it as written, without the server's address", () => {
+        const vm = mapProfile(
+          avatar({ avatar: { snapshots: { face256: "https://images.example/face.png", body: "https://images.example/body.png" } } }),
+          A,
+        );
+        expect([vm.avatarUrl, vm.bodyUrl]).toEqual(["https://images.example/face.png", "https://images.example/body.png"]);
       });
     });
   });

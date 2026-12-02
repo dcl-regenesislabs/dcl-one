@@ -7,6 +7,7 @@ import type { CompactProfile, SerializedProfile } from './domains/profile'
 import type {
   AnalyticsEvent,
   AvatarModifierState,
+  AvatarShapeNametag,
   BlockedUserData,
   BlockingStatusData,
   ChatMessage,
@@ -27,6 +28,8 @@ import type {
   HoverEvent,
   ItemPurchaseRequest,
   SetItemPurchaseState,
+  SetShopRequestRefused,
+  ShopRequest,
   HomeScene,
   OutfitsData,
   LiveSceneInfo,
@@ -189,8 +192,9 @@ export type BevyApiInterface = {
    *  them drives the panel rather than world consumers like camera zoom); `covered` = a
    *  full-screen HUD surface (menu page, loading overlay) hides the world (scenes see
    *  EngineInfo.scene_hidden); `menu` = the open full-screen menu page, named by the SystemAction
-   *  that toggles it ('Map', 'Backpack', ...), else null (backs the scene-facing openExplorerUi
-   *  action: its WAS_ALREADY_OPEN verdict and the page's opened/closed events). */
+   *  that toggles it ('Map', 'Backpack', ...) or 'Shop', which has none and is sent only to an
+   *  engine with getShopRequestStream, else null (backs the scene-facing openExplorerUi action:
+   *  its OPENED and WAS_ALREADY_OPEN verdicts and the page's opened/closed events). */
   setUiFocus: (focus: { ui: boolean; text: boolean; scroll: boolean; covered: boolean; menu: string | null }) => Promise<void>
   /** Insets (px from each window edge) of the area the HUD leaves free; scenes read it from
    *  UiCanvasInformation.interactable_area. */
@@ -199,6 +203,9 @@ export type BevyApiInterface = {
   /** Replace the text of the chat bubble still showing `messageId` (its translation, or the
    *  original back); a message no bubble shows is ignored. */
   setChatBubbleText: (messageId: string, message: string) => void
+  /** Puts the engine's own nametag on one of this scene's avatars (an AvatarShape entity), or takes it away (null).
+   *  The tag goes with the avatar's shape. Optional: absent on runtimes that predate it. */
+  setAvatarShapeNametag?: (entity: number, nametag: AvatarShapeNametag | null) => void
   getChatStream: () => Promise<AsyncIterable<ChatStreamMessage>>
   /** Add or remove the local user's reaction to a chat message; echoed on getChatReactionStream. */
   sendChatReaction: (channel: string, messageId: string, emoji: string, remove: boolean) => void
@@ -242,6 +249,10 @@ export type BevyApiInterface = {
    *  SystemApi predates it. */
   getItemPurchaseRequestStream?: () => Promise<AsyncIterable<ItemPurchaseRequest>>
   setItemPurchaseState?: (body: SetItemPurchaseState) => void
+  /** Scene requests to open the Shop on a section. Optional: absent on runtimes whose SystemApi
+   *  predates it, which also do not know the Shop as a menu page (see the uiFocus relay). */
+  getShopRequestStream?: () => Promise<AsyncIterable<ShopRequest>>
+  setShopRequestRefused?: (body: SetShopRequestRefused) => void
   /** Password prompts for a world being entered (and their withdrawal). Optional: absent on
    *  runtimes whose SystemApi predates it. */
   getWorldAccessStream?: () => Promise<AsyncIterable<WorldAccessEvent>>

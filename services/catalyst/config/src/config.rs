@@ -20,6 +20,11 @@ pub use crate::{
 /// One 300 s poll, CoinGecko's ~90 s `source_updated_at` lag and one missed
 /// poll (`Config::price_staleness_warning`).
 pub const DEFAULT_MANA_PRICE_MAX_STALENESS_SECS: i64 = 900;
+
+/// Default burst and number of tokens refilled per minute for a Wert signer.
+pub const DEFAULT_WERT_SIGN_REQUESTS_PER_MINUTE: std::num::NonZeroU32 =
+    std::num::NonZeroU32::new(10).unwrap();
+
 /// The one fulfilment source the payment rule admits: credits pay for
 /// CollectionStore mints (SHOP.md, "Purchase experience and payment rules").
 /// The legacy `secondary`/`auto` values fulfilled a credits debit from resale
@@ -200,7 +205,7 @@ impl Config {
     /// bearers, service tokens, the console's session key): a short one is
     /// guessable or brute-forced offline, so startup refuses it. Bearers this
     /// node sends elsewhere keep their issuer's length.
-    pub const OPERATOR_SECRETS: [&'static str; 27] = [
+    pub const OPERATOR_SECRETS: [&'static str; 28] = [
         "SESSION_SECRET",
         "CATALYRST_CONTENT_ADMIN_TOKEN",
         "COMMUNITIES_ADMIN_TOKEN",
@@ -209,6 +214,7 @@ impl Config {
         "CATALYRST_BADGES_ADMIN_TOKEN",
         "CATALYRST_EVENTS_ADMIN_TOKEN",
         "CATALYRST_BUILDER_ADMIN_TOKEN",
+        "WEARABLE_VALIDATOR_CALLBACK_SECRET",
         "CATALYRST_CAMERA_REEL_ADMIN_TOKEN",
         "CATALYRST_WORLDS_ADMIN_TOKEN",
         "SCENE_HOST_ADMIN_TOKEN",
@@ -283,7 +289,7 @@ impl Config {
         Ok(())
     }
 
-    pub(crate) fn secret_slots(&mut self) -> [(&'static str, &mut Option<String>); 90] {
+    pub(crate) fn secret_slots(&mut self) -> [(&'static str, &mut Option<String>); 95] {
         [
             ("SEGMENT_SIGNING_KEY", &mut self.social.segment_signing_key),
             ("ETH_RPC_URL", &mut self.content.eth_rpc_url),
@@ -387,12 +393,19 @@ impl Config {
                 &mut self.explore.events_feature_flags_user_id,
             ),
             (
+                "NEWSLETTER_SERVICE_API_KEY",
+                &mut self.create.newsletter_service_api_key,
+            ),
+            (
                 "CATALYRST_BUILDER_ADMIN_TOKEN",
                 &mut self.create.catalyrst_builder_admin_token,
             ),
+            ("WAREHOUSE_URL", &mut self.create.warehouse_url),
+            ("WAREHOUSE_TOKEN", &mut self.create.warehouse_token),
+            ("FORUM_API_KEY", &mut self.create.forum_api_key),
             (
-                "NEWSLETTER_SERVICE_API_KEY",
-                &mut self.create.newsletter_service_api_key,
+                "WEARABLE_VALIDATOR_CALLBACK_SECRET",
+                &mut self.create.wearable_validator_callback_secret,
             ),
             (
                 "BUILDER_POLYGON_RPC_URL",
@@ -493,6 +506,10 @@ impl Config {
             ),
             ("CREDITS_SIGNER_KEY", &mut self.shop.credits_signer_key),
             ("CREDITS_REVOKER_KEY", &mut self.shop.credits_revoker_key),
+            (
+                "CREDITS_EXTERNAL_CALL_SIGNER_KEY",
+                &mut self.shop.credits_external_call_signer_key,
+            ),
             ("CREDITS_TRIAL_BUYERS", &mut self.shop.credits_trial_buyers),
             (
                 "CATALYRST_RPC_ADMIN_TOKEN",
@@ -544,14 +561,16 @@ impl Config {
     }
 
     /// The signing keys: each signs value on this node's behalf (treasury
-    /// credit claims, relayed transactions, Wert card purchases), so each is
+    /// credit claims, the calls a credit pays for, relayed transactions, Wert
+    /// card purchases), so each is
     /// read from `<NAME>_FILE` alone (a `LoadCredential` or agenix file). A
     /// plain environment variable would sit in `/proc/<pid>/environ`,
     /// `systemctl show` and, set through a unit's `environment`, the unit
     /// file in the world-readable nix store.
-    pub const FILE_ONLY_SECRETS: [&'static str; 5] = [
+    pub const FILE_ONLY_SECRETS: [&'static str; 6] = [
         "CREDITS_SIGNER_KEY",
         "CREDITS_REVOKER_KEY",
+        "CREDITS_EXTERNAL_CALL_SIGNER_KEY",
         "RELAYER_PRIVATE_KEY",
         "WERT_PRIVATE_KEY",
         "WERT_PUBLICATION_FEES_PRIVATE_KEY",
@@ -603,7 +622,8 @@ impl Config {
     /// the snapshot's age reaches one poll interval plus the upstream's own
     /// lag (`PRICE_UPSTREAM_LAG_SECS`) before the next poll lands.
     pub fn price_staleness_warning(&self) -> Option<String> {
-        let floor = self.price.price_poll_interval_secs as i64 + Self::PRICE_UPSTREAM_LAG_SECS;
+        let floor = catalyst_shared::casts::saturating_i64(self.price.price_poll_interval_secs)
+            .saturating_add(Self::PRICE_UPSTREAM_LAG_SECS);
         (self.shop.mana_price_max_staleness_secs < floor).then(|| {
             format!(
                 "MANA_PRICE_MAX_STALENESS_SECS={} is below PRICE_POLL_INTERVAL_SECS={} plus the upstream's {} s lag: credits price reads will answer 503 \"oracle is stale\" for part of every poll cycle; raise it to at least {floor}",
@@ -815,6 +835,24 @@ mod tests {
         Config::parse_for_tests(args)
     }
 
+    #[test]
+    fn wert_sign_requests_per_minute_defaults_to_ten_and_must_be_positive() {
+        let vars = [("DATABASE_URL", "postgres:///catalyst")];
+        let default = Config::parse_env_for_tests(vars).unwrap();
+        assert_eq!(default.marketplace.wert_sign_requests_per_minute.get(), 10);
+        let with_limit = |limit| {
+            Config::parse_env_for_tests([vars[0], ("WERT_SIGN_REQUESTS_PER_MINUTE", limit)])
+        };
+        let configured = with_limit("3").unwrap();
+        assert_eq!(
+            configured.marketplace.wert_sign_requests_per_minute.get(),
+            3
+        );
+        for bad in ["0", "-1", "invalid", "4294967296"] {
+            assert!(with_limit(bad).is_err(), "{bad}");
+        }
+    }
+
     /// `--help` prints the value of an env-backed arg unless it hides it, so
     /// every secret slot hides its value, and every arg that hides one is a
     /// slot (read from `<NAME>_FILE`, refused on argv). `DATABASE_URL` is the
@@ -841,10 +879,11 @@ mod tests {
     /// Secret slots that are not this node's own inbound operator secrets: credentials it
     /// sends elsewhere, keys and URLs whose shape another party sets.
     const OTHER_SECRETS: &[&str] = &[
-        // Inbound HMAC key, but Segment issues it: its length is Segment's.
         "SEGMENT_SIGNING_KEY",
         "ETH_RPC_URL",
-        // Outbound flag targeting id the flags service defines.
+        "WAREHOUSE_URL",
+        "WAREHOUSE_TOKEN",
+        "FORUM_API_KEY",
         "EVENTS_FEATURE_FLAGS_USER_ID",
         "LIVEKIT_API_KEY",
         "LIVEKIT_API_SECRET",
@@ -853,7 +892,6 @@ mod tests {
         "OPEN_AI_API_KEY",
         "SENDGRID_API_KEY",
         "MAGIC_SECRET_KEY",
-        // Signs and checks unsubscribe links: rotating a short key breaks links already sent.
         "SIGNING_KEY",
         "SLACK_WEBHOOK",
         "PLACES_MODERATION_WEBHOOK",
@@ -893,6 +931,7 @@ mod tests {
         "STRIPE_WEBHOOK_SECRET",
         "CREDITS_SIGNER_KEY",
         "CREDITS_REVOKER_KEY",
+        "CREDITS_EXTERNAL_CALL_SIGNER_KEY",
         "CREDITS_TRIAL_BUYERS",
         "RPC_UPSTREAM_MAINNET",
         "RPC_UPSTREAM_ETHEREUM",
@@ -1340,6 +1379,7 @@ mod tests {
             "--rpc-upstream-mainnet",
             "--session-secret",
             "--ab-registry-admin-token",
+            "--wearable-validator-callback-secret",
         ] {
             assert!(help.contains(flag), "{flag} missing from --help");
         }
@@ -1379,11 +1419,13 @@ mod tests {
             "STRIPE_SECRET_KEY",
             "STRIPE_WEBHOOK_SECRET",
             "CREDITS_SIGNER_KEY",
+            "CREDITS_EXTERNAL_CALL_SIGNER_KEY",
             "CATALYRST_RPC_ADMIN_TOKEN",
             "RPC_UPSTREAM_MAINNET",
             "RPC_UPSTREAM_POLYGON",
             "SESSION_SECRET",
             "AB_REGISTRY_ADMIN_TOKEN",
+            "WEARABLE_VALIDATOR_CALLBACK_SECRET",
         ] {
             assert!(
                 !help.contains(&format!("[env: {var}=")),

@@ -14,6 +14,7 @@ import { engineDriven, horizontalResync, playerPosition, playerRotation, prevAct
 import { movementAxis } from './horizontal';
 import { doubleJumpHeight, glideEnabled, glidingFallingSpeed, jumpHeight, landingStunTime, maxAirJumps, maxGroundJumps, sprintJumpHeight, sprintSpeed } from './parameters';
 import { frameTime, oneStep, stepsFor, tickAdvance } from './clock';
+import { GlideProp } from './glide-prop';
 
 const G = -GRAVITY.y;
 
@@ -83,15 +84,15 @@ var currentJumpHeight = 0;
 export var jumpStartHeight: number | undefined = undefined;
 // From an air jump's press until the landing or a glide.
 export var isDoubleJump = false;
-// The glider prop. Only GLIDING changes the movement (isGliding). The other states time the glider's clips.
-export enum GlideProp { CLOSED, OPENING, GLIDING, CLOSING }
+// The glider prop (glide-prop.ts).
+export { GlideProp };
 export var glideProp = GlideProp.CLOSED;
 export var isGliding = false;
 
 // The avatar moves at vy + ve. Gravity and scene pushes act on the ballistic speed vg + ve. The player's own moves (a
 // jump, an air jump's hover, the glide's fall) shape vy only, so they never cancel a push, and a push never gets the
 // jump's slowdown.
-type VState = {
+export type VState = {
   vy: number; // the player's own vertical velocity: gravity, jumps, an air jump's held height, the glide
   // the ballistic part of vy. While a jump rises or an air jump hovers, it goes on under plain gravity.
   vg: number;
@@ -122,12 +123,16 @@ type VState = {
 const NEVER = -1e9;
 // tolerance of time comparisons (s)
 const EPS = 1e-6;
-const vstate: VState = {
-  vy: 0, vg: 0, ve: 0, t: 0, t0: 0, yo: 0, yo0: 0, groundedLast: false, lastGroundedEnd: NEVER, triggerT: NEVER, consumedT: NEVER,
-  jumpCount: 0, glideWanted: false, prop: GlideProp.CLOSED, propT: NEVER, glideOpenT: NEVER, glideClosedT: NEVER,
-  launched: false, y: 0, airPressT: NEVER, airLaunchT: NEVER, airLaunched: false,
-  topY: -Infinity, stunEndT: NEVER, pressBack: 0,
-};
+// The model's state before its first tick.
+export function initialVState(): VState {
+  return {
+    vy: 0, vg: 0, ve: 0, t: 0, t0: 0, yo: 0, yo0: 0, groundedLast: false, lastGroundedEnd: NEVER, triggerT: NEVER, consumedT: NEVER,
+    jumpCount: 0, glideWanted: false, prop: GlideProp.CLOSED, propT: NEVER, glideOpenT: NEVER, glideClosedT: NEVER,
+    launched: false, y: 0, airPressT: NEVER, airLaunchT: NEVER, airLaunched: false,
+    topY: -Infinity, stunEndT: NEVER, pressBack: 0,
+  };
+}
+const vstate: VState = initialVState();
 var jumpWasPressed = false;
 var prevJumpPressed = false;
 var prevRunning = false;
@@ -154,7 +159,10 @@ function launchSpeed(running: boolean): number {
   return launchFor(currentJumpHeight);
 }
 
-function vstep(s: VState, pressed: boolean, running: boolean, onGroundTick: boolean, noGravity: boolean, h: number) {
+function vstep(
+  s: VState, pressed: boolean, running: boolean, onGroundTick: boolean, touchdown: boolean, noGravity: boolean,
+  h: number,
+) {
   const prevT0 = s.t0;
   const t0 = s.t;
   s.t0 = t0;
@@ -234,7 +242,9 @@ function vstep(s: VState, pressed: boolean, running: boolean, onGroundTick: bool
     s.propT = t0;
     s.glideOpenT = t0;
   } else if (s.prop === GlideProp.GLIDING) {
-    if (!pressed || !canGlide) {
+    // The close is decided before the move, so a touchdown closes the glider from the tick after the one that finds the
+    // ground: the landing starts with the glider open, and the next tick closes it.
+    if (!pressed || (!canGlide && !touchdown)) {
       // the prop that has just opened stays open for this step and closes on the next one
       if (s.propT < t0) {
         s.prop = GlideProp.CLOSING;
@@ -330,10 +340,13 @@ function heldUntil(s: VState, pressed: boolean): number {
   return pressed ? s.consumedT + JUMP_HOLD_TIME : -Infinity;
 }
 
-function vadvance(s: VState, pressed: boolean, running: boolean, onGround: boolean, noGravity: boolean, time: number) {
+// Advances the model by `time` (s) in steps of the frame's length.
+export function vadvance(s: VState, pressed: boolean, running: boolean, onGround: boolean, noGravity: boolean, time: number) {
   const n = stepsFor(time);
+  // the tick that finds the ground after the air (see vstep's glide close)
+  const touchdown = onGround && !s.groundedLast;
   for (let k = 0; k < n; k++) {
-    vstep(s, pressed, running, onGround, noGravity, time / n);
+    vstep(s, pressed, running, onGround, touchdown && onGround, noGravity, time / n);
     if (s.launched) onGround = false;
   }
 }
@@ -414,6 +427,7 @@ export function airLaunchTime(): number { return vstate.airLaunchT; }
 // because the top is then the ground.
 export function stunEndTime(): number { return vstate.stunEndT; }
 export function stunned(): boolean { return vstate.t0 < vstate.stunEndT - EPS; }
+export function jumpCount(): number { return vstate.jumpCount; }
 export function landingStuns(): boolean { return landingStunTime > 0 && vstate.topY - groundY > LANDING_STUN_DROP; }
 // Height the engine last placed the avatar at, while it has not touched the ground since (a landing stun's top ignores
 // heights up to it).

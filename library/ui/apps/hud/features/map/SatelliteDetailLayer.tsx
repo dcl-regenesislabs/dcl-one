@@ -1,4 +1,4 @@
-// The deep-zoom satellite imagery, drawn over the base chunks in the same map units. The camera
+// The satellite tile imagery, drawn over the base chunks in the same map units. The camera
 // says what is in view; the store (explorer-core's satelliteTiles) loads and keeps the tiles.
 
 import { useEffect, useMemo, useSyncExternalStore, type CSSProperties } from 'react'

@@ -292,6 +292,10 @@ export async function initEngine() {
     // this window's session id.
     bridgeSession: window.__bridgeSession,
     onWorkerCrash: workerCrashHandler("sandbox"),
+    onScenePolicyMissing: (message) => {
+      window.reportEngineError?.(message, "sandbox policy");
+      window.__onScenePolicyMissing?.(message);
+    },
   });
   window.terminate_sandbox = sandboxes.terminate;
   window.spawn_and_init_sandbox = sandboxes.spawn;

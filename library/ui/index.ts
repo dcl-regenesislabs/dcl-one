@@ -77,6 +77,9 @@ export type { InputExplorerNamesProps } from './components/InputExplorerNames/In
 export { InputWebCreatorTools } from './components/InputWebCreatorTools/InputWebCreatorTools'
 export type { InputWebCreatorToolsProps } from './components/InputWebCreatorTools/InputWebCreatorTools'
 
+export { FieldError } from './components/InputField/InputField'
+export type { FieldErrorProps } from './components/InputField/InputField'
+
 export { WebSelect, WebTextarea } from './components/InputField/InputFieldWebControls'
 export type {
   WebSelectProps,
@@ -126,6 +129,8 @@ export type {
 } from './components/ContextMenu/ContextMenu'
 export { KebabMenu } from './components/ContextMenu/KebabMenu'
 export type { KebabMenuProps } from './components/ContextMenu/KebabMenu'
+export { pressedWith } from './components/ContextMenu/pressedWith'
+export type { PressedWith } from './components/ContextMenu/pressedWith'
 export { CountBadge } from './components/CountBadge/CountBadge'
 export type { CountBadgeProps } from './components/CountBadge/CountBadge'
 export { DateField } from './components/DateField/DateField'
@@ -154,6 +159,8 @@ export { PagedRail } from './components/PagedRail/PagedRail'
 export type { PagedRailProps } from './components/PagedRail/PagedRail'
 export { Pager } from './components/Pager/Pager'
 export type { PagerProps } from './components/Pager/Pager'
+export { PaginationDots } from './components/PaginationDots/PaginationDots'
+export type { PaginationDotsProps } from './components/PaginationDots/PaginationDots'
 export { Panel } from './components/Panel/Panel'
 export type { PanelProps } from './components/Panel/Panel'
 export { RailButton } from './components/RailButton/RailButton'
@@ -167,7 +174,7 @@ export type { SubmitFieldProps } from './components/SubmitField/SubmitField'
 export { SwapLabel } from './components/SwapLabel/SwapLabel'
 export type { SwapLabelProps } from './components/SwapLabel/SwapLabel'
 export { Tag } from './components/Tag/Tag'
-export type { TagProps, TagVariant } from './components/Tag/Tag'
+export type { TagProps, TagTone, TagVariant } from './components/Tag/Tag'
 
 export { FriendCTA } from './components/FriendCTA/FriendCTA'
 export type {

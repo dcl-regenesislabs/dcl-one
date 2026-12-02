@@ -1,11 +1,6 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { Button, CopyFeedback, FriendCTA, Toast, type FriendCTAStatus } from '../../../index'
-import {
-  GeneralCheck,
-  GeneralForbidden,
-  GeneralPlayers,
-  MenusShare
-} from '../../../foundations/icons'
+import { GeneralCheck, GeneralForbidden, MenusShare } from '../../../foundations/icons'
 
 import styles from './ProfileMemberActionControls.module.css'
 import { ProfileMoreActions, type MoreAction } from './ProfileMoreActions'
@@ -24,7 +19,8 @@ type ProfileMemberActionProps = {
   blockingFailed: boolean
   blockListReady: boolean
   retrying: boolean
-  mutual?: number
+  mutualFriends?: ReactNode
+  moreActionsRef?: RefObject<HTMLButtonElement | null>
   pendingAction?: FriendshipAction
   blockingPending: boolean
   shareUrl: string
@@ -43,7 +39,8 @@ export function ProfileMemberActionControls({
   blockingFailed,
   blockListReady,
   retrying,
-  mutual,
+  mutualFriends,
+  moreActionsRef,
   pendingAction,
   blockingPending,
   shareUrl,
@@ -55,7 +52,6 @@ export function ProfileMemberActionControls({
   onDismissNotice
 }: ProfileMemberActionProps) {
   const blocked = state === 'blocked'
-  const blockedBy = state === 'blocked_by'
   const busy = pendingAction !== undefined || blockingPending
   const tryAgain = (
     <Button variant="secondary" size="md" loading={retrying} onClick={retry}>
@@ -142,13 +138,7 @@ export function ProfileMemberActionControls({
   return (
     <div className={styles.root}>
       <div className={styles.controls}>
-        {/* Members who blocked one another see no shared friends. */}
-        {mutual !== undefined && mutual > 0 && !blocked && !blockedBy ? (
-          <span className={styles.label}>
-            <GeneralPlayers {...ICON} />
-            {`${mutual} Mutual`}
-          </span>
-        ) : null}
+        {blocked || state === 'blocked_by' ? null : mutualFriends}
         {friend}
         {/* One Try again serves both failed reads. */}
         {signedIn && blockingFailed && !friendshipFailed ? (
@@ -165,6 +155,7 @@ export function ProfileMemberActionControls({
         >
           {(copy) => (
             <ProfileMoreActions
+              triggerRef={moreActionsRef}
               actions={[
                 ...more,
                 {

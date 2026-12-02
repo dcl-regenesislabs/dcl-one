@@ -33,8 +33,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError, watch};
 use tokio::time::Instant;
 
 use super::deploy_remote_entity::{
-    BufferSink, ByteBudget, ByteReservation, ContentSource, DownloadPeers, RemoteDeployment,
-    Requester, deploy_entity_streaming, fetch_verified, stream_body,
+    BufferSink, ByteBudget, ByteReservation, ContentSource, DownloadPeers, EVICTION_LOCK_WAIT,
+    RemoteDeployment, Requester, deploy_entity_streaming, fetch_verified, stream_body,
 };
 use super::failed_deployments_store::LiveFailedDeploymentsStore;
 use super::queries::{self, EntityDoc};
@@ -43,7 +43,7 @@ use super::sync_deployer::{LiveSyncDeployer, SyncValidation, is_buffered, is_ent
 use super::sync_types::{AuthChain, DeploymentContext, FailedDeployment, FailureReason, SyncError};
 use super::validator::{Sources, SyncedContent};
 use crate::auth::is_canonical_cid;
-use crate::storage::{Denylist, Storage};
+use crate::storage::{Denylist, Storage, gc};
 
 /// How long a key the sources could not fill stays unasked.
 pub const NEGATIVE_TTL: Duration = Duration::from_secs(60);
@@ -894,7 +894,9 @@ impl Upstream {
         self.evict_refused(id).await;
     }
 
-    /// Removes an unvalidated entity's file unless a deployment row or a sync buffer refers to it.
+    /// Removes an unvalidated entity's file unless a sync download of this process holds it or
+    /// a deployment row names it, then through [`unlink_refused`], which re-checks every
+    /// reference under the exclusive store lock.
     async fn evict_refused(&self, id: &str) {
         if is_buffered(id) {
             return;
@@ -911,8 +913,8 @@ impl Upstream {
         if is_buffered(id) {
             return;
         }
-        if let Err(evict) = self.storage.delete(id).await {
-            tracing::warn!(entity_id = id, error = %evict, "read-through: refused entity file not removed");
+        if let Err(e) = unlink_refused(&self.pool, &self.storage, id).await {
+            tracing::warn!(entity_id = id, error = %e, "read-through: refused entity file not removed");
         }
     }
 
@@ -955,6 +957,36 @@ impl Upstream {
             }
         }
     }
+}
+
+/// Unlinks a refused entity's file unless some domain names it, as the collector does: the
+/// reference check runs again under the exclusive store lock, which the sync flush takes shared
+/// to commit its rows. So a flush that committed first keeps the file, and one that commits later
+/// stores it again from the bytes it holds. A `content.failed_deployments` row does not keep it:
+/// it is a retry's record (the retry fetches the entity again), so the check runs with this
+/// entity's rows deleted and the transaction is rolled back. Keeps the file when the lock stays
+/// busy for [`EVICTION_LOCK_WAIT`].
+async fn unlink_refused(pool: &PgPool, storage: &Storage, id: &str) -> Result<(), gc::GcError> {
+    let keys = [id.to_string()];
+    let scan = gc::scan_scenes(pool, &keys).await?;
+    let mut lock = gc::lock_store_exclusive_uncounted(pool, EVICTION_LOCK_WAIT)
+        .await
+        .inspect_err(|e| {
+            if matches!(e, gc::GcError::LockTimeout) {
+                crate::metrics::EVICTION_LOCK_TIMEOUTS
+                    .handle(["refused"])
+                    .increment(1);
+            }
+        })?;
+    sqlx::query("DELETE FROM content.failed_deployments WHERE entity_id = $1")
+        .bind(id)
+        .execute(&mut *lock)
+        .await?;
+    // A failed unlink is logged there; the collector removes the file later.
+    let unlinked =
+        gc::unlink_orphans_on(&mut lock, gc::Pins::new(storage, &[]), &keys, &scan).await;
+    lock.rollback().await?;
+    unlinked.map(drop)
 }
 
 /// The active entities for `values` (ids, or pointers) through `read_through` when one is

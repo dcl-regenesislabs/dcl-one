@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '../test/setup'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Abi, AbiParameter } from 'viem'
 import {
   ContractName,
@@ -9,8 +9,12 @@ import {
   getCouponManager,
   getMarketplaceName,
   MARKETPLACES,
+  replacedCreditsManager,
   type ContractData
 } from './contracts'
+import dev from '../config/env/dev.json'
+import prod from '../config/env/prd.json'
+import stg from '../config/env/stg.json'
 
 // Expected values were checked against decentraland-transactions@3.3.0's getContract before it was removed.
 const CHAINS = [1, 11155111, 137, 80002]
@@ -431,5 +435,72 @@ describe('when pairing a marketplace with its coupon manager', () => {
     ['OffChainMarketplaceV2', 1]
   ] as const)('should pair %s on chain %i with none', (marketplace, chainId) => {
     expect(() => getCouponManager(marketplace, chainId)).toThrow()
+  })
+})
+
+describe('the CreditsManager each environment settles a publication fee through', () => {
+  const DECENTRALAND_POLYGON = '0x8b3a40ca1b6f5cafc99d112a4d02e897d1fd8cc5'
+  const DECENTRALAND_AMOY = '0x8052a560e6e6ac86eeb7e711a4497f639b322fb3'
+  const OWN = '0xB65FD692D15C30C3ADCACDD5CCF80E1FACECFC7C'
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  describe('when the build names no settlement contract of its own', () => {
+    it.each([
+      ['production', prod, DECENTRALAND_POLYGON],
+      ['staging', stg, DECENTRALAND_POLYGON],
+      ['development', dev, DECENTRALAND_AMOY]
+    ])("should take Decentraland's manager on the network %s names", (_env, values, address) => {
+      expect(getContract(ContractName.CreditsManager, Number(values.MATIC_CHAIN_ID)).address).toBe(address)
+    })
+
+    it('should name no replaced manager', () => {
+      expect([replacedCreditsManager(137), replacedCreditsManager(80002)]).toEqual([null, null])
+    })
+  })
+
+  describe('and the build settles credits through its own manager', () => {
+    it('should name it on the chain the build settles on, with the registry manager EIP-712 domain', () => {
+      vi.stubEnv('VITE_SHOP_CHAIN_ID', '137')
+      vi.stubEnv('VITE_SHOP_CREDITS_MANAGER', ` ${OWN} `)
+      expect({ ...getContract(ContractName.CreditsManager, 137), abi: undefined }).toEqual({
+        address: OWN.toLowerCase(),
+        name: 'Decentraland Credits',
+        version: '1.0.0',
+        chainId: 137,
+        abi: undefined,
+        metaTransaction: 'functionData'
+      })
+    })
+
+    it('should name the registry manager it replaced, which this build never spends through', () => {
+      vi.stubEnv('VITE_SHOP_CHAIN_ID', '137')
+      vi.stubEnv('VITE_SHOP_CREDITS_MANAGER', OWN)
+      expect(replacedCreditsManager(137)).toBe(DECENTRALAND_POLYGON)
+    })
+
+    it('should leave the other network alone', () => {
+      vi.stubEnv('VITE_SHOP_CHAIN_ID', '137')
+      vi.stubEnv('VITE_SHOP_CREDITS_MANAGER', OWN)
+      expect(getContract(ContractName.CreditsManager, 80002).address).toBe(DECENTRALAND_AMOY)
+      expect(replacedCreditsManager(80002)).toBeNull()
+    })
+
+    it('should leave every other contract of the settlement chain alone', () => {
+      vi.stubEnv('VITE_SHOP_CHAIN_ID', '137')
+      vi.stubEnv('VITE_SHOP_CREDITS_MANAGER', OWN)
+      expect(getContract(ContractName.CollectionManager, 137).address).toBe('0x9D32AaC179153A991e832550d9F96441Ea27763A')
+    })
+  })
+
+  describe('and the setting names no chain, or no address', () => {
+    it('should keep the registry manager of every chain', () => {
+      vi.stubEnv('VITE_SHOP_CHAIN_ID', '')
+      vi.stubEnv('VITE_SHOP_CREDITS_MANAGER', OWN)
+      expect(getContract(ContractName.CreditsManager, 137).address).toBe(DECENTRALAND_POLYGON)
+      vi.stubEnv('VITE_SHOP_CHAIN_ID', '137')
+      vi.stubEnv('VITE_SHOP_CREDITS_MANAGER', '0xnot-an-address')
+      expect(getContract(ContractName.CreditsManager, 137).address).toBe(DECENTRALAND_POLYGON)
+    })
   })
 })

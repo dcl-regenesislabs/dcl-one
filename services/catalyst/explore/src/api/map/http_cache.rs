@@ -107,18 +107,10 @@ pub fn apply_policy(resp: &mut Response, max_age: u32, swr: u32) {
     }
 }
 
-/// A LAND token's metadata never changes (the coordinates are the id).
+/// The LAND token route's cache policy, the atlas's: an hour, `immutable`
+/// (the coordinates are the id; the name and description may still change,
+/// and a cache holds them up to the hour).
 pub const LAND_IMMUTABLE_CACHE_CONTROL: &str = "public, max-age=3600,s-maxage=3600, immutable";
-
-pub fn apply_cache_control(resp: &mut Response, last_modified_ms: i64, cache_control: &str) {
-    let headers = resp.headers_mut();
-    if let Ok(v) = HeaderValue::from_str(&format_http_date(last_modified_ms)) {
-        headers.insert(header::LAST_MODIFIED, v);
-    }
-    if let Ok(v) = HeaderValue::from_str(cache_control) {
-        headers.insert(header::CACHE_CONTROL, v);
-    }
-}
 
 #[cfg(test)]
 mod tests {

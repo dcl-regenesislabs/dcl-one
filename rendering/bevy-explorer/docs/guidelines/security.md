@@ -110,18 +110,20 @@ WebSocket handshakes use the browser's WebSocket transport.
 
 ## Network capabilities
 
-Use the existing engine-assigned scene identity and the transport's Rust address policy when
-granting scene network access. Verify that the dialled addresses are checked, including
-addresses selected after a redirect where the transport follows redirects. Keep link-local
-and metadata addresses blocked. State the scope for each transport and platform in the
-[running guide](running.md).
+Use engine-assigned scene identity for permission grants. Native Fetch and WebSocket use the
+[Explorer address checks](../../source/crates/common/src/util.rs). The Catalyst forwarder for
+routed web Fetch uses the [guarded `dcl-http` client](../../../../library/dcl-http/src/lib.rs).
+Check the addresses each Rust transport actually dials, including addresses selected after a
+redirect where supported. Keep link-local and metadata addresses blocked. State the scope of each
+transport and platform in the [running guide](running.md).
 
-The service worker adds a `Content-Security-Policy` to the
+On the web, the service worker adds a `Content-Security-Policy` to the
 sandbox script's response that allows `eval` and wasm while blocking script, module, worker and
-font loads. Before taking a scene, the sandbox checks that a `data:` module import fails
-(`deploy/web/engine/sandbox_policy.js`). If the check fails, the host waits briefly for the
-service worker to take control and retries once. A sandbox that still lacks policy after the
-retry drops the scene without running it. The HUD shows a notice without blocking the session.
+font loads. The [sandbox policy check](../../source/deploy/web/engine/sandbox_policy.js) verifies
+that a `data:` module import fails before the worker takes a scene. If the check fails, the host
+waits briefly for the service worker to take control and retries once. A sandbox that still lacks
+policy after the retry drops the scene without running it. The HUD shows a notice without blocking
+the session.
 New sandboxes can start as soon as the current service worker controls the page.
 
 For signed service routing, verify the path the destination actually checks against the real
@@ -148,6 +150,104 @@ URL and body they supplied for signing.
 
 A service that relies on a signed body must require `hashPayload` and compare it
 with the SHA-256 of the bytes it receives before it processes the request.
+
+## Reviewing the scene sandbox
+
+Apply the [security rules](#rules) and trace the changed path from scene code to its effect.
+Always use the shared checks below. Use the web checks for browser workers and their WASM relay,
+and the native checks for the Deno/V8 sidecar in desktop and headless builds. Apply both when a
+change affects shared code or reaches both execution targets. For each target and mode, record
+which checks apply, which evidence is missing, and why any check is out of scope.
+
+### Shared contracts
+
+- **Authority and storage.** Verify engine-assigned identity and Rust authorization at the receiver,
+  including `SystemApi` access and the signing-key boundary. Verify `localStorage` stays scoped
+  to the scene and signed-in player, with access denied when player identity is unavailable or
+  the runtime is an authoritative scene server. For signed requests, follow the
+  [signed Fetch contract](#scene-signed-fetch) through the destination and any service rewrite.
+
+### Web scene workers
+
+- **Worker startup and memory.** Follow the service-worker-controlled bundle and effective CSP
+  through loading, redirects and startup failure. Keep scene code from running without required
+  policy. Inspect scene, worker and navigator capabilities for modules, network and origin storage.
+  Check per-scene WASM memory and relay ownership when the worker or relay changes.
+- **Browser storage.** Review the worker's
+  [OPFS backing store](../../source/crates/dcl_wasm/src/inner/local_storage.rs). Verify that startup
+  opens scoped handles before the worker removes origin storage APIs. A worker that starts signed
+  in retains only the player's file handle. The sole retained directory exception is for workers
+  that start before sign-in. That handle spans the scene's player files. The first storage request
+  after sign-in consumes it for a one-time asynchronous open. The request returns an error while
+  the file opens. A failed open leaves storage unavailable for that worker. Keep the origin root
+  and shared files out of scene reach. Verify that every operation uses `dcl_js::storage_address`
+  and checks the player bound to the open file. Operations deny missing identity, scene-server mode,
+  or a mismatch with the player whose file is open.
+- **Browser transports and APIs.** Check policy-controlled scene Fetch on direct and routed paths,
+  including omitted ambient credentials and no use of shared caches. Review the browser WebSocket
+  handshake separately, including destination cookies. Retain supported worker APIs and message
+  scheduling such as `MessageChannel`. Use Chromium regressions for the affected worker and loader
+  paths. See [Web platform guidance](platforms.md#web).
+- **Routed Fetch.** Follow the browser route into the Catalyst
+  [node forwarder](../../../../services/catalyst/src/scene_proxy.rs) where used. Verify the host
+  allowlist and guarded public DNS and dial policy. Verify that it returns the upstream 3xx status,
+  drops `Location`, and follows zero redirects. Review both header allowlists. Forward request
+  `authorization` and `x-identity-*` headers only to approved destinations. Keep browser cookies
+  and node-internal headers out of upstream requests. Strip `Set-Cookie` and upstream CORS grants
+  from responses. Check the per-client-address forward budget and request and response body bounds.
+  Verify the concurrency permit lasts until the response ends or is dropped. Check both browser
+  and Catalyst forwarder coverage when the change affects both sides.
+
+### Native scene runtime
+
+- **Desktop and headless sidecar.** Review Deno op registration, Rust argument validation, and
+  V8 and Wasm callbacks through isolate termination. Review upstream bindings and local overrides
+  when pins or vendored files change. Check timers, scheduler fairness, V8 heap, off-heap and Wasm
+  allocations, host memory, IPC and pending work. Trace receiver ownership, capacity release and
+  failure containment for the applicable host placement and process boundaries.
+- **Native storage.** Review the sidecar's
+  [SQLite store](../../source/crates/dcl_deno/src/js/local_storage.rs). Verify its directory
+  comes from the engine's scene storage identity and each operation scopes keys by player address,
+  including listing and clearing. Check the directory and database access under the native host
+  policy when host placement or OS confinement changes.
+- **Native transports by mode.** Review Fetch and WebSocket policy for the dialled destinations,
+  following applicable DNS, redirects and proxy paths. For desktop prompts, compare what is shown
+  with the transport's destination. WebSocket shows its parsed origin. Fetch shows the supplied
+  request URL. Record the missing parsed origin in Fetch's prompt as a presentation gap. Review
+  authoritative headless policy without a player prompt, including disabled automatic Fetch
+  redirects and excluded desktop-only capabilities. Verify preview and desktop system-scene
+  private-network exceptions separately from ordinary desktop and authoritative production policy.
+- **Native host startup and isolation.** For host changes, check the production child environment,
+  IPC admission and cancellation before privileged side effects. The [shared sidecar](#the-model)
+  relies on V8 isolation and starts without an in-host OS policy or readiness handshake. The
+  [image smoke](../../../../apps/bevy-explorer/image-smoke.py) exercises container restrictions.
+  Review newly introduced startup controls as changes to that baseline. Check Landlock or seccomp
+  where the reviewed Linux headless configuration uses them. For required in-host confinement,
+  verify that startup fails closed before V8. When a readiness handshake is present, verify scene
+  assignment waits for it. For image enforcement, require evidence from the production image launch
+  with the claimed controls enabled.
+- **Native build and CI.** Check each prebuilt `librusty_v8` archive against the consuming workspace
+  and target. Explorer's [native Nix package](../../../../infra/packages/bevy-explorer-native.nix)
+  derives the version from the [Explorer lockfile](../../source/Cargo.lock). Verify that
+  `v8Hashes.x86_64-linux` matches the archive for that target. For Catalyst, compare the
+  [Nix archive default](../../../../infra/packages/librusty-v8.nix) with the
+  [Catalyst lockfile](../../../../services/catalyst/Cargo.lock). Check the selected platform hashes.
+  For an archive change, use build evidence that consumes the revised archive on the affected
+  target. Examples are `nix build .#bevy-explorer` on x86_64-linux, `nix build .#catalyst`, and the
+  [Catalyst Rust tests](../../../../.github/workflows/development.yml) when they use the scoped
+  archive. Review Deno versions and sources in the consuming Cargo lockfile. For runtime changes,
+  use native Test Suite for affected operating systems and Headless Smoke when the headless path
+  changes. See the [native platform guidance](platforms.md#native).
+
+### Review evidence
+
+Follow the [review bar](review.md#what-a-review-covers) for what was built, run or read. Record
+the PR base and head SHAs, affected platform and host mode, and the limits the reviewed production
+path exercises. Distinguish controls on `main` from controls inherited from stacked changes.
+Verify inherited controls at the recorded base. Report skipped or missing evidence as coverage
+gaps. Apply the review bar's severity to observed defects. Confirm the live PR base and head
+SHAs still match those recorded before issuing the verdict. For approval, merge or rollout claims,
+cite evidence separately from CI.
 
 ## Reporting
 

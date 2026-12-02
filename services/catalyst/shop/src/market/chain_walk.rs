@@ -905,6 +905,9 @@ pub async fn rewind(
     if updated.rows_affected() != 1 {
         return Err(sqlx::Error::RowNotFound);
     }
+    if super::sale_history::required(indexer) {
+        super::sale_history::record_change(conn, indexer, net, None, to, keep.map(|k| k.0)).await?;
+    }
     sqlx::query(
         "DELETE FROM shop.chain_checkpoint WHERE indexer = $1 AND network = $2 AND block_number > $3",
     )
@@ -1766,6 +1769,28 @@ async fn rebuild(
         tracing::error!(indexer = owner.indexer, network = owner.net.db_name(), reason = %why, "marketplace index: refused a rebuild; the cursor is in quarantine");
         return Ok(Some(why));
     }
+    // Clearing an input from its own deployment can retain earlier sales
+    // belonging to other inputs. A cursor with unknown provenance cannot.
+    let boundary = if super::sale_history::required(owner.indexer)
+        && full_history
+        && cur.chain_id == Some(owner.net.chain_id())
+        && owner.chain_id == owner.net.chain_id()
+        && start
+            > casts::to_i64(super::nft_index::deployments::Deployments::mainnet(owner.net).start)?
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM shop.sale_publication WHERE network=$1)",
+        )
+        .bind(owner.net.db_name())
+        .fetch_one(pool)
+        .await?
+    {
+        let (hash, spent) =
+            super::sale_history::read_predecessor(source, owner, casts::to_u64(start - 1)?).await?;
+        out.requests += spent;
+        hash
+    } else {
+        None
+    };
     let mut tx = pool.begin().await?;
     // Reject stale owners before planning. The producers' cursors precede
     // the chain cursor, which precedes projection-write locks for the books.
@@ -1807,6 +1832,19 @@ async fn rebuild(
             .await
             .context("the projection's cleanup for its rebuild")?;
     }
+    let old_epoch: Option<uuid::Uuid> = if boundary.is_some() {
+        Some(
+            sqlx::query_scalar(
+                "SELECT sale_input_epoch FROM shop.chain_cursor WHERE indexer=$1 AND network=$2",
+            )
+            .bind(owner.indexer)
+            .bind(owner.net.db_name())
+            .fetch_one(&mut *tx)
+            .await?,
+        )
+    } else {
+        None
+    };
     sqlx::query(
         "UPDATE shop.chain_cursor SET last_block = $3, last_block_hash = NULL, last_block_time = NULL, \
              sale_input_epoch = gen_random_uuid(), sale_repair_upper = NULL, sale_dirty_from = NULL, sale_input_version = NULL, sale_verified_through = NULL, sale_history_revision = sale_history_revision + 1, \
@@ -1823,6 +1861,17 @@ async fn rebuild(
     .bind(owner.chain_id)
     .execute(&mut *tx)
     .await?;
+    if let Some(hash) = boundary {
+        super::sale_history::record_change(
+            &mut tx,
+            owner.indexer,
+            owner.net,
+            old_epoch,
+            to,
+            Some(&hash),
+        )
+        .await?;
+    }
     sqlx::query("DELETE FROM shop.chain_checkpoint WHERE indexer = $1 AND network = $2")
         .bind(owner.indexer)
         .bind(owner.net.db_name())

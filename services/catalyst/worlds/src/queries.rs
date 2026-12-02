@@ -272,6 +272,12 @@ pub async fn list_index_scenes(
     offset: i64,
     banned: &[String],
 ) -> AppResult<Vec<(String, WorldScene)>> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT set_config('statement_timeout', CASE
+        WHEN current_setting('statement_timeout')::interval = interval '0' THEN '2500ms'
+        ELSE LEAST(EXTRACT(EPOCH FROM current_setting('statement_timeout')::interval) * 1000, 2500)::bigint::text || 'ms'
+        END, true)")
+        .execute(&mut *tx).await?;
     let rows = sqlx::query(
         r#"WITH paged_worlds AS (
              SELECT DISTINCT ws.world_name
@@ -301,8 +307,9 @@ pub async fn list_index_scenes(
     .bind(limit)
     .bind(offset)
     .bind(banned)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(rows
         .iter()
         .map(|r| (r.get("world_name"), world_scene_from_row(r)))

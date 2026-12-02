@@ -176,7 +176,8 @@
         "/library/dcl-scene-authoring/",
         "/library/dcl-scene-build/",
         "/library/dcl-preview-tunnel/",
-        "/library/dcl-preview-tunnel-protocol/"
+        "/library/dcl-preview-tunnel-protocol/",
+        "/.github/workflows/dcl-scene-cli.yml"
       ]
     },
     {

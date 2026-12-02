@@ -997,3 +997,48 @@ CREATE TRIGGER goal_grants_balance_notify
 CREATE TRIGGER usages_balance_notify
     AFTER INSERT ON credits.usages
     FOR EACH ROW EXECUTE FUNCTION credits.notify_balance_of_sender();
+
+-- Commit-ordered publication marker for this owner's display cache.
+CREATE TABLE credits.packs_revision (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0)
+);
+
+CREATE FUNCTION credits.advance_packs_revision() RETURNS trigger AS $$
+BEGIN
+    IF TG_NARGS = 0 THEN RETURN NULL; END IF;
+    -- Empty DML and unchanged updates never acquire the singleton row lock.
+    IF TG_OP = 'INSERT' THEN
+        IF NOT EXISTS (SELECT FROM changed_new) THEN RETURN NULL; END IF;
+    ELSIF TG_OP = 'DELETE' THEN
+        IF NOT EXISTS (SELECT FROM changed_old) THEN RETURN NULL; END IF;
+    ELSIF TG_OP = 'UPDATE' THEN
+        IF NOT EXISTS (SELECT to_jsonb(r) FROM changed_new r
+                       EXCEPT ALL SELECT to_jsonb(r) FROM changed_old r) THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+    INSERT INTO credits.packs_revision (singleton, revision) VALUES (true, 1)
+    ON CONFLICT (singleton) DO UPDATE SET revision = credits.packs_revision.revision + 1;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER packs_packs_revision_changed
+    AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON credits.packs
+    FOR EACH STATEMENT EXECUTE FUNCTION credits.advance_packs_revision();
+CREATE TRIGGER packs_packs_revision_changed_truncate
+    AFTER TRUNCATE ON credits.packs
+    FOR EACH STATEMENT EXECUTE FUNCTION credits.advance_packs_revision('changed');
+CREATE TRIGGER packs_packs_revision_changed_insert
+    AFTER INSERT ON credits.packs
+    REFERENCING NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION credits.advance_packs_revision('changed');
+CREATE TRIGGER packs_packs_revision_changed_update
+    AFTER UPDATE ON credits.packs
+    REFERENCING OLD TABLE AS changed_old NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION credits.advance_packs_revision('changed');
+CREATE TRIGGER packs_packs_revision_changed_delete
+    AFTER DELETE ON credits.packs
+    REFERENCING OLD TABLE AS changed_old
+    FOR EACH STATEMENT EXECUTE FUNCTION credits.advance_packs_revision('changed');

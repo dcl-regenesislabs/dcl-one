@@ -60,7 +60,7 @@ export function NotificationToastHost({
 }): React.JSX.Element | null {
   const n = useSyncExternalStore(subscribe, getSnapshot)
   if (n == null) return null
-  const { title, body, image } = summarize(n)
+  const { title, body, image, fitImage } = summarize(n)
   const target = friendshipTarget(n, friends) ?? tipTarget(n) ?? giftTarget(n) ?? rewardTarget(n) ?? referralTarget(n) ?? streamTarget(n, voiceChat, chat) ?? communityTarget(n)
   const open = (): void => {
     showNext()
@@ -76,7 +76,7 @@ export function NotificationToastHost({
         aria-label={body != null ? `${title}. ${body}` : title}
         onClick={open}
       >
-        <span className={styles.thumb}>{image ? <img className={styles.img} src={image} alt="" /> : <span className={styles.dot} />}</span>
+        <span className={styles.thumb}>{image ? <img className={fitImage ? `${styles.img} ${styles.fit}` : styles.img} src={image} alt="" /> : <span className={styles.dot} />}</span>
         <span className={styles.info}>
           <span className={styles.title}>{title}</span>
           {body && <span className={styles.body}>{body}</span>}

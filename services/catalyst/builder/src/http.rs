@@ -269,6 +269,18 @@ impl From<sqlx::Error> for ApiError {
     }
 }
 
+impl From<crate::storage::StorageError> for ApiError {
+    fn from(error: crate::storage::StorageError) -> Self {
+        match error {
+            crate::storage::StorageError::Authority(error) => {
+                tracing::warn!(%error, "builder blob authority unavailable");
+                Self::service_unavailable("content authority temporarily unavailable")
+            }
+            other => Self::internal(other.to_string()),
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, error, data, failure) = match self {
@@ -305,6 +317,12 @@ impl IntoResponse for ApiError {
             ),
         };
         let mut response = envelope(status, &error, data);
+        if response.status().is_server_error() {
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("no-store"),
+            );
+        }
         if let Some(failure) = failure {
             response.extensions_mut().insert(failure);
         }

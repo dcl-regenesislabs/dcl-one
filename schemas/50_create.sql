@@ -627,3 +627,48 @@ CREATE TABLE camera_reel.imported_images (
         REFERENCES camera_reel.images (id) ON DELETE CASCADE
 );
 -- ==== end section: camera_reel ====
+
+-- The retained withholding overlay changes only with committed source writes.
+CREATE TABLE camera_reel.withheld_revision (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0)
+);
+
+CREATE FUNCTION camera_reel.advance_withheld_revision() RETURNS trigger AS $$
+BEGIN
+    IF TG_NARGS = 0 THEN RETURN NULL; END IF;
+    -- Empty DML and unchanged updates never acquire the singleton row lock.
+    IF TG_OP = 'INSERT' THEN
+        IF NOT EXISTS (SELECT FROM changed_new) THEN RETURN NULL; END IF;
+    ELSIF TG_OP = 'DELETE' THEN
+        IF NOT EXISTS (SELECT FROM changed_old) THEN RETURN NULL; END IF;
+    ELSIF TG_OP = 'UPDATE' THEN
+        IF NOT EXISTS (SELECT to_jsonb(r) FROM changed_new r
+                       EXCEPT ALL SELECT to_jsonb(r) FROM changed_old r) THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+    INSERT INTO camera_reel.withheld_revision (singleton, revision) VALUES (true, 1)
+    ON CONFLICT (singleton) DO UPDATE SET revision = camera_reel.withheld_revision.revision + 1;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER camera_withheld_revision
+    AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON camera_reel.withheld_blobs
+    FOR EACH STATEMENT EXECUTE FUNCTION camera_reel.advance_withheld_revision();
+CREATE TRIGGER camera_withheld_revision_truncate
+    AFTER TRUNCATE ON camera_reel.withheld_blobs
+    FOR EACH STATEMENT EXECUTE FUNCTION camera_reel.advance_withheld_revision('changed');
+CREATE TRIGGER camera_withheld_revision_insert
+    AFTER INSERT ON camera_reel.withheld_blobs
+    REFERENCING NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION camera_reel.advance_withheld_revision('changed');
+CREATE TRIGGER camera_withheld_revision_update
+    AFTER UPDATE ON camera_reel.withheld_blobs
+    REFERENCING OLD TABLE AS changed_old NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION camera_reel.advance_withheld_revision('changed');
+CREATE TRIGGER camera_withheld_revision_delete
+    AFTER DELETE ON camera_reel.withheld_blobs
+    REFERENCING OLD TABLE AS changed_old
+    FOR EACH STATEMENT EXECUTE FUNCTION camera_reel.advance_withheld_revision('changed');

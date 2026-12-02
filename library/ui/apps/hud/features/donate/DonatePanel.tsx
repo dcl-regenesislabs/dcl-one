@@ -148,7 +148,7 @@ function Form({ view, handlers }: { view: Extract<DonateView, { step: 'form' }>;
           </span>
         )}
       </div>
-      <ModalActions>
+      <ModalActions align="center">
         <Button appearance="hud" variant="secondary" onClick={handlers.onClose}>
           Cancel
         </Button>
@@ -197,7 +197,7 @@ export function DonatePanel({ view, handlers }: { view: DonateView; handlers: Do
             </span>
           </div>
           {/* Closing while sending cancels before the wallet signs; after, the tip goes on and is watched. */}
-          <ModalActions>
+          <ModalActions align="center">
             <Button appearance="hud" variant="secondary" onClick={handlers.onClose}>
               CLOSE
             </Button>
@@ -225,7 +225,7 @@ export function DonatePanel({ view, handlers }: { view: DonateView; handlers: Do
             <Spinner variant="thin" />
             <span className={styles.note}>This panel continues once it finishes. You can close it meanwhile.</span>
           </div>
-          <ModalActions>
+          <ModalActions align="center">
             <Button appearance="hud" variant="secondary" onClick={handlers.onClose}>
               CLOSE
             </Button>
@@ -242,7 +242,7 @@ export function DonatePanel({ view, handlers }: { view: DonateView; handlers: Do
               Contact Support
             </button>
           </div>
-          <ModalActions>
+          <ModalActions align="center">
             <Button appearance="hud" variant="secondary" onClick={handlers.onClose}>
               CLOSE
             </Button>

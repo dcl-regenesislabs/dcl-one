@@ -13,19 +13,21 @@ check:
 # on Windows, windoctor's check of this machine against tooling/versions.toml.
 develop:
 ifeq ($(OS),Windows_NT)
-	$(WINDOCTOR) check
+	$(WINDOCTOR_CHECK)
 else
 	@command -v nix >/dev/null || { echo "nix is not installed; see docs/development.md" >&2; exit 2; }
 	nix develop
 endif
 
 # windoctor (tooling/windoctor.ps1 help): on Windows, each tool tooling/versions.toml pins, checked
-# on this machine.
+# on this machine. AREAS="sites e2e" (the [areas] of tooling/versions.toml, or tool names) checks
+# only those and the core tools; like DEPS below, AREAS counts only on the command line.
 WINDOCTOR = powershell -NoProfile -ExecutionPolicy Bypass -File tooling/windoctor.ps1
+WINDOCTOR_CHECK = $(WINDOCTOR) check $(if $(filter command line,$(origin AREAS)),$(AREAS))
 
 windoctor:
 ifeq ($(OS),Windows_NT)
-	$(WINDOCTOR) check
+	$(WINDOCTOR_CHECK)
 else
 	@echo "windoctor is for Windows; on Linux and macOS use nix develop (docs/development.md)" >&2; exit 2
 endif

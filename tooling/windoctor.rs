@@ -83,6 +83,7 @@ Under the default execution policy:
 
 Make targets (Git Bash):
   make windoctor                        check every tool
+  make windoctor AREAS=\"sites e2e\"      check those areas' tools and the core ones
   make windoctor-install DEPS=\"a b\"     install the named tools
   make windoctor-install DEPS=all       install every missing or broken tool
   make windoctor-install DEPS=a YES=1   install without asking (install --yes)
@@ -319,7 +320,7 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
                 },
                 Some("windows-sdk") => windows_sdk(),
                 Some("env-dir") => self.env_dir(root_path),
-                Some("cargo-target-dir") => cargo_target_dir(root_path),
+                Some("cargo-target-dir") => cargo_target_dir(),
                 Some(other) => ProbeResult::Unusable(format!("unknown probe kind `{other}`")),
                 None => self.run_probe(root_path),
             }
@@ -1022,12 +1023,16 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
             .map(String::as_str)
     }
 
-    /// The Explorer's target directory: CARGO_TARGET_DIR, else its workspace's `target`.
-    fn cargo_target_dir(root_path: &Path) -> ProbeResult {
-        let target = env::var_os("CARGO_TARGET_DIR")
+    /// The Explorer's target directory, CARGO_TARGET_DIR. Unset, the build uses its workspace's
+    /// `target`, which under the checkout is always past TARGET_DIR_LIMIT, so it reads as
+    /// unconfigured rather than broken.
+    fn cargo_target_dir() -> ProbeResult {
+        let Some(target) = env::var_os("CARGO_TARGET_DIR")
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| root_path.join(r"rendering\bevy-explorer\source\target"));
+        else {
+            return ProbeResult::Unconfigured("CARGO_TARGET_DIR is not set".into());
+        };
         let target = std::path::absolute(&target).unwrap_or(target);
         let cargo_home = env::var_os("CARGO_HOME")
             .filter(|dir| !dir.is_empty())
@@ -1102,7 +1107,9 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
     fn shell(command: &str) -> Command {
         use std::os::windows::process::CommandExt;
         let mut shell = Command::new("cmd");
-        shell.arg("/C").raw_arg(command);
+        // /D skips the user's AutoRun commands, which can change the working directory the
+        // relative install commands (cef, pnpm) run in.
+        shell.arg("/D").arg("/C").raw_arg(command);
         shell
     }
 

@@ -23,15 +23,48 @@ function Get-ManifestString([string] $Tool, [string] $Key) {
 }
 
 # `install --yes` with tools named also answers these; with no tool named, windoctor installs
-# nothing, so neither does the wrapper without asking.
-$namedTools = @($args | Select-Object -Skip 1 | Where-Object { $_ -ne '--yes' })
-$assumeYes = $args.Count -gt 0 -and $args[0] -eq 'install' -and $args -contains '--yes' -and $namedTools.Count -gt 0
+# nothing, so neither does the wrapper without asking. Like windoctor's own parser, the match is
+# case-sensitive, and every argument after `install --yes` must be a [tools.<name>] key or `all`,
+# so a typo or another flag asks first instead of installing and then failing on the name.
+$toolNames = @([regex]::Matches($manifest, '(?m)^\[tools\.([^\]]+)\]') | ForEach-Object { $_.Groups[1].Value })
+$installArgs = @($args | Select-Object -Skip 1)
+$namedTools = @($installArgs | Where-Object { $_ -cne '--yes' })
+$unknownTools = @($namedTools | Where-Object { $_ -cne 'all' -and $toolNames -cnotcontains $_ })
+$assumeYes = $args.Count -gt 0 -and $args[0] -ceq 'install' -and $installArgs -ccontains '--yes' -and $namedTools.Count -gt 0 -and $unknownTools.Count -eq 0
+
+# Whether an answer typed in a terminal reaches Read-Host: a console, or the pipe of an MSYS or
+# Cygwin pseudo-terminal (Git Bash's MinTTY). This is the test windoctor.rs's confirmation makes
+# (Rust's IsTerminal), so a piped answer is refused here too.
+function Test-TerminalInput {
+    if (-not [Console]::IsInputRedirected) { return $true }
+    Add-Type -Namespace Windoctor -Name StandardInput -MemberDefinition @'
+[DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int handle);
+[DllImport("kernel32.dll")] static extern int GetFileType(IntPtr file);
+[DllImport("kernel32.dll")] static extern bool GetFileInformationByHandleEx(IntPtr file, int infoClass, byte[] info, int size);
+public static string PipeName() {
+    IntPtr handle = GetStdHandle(-10);
+    if (GetFileType(handle) != 3) return "";
+    byte[] info = new byte[4 + 2 * 260];
+    if (!GetFileInformationByHandleEx(handle, 2, info, info.Length)) return "";
+    int length = Math.Min(BitConverter.ToInt32(info, 0), info.Length - 4);
+    return length > 0 ? System.Text.Encoding.Unicode.GetString(info, 4, length) : "";
+}
+'@
+    $name = ([Windoctor.StandardInput]::PipeName() -split '\\')[-1]
+    return ($name.StartsWith('msys-') -or $name.StartsWith('cygwin-')) -and $name.Contains('-pty')
+}
 
 function Install-Missing([string] $What, [string] $Command) {
     Write-Host "windoctor needs $What, which is not installed.`n  Command: $Command"
-    if (-not $assumeYes -and (Read-Host 'Run it? [y/N]') -notmatch '^(y|yes)$') {
-        [Console]::Error.WriteLine("windoctor: $What not installed")
-        exit 1
+    if (-not $assumeYes) {
+        if (-not (Test-TerminalInput)) {
+            Write-Host '  Run it? no: stdin is not a terminal; with the command approved, run `make windoctor-install DEPS=rust-script YES=1` (tooling\windoctor.ps1 install rust-script --yes)'
+            exit 1
+        }
+        if ((Read-Host 'Run it? [y/N]') -notmatch '^(y|yes)$') {
+            [Console]::Error.WriteLine("windoctor: $What not installed")
+            exit 1
+        }
     }
     cmd /d /c $Command
     if ($LASTEXITCODE) { exit $LASTEXITCODE }

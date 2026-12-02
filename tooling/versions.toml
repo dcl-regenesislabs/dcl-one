@@ -15,7 +15,7 @@
 #              and targets), cef, chrome, git-bash, vswhere (with requires: a Visual Studio
 #              component), windows-sdk, env-dir (env names a directory that must hold file; the
 #              probe, if any, gives the version) and cargo-target-dir
-#   install    the Windows command, run by cmd /C; {version}, {major}, {components}, {targets}
+#   install    the Windows command, run by cmd /D /C; {version}, {major}, {components}, {targets}
 #              and {cef_dir} are replaced
 #   hint       shown when there is no install command, or beside it
 

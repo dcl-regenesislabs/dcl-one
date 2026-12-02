@@ -1912,6 +1912,57 @@ async fn place_world_and_event_moderation_record_the_operator_and_survive_the_mi
         (StatusCode::OK, Some(true)),
         "a world by its name: {body}"
     );
+    // What the console form sends: every select as a string, a blank image
+    // left out of the body.
+    let image = "https://images.example.org/world.jpg";
+    for (form, expected, why) in [
+        (
+            json!({ "world_id": world_name, "highlighted": "true", "highlighted_image": image, "clear_highlighted_image": "false" }),
+            json!(image),
+            "set",
+        ),
+        (
+            json!({ "world_id": world_name, "highlighted": "true", "clear_highlighted_image": "false" }),
+            json!(image),
+            "a blank image keeps it",
+        ),
+        (
+            json!({ "world_id": world_name, "highlighted": "true", "clear_highlighted_image": "true" }),
+            Value::Null,
+            "the clear option clears it",
+        ),
+        (
+            json!({ "world_id": world_name, "highlighted": true, "highlighted_image": image }),
+            json!(image),
+            "set again",
+        ),
+        (
+            json!({ "world_id": world_name, "highlighted": true, "highlighted_image": null }),
+            Value::Null,
+            "null clears it too",
+        ),
+    ] {
+        let (status, body) = post(&app, &cookie, "/admin/api/places/world-highlight", form).await;
+        assert_eq!(
+            (status, body["body"]["data"]["highlighted_image"].clone()),
+            (StatusCode::OK, expected),
+            "{why}: {body}"
+        );
+    }
+    for form in [
+        json!({ "world_id": world_name, "highlighted": true, "highlighted_image": "//cdn.example.org/a.jpg" }),
+        json!({ "world_id": world_name, "highlighted": "true", "highlighted_image": image, "clear_highlighted_image": "true" }),
+        json!({ "world_id": world_name, "highlighted": "true", "clear_highlighted_image": "yes" }),
+    ] {
+        let (status, _) = post(
+            &app,
+            &cookie,
+            "/admin/api/places/world-highlight",
+            form.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{form}");
+    }
     let (status, _) = post(
         &app,
         &cookie,
@@ -2048,6 +2099,11 @@ async fn place_world_and_event_moderation_record_the_operator_and_survive_the_mi
             ("events.moderate", "ok"),
             ("places.world.rating", "error"),
             ("places.world.highlight", "ok"),
+            ("places.world.highlight", "ok"),
+            ("places.world.highlight", "ok"),
+            ("places.world.highlight", "ok"),
+            ("places.world.highlight", "ok"),
+            ("places.world.highlight", "ok"),
             ("places.place.rating", "ok"),
             ("places.place.disable", "ok"),
             ("places.place.rating", "ok"),
@@ -2055,6 +2111,7 @@ async fn place_world_and_event_moderation_record_the_operator_and_survive_the_mi
     );
     for sql in [
         "DELETE FROM explore.place_moderation WHERE place_id = ANY($1)",
+        "DELETE FROM explore.place_ranking WHERE place_id = ANY($1)",
         "DELETE FROM explore.place WHERE id = ANY($1)",
         "DELETE FROM explore.event_moderation WHERE event_id = ANY($1)",
         "DELETE FROM explore.events_local WHERE id = ANY($1)",

@@ -21,6 +21,17 @@ the node's own write paths' rows, not a mirror's:
   rating) and `place_ranking` (`ranking` ≠ 0, `exclude_from_ranking`), with
   `set_by = 'migration:places'`. A decision taken on the node (any other
   `set_by`) is never overwritten and wins over the imported row's fields.
+- Upstream's `highlighted_image` stays in `raw`; the import writes no
+  `highlighted_image` overlay. An image an operator set or cleared on the node
+  is a `place_ranking` overlay key with the operator's `set_by`, so a
+  re-import keeps it. That row holds the place's ranking keys too, under one
+  `set_by`, so the whole row is the operator's: later imports neither refresh
+  nor remove a `ranking` or `exclude_from_ranking` it already held, and that
+  value wins over the imported row's. Where the row holds no such key, the
+  imported row's own `ranking` and `exclude_from_ranking` stay in `raw`, but
+  no overlay records them. An operator changes them with the ranking routes.
+  Keeping the migration's `set_by` on an image write instead would let the
+  next import replace the row's overlay and drop the image.
 
 Run with `PLACES_MIRROR_UPSTREAM` unset. A mirror pass upserts every id
 upstream still lists back to `origin = 'upstream'` with upstream's counters,

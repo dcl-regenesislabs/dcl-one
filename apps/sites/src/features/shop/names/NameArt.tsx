@@ -3,7 +3,8 @@
 // Copyright 2020 Metaverse Holdings Ltd. Licensed under the Apache License, Version 2.0.
 // A NAME's gradient art, drawn in an item page's preview where a NAME has no image. Cards use ShopNameCard.
 
-import { DclLogomark } from "@hud/design/Glyphs";
+import { GeneralDecentraland } from "@dcl/one-ui";
+import { LOGOMARK_VIEW_BOX } from "@web-core/status-copy";
 import styles from "./NameArt.module.css";
 
 type Gradient = { min: number; max: number; c: [string, string] };
@@ -35,7 +36,7 @@ export function NameArt({ name, large = false, label }: { name: string; large?: 
       style={{ background: nameGradient(name) }}
     >
       <span className={styles.mark}>
-        <DclLogomark size={large ? 64 : 40} />
+        <GeneralDecentraland size={large ? 64 : 40} viewBox={LOGOMARK_VIEW_BOX} aria-hidden="true" />
       </span>
       <span className={styles.name}>{name}</span>
       <span className={styles.sub}>DCL.ETH</span>

@@ -29,6 +29,7 @@
       "@walletconnect/sign-client": ["./node_modules/@walletconnect/sign-client"],
       "qrcode-generator": ["./node_modules/qrcode-generator"],
       "vitest": ["./node_modules/vitest"],
+      "@testing-library/react": ["./node_modules/@testing-library/react"],
       // The shared UI library, imported as source (docs/ui-standards.md, "Integration").
       "@dcl/one-ui": ["../../library/ui/index.ts"],
       "@dcl/one-ui/*": ["../../library/ui/*"]

@@ -80,7 +80,7 @@ impl std::fmt::Display for RpcReceiveError {
 impl std::error::Error for RpcReceiveError {}
 
 impl<T> RpcResultReceiver<T> {
-    /// Preserve APIs' existing fallback for a closed reply while reporting overload separately.
+    /// Reports overload separately from a closed reply.
     pub async fn recv_checked(self) -> Result<Option<T>, RpcOverloaded> {
         match self.await {
             Ok(result) => Ok(Some(result)),

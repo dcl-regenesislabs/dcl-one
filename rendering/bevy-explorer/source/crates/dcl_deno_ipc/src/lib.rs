@@ -183,7 +183,8 @@ impl SceneChannels {
 
     /// Records the channels a response of `scene` opened. False, recording nothing, when that
     /// would take the scene or its host over the limit for scene responses.
-    pub fn open(&mut self, scene: u64, ids: std::ops::Range<u64>) -> bool {
+    #[cfg(test)]
+    fn open(&mut self, scene: u64, ids: std::ops::Range<u64>) -> bool {
         self.open_with_priority(scene, false, ids)
     }
 

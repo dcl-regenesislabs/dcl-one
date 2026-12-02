@@ -1,4 +1,4 @@
-use crate::{serde_result, WasmError, WorkerContext};
+use crate::{WasmError, WorkerContext};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -11,7 +11,8 @@ pub fn op_grant_credits(
     match dcl_js::scene_credits::start_grant_credits(state.rc(), program_id, recipient, outcome_id)
     {
         Ok(rx) => wasm_bindgen_futures::future_to_promise(async move {
-            serde_result!(dcl_js::scene_credits::finish_grant_credits(rx).await).map_err(Into::into)
+            let answer = dcl_js::scene_credits::finish_grant_credits(rx).await;
+            Ok(serde_wasm_bindgen::to_value(&answer).unwrap())
         }),
         Err(error) => js_sys::Promise::reject(&JsValue::from(WasmError::from(error))),
     }

@@ -61,16 +61,17 @@ pub fn start_grant_credits(
     Ok(rx)
 }
 
-/// A dropped answer is ambiguous: the Credits may have been paid. Host overload is reported
-/// separately because the call was refused before dispatch.
+/// A dropped answer is ambiguous: the Credits may have been paid. Host overload means
+/// the call was refused before dispatch.
 pub async fn finish_grant_credits(
     rx: RpcResultReceiver<GrantCreditsAnswer>,
-) -> anyhow::Result<SceneGrantCreditsAnswer> {
-    Ok(rx
-        .recv_checked()
-        .await?
-        .unwrap_or_else(|| GrantCreditsAnswer::refused(GrantCreditsError::Unavailable))
-        .into())
+) -> SceneGrantCreditsAnswer {
+    match rx.recv_checked().await {
+        Ok(Some(answer)) => answer,
+        Ok(None) => GrantCreditsAnswer::refused(GrantCreditsError::Unavailable),
+        Err(_) => GrantCreditsAnswer::refused(GrantCreditsError::RateLimited),
+    }
+    .into()
 }
 
 #[cfg(test)]
@@ -81,7 +82,7 @@ mod tests {
     async fn a_lost_reply_remains_an_ambiguous_credits_refusal() {
         let (response, receiver) = RpcResultSender::channel();
         drop(response);
-        let answer = finish_grant_credits(receiver).await.unwrap();
+        let answer = finish_grant_credits(receiver).await;
         assert_eq!(
             serde_json::to_value(answer).unwrap(),
             serde_json::json!({ "ok": false, "error": 4 }),
@@ -91,7 +92,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn host_overload_rejects_the_grant_before_dispatch() {
-        use common::rpc::{rmp_encode, RequestContext, RpcOverloaded, SCENE_IPC_CONTEXT};
+        use common::rpc::{rmp_encode, RequestContext, SCENE_IPC_CONTEXT};
 
         let (response, receiver) = RpcResultSender::channel();
         let (close_sender, _) = tokio::sync::mpsc::unbounded_channel();
@@ -112,10 +113,11 @@ mod tests {
             let mut endpoint = context.registry.remove(&context.next_id).unwrap();
             endpoint.reject_overload();
         });
-        assert!(finish_grant_credits(receiver)
-            .await
-            .unwrap_err()
-            .is::<RpcOverloaded>());
+        let answer = finish_grant_credits(receiver).await;
+        assert_eq!(
+            serde_json::to_value(answer).unwrap(),
+            serde_json::json!({ "ok": false, "error": 3 }),
+        );
     }
 
     #[test]

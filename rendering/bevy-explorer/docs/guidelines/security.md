@@ -72,8 +72,8 @@ shared allowance is full, the host defers unpublished reply-bearing RPCs. They b
 ineligible for dispatch after two seconds in the deferred queue. A blocked pipe can delay
 the writer's next check. The queue holds at most 32 RPCs and 1 MiB of encoded requests per scene, and
 1024 RPCs and 8 MiB across ordinary scenes in each host. The system scene has a separate
-queue allowance of 64 RPCs and 2 MiB, subject to the same per-scene queue limits, and first
-access to reserved reply capacity. The renderer limits each host connection to 65,536 reply
+queue with the same per-scene limit of 32 RPCs and 1 MiB and first access to reserved reply
+capacity. The renderer limits each host connection to 65,536 reply
 channels. The bundled host limits ordinary scenes to the first 61,440 slots so 4,096 remain
 available for the system scene. The system scene may use any otherwise available slot.
 The host reclaims capacity when the renderer acknowledges dropping the sender.

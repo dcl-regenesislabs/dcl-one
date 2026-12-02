@@ -51,6 +51,7 @@ struct LocaleChangedBody {
     locale: String,
 }
 
+#[cfg(target_arch = "wasm32")]
 pub fn op_subscribe(state: &mut impl State, id: &str) -> Result<(), anyhow::Error> {
     subscribe(state, id).map(|_| ())
 }

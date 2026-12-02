@@ -1490,8 +1490,8 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   refused operations. In the composite legacy `CommunicationsController.sendBinary` call, sends
   already queued before a receive error may still run, so a caller must not blindly replay the
   whole operation. Web keeps its existing relay limit and subscription behavior.
-  For `SceneCredits.grantCredits`, refusal before dispatch raises the overload error. If a
-  dispatched payment loses its reply, the API still returns `Unavailable`. The payment may
+  For `SceneCredits.grantCredits`, host refusal before dispatch returns `RateLimited`. If a
+  dispatched payment loses its reply, the API returns `Unavailable`. The payment may
   have gone through, so retry the same program, recipient, and outcome ID.
   Deferred RPCs stay in order within a scene's pending lane. Tick data and channel-free calls
   can advance while earlier reply-bearing calls wait. Keeping those calls in the tick prevents

@@ -3893,7 +3893,7 @@ transaction.
 
 A page can request up to 50 wallets across the configured networks. Each wallet qualifies through its published economic activity, through either side of a non-mint transfer, as the recipient of a mint transfer, or as the recipient of a v1 Issue or NAME registration. The event lookup uses the requested network and address and stops at the published block. The receipt index contains only the two receipt kinds. Transfers use the existing sender and recipient indexes.
 
-On 5,503,872 fixture events (10,000 receipts), building the 872 KiB receipt index took 6.79 s. PostgreSQL held a table `ShareLock`, and a concurrent request for the writer's `RowExclusiveLock` waited 6.62 s. The schema migration retains its locks until commit. Schedule a writer pause for the object pass, or prebuild the same named index concurrently outside the migration transaction and check its definition and validity before activation. See [the wallet read and write measurements](METRICS.md#marketplace-account-inventory-by-wallet).
+Building `nft_event_receipt_to_idx` on 5,503,872 rows of `shop.nft_event` (10,000 receipts) took 6.79 s on the fixture. The index occupied 872 KiB. PostgreSQL held a table `ShareLock`, and a concurrent request for the writer's `RowExclusiveLock` waited 6.62 s. The schema migration retains its locks until commit. Schedule a writer pause for the object pass, or prebuild the same named index concurrently outside the migration transaction and check its definition and validity before activation. See [the wallet read and write measurements](METRICS.md#marketplace-account-inventory-by-wallet).
 
 ## Shop open-trades reads that name a contract
 

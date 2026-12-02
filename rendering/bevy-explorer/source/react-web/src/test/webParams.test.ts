@@ -231,8 +231,6 @@ describe('the default portables', () => {
     expect(engineLaunch(new URLSearchParams('')).options).toMatchObject({ portables: undefined, bundledPortables: MOVEMENT_SCENE })
     expect(engineLaunch(new URLSearchParams('?portables=a;b')).options.portables).toBe('a;b')
     expect(engineLaunch(new URLSearchParams('?bundledPortables=a')).options.bundledPortables).toBe(MOVEMENT_SCENE)
-    // an empty value runs no portable at all
-    expect(engineLaunch(new URLSearchParams('?portables=')).options.portables).toBe('')
   })
 
   it("is left to the engine on the dev server, which has no export: the scene's world", async () => {
@@ -240,30 +238,5 @@ describe('the default portables', () => {
     const { engineLaunch, MOVEMENT_SCENE } = await import('../lib/engineLaunch')
     expect(MOVEMENT_SCENE).toBeUndefined()
     expect(engineLaunch(new URLSearchParams('')).options).toMatchObject({ portables: undefined, bundledPortables: undefined })
-  })
-
-  // The engine pins its own worlds only while their services are this page's: a link that points
-  // the worlds server, the feature flags service, the base domain or the gateway elsewhere gets
-  // them as the player's portables. The url sync's write-back of this page's own url is no link's.
-  it('tells the engine when the link chose the services that resolve its own worlds', async () => {
-    const launched = async (search: string) => {
-      window.history.replaceState(null, '', '/' + search)
-      vi.resetModules()
-      const { engineLaunch } = await import('../lib/engineLaunch')
-      const { derivedServiceUrl } = await import('../lib/baseDomain')
-      return { options: engineLaunch(new URLSearchParams(search)).options, derivedServiceUrl }
-    }
-    try {
-      const { options, derivedServiceUrl } = await launched('')
-      expect(options.linkServices).toBeUndefined()
-      for (const name of ['worldsServer', 'featureFlags']) {
-        expect((await launched(`?${name}=https://elsewhere.example`)).options.linkServices).toBe(true)
-        expect((await launched(`?${name}=${derivedServiceUrl(name)}`)).options.linkServices).toBeUndefined()
-      }
-      expect((await launched('?baseDomain=elsewhere.example')).options.linkServices).toBe(true)
-      expect((await launched('?places=https://elsewhere.example')).options.linkServices).toBeUndefined()
-    } finally {
-      window.history.replaceState(null, '', '/')
-    }
   })
 })

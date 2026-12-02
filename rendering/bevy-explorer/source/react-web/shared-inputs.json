@@ -10210,7 +10210,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/boot.js",
-      "sha256": "764a869e089e1778eadff575869b6688089db64cb6ff37398f81fcceebf09887"
+      "sha256": "7b629d38b68e6ea08f03a7e68ab0deffd3c7848e557157e8eaf433c8404142f7"
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/content_cache.js",
@@ -10494,7 +10494,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/baseDomain.ts",
-      "sha256": "d275d8b32febcc39a1911a02909dcebbece45e0aeff5a58c59036cedad315b5d"
+      "sha256": "4e764e486b37bcaab10d7031aff3c68b6c64476e310f3317a02152b2e446ae00"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/bootMode.ts",
@@ -10502,7 +10502,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/engineLaunch.ts",
-      "sha256": "865e48cc1b3cd36348989eee5dfbcd7e8386a7aeec9708fce270c8b6f9f7b864"
+      "sha256": "57b2c8cb7c4b7f177a40365fa3c5fbf30c2eb9b7991bf0a0fe7239aab699ef8a"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/entryParams.ts",
@@ -10575,10 +10575,6 @@
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bootKeyForwarding.test.ts",
       "sha256": "7dd86f186db6bbbe9e42414ace562793f0ca7e075488dbe0ef6c31cd1edbd0d3"
-    },
-    {
-      "path": "rendering/bevy-explorer/source/react-web/src/test/bootUrlSync.test.ts",
-      "sha256": "1e9bfb47b5bc32c3bb3b7e3764eaf2a00327adc5ef8bfa2e267b649e273855a7"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bootWatchdog.test.ts",
@@ -10862,7 +10858,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/webParams.test.ts",
-      "sha256": "2998ee9541d746adc39841bf0230e96a9d951259ebdb5293230b8be6a1b8b32f"
+      "sha256": "5da980a5f098a7e2c41c87cca84b6141dffd53adbb4cf580218a6dd20cee4300"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/world.test.tsx",
@@ -10917,7 +10913,6 @@
     "rendering/bevy-explorer/source/react-web/src/test/baseDomain.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/benchmarkSwitches.test.tsx",
     "rendering/bevy-explorer/source/react-web/src/test/bootKeyForwarding.test.ts",
-    "rendering/bevy-explorer/source/react-web/src/test/bootUrlSync.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bootWatchdog.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgeAvatarDraft.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgeAvatarPreviewShop.test.ts",

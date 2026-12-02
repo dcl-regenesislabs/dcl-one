@@ -873,11 +873,9 @@ pub struct PortableSource {
 pub enum PortableKind {
     /// Spawned by a scene (`PortableExperiences.spawn`); `parent_scene` is set.
     Scene,
-    /// A launch-time (`--portables`), console or server-hosted portable. A `pinned` one is the
-    /// engine's own: never killable by a scene, hidden from `getPortableExperiencesLoaded` and
-    /// from the player's list, and never paused by a scene's toggle. Every one is pinned but the
-    /// launch portables a link or `--portables` names, which are the player's like a scene's.
-    Startup { pinned: bool },
+    /// A launch-time (`--portables`), console or server-hosted portable: never killable by a
+    /// scene and hidden from `getPortableExperiencesLoaded`.
+    Startup,
     /// The scene of an equipped (or previewed, or console-run) smart wearable. `pid` is the
     /// wearable urn and the scene hash is `{wearable collection}-sw-{shape}`; `location` is the
     /// wearable content file the scene's definition loads from.
@@ -888,8 +886,7 @@ pub enum PortableKind {
 }
 
 impl PortableSource {
-    /// A source from a scene spawn or a startup list: the kind follows `parent_scene`; one with
-    /// none is pinned.
+    /// A source from a scene spawn or a startup list: the kind follows `parent_scene`.
     pub fn new(
         pid: String,
         parent_scene: Option<String>,
@@ -899,7 +896,7 @@ impl PortableSource {
         let kind = if parent_scene.is_some() {
             PortableKind::Scene
         } else {
-            PortableKind::Startup { pinned: true }
+            PortableKind::Startup
         };
         Self {
             pid,
@@ -915,12 +912,7 @@ impl PortableSource {
     }
 
     pub fn is_startup(&self) -> bool {
-        matches!(self.kind, PortableKind::Startup { .. })
-    }
-
-    /// The engine's own portable: see [`PortableKind::Startup`].
-    pub fn is_pinned(&self) -> bool {
-        matches!(self.kind, PortableKind::Startup { pinned: true })
+        matches!(self.kind, PortableKind::Startup)
     }
 }
 
@@ -2273,7 +2265,7 @@ pub fn process_scene_lifecycle(
             .iter()
             .filter(|scene| !scene.flagged)
             .any(|scene| match &scene.hash {
-                None => !scene.failed(),
+                None => !scene.failed,
                 Some(hash) => portables.contains_key(hash) && !existing_ids.contains(hash),
             })
     });

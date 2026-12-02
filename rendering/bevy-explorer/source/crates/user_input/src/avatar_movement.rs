@@ -457,15 +457,11 @@ impl<C: Component + Clone + FromConfig> ActivePlayerComponent<C> {
             return;
         };
 
-        // clear current choice if we left the scene, the component was removed, or the scene
-        // broke (errored, hung or ran out of memory: what it set no longer applies)
+        // clear current choice if we left the scene or the component was removed
         let current_choice_valid = containing_scenes.contains(&current_choice.scene)
             && !removed_components
                 .read()
-                .any(|e| e == current_choice.entity)
-            && scenes
-                .get(current_choice.scene)
-                .is_ok_and(|ctx| !ctx.broken());
+                .any(|e| e == current_choice.entity);
 
         if !current_choice_valid {
             *current_choice = FromConfig::from_config(&config);
@@ -483,10 +479,6 @@ impl<C: Component + Clone + FromConfig> ActivePlayerComponent<C> {
             let Ok(ctx) = scenes.get(scene_ent.root) else {
                 continue;
             };
-
-            if ctx.broken() {
-                continue;
-            }
 
             // prioritise parcel scenes
             if !current_choice.scene_is_portable && ctx.is_portable {
@@ -532,13 +524,11 @@ impl<C: Component + Clone + FromConfig> ActivePlayerComponent<C> {
             return;
         };
 
-        // clear current choice if we left the scene, it has updated, or it broke (errored, hung
-        // or ran out of memory: it will not update again, and must not hold the player's
-        // velocity for good)
+        // clear current choice if we left the scene or it has updated
         let current_choice_valid = containing_scenes.contains(&current_choice.scene)
-            && scenes.get(current_choice.scene).is_ok_and(|ctx| {
-                ctx.last_update_frame == current_choice.scene_last_update && !ctx.broken()
-            });
+            && scenes
+                .get(current_choice.scene)
+                .is_ok_and(|ctx| ctx.last_update_frame == current_choice.scene_last_update);
 
         if !current_choice_valid {
             *current_choice = FromConfig::from_config(&config);
@@ -556,11 +546,6 @@ impl<C: Component + Clone + FromConfig> ActivePlayerComponent<C> {
             let Ok(ctx) = scenes.get(scene_ent.root) else {
                 continue;
             };
-
-            // what a scene set in the tick it broke on is not taken either
-            if ctx.broken() {
-                continue;
-            }
 
             // prioritise newer portables
             if ctx.is_portable && ctx.start_tick <= current_choice.scene_start_tick {
@@ -1298,170 +1283,6 @@ mod tests {
             let end = run_for(&mut app, player, velocity, 3);
             assert_eq!(end, start, "{velocity}");
         }
-    }
-
-    /// An app whose player stands in a portable scene that sets `component` on it, chosen by
-    /// `pick`. Returns the app, the scene and the player.
-    fn a_scene_sets_on_the_player<C: Component + FromConfig, M>(
-        component: C,
-        pick: impl IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, M>,
-    ) -> (App, Entity, Entity) {
-        use dcl_types::SceneId;
-        use scene_runner::initialize_scene::{LiveScenes, PortableScenes, PortableSource};
-
-        let mut app = App::new();
-        app.init_resource::<AppConfig>().add_systems(Update, pick);
-        add_scene_resources(&mut app);
-        let scene = app
-            .world_mut()
-            .spawn(RendererSceneContext::new(
-                SceneId(Entity::PLACEHOLDER),
-                "movement".to_owned(),
-                String::new(),
-                true,
-                1,
-                "movement".to_owned(),
-                IVec2::ZERO,
-                HashSet::new(),
-                vec![],
-                Default::default(),
-                vec![],
-                Entity::PLACEHOLDER,
-                0.,
-                false,
-                "sdk_version",
-                false,
-                false,
-            ))
-            .id();
-        app.world_mut()
-            .resource_mut::<LiveScenes>()
-            .scenes
-            .insert("movement".to_owned(), scene);
-        app.world_mut().resource_mut::<PortableScenes>().insert(
-            "movement".to_owned(),
-            PortableSource::new("movement".to_owned(), None, None, false),
-        );
-        let player = app
-            .world_mut()
-            .spawn((
-                PrimaryUser::default(),
-                GlobalTransform::default(),
-                ActivePlayerComponent::<C>::from_config(&default()),
-            ))
-            .id();
-        app.insert_resource(PrimaryPlayerRes(player));
-        app.world_mut().spawn((
-            component,
-            SceneEntity {
-                root: scene,
-                scene_id: SceneId(Entity::PLACEHOLDER),
-                id: SceneEntityId::PLAYER,
-            },
-        ));
-        (app, scene, player)
-    }
-
-    fn break_scene(app: &mut App, scene: Entity) {
-        app.world_mut()
-            .get_mut::<RendererSceneContext>(scene)
-            .unwrap()
-            .state = scene_runner::renderer_context::SceneState::Broken;
-    }
-
-    /// A broken movement scene (an error, a hang, its heap cap) stops driving the player: the
-    /// velocity it last set is held over the frames it misses only while it still runs.
-    #[test]
-    fn a_broken_movement_scene_stops_driving_the_player() {
-        let velocity = Vec3::new(0.0, 0.0, 5.0);
-        let (mut app, scene, player) = a_scene_sets_on_the_player(
-            AvatarMovement {
-                velocity,
-                ..default()
-            },
-            ActivePlayerComponent::<AvatarMovement>::pick_latest_frame_only_by_priority,
-        );
-        let requested = |app: &mut App| {
-            app.update();
-            app.world()
-                .get::<ActivePlayerComponent<AvatarMovement>>(player)
-                .unwrap()
-                .component
-                .requested_velocity()
-        };
-
-        assert_eq!(requested(&mut app), velocity);
-        // a frame the scene misses holds it
-        assert_eq!(requested(&mut app), velocity);
-
-        break_scene(&mut app, scene);
-        assert_eq!(requested(&mut app), Vec3::ZERO);
-    }
-
-    /// Nor does the velocity it set in the tick it broke on.
-    #[test]
-    fn a_scene_that_breaks_on_the_tick_it_sets_the_velocity_does_not_drive_the_player() {
-        let (mut app, scene, player) = a_scene_sets_on_the_player(
-            AvatarMovement {
-                velocity: Vec3::new(0.0, 0.0, 5.0),
-                ..default()
-            },
-            ActivePlayerComponent::<AvatarMovement>::pick_latest_frame_only_by_priority,
-        );
-        break_scene(&mut app, scene);
-        app.update();
-        assert_eq!(
-            app.world()
-                .get::<ActivePlayerComponent<AvatarMovement>>(player)
-                .unwrap()
-                .component
-                .requested_velocity(),
-            Vec3::ZERO
-        );
-    }
-
-    /// Nor do its input modifier and locomotion settings still apply.
-    #[test]
-    fn a_broken_scenes_input_modifier_and_locomotion_settings_stop_applying() {
-        let (mut app, scene, player) = a_scene_sets_on_the_player(
-            InputModifier(Some(Default::default())),
-            ActivePlayerComponent::<InputModifier>::pick_by_priority,
-        );
-        let modified = |app: &mut App| {
-            app.update();
-            app.world()
-                .get::<ActivePlayerComponent<InputModifier>>(player)
-                .unwrap()
-                .component
-                .0
-                .is_some()
-        };
-        assert!(modified(&mut app));
-        break_scene(&mut app, scene);
-        assert!(!modified(&mut app));
-
-        let walk_speed = AvatarLocomotionSettings::from_config(&default())
-            .0
-            .walk_speed;
-        let (mut app, scene, player) = a_scene_sets_on_the_player(
-            AvatarLocomotionSettings(PbAvatarLocomotionSettings {
-                walk_speed: Some(0.5),
-                ..default()
-            }),
-            ActivePlayerComponent::<AvatarLocomotionSettings>::pick_by_priority,
-        );
-        let speed = |app: &mut App| {
-            app.update();
-            app.world()
-                .get::<ActivePlayerComponent<AvatarLocomotionSettings>>(player)
-                .unwrap()
-                .component
-                .0
-                .walk_speed
-        };
-        assert_eq!(speed(&mut app), Some(0.5));
-        break_scene(&mut app, scene);
-        assert_eq!(speed(&mut app), walk_speed);
     }
 
     #[test]

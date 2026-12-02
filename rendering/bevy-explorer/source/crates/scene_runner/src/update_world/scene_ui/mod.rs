@@ -1678,7 +1678,7 @@ fn set_ui_focus(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use dcl_types::SceneId;
 
@@ -1890,7 +1890,7 @@ pub(crate) mod tests {
 
     /// A parcel scene with `toggle` under the player, a scene-spawned portable, a super-user
     /// portable and a startup portable, in that order.
-    pub(crate) fn populate(world: &mut World, toggle: PortableExperiencesToggle) -> [Entity; 4] {
+    fn populate(world: &mut World, toggle: PortableExperiencesToggle) -> [Entity; 4] {
         world.init_resource::<LiveScenes>();
         world.init_resource::<PortableScenes>();
         let mut pointers = ScenePointers::default();

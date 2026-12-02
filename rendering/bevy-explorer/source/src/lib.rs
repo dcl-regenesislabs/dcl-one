@@ -156,7 +156,6 @@ fn read_config_file(config_file: &std::path::Path) -> Option<Vec<u8>> {
     None
 }
 
-pub mod bundled;
 pub mod headless;
 pub mod launch;
 #[cfg(not(target_arch = "wasm32"))]
@@ -381,7 +380,18 @@ impl DecentralandArguments {
 
     /// `--portables` / `?portables=`, else the default set.
     pub fn startup_scenes(&self) -> Vec<StartupScene> {
-        bundled::startup_portables(&self.launch, self.startup_scenes_preview)
+        self.launch
+            .portable_sources()
+            .map(|source| StartupScene {
+                source: source.to_owned(),
+                super_user: false,
+                preview: self.startup_scenes_preview,
+                hot_reload: None,
+                hash: None,
+                failed: false,
+                flagged: false,
+            })
+            .collect()
     }
 }
 
@@ -574,11 +584,15 @@ impl DecentralandApp {
             });
             startup_scenes.insert(
                 0,
-                StartupScene::new(
-                    source.to_owned(),
-                    true,
-                    decentraland_app_config.arguments.startup_scenes_preview,
-                ),
+                StartupScene {
+                    source: source.to_owned(),
+                    super_user: true,
+                    preview: decentraland_app_config.arguments.startup_scenes_preview,
+                    hot_reload: None,
+                    hash: None,
+                    failed: false,
+                    flagged: false,
+                },
             );
         } else {
             app.insert_resource(NativeUi {
@@ -612,8 +626,7 @@ impl DecentralandApp {
 
         // the global portables the flag lists join a session that names no portables of its own,
         // outside the editor and a preview, so no quest runs while building a scene, and outside
-        // tests and the autopilot, so their runs don't change with the flag; pinned unless the
-        // link chose the services that resolve the flag and its worlds
+        // tests and the autopilot, so their runs don't change with the flag
         let arguments = &decentraland_app_config.arguments;
         if arguments.launch.portables.is_none()
             && !arguments.client.editor
@@ -622,10 +635,7 @@ impl DecentralandApp {
             && !arguments.client.autopilot
             && !startup_scenes.is_empty()
         {
-            app.add_systems(
-                Update,
-                add_flagged_portables(!arguments.launch.link_services),
-            );
+            app.add_systems(Update, add_flagged_portables);
         }
 
         if !startup_scenes.is_empty() {

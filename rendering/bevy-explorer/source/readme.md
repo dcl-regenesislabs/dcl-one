@@ -71,7 +71,7 @@ Useful URLs once the dev server is up:
 
 - `http://localhost:5173/` — real engine + live bridge-scene preview on :8100
 - `http://localhost:5173/?mock=1` — full HUD on a fake bridge, **no engine build needed**
-- `http://localhost:5173/?bundled=1` — engine loads the exported static bridge scene and movement scene, i.e. exactly what ships; export the movement scene first (`corepack pnpm@12.21.0 --dir movement-scene run export-web`), or the engine gives it up after three attempts and the player stands still
+- `http://localhost:5173/?bundled=1` — engine loads the exported static bridge scene and movement scene, i.e. exactly what ships; export the movement scene first (`corepack pnpm@12.21.0 --dir movement-scene run export-web`)
 
 Requires a WebGPU-capable browser. Deployment topology (versioned CDN base, same-origin rules, COEP service worker) is documented in [`react-web/README.md`](react-web/README.md).
 
@@ -198,7 +198,7 @@ rules and the per-use prompt like any portable's; `requiredPermissions` is not r
 
 The parcel scene the player stands in decides what portables do there:
 `featureToggles.portableExperiences` set to `disabled` pauses every listed portable (every portable
-but the engine's own startup ones and the HUD's own scene) and hides its UI while the player is inside it;
+but the startup ones and the HUD's own scene) and hides its UI while the player is inside it;
 `hideUi` keeps them running with their UI hidden. The HUD follows the listed portables through
 `getPortablesStream` (`PortableInfo`: each one's kind, `loading`, `running`, `failed`, `blocked` or
 `stopped`) and shows them in the sidebar's `Portable experiences` popover, each with `Stop`; a
@@ -218,14 +218,9 @@ Console commands:
   checked); `/smart_wearable kill <urn>` stops one; `/smart_wearable restart <urn>` clears a stop or
   retries a failure.
 - `/live_scenes` marks their scenes `, portable, smart wearable`; `/list_portables` prints every
-  entry of `PortableScenes` with its kind (`scene`, `startup` or `smart wearable`), the engine's
-  own startup portables included: a debug listing, where `/portables` and the scenes' own
-  `getPortableExperiencesLoaded` hide them. Other startup portables a link or the command line
-  names (`?portables=`, `--portables`) are not the engine's own: listed, stoppable, and paused by a
-  scene that disables portable experiences. The engine's own (the movement scene the build ships,
-  `movecontroller.dcl.eth` and the worlds the global portables feature flag lists) stay pinned
-  when a link names them; the worlds do not when the link chooses the base domain, gateway,
-  worlds server or feature flags service that resolve them.
+  entry of `PortableScenes` with its kind (`scene`, `startup` or `smart wearable`), startup
+  portables included: a debug listing, where `/portables` and the scenes' own
+  `getPortableExperiencesLoaded` hide them.
 
 A scene loaded as a portable experience whose scene.json also declares
 `isPortableExperience: true` can place map pins (`MapPin`); no other scene's pins are read. The
@@ -408,10 +403,8 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   the finished clips reported to scenes; and up to 32 `clips`, each with its `scene` (the base
   parcel), `entity`, `clip`, `state`, `weight`, `speed`, `seekSeconds`, `durationSeconds` and
   `looping`).
-- Movement: `/movement_state` reads the locomotion settings, the last movement step, the
-  height over the ground and the `controller`: the scene that drives the movement (one that set
-  the player's `AvatarMovement` in its last tick: the movement scene sets it every tick), and the
-  startup scenes that failed to load.
+- Movement: `/movement_state` reads the locomotion settings, the last movement step and the
+  height over the ground.
 - The preview-only commands (`/jump`, `/speed`, `/move_player_to`, the debug dumps) stay preview-only.
 
 **The loopback console.** Every native build, the headless client mode included, carries a JSON-RPC

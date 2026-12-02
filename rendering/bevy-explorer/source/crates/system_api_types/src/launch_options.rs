@@ -64,24 +64,14 @@ pub struct LaunchOptions {
     pub log_fps: Option<bool>,
 
     /// `;`-separated portable/startup scene sources; absent = the movement scene shipped with the
-    /// build (named by the host page on web, `assets/movement-scene` natively), else
-    /// `movecontroller.dcl.eth` (DEFAULT_PORTABLES)
+    /// build (`bundledPortables`), else `movecontroller.dcl.eth` (DEFAULT_PORTABLES)
     #[arg(long, value_name = "a;b", help_heading = SYSTEM_SCENES)]
     pub portables: Option<String>,
 
-    /// The portables the build ships ([`BUNDLED_PORTABLES_HELP`]). No command line sets them
-    /// (`skip`): natively they are the movement scene's export beside the binary, and only the web
-    /// param table, which a host page reads, lists them.
-    #[arg(skip)]
+    /// The portables the build ships, run when `portables` is absent. Set by the host page;
+    /// natively, the movement scene's export the binary finds in `assets/movement-scene`
+    #[arg(long, value_name = "a;b", help_heading = HOST)]
     pub bundled_portables: Option<String>,
-
-    /// Whether the link chose a service that resolves the engine's own worlds
-    /// ([`LINK_SERVICES_HELP`]). No command line sets it (`skip`): natively every option is the
-    /// command line's, so the binary sets it from them ([`names_world_services`]).
-    ///
-    /// [`names_world_services`]: Self::names_world_services
-    #[arg(skip)]
-    pub link_services: bool,
 
     /// Override the content server only (normally a function of the realm)
     #[arg(long, value_name = "url", help_heading = DEBUG)]
@@ -102,59 +92,9 @@ pub struct LaunchOptions {
     pub services: ServiceOverrides,
 }
 
-/// The web param doc of [`LaunchOptions::bundled_portables`], which no command line takes.
-pub const BUNDLED_PORTABLES_HELP: &str = concat!(
-    "The portables the build ships, run when `portables` is absent. Set by the host page, never ",
-    "by a link or a command line; natively, the movement scene's export beside the binary. They ",
-    "and the default set are the engine's own, whichever list names them: unlisted, unstoppable ",
-    "and never paused by a scene"
-);
-
-/// The web param doc of [`LaunchOptions::link_services`], which no command line takes.
-pub const LINK_SERVICES_HELP: &str = concat!(
-    "Set by the host page when the link chose a service that resolves the engine's own worlds, ",
-    "the default portables' and the ones the global portables flag lists: the base domain, the ",
-    "gateway, the worlds server or the feature flags service. The engine then pins none of those ",
-    "worlds: they run as the player's portables, listed and stoppable"
-);
-
-/// The warning at start when [`LaunchOptions::leaves_out_movement_scene`].
-pub const MOVEMENT_SCENE_LEFT_OUT: &str = "the launch portables leave out the movement scene: the player walks only if one of them drives the movement";
-
 impl LaunchOptions {
-    /// The options a host page passes that no command line takes (`#[arg(skip)]`), as the args
-    /// the web param table reads them from.
-    pub(crate) fn host_only_args() -> [clap::Arg; 2] {
-        [
-            clap::Arg::new("bundled_portables")
-                .long("bundled-portables")
-                .value_name("a;b")
-                .action(clap::ArgAction::Set)
-                .value_parser(clap::value_parser!(String))
-                .help_heading(SYSTEM_SCENES)
-                .help(BUNDLED_PORTABLES_HELP),
-            clap::Arg::new("link_services")
-                .long("link-services")
-                .action(clap::ArgAction::SetTrue)
-                .help_heading(SYSTEM_SCENES)
-                .help(LINK_SERVICES_HELP),
-        ]
-    }
-
-    /// Whether these options name a service that resolves the engine's own worlds: a base
-    /// domain, a gateway, the worlds server or the feature flags service. Natively all of them
-    /// come from the command line or a place link, so they are the link's
-    /// ([`link_services`](Self::link_services)); a web page passes its own services too, and says
-    /// which are the link's.
-    pub fn names_world_services(&self) -> bool {
-        self.base_domain.is_some()
-            || self.gateway.is_some()
-            || self.services.worlds_server.is_some()
-            || self.services.feature_flags.is_some()
-    }
-
     /// The startup portable sources: `portables`, else `bundled_portables`, else
-    /// [`DEFAULT_PORTABLES`]. An empty one (`?portables=`, `a;;b`) names no scene.
+    /// [`DEFAULT_PORTABLES`].
     ///
     /// [`DEFAULT_PORTABLES`]: crate::web_params::DEFAULT_PORTABLES
     pub fn portable_sources(&self) -> impl Iterator<Item = &str> {
@@ -163,68 +103,7 @@ impl LaunchOptions {
             .or(self.bundled_portables.as_deref())
             .unwrap_or(crate::web_params::DEFAULT_PORTABLES)
             .split(';')
-            .filter(|source| !source.is_empty())
     }
-
-    /// The [`portable_sources`](Self::portable_sources), each with whether it is the engine's own:
-    /// one of the set the build ships (`bundled_portables`) or of the default set
-    /// ([`DEFAULT_PORTABLES`]), whichever list names it. Only its own are pinned, out of the
-    /// player's list, never stopped and never paused by a scene; a link that lists the movement
-    /// scene beside another portable keeps it pinned. Any other source is the player's, whatever
-    /// its realm is called. The default set's worlds resolve on the worlds server, so they are the
-    /// player's too when the link chose the services ([`link_services`](Self::link_services)).
-    ///
-    /// [`DEFAULT_PORTABLES`]: crate::web_params::DEFAULT_PORTABLES
-    pub fn startup_portable_sources(&self) -> impl Iterator<Item = (&str, bool)> {
-        let own = self
-            .bundled_portables
-            .as_deref()
-            .into_iter()
-            .chain((!self.link_services).then_some(crate::web_params::DEFAULT_PORTABLES))
-            .flat_map(|set| set.split(';'))
-            .filter(|source| !source.is_empty())
-            .map(without_trailing_separators)
-            .collect::<Vec<_>>();
-        self.portable_sources()
-            .map(move |source| (source, own.contains(&without_trailing_separators(source))))
-    }
-
-    /// Whether an explicit `portables` leaves out the movement scene, so the player walks only if
-    /// one of the given portables drives it. The movement scene is a world of the default set
-    /// ([`DEFAULT_PORTABLES`]), by name or by its url on a worlds server, or a static export of it,
-    /// the realm [`MOVEMENT_SCENE_REALM`] that the web pages and the desktop binary ship. A scene's
-    /// own server (`sdk-commands start`) is not told apart by its address.
-    ///
-    /// [`DEFAULT_PORTABLES`]: crate::web_params::DEFAULT_PORTABLES
-    /// [`MOVEMENT_SCENE_REALM`]: crate::web_params::MOVEMENT_SCENE_REALM
-    pub fn leaves_out_movement_scene(&self) -> bool {
-        if self.portables.is_none() {
-            return false;
-        }
-        let is_movement_scene = |source: &str| {
-            // a url's query and fragment are not its name; a Windows path may hold a `?`
-            let path = if source.contains("://") {
-                source.split(['?', '#']).next().unwrap_or(source)
-            } else {
-                source
-            };
-            let name = without_trailing_separators(path)
-                .rsplit(['/', '\\'])
-                .next()
-                .unwrap_or(path);
-            name == crate::web_params::MOVEMENT_SCENE_REALM
-                || crate::web_params::DEFAULT_PORTABLES
-                    .split(';')
-                    .any(|default| name == default)
-        };
-        !self.portable_sources().any(is_movement_scene)
-    }
-}
-
-/// A portable source without the `/` or `\` that ends a directory or a url's path, so one realm
-/// compares alike however it is spelt.
-fn without_trailing_separators(source: &str) -> &str {
-    source.trim_end_matches(['/', '\\'])
 }
 
 /// The options only a rendering client (native, web) has a use for.
@@ -377,14 +256,7 @@ impl EngineRunOptions {
         serde_json::from_value(value)
     }
 
-    /// The web page's options object as JSON ([`from_json`](Self::from_json)), with its empty
-    /// strings absent ([`without_empty_strings`](Self::without_empty_strings)).
-    pub fn from_page(json: &str) -> Result<Self, serde_json::Error> {
-        Self::from_json(json).map(Self::without_empty_strings)
-    }
-
-    /// An empty string is "absent" too — the web page may pass `''` for an unset field. Not an
-    /// empty `portables` (`?portables=`), which names no scene, as an empty `--portables` does.
+    /// An empty string is "absent" too — the web page may pass `''` for an unset field.
     pub fn without_empty_strings(mut self) -> Self {
         for value in [
             &mut self.launch.realm,
@@ -392,6 +264,7 @@ impl EngineRunOptions {
             &mut self.launch.content_server,
             &mut self.launch.base_domain,
             &mut self.launch.gateway,
+            &mut self.launch.portables,
             &mut self.launch.bundled_portables,
             &mut self.client.system_scene,
             &mut self.client.autopilot_walk_to,
@@ -423,220 +296,6 @@ mod tests {
     }
 
     #[test]
-    fn only_an_explicit_portable_set_without_the_movement_scene_leaves_it_out() {
-        use crate::web_params::DEFAULT_PORTABLES;
-
-        let leaves_out = |portables: Option<&str>| {
-            LaunchOptions {
-                portables: portables.map(str::to_owned),
-                ..Default::default()
-            }
-            .leaves_out_movement_scene()
-        };
-        assert!(!leaves_out(None));
-        assert!(!leaves_out(Some(DEFAULT_PORTABLES)));
-        assert!(!leaves_out(Some(&format!(
-            "other.dcl.eth;{DEFAULT_PORTABLES}"
-        ))));
-        // the scene a web page or the desktop binary ships
-        assert!(!leaves_out(Some(
-            "https://cdn.example/web/1.0.0/movement-scene/static/MovementScene"
-        )));
-        assert!(!leaves_out(Some(
-            "http://localhost:5212/play/movement-scene/static/MovementScene/"
-        )));
-        assert!(!leaves_out(Some(
-            r"C:\Program Files\Decentraland\assets\movement-scene\MovementScene"
-        )));
-        assert!(!leaves_out(Some(r".\assets/movement-scene/MovementScene")));
-        assert!(!leaves_out(Some(
-            "other.dcl.eth;./assets/movement-scene/MovementScene"
-        )));
-        assert!(!leaves_out(Some(
-            "https://cdn.example/movement-scene/static/MovementScene?v=1#top"
-        )));
-        // the default world by its url on a worlds server
-        assert!(!leaves_out(Some(&format!(
-            "https://worlds.example/world/{DEFAULT_PORTABLES}"
-        ))));
-        assert!(!leaves_out(Some(&format!(
-            "http://127.0.0.1:8000/world/{DEFAULT_PORTABLES}/"
-        ))));
-        // a user's set without it
-        assert!(leaves_out(Some("other.dcl.eth")));
-        assert!(leaves_out(Some(
-            "https://cdn.example/web/1.0.0/bridge-scene/static/BevyExplorerUI"
-        )));
-        assert!(leaves_out(Some("https://cdn.example/MovementScene/other")));
-        assert!(leaves_out(Some("")));
-    }
-
-    /// The set the build ships runs unless a link or a flag names its own. Whatever list names
-    /// them, the engine's own scenes, the shipped set and the default set, are pinned: a link that
-    /// adds a portable to the movement scene does not make the movement scene the player's to stop
-    /// or pause. Any other scene a link names is not pinned, whatever its realm is called.
-    #[test]
-    fn the_engines_own_portables_are_pinned_whatever_list_names_them() {
-        use crate::web_params::DEFAULT_PORTABLES;
-
-        const SHIPPED: &str = "https://cdn.example/movement-scene/static/MovementScene";
-        let startup = |portables: Option<&str>, bundled: Option<&str>| {
-            LaunchOptions {
-                portables: portables.map(str::to_owned),
-                bundled_portables: bundled.map(str::to_owned),
-                ..Default::default()
-            }
-            .startup_portable_sources()
-            .map(|(source, pinned)| (source.to_owned(), pinned))
-            .collect::<Vec<_>>()
-        };
-        let own = |source: &str| (source.to_owned(), true);
-        let given = |source: &str| (source.to_owned(), false);
-        assert_eq!(startup(None, Some(SHIPPED)), [own(SHIPPED)]);
-        assert_eq!(startup(None, None), [own(DEFAULT_PORTABLES)]);
-        assert_eq!(
-            startup(Some("other.dcl.eth"), Some(SHIPPED)),
-            [given("other.dcl.eth")]
-        );
-        assert_eq!(
-            startup(Some(&format!("{SHIPPED}/;other.dcl.eth")), Some(SHIPPED)),
-            [own(&format!("{SHIPPED}/")), given("other.dcl.eth")]
-        );
-        assert_eq!(
-            startup(Some(&format!("other.dcl.eth;{DEFAULT_PORTABLES}")), None),
-            [given("other.dcl.eth"), own(DEFAULT_PORTABLES)]
-        );
-        // another server's export of a realm of the same name is not the build's
-        assert_eq!(
-            startup(
-                Some("https://elsewhere.example/movement-scene/static/MovementScene"),
-                Some(SHIPPED)
-            ),
-            [given(
-                "https://elsewhere.example/movement-scene/static/MovementScene"
-            )]
-        );
-        assert_eq!(startup(Some(SHIPPED), None), [given(SHIPPED)]);
-    }
-
-    /// A link that chooses a service resolving the engine's worlds gets none of them pinned: the
-    /// default world resolves on the worlds server the link chose. The page says so
-    /// (`linkServices`), since it passes its own services too; the set the build ships, which no
-    /// service resolves, stays pinned.
-    #[test]
-    fn a_link_that_chooses_the_worlds_server_gets_the_default_world_unpinned() {
-        use crate::web_params::DEFAULT_PORTABLES;
-
-        const SHIPPED: &str = "https://cdn.example/movement-scene/static/MovementScene";
-        let startup = |json: &str| {
-            EngineRunOptions::from_page(json)
-                .unwrap()
-                .launch
-                .startup_portable_sources()
-                .map(|(source, pinned)| (source.to_owned(), pinned))
-                .collect::<Vec<_>>()
-        };
-        let options = |link_services: bool| {
-            format!(
-                r#"{{"portables":"{DEFAULT_PORTABLES};{SHIPPED}","bundledPortables":"{SHIPPED}","worldsServer":"https://worlds.example","linkServices":{link_services}}}"#
-            )
-        };
-        assert_eq!(
-            startup(&options(true)),
-            [
-                (DEFAULT_PORTABLES.to_owned(), false),
-                (SHIPPED.to_owned(), true)
-            ]
-        );
-        // the host's own worlds server
-        assert_eq!(
-            startup(&options(false)),
-            [
-                (DEFAULT_PORTABLES.to_owned(), true),
-                (SHIPPED.to_owned(), true)
-            ]
-        );
-    }
-
-    /// The services that resolve the engine's worlds: the base domain and the gateway they are
-    /// composed from, the worlds server and the feature flags service. No other one counts.
-    #[test]
-    fn the_world_services_are_the_base_domain_gateway_worlds_server_and_feature_flags() {
-        let names = |args: &[&str]| {
-            Cli::parse_from(std::iter::once(&"x").chain(args))
-                .launch
-                .names_world_services()
-        };
-        assert!(!names(&[]));
-        assert!(!names(&["--places", "https://places.example"]));
-        for args in [
-            ["--base-domain", "example.org"],
-            ["--gateway", "https://gateway.example"],
-            ["--worlds-server", "https://worlds.example"],
-            ["--feature-flags", "https://flags.example"],
-        ] {
-            assert!(names(&args), "{args:?}");
-        }
-    }
-
-    /// Natively no flag names the shipped set: the binary finds it beside itself. A page still
-    /// passes it as an option.
-    #[test]
-    fn no_command_line_names_the_shipped_portables() {
-        assert!(Cli::try_parse_from(["explorer", "--bundled-portables", "a.dcl.eth"]).is_err());
-        assert!(Cli::try_parse_from(["explorer", "--link-services"]).is_err());
-        let options = EngineRunOptions::from_json(r#"{"bundledPortables":"a.dcl.eth"}"#).unwrap();
-        assert_eq!(
-            options.launch.bundled_portables.as_deref(),
-            Some("a.dcl.eth")
-        );
-    }
-
-    /// A page's `?portables=` names no scene, as an empty `--portables` does natively, rather
-    /// than leaving the engine its own set.
-    #[test]
-    fn a_pages_empty_portables_names_no_scene() {
-        let launch = |json: &str| EngineRunOptions::from_page(json).unwrap().launch;
-        let empty =
-            launch(r#"{"portables":"","bundledPortables":"https://cdn.example/MovementScene"}"#);
-        assert_eq!(empty.portable_sources().count(), 0);
-        // an empty host option is still absent
-        let unset = launch(r#"{"bundledPortables":""}"#);
-        assert_eq!(
-            unset.portable_sources().collect::<Vec<_>>(),
-            [crate::web_params::DEFAULT_PORTABLES]
-        );
-    }
-
-    /// The host page's own options are not a link's: the entry url never sets them.
-    #[test]
-    fn only_the_host_page_names_the_shipped_portables() {
-        for name in ["bundledPortables", "linkServices"] {
-            let param = crate::web_params::web_params()
-                .into_iter()
-                .find(|param| param.name == name)
-                .unwrap();
-            assert_eq!(param.delivery, crate::web_params::Delivery::Host, "{name}");
-        }
-    }
-
-    /// `?portables=` runs no portable rather than one with no source.
-    #[test]
-    fn an_empty_portable_names_no_scene() {
-        let sources = |portables: &str| {
-            LaunchOptions {
-                portables: Some(portables.to_owned()),
-                ..Default::default()
-            }
-            .portable_sources()
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-        };
-        assert_eq!(sources(""), Vec::<String>::new());
-        assert_eq!(sources("a.dcl.eth;;b.dcl.eth;"), ["a.dcl.eth", "b.dcl.eth"]);
-    }
-
-    #[test]
     fn native_flags_are_the_web_names() {
         let cli = Cli::parse_from([
             "x",
@@ -665,6 +324,36 @@ mod tests {
         // the pre-table spellings are gone, not aliased
         assert!(Cli::try_parse_from(["x", "--server", "r"]).is_err());
         assert!(Cli::try_parse_from(["x", "--ui", "none"]).is_err());
+    }
+
+    /// The set the host ships runs unless the link names its own; with neither, the default set.
+    #[test]
+    fn the_shipped_portables_run_unless_the_link_names_its_own() {
+        let sources = |json: &str| {
+            EngineRunOptions::from_json(json)
+                .unwrap()
+                .without_empty_strings()
+                .launch
+                .portable_sources()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let shipped =
+            r#""bundledPortables":"https://cdn.example/movement-scene/static/MovementScene""#;
+        assert_eq!(
+            sources(&format!("{{{shipped}}}")),
+            ["https://cdn.example/movement-scene/static/MovementScene"]
+        );
+        assert_eq!(
+            sources(&format!(
+                r#"{{{shipped},"portables":"a.dcl.eth;b.dcl.eth"}}"#
+            )),
+            ["a.dcl.eth", "b.dcl.eth"]
+        );
+        assert_eq!(
+            sources(r#"{"bundledPortables":""}"#),
+            [crate::web_params::DEFAULT_PORTABLES]
+        );
     }
 
     #[test]

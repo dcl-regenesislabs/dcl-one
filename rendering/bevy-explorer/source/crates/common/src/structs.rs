@@ -2521,79 +2521,14 @@ pub struct WorldHold;
 pub struct StartupScene {
     pub source: String,
     pub super_user: bool,
-    /// The engine's own scene, the ui scene, a portable of the set the build ships or the default
-    /// set, or one the global portables flag lists: out of the player's portables list, never
-    /// stopped by a scene or the console, never paused by a scene's toggle. A portable a link or
-    /// `--portables` names is not, nor are the default set's and the flag's worlds when the link
-    /// chose the services that resolve them (`LaunchOptions::link_services`).
-    pub pinned: bool,
     pub preview: bool,
     pub hot_reload: Option<tokio::sync::mpsc::UnboundedSender<PreviewCommand>>,
     pub hash: Option<String>,
-    pub attempt: StartupAttempt,
-    /// How long an attempt may take to resolve the source (its server's `/about`, and the server's
-    /// active entities when that names no scene): a server that takes the request and never
-    /// answers would otherwise hold the scene, and the world behind it, for good. `None` for a
-    /// super-user scene (the HUD's ui scene), which has one attempt with no limit: a slow server
-    /// delays the HUD rather than losing it until a reload.
-    pub lookup_timeout: Option<std::time::Duration>,
+    /// the source didn't resolve: the scene is never coming
+    pub failed: bool,
     /// the global portables flag added it: it is left out of the page's `portables`, so a reload
-    /// follows the flag again, and it loads beside the world rather than holding it
+    /// follows the flag again
     pub flagged: bool,
-}
-
-impl StartupScene {
-    pub fn new(source: String, super_user: bool, preview: bool) -> Self {
-        Self {
-            source,
-            super_user,
-            pinned: super_user,
-            preview,
-            hot_reload: None,
-            hash: None,
-            attempt: default(),
-            lookup_timeout: (!super_user).then_some(std::time::Duration::from_secs(5)),
-            flagged: false,
-        }
-    }
-
-    /// The source did not resolve, or its content did not load, at every attempt: the scene is
-    /// never coming.
-    pub fn failed(&self) -> bool {
-        matches!(self.attempt, StartupAttempt::Failed)
-    }
-}
-
-/// Where a startup scene's load is. An attempt resolves its source, then loads its content; after
-/// a failed attempt the next one starts over, up to the last.
-pub enum StartupAttempt {
-    /// Attempt `n` starts at `at`, in seconds of real time.
-    Waiting { n: u32, at: f64 },
-    /// Attempt `n` resolves the source, and is given up at `until`, in seconds of real time.
-    Resolving {
-        n: u32,
-        lookup: bevy::tasks::Task<Result<ResolvedStartupScene, String>>,
-        until: f64,
-    },
-    /// Attempt `n` loads the scene's content.
-    Loading { n: u32 },
-    /// The content loaded, or the scene left the portables while it loaded.
-    Done,
-    /// Every attempt failed.
-    Failed,
-}
-
-impl Default for StartupAttempt {
-    fn default() -> Self {
-        Self::Waiting { n: 1, at: 0.0 }
-    }
-}
-
-/// A startup scene's source, resolved: the scene's hash, its portable id and its name.
-pub struct ResolvedStartupScene {
-    pub hash: String,
-    pub pid: String,
-    pub ens: Option<String>,
 }
 
 #[derive(Resource)]

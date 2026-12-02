@@ -400,10 +400,8 @@ while it is worn, or a portable another scene spawned. The engine decides and li
 shows them and stops or restarts them (`bridge-scene/src/domains/portables.ts`). Expectations:
 
 - **List**: the engine's `portables` message (`getPortablesStream`), sent on subscribe and on every
-  change, never the HUD's own scene or the engine's own startup portables (the movement scene the
-  build ships, or the default one); a portable a link or a flag names (`?portables=`) is listed.
-  No polling and no prompt of its own: a portable's permissions are asked on use through the scene
-  permission dialog.
+  change, never the HUD's own scene or a startup portable. No polling and no prompt of its own: a
+  portable's permissions are asked on use through the scene permission dialog.
 - **Rail**: the `Portable experiences` button shows while the list is non-empty; its tooltip reads
   `N running`, plus `, M paused in this scene` while the scene the player stands in disables
   portable experiences. Its popover lists one row per portable: name, kind (`Smart wearable` /

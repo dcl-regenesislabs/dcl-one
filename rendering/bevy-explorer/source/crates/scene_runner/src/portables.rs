@@ -26,11 +26,10 @@ impl Plugin for PortableExperiencesPlugin {
     }
 }
 
-/// A portable the player sees, can stop, and that a scene's toggle applies to: not one the engine
-/// pins (see [`PortableKind::Startup`](crate::initialize_scene::PortableKind::Startup)) and not a
-/// super-user scene (the HUD's own).
+/// A portable the player sees, can stop, and that a scene's toggle applies to: not a startup
+/// portable and not a super-user scene (the HUD's own).
 pub fn is_listed(source: &PortableSource, is_super: bool) -> bool {
-    !source.is_pinned() && !source.super_user && !is_super
+    !source.is_startup() && !source.super_user && !is_super
 }
 
 /// The toggle of the parcel scene the player stands in.
@@ -73,54 +72,5 @@ fn block_portables(
         } else if !block && ctx.blocked.contains(PORTABLE_EXPERIENCES_BLOCK) {
             ctx.blocked.remove(PORTABLE_EXPERIENCES_BLOCK);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use bevy::ecs::system::RunSystemOnce;
-
-    use super::*;
-    use crate::update_world::scene_ui::tests::populate;
-
-    /// The startup portables (the movement scene) keep running in a scene that disables portable
-    /// experiences: only the listed ones pause.
-    #[test]
-    fn disabled_portable_experiences_block_listed_portables_only() {
-        let mut world = World::new();
-        let [_, portable, system, startup] =
-            populate(&mut world, PortableExperiencesToggle::Disabled);
-        world.run_system_once(block_portables).unwrap();
-        let blocked = |scene: Entity| {
-            world
-                .get::<RendererSceneContext>(scene)
-                .unwrap()
-                .blocked
-                .contains(PORTABLE_EXPERIENCES_BLOCK)
-        };
-        assert!(blocked(portable));
-        assert!(!blocked(system));
-        assert!(!blocked(startup));
-    }
-
-    /// A startup portable a link or `--portables` names, not the engine's own, pauses like a
-    /// scene's.
-    #[test]
-    fn disabled_portable_experiences_block_a_startup_portable_the_engine_did_not_pick() {
-        let mut world = World::new();
-        let [_, _, _, startup] = populate(&mut world, PortableExperiencesToggle::Disabled);
-        world.resource_mut::<PortableScenes>().insert(
-            "startup".to_owned(),
-            PortableSource {
-                kind: crate::initialize_scene::PortableKind::Startup { pinned: false },
-                ..PortableSource::new("startup".to_owned(), None, None, false)
-            },
-        );
-        world.run_system_once(block_portables).unwrap();
-        assert!(world
-            .get::<RendererSceneContext>(startup)
-            .unwrap()
-            .blocked
-            .contains(PORTABLE_EXPERIENCES_BLOCK));
     }
 }

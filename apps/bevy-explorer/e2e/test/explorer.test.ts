@@ -292,21 +292,6 @@ describe('Explorer', () => {
     assert.equal(state.call?.peer, '0xabc')
   })
 
-  test('movementState reads the scene that drives the player and the startup scenes that failed', async () => {
-    const fake = new FakeConsole({
-      movement_state: JSON.stringify({
-        walk: 1.5, jog: 4, run: 8, jump: 1, runJump: 1.5, doubleJump: null, landing: null,
-        requested: [0, 0, 0], actual: [0, 0, 0], external: null, grounded: true, groundHeight: 0,
-        controller: { scene: null, startupFailed: ['movecontroller.dcl.eth'] },
-        unavailable: { 'controller.scene': "No scene drives the player's movement: the player stands still." }
-      })
-    })
-    const state = await new Explorer(fake).movementState()
-    assert.equal(state.controller.scene, null)
-    assert.deepEqual(state.controller.startupFailed, ['movecontroller.dcl.eth'])
-    assert.deepEqual(fake.lines, ['/movement_state'])
-  })
-
   test('nametags reads the tags, and nametagBubble asks for a bubble', async () => {
     const tag = { player: 'local', sceneAvatar: false, nameShown: true, plate: { label: 'VIP', labelColor: '#FCFCFC', backgroundColor: '#161518', borderColor: '#161518' }, name: 'Ada', suffix: '#12ab', verified: false, official: false, voice: 'off', distance: 4, opacity: 1, scale: 0.0035, position: [0, 2, 0], headOffset: 0.3, bubble: null }
     const fake = new FakeConsole({

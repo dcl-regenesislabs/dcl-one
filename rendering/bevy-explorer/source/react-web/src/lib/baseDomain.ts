@@ -125,31 +125,13 @@ export const SERVICE_OVERRIDES: Readonly<Record<string, string>> = {}
  * "https://places.decentraland.org".
  */
 export function serviceUrl(name: string): string {
-  return SERVICE_OVERRIDES[name] ?? derivedServiceUrl(name)
-}
-
-/** The url this page composes for a service on its own, ignoring the entry url's override: its
- *  ?gateway= route, else composed from the base domain. */
-export function derivedServiceUrl(name: string): string {
   const s = service(name)
-  const routed = GATEWAY == null ? null : gatewayServiceUrl(GATEWAY, s)
+  const routed = SERVICE_OVERRIDES[name] ?? (GATEWAY == null ? null : gatewayServiceUrl(GATEWAY, s))
   if (routed != null) return routed
   const host = s.sub === '' ? BASE_DOMAIN : `${s.sub}.${BASE_DOMAIN}`
   return s.value === 'authority' ? host : `${s.scheme}://${host}${s.path}`
 }
 window.__serviceUrl = serviceUrl
-
-/**
- * Whether the entry url points a service that resolves the engine's own worlds (the default
- * portables' and the ones the global portables flag lists) elsewhere than this page would on its
- * own: the base domain, the gateway, the worlds server or the feature flags service. The engine
- * then pins none of those worlds (`linkServices`). An override that repeats this page's own url,
- * as the engine's url sync writes it back, changes nothing.
- */
-export const LINK_SERVICES =
-  BASE_DOMAIN !== DEFAULT_BASE_DOMAIN ||
-  GATEWAY != null ||
-  ['worldsServer', 'featureFlags'].some((name) => SERVICE_OVERRIDES[name] != null && SERVICE_OVERRIDES[name] !== derivedServiceUrl(name))
 
 /** The path a signed request to `url` signs through the entry url's gateway, or null (hostContract). */
 export function gatewaySignedPath(url: string): string | null {

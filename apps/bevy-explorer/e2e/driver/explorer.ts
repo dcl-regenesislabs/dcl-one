@@ -240,30 +240,6 @@ export interface EmoteState {
   idle?: boolean
 }
 
-/** `/movement_state`: the active locomotion settings, the last movement step in SDK axes and the
- *  scene that drives the player. A `null` reading is explained in `unavailable` by its field path. */
-export interface MovementState {
-  walk: number | null
-  jog: number | null
-  run: number | null
-  jump: number | null
-  runJump: number | null
-  doubleJump: number | null
-  landing: number | null
-  requested: [number, number, number] | null
-  actual: [number, number, number] | null
-  external: [number, number, number] | null
-  grounded: boolean | null
-  groundHeight: number | null
-  controller: {
-    /** The scene whose movement drives the player; null when none does and the player stands still. */
-    scene: { title: string; hash: string } | null
-    /** The startup scene sources that failed to load after their attempts. */
-    startupFailed: string[]
-  }
-  unavailable: Record<string, string>
-}
-
 export interface AvatarReport {
   kind: 'player' | 'otherPlayer' | 'sceneAvatar' | 'preview' | 'other'
   address: string | null
@@ -1073,10 +1049,6 @@ export class Explorer {
   }
 
   // --- avatar and chat ----------------------------------------------------------------------
-
-  movementState(): Promise<MovementState> {
-    return this.json<MovementState>('/movement_state')
-  }
 
   avatarState(which?: 'all' | string): Promise<AvatarReport[]> {
     return this.json<AvatarReport[]>(which ? `/avatar_state ${which}` : '/avatar_state')

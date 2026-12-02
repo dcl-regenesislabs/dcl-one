@@ -452,7 +452,8 @@ pub fn engine_crash_event(message: &str, source: &str) -> Option<String> {
 /// only visits the struct's own fields, so `deny_unknown_fields` would never see a misspelt key.
 pub(crate) fn parse_options(options: &JsValue) -> Result<EngineRunOptions, JsValue> {
     let json = String::from(js_sys::JSON::stringify(options)?);
-    EngineRunOptions::from_page(&json)
+    EngineRunOptions::from_json(&json)
+        .map(EngineRunOptions::without_empty_strings)
         .map_err(|e| JsValue::from_str(&format!("engine_run: invalid options: {e}")))
 }
 
@@ -910,15 +911,12 @@ fn update_url_params(
             .first()
             .filter(|scene| scene.super_user)
             .map(|scene| scene.source.clone());
-        // only a given set: the engine's own picks, the set the host ships, the default one and
-        // the flag's worlds (added only without a given set), are omitted so the canonical url
-        // stays clean, and a reload picks them again. Of a given set, the engine's own (pinned)
-        // scenes are omitted too.
         let portables = s
             .scenes
             .iter()
             .skip(ui_scene.is_some() as usize)
-            .filter(|scene| launched.launch.portables.is_some() && !scene.pinned)
+            // the flag's portables stay out, so a reload or a shared link follows the flag again
+            .filter(|scene| !scene.flagged)
             .map(|scene| scene.source.clone())
             .collect::<Vec<_>>();
 
@@ -935,10 +933,14 @@ fn update_url_params(
             realm: Some(server.to_owned()),
             position,
             preview: preview.is_preview,
-            portables,
-            // the host's calls for this load, never a link's
+            // the default set and the one the host ships are omitted so the canonical url stays
+            // clean, and a reload runs the host's set again
+            portables: portables.filter(|p| {
+                p != system_api_types::web_params::DEFAULT_PORTABLES
+                    && Some(p) != launched.launch.bundled_portables.as_ref()
+            }),
+            // the host's call for this load, never a link's
             bundled_portables: None,
-            link_services: false,
             ..launched.launch
         },
         client: ClientOptions {

@@ -715,7 +715,7 @@ mod tests {
                 parent_scene: None,
                 ens: None,
                 super_user: false,
-                kind: PortableKind::Startup { pinned: true },
+                kind: PortableKind::Startup,
             },
         );
         scene

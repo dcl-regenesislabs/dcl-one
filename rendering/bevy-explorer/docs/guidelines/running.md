@@ -604,12 +604,7 @@ Movement:
 
 - `/movement_state`: the active locomotion settings, the last completed movement step's
   `requested`, `actual` and `external` velocities in SDK axes, whether the player is on the ground
-  and its height over it, and `controller` (the debug panel's Locomotion section).
-  `controller.scene` is the `title` and `hash` of the scene that drives the player's movement,
-  null when none does and the player stands still. `controller.startupFailed` lists the startup
-  scene sources that failed to resolve or to load their content after three attempts. A player that stands still
-  with no `controller.scene` and the movement scene's source in `startupFailed` has no movement
-  scene.
+  and its height over it (the debug panel's Locomotion section).
 
 Scene animations:
 
@@ -767,9 +762,8 @@ of the contract.
 - **The bridge scene's build output is not what the engine loads.** After any bridge-scene
   source change run `pnpm run export-native` (native) or `pnpm run bundle` (web) from
   `react-web/bridge-scene/`, or the client runs the stale scene from the exported folder.
-  The movement scene is the same: a native run, desktop or headless client, loads
-  `assets/movement-scene` when it exists (`pnpm run export-native` in `movement-scene/`), else
-  the world `movecontroller.dcl.eth`; to
+  The movement scene is the same: a native run loads `assets/movement-scene` when it exists
+  (`pnpm run export-native` in `movement-scene/`), else the world `movecontroller.dcl.eth`; to
   run a scene under development without exporting, pass `--portables` with its preview server.
 - **Local SDK builds install through overrides, never `file:` paths** in a scene's
   `package.json`. The `@dcl/sdk` tarball carries internal `file:` references that break once

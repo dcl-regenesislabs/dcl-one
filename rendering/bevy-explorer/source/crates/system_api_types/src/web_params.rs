@@ -1,7 +1,6 @@
 //! The entry-url parameters the web build accepts, as the react page sees them. Derived from
 //! [`LaunchOptions`] + [`ClientOptions`] (the one declaration of every launch parameter, native
-//! and web): each of their clap args, and each host option no command line takes
-//! (`LaunchOptions::host_only_args`), becomes a row — camelCase name, kind from whether the flag takes a value, doc
+//! and web): each of their clap args becomes a row — camelCase name, kind from whether the flag takes a value, doc
 //! from the `--help` text — joined with the web-only fact this module owns, how the value gets
 //! from the entry url to the engine ([`Delivery`]). Exported to the react page alongside the
 //! ts-rs types (scripts/gen-ts-bindings.sh writes `webParamTable.ts` into
@@ -65,14 +64,9 @@ pub struct WebParam {
     pub doc: String,
 }
 
-/// The portable scene set that runs when `--portables` / `?portables=` is absent and neither the
-/// host page (web) nor the binary's directory (native) supplies the movement scene the build ships:
-/// the movement scene's world.
+/// The portable scene set that runs when `--portables` / `?portables=` is absent and the host
+/// ships no movement scene (`bundled_portables`): the movement scene's world.
 pub const DEFAULT_PORTABLES: &str = "movecontroller.dcl.eth";
-
-/// The realm name of the movement scene's static export (`scripts/movement-scene-export.mjs`), the
-/// last path segment of the source the web pages and the desktop binary pass as `portables`.
-pub const MOVEMENT_SCENE_REALM: &str = "MovementScene";
 
 /// The web-only half of a parameter's declaration, keyed by the [`LaunchOptions`] field.
 fn delivery(field: &str) -> Delivery {
@@ -95,12 +89,9 @@ fn delivery(field: &str) -> Delivery {
         | "autopilot_walk_to"
         | "autopilot_avatars"
         | "ff" => Launch,
-        "editor"
-        | "hold_world"
-        | "session_id"
-        | "campaign_anon_user_id"
-        | "bundled_portables"
-        | "link_services" => Host,
+        "editor" | "hold_world" | "session_id" | "campaign_anon_user_id" | "bundled_portables" => {
+            Host
+        }
         "base_domain" | "gateway" => Resolved,
         other => {
             panic!("launch option `{other}` has no web delivery — add it to web_params::delivery")
@@ -129,7 +120,6 @@ pub(crate) fn camel_case(snake: &str) -> String {
 pub fn web_params() -> Vec<WebParam> {
     use crate::launch_options::help_heading::SERVICES;
     let launch = LaunchOptions::augment_args(clap::Command::new("launch"));
-    let host_only = LaunchOptions::host_only_args();
     let client = ClientOptions::augment_args(clap::Command::new("client"));
     let native_only =
         |field: &str| Service::all().any(|s| s.field() == field && !s.has_web_param());
@@ -140,7 +130,6 @@ pub fn web_params() -> Vec<WebParam> {
     };
     let mut args: Vec<_> = launch
         .get_arguments()
-        .chain(&host_only)
         .chain(client.get_arguments())
         .collect();
     args.sort_by_key(|arg| section(arg));

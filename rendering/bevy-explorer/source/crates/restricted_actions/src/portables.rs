@@ -1,5 +1,5 @@
-//! The portables the player can see and stop: every portable but the engine's own (pinned) ones
-//! and the HUD's own scene, plus the smart wearables stopped while still held. The HUD follows them through
+//! The portables the player can see and stop: every portable but startup ones and the HUD's own
+//! scene, plus the smart wearables stopped while still held. The HUD follows them through
 //! `GetPortablesStream`; the console lists them (`/portables`) and stops one (`/stop_portable`).
 //! A stop from anywhere (a scene's `kill` or `exit`, the console) is a [`StopPortable`] event,
 //! applied by one system.
@@ -394,90 +394,6 @@ mod tests {
         assert!(model.stop(&normalize_urn(SCARF)));
         let rows = held_rows(&model, |_| false);
         assert_eq!(rows[0].state, PortableState::Stopped);
-    }
-
-    /// Runs `line` (a command and its arguments) through the console, and returns its reply.
-    fn console(app: &mut App, line: &[&str]) -> Result<String, String> {
-        use bevy_console::ConsoleCommandEntered;
-        use std::sync::{mpsc, Arc};
-
-        let (tx, rx) = mpsc::channel();
-        app.world_mut().send_event(ConsoleCommandEntered {
-            command_name: line[0].into(),
-            args: line[1..].iter().map(|arg| arg.to_string()).collect(),
-            responder: Some(Arc::new(move |result| tx.send(result).unwrap())),
-        });
-        app.update();
-        rx.try_recv().unwrap()
-    }
-
-    /// The engine's own startup portables (the movement scene the build ships, or the default
-    /// one) are not the player's to stop: the list the HUD and `/portables` show leaves them out,
-    /// and `/stop_portable`, which the HUD's Stop sends, refuses them. A launch portable a link
-    /// names (`?portables=`) is the player's, like a scene's.
-    #[test]
-    fn only_the_engines_own_startup_portable_is_neither_listed_nor_stopped() {
-        use bevy_console::{ConsoleCommandEntered, PrintConsoleLine};
-        use scene_runner::initialize_scene::{PortableKind, PortableSource};
-
-        let mut app = App::new();
-        app.add_event::<ConsoleCommandEntered>()
-            .add_event::<PrintConsoleLine>()
-            .add_event::<StopPortable>()
-            .init_resource::<LiveScenes>()
-            .init_resource::<PortableScenes>()
-            .init_resource::<SmartWearables>()
-            .add_systems(
-                Update,
-                (
-                    portables_command,
-                    stop_portable_command,
-                    stop_portables.after(stop_portable_command),
-                ),
-            );
-        let mut portables = app.world_mut().resource_mut::<PortableScenes>();
-        portables.insert(
-            "bafystartup".to_owned(),
-            PortableSource {
-                ens: Some("movecontroller.dcl.eth".to_owned()),
-                ..PortableSource::new("startup".to_owned(), None, None, false)
-            },
-        );
-        portables.insert(
-            "bafyspawned".to_owned(),
-            PortableSource::new(
-                "spawned".to_owned(),
-                Some("bafyparcel".to_owned()),
-                None,
-                false,
-            ),
-        );
-        portables.insert(
-            "bafylinked".to_owned(),
-            PortableSource {
-                ens: Some("linked.dcl.eth".to_owned()),
-                kind: PortableKind::Startup { pinned: false },
-                ..PortableSource::new("linked".to_owned(), None, None, false)
-            },
-        );
-
-        assert_eq!(
-            console(&mut app, &["/portables"]),
-            Ok("linked.dcl.eth [bafylinked, scene, loading]
-spawned [bafyspawned, scene, loading]"
-                .to_owned())
-        );
-        assert!(console(&mut app, &["/stop_portable", "bafystartup"]).is_err());
-        assert!(app
-            .world()
-            .resource::<PortableScenes>()
-            .contains_key("bafystartup"));
-        // the listed ones stop
-        for hash in ["bafyspawned", "bafylinked"] {
-            assert!(console(&mut app, &["/stop_portable", hash]).is_ok());
-            app.update();
-            assert!(!app.world().resource::<PortableScenes>().contains_key(hash));
-        }
     }
 
     #[test]

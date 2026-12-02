@@ -6,14 +6,18 @@
 //! both are only ever `try_lock`ed.
 
 use common::sync::MutexExt;
-use std::{collections::VecDeque, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
+};
 
-#[cfg(target_arch = "wasm32")]
 use bevy::log::{
     tracing::{Event, Subscriber},
     tracing_subscriber::{layer::Context, Layer},
 };
-#[cfg(target_arch = "wasm32")]
 use perf_output::{layer::event_text, scrub::credentials};
 
 use bevy::prelude::*;
@@ -51,6 +55,36 @@ struct Snapshot {
 
 static SNAPSHOT: Mutex<Option<Snapshot>> = Mutex::new(None);
 
+/// Counts the snapshot's refreshes, so a reader can tell it changed.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The session as the snapshot holds it, for the desktop's crash marker and Sentry reports.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct SessionSnapshot {
+    pub common: SegmentEventCommonExplorerFields,
+    pub feature_flags: Option<(String, String)>,
+    pub settings: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The session and the snapshot's generation, when it has changed since generation `seen`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn snapshot_since(seen: u64) -> Option<(u64, SessionSnapshot)> {
+    let generation = GENERATION.load(Ordering::Acquire);
+    if generation == seen {
+        return None;
+    }
+    let guard = SNAPSHOT.lock_ignore_poison();
+    let snapshot = guard.as_ref()?;
+    Some((
+        generation,
+        SessionSnapshot {
+            common: snapshot.common.clone(),
+            feature_flags: snapshot.feature_flags.clone(),
+            settings: snapshot.settings.clone(),
+        },
+    ))
+}
+
 pub fn refresh_crash_snapshot(
     config: Res<SegmentConfig>,
     app_config: Res<AppConfig>,
@@ -73,33 +107,40 @@ pub fn refresh_crash_snapshot(
             .then(|| (flags.report(), flags.overrides_report())),
         settings: snapshot(&settings),
     });
+    GENERATION.fetch_add(1, Ordering::Release);
 }
 
 /// The most log text kept for a crash report; [`crash_batch`] sends the newest lines that fit.
-#[cfg(any(target_arch = "wasm32", test))]
 const RECENT_LOG_BYTES: usize = 24 * 1024;
 
-/// The last log lines, at most `RECENT_LOG_BYTES` of them, and their total length.
+/// The longest line kept, so that one line cannot push out all the others.
+const MAX_LINE_BYTES: usize = RECENT_LOG_BYTES / 8;
+
+/// The last log lines, at most [`RECENT_LOG_BYTES`] of them, and their total length.
 static RECENT_LOG: Mutex<(VecDeque<String>, usize)> = Mutex::new((VecDeque::new(), 0));
 
-/// Keeps the last log lines for a crash report, credentials removed. A line logged while another
-/// thread holds them is dropped rather than waited for.
-#[cfg(target_arch = "wasm32")]
+/// Keeps the last log lines for a crash report, credentials removed; the web build installs it
+/// (`src/web.rs`). A line logged while another thread holds them is dropped rather than waited
+/// for.
 pub struct RecentLogLayer;
 
-#[cfg(target_arch = "wasm32")]
 impl<S: Subscriber> Layer<S> for RecentLogLayer {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
-        let (category, message) = event_text(event);
-        let line = format!("{} {category}: {message}", event.metadata().level());
-        let line = credentials(&line).into_owned();
+        let text = event_text(event);
+        let line = format!(
+            "{} {}: {}",
+            event.metadata().level(),
+            text.category,
+            text.line()
+        );
+        let mut line = credentials(&line).into_owned();
+        truncate(&mut line, MAX_LINE_BYTES);
         if let Some(mut kept) = RECENT_LOG.try_lock_ignore_poison() {
             keep_line(&mut kept, line);
         }
     }
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
 fn keep_line((lines, bytes): &mut (VecDeque<String>, usize), line: String) {
     *bytes += line.len() + 1;
     lines.push_back(line);

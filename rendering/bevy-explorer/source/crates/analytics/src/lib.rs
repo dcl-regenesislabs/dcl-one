@@ -3,6 +3,8 @@
 mod badges;
 pub mod crash;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod crash_marker;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod crash_sentry;
 pub mod data_definition;
 pub mod feature_flags;

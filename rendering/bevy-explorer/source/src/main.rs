@@ -21,7 +21,6 @@ use perf_output::{
     layer::PerfLogLayer,
     sink::{DeferredSink, FileSink},
 };
-use system_ui::crash_report;
 use webgpu_build::{
     serialized_app_config, DecentralandApp, DecentralandAppConfig, DecentralandArguments,
 };
@@ -66,7 +65,7 @@ fn main() {
     );
     create_logs_folder();
     create_log_files();
-    analytics::crash_sentry::set_session_marker(crash_marker());
+    analytics::crash_marker::set_session_marker(crash_marker());
 
     let decentraland_app = DecentralandApp::new(LogPlugin {
         filter: "wgpu=error,naga=error,bevy_animation=error,matrix=error,symphonia=warn"
@@ -122,7 +121,7 @@ fn main() {
 
     // Graceful exits don't need to have the log sent to the analytics server
     // so we remove the touch file, after any stamp of it still being written
-    analytics::crash_sentry::close_session_marker();
+    analytics::crash_marker::close_session_marker();
 
     // after the touch file is gone: an early exit would leave it behind and the next run would
     // report the usage error as a crash
@@ -374,12 +373,12 @@ fn decentraland_log_file() {
 
 /// This run's crash marker: created with the log, removed on a graceful exit.
 fn crash_marker() -> PathBuf {
-    crash_report::marker_of(Path::new(SESSION_LOG.get().unwrap()))
+    analytics::crash_marker::marker_of(Path::new(SESSION_LOG.get().unwrap()))
 }
 
 /// The log of an earlier run that left its crash marker behind.
 fn decentraland_crash_file() -> Option<PathBuf> {
-    crash_report::crashed_log(&data_local_dir(), Path::new(SESSION_LOG.get().unwrap()))
+    analytics::crash_marker::crashed_log(&data_local_dir(), Path::new(SESSION_LOG.get().unwrap()))
 }
 
 /// A launch that stopped before the app ran, carrying the process exit status: 0 when the user

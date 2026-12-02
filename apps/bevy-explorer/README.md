@@ -91,15 +91,17 @@ of the compiled engine's cache key, so that build recompiles the WASM.
 
 Crash reports: a desktop build names its Sentry project with `BEVY_SENTRY_DSN` (a repository
 variable; unset, the build sends no crash reports) and reports only for a user who accepted the
-terms before the run started. A panic goes out from the app with its stack; a native crash goes out
-as a minidump from a reporter process, the same binary run again. Both carry the wallet as the
-Sentry user, the session's tags (realm, parcel, session id, GPU), its last log lines as breadcrumbs
-and the session log's tail. With the `SENTRY_AUTH_TOKEN` secret and the `SENTRY_ORG` and `BEVY_SENTRY_PROJECT` variables,
-the desktop workflow builds with line tables and uploads the binaries' debug files for
-symbolication. `/debug_crash_reporting` (the debug panel's "Crash reporting" section) shows whether
-the run reports and triggers a panic or a native crash to check a report with. The next run still
-reports a crash's log to Segment as an `Explorer Error`, under the crashed session's fields; on the
-web, the crash watchdog's `Explorer Error` carries the last log lines.
+terms before the run started. A panic goes out from the app with its stack. A native crash goes out
+as a minidump only from a build with `BEVY_SENTRY_MINIDUMPS=1`, under the conditions in
+[the decision record](../../docs/adr/2026-12-02-explorer-crash-reports-to-sentry.md). Reports carry
+the wallet as the Sentry user, the session's tags (realm, parcel, session id, GPU), its last log
+lines as breadcrumbs and the session log's tail, scrubbed. With the `SENTRY_AUTH_TOKEN` secret and
+the `SENTRY_ORG` and `BEVY_SENTRY_PROJECT` variables, the desktop workflow builds with line tables
+and uploads the binaries' debug files for symbolication. The debug panel's "Crash reporting"
+section (`/debug_crash_reporting`) shows whether the run reports; in a preview run,
+`/debug_crash panic` or `/debug_crash native` crashes the client to check a report. The next run
+still reports a crash's log to Segment as an `Explorer Error`, under the crashed session's fields;
+on the web, the crash watchdog's `Explorer Error` carries the last log lines.
 
 ## Actions and outputs
 

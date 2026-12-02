@@ -1,20 +1,16 @@
-//! A desktop crash, reported on the next run: a run creates its crash marker with its log and
-//! removes it on a graceful exit, so one left behind names a log to report as an Explorer Error,
-//! under the session the marker holds: the crashed run keeps its wallet, realm and parcel there
-//! (`analytics::crash`). The report is queued at startup, so a run that crashes while loading
-//! still reports the one before it.
+//! A desktop crash, reported on the next run: a run's crash marker (`analytics::crash_marker`)
+//! left behind names a log to report as an Explorer Error, under the session the marker holds:
+//! the crashed run keeps its wallet, realm and parcel there. The report is sent at startup, so a
+//! run that crashes while loading still reports the one before it.
 
-use std::{
-    io::ErrorKind,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use analytics::{
+    crash_marker::{take_marker, MarkedSession},
     data_definition::{SegmentEvent, SegmentEventCommonExplorerFields, SegmentEventExplorerError},
     segment_system::{SegmentConfig, SegmentMetricTimer, SegmentMetricsEvents},
 };
 use bevy::prelude::*;
-use uuid::Uuid;
 
 pub struct CrashReportPlugin {
     pub file: PathBuf,
@@ -29,65 +25,6 @@ impl Plugin for CrashReportPlugin {
 
 #[derive(Resource)]
 pub struct CrashReport(PathBuf);
-
-/// A run's crash marker, beside its log; it holds the run's analytics session.
-pub fn marker_of(log: &Path) -> PathBuf {
-    let mut marker = log.as_os_str().to_owned();
-    marker.push(".touch");
-    PathBuf::from(marker)
-}
-
-/// The log of an earlier run that left its marker behind; this run's own marker is not a crash.
-pub fn crashed_log(log_dir: &Path, own_log: &Path) -> Option<PathBuf> {
-    let own_marker = marker_of(own_log);
-    std::fs::read_dir(log_dir)
-        .ok()?
-        .filter_map(|f| f.ok())
-        .map(|f| f.path())
-        .find(|path| path.extension().is_some_and(|ext| ext == "touch") && *path != own_marker)
-        .map(|marker| marker.with_extension(""))
-}
-
-/// What a crashed run's marker says of its session: the session's fields as the run last stamped
-/// them, or only its id (main.rs writes it before the session has fields).
-enum MarkedSession {
-    Fields(Box<SegmentEventCommonExplorerFields>),
-    Id(String),
-}
-
-/// The session a crashed run's marker holds, if it holds one. The marker is consumed either way:
-/// one whose log cannot be read must not be found again on every run.
-fn take_marker(log: &Path) -> Option<MarkedSession> {
-    let marker = marker_of(log);
-    let session = std::fs::read_to_string(&marker)
-        .ok()
-        .and_then(|text| marked_session(text.trim()));
-    if let Err(e) = std::fs::remove_file(&marker) {
-        if e.kind() != ErrorKind::NotFound {
-            warn!(
-                "failed to remove the crash marker {}: {e}",
-                marker.display()
-            );
-        }
-    }
-    session
-}
-
-/// A marker's session: its fields, or only their session id when another version wrote fields
-/// this one cannot read, or the bare id main.rs writes first.
-fn marked_session(text: &str) -> Option<MarkedSession> {
-    if let Ok(fields) = serde_json::from_str::<serde_json::Value>(text) {
-        let session_id = fields.get("session_id").and_then(|id| id.as_str());
-        let session_id = session_id.map(str::to_owned);
-        return match serde_json::from_value(fields) {
-            Ok(fields) => Some(MarkedSession::Fields(Box::new(fields))),
-            Err(_) => session_id.map(MarkedSession::Id),
-        };
-    }
-    Uuid::parse_str(text)
-        .is_ok()
-        .then(|| MarkedSession::Id(text.to_owned()))
-}
 
 /// The report for a crashed run's log: its tail as the error, under the run's own session when
 /// its marker says which, else `common`'s.
@@ -144,6 +81,8 @@ fn setup(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use analytics::crash_marker::{crashed_log, marker_of};
+    use uuid::Uuid;
 
     // Run A crashed, its marker still there with its session id; this run B has its own marker and
     // no crash: A's log is reported under A's session and A's marker consumed, while B's marker is

@@ -1,59 +1,59 @@
-//! Desktop crash reports. The run's crash marker holds the session as it is now, for the next
-//! run's Segment report (`system_ui::crash_report`). In a build that names a DSN
-//! (`BEVY_SENTRY_DSN`), for a user who accepted the terms before this run started, crashes also go
-//! to Sentry: a panic from this process as an event with its stack trace, a native crash (a fault
+//! Desktop crash reports to Sentry, in a build that names a DSN (`BEVY_SENTRY_DSN`), for a user who
+//! accepted the terms before this run started. A panic goes out from this process as an event with
+//! its stack trace. A build that also sets `BEVY_SENTRY_MINIDUMPS=1` sends a native crash (a fault
 //! in V8, ffmpeg, a driver) as a minidump from a reporter process, this binary run again, which
-//! [`init`] starts. Both carry the session's tags and wallet as they were when it crashed, the last
-//! log lines as breadcrumbs, and the tail of the session log as an attachment. Sentry groups them
-//! by their symbolicated stack.
+//! [`init`] starts. Reports carry the session's tags and wallet as they were when it crashed, the
+//! last log lines as breadcrumbs, and the tail of the session log. Sentry groups them by their
+//! symbolicated stack.
 //!
 //! Sentry keeps a scope per thread, so the session and the breadcrumbs are kept here, for every
-//! thread, and put on each event as it is sent; the reporter process is sent them as they change.
+//! thread, and put on each event as it is sent. The reporter process is sent them by one
+//! background thread, so no logging thread waits on its socket.
 
 use std::{
     collections::{BTreeMap, VecDeque},
     io::{Read, Seek, SeekFrom},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        mpsc::{sync_channel, SyncSender},
+        Mutex, OnceLock,
     },
 };
 
 use bevy::{
     log::{
-        tracing::{
-            field::{Field, Visit},
-            Event, Level, Subscriber,
-        },
+        tracing::{Event, Level, Subscriber},
         tracing_subscriber::{layer::Context, Layer},
     },
     prelude::*,
     render::renderer::RenderAdapterInfo,
-    tasks::IoTaskPool,
 };
 use bevy_console::ConsoleCommand;
-use common::{
-    feature_flags::{FeatureFlags, FlagsSource},
-    structs::AppConfig,
-    sync::MutexExt,
-};
+use common::{structs::AppConfig, sync::MutexExt};
 use console::{AddDebugSection, DebugSection, DoAddConsoleCommand};
-use perf_output::scrub::{credentials, is_credential_name, REDACTED};
+use perf_output::{
+    layer::event_text,
+    scrub::{credentials, is_credential_name, REDACTED},
+};
 use sentry::{
     integrations::minidump::MinidumpIntegration,
     protocol::{Attachment, Breadcrumb, Map, User, Value},
     ClientInitGuard, ClientOptions,
 };
-use system_bridge::settings::Settings;
 
 use crate::{
-    data_definition::{SegmentEventCommonExplorerFields, UNAUTHENTICATED},
-    segment_system::{environment, SegmentConfig},
-    settings_snapshot::snapshot,
+    crash::{refresh_crash_snapshot, snapshot_since},
+    crash_marker::stamp_marker,
+    data_definition::UNAUTHENTICATED,
+    segment_system::environment,
 };
 
 const DSN: Option<&str> = option_env!("BEVY_SENTRY_DSN");
+
+/// `1` in a build that sends native crashes as minidumps. A minidump holds the process's stack
+/// memory unscrubbed, so a build sends them only when this is set (see the decision record).
+const MINIDUMPS: Option<&str> = option_env!("BEVY_SENTRY_MINIDUMPS");
 
 /// The session log's path, for this process's panics and for the reporter process, which inherits
 /// it.
@@ -65,12 +65,21 @@ const LOG_TAIL_BYTES: u64 = 1024 * 1024;
 /// The breadcrumbs a report carries, newest last.
 const MAX_BREADCRUMBS: usize = 100;
 
+/// The panics a run reports: a panic the app survives (a scene's, a task's) can repeat.
+const MAX_PANIC_REPORTS: u32 = 10;
+
+/// The updates waiting for the reporter process; more are dropped rather than waited for.
+const REPORTER_QUEUE: usize = 1024;
+
 /// The tag that holds the environment the session resolved (`segment_system::environment`); the
 /// event's own environment is set from it, in the reporter process too.
 const ENVIRONMENT_TAG: &str = "environment";
 
 /// Sentry runs in this process: [`init`] started it.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// The panics reported so far.
+static PANIC_REPORTS: AtomicU32 = AtomicU32::new(0);
 
 /// The session as the reports carry it, for every thread's events.
 static SESSION: Mutex<Session> = Mutex::new(Session {
@@ -82,10 +91,20 @@ static SESSION: Mutex<Session> = Mutex::new(Session {
 /// The last log lines, for every thread's events.
 static BREADCRUMBS: Mutex<VecDeque<Breadcrumb>> = Mutex::new(VecDeque::new());
 
+/// The queue to the thread that sends the reporter process its scope; set while it runs.
+static REPORTER: OnceLock<SyncSender<ReporterUpdate>> = OnceLock::new();
+
 struct Session {
     user: Option<String>,
     tags: BTreeMap<&'static str, String>,
     extras: BTreeMap<&'static str, Value>,
+}
+
+enum ReporterUpdate {
+    Breadcrumb(Breadcrumb),
+    User(Option<String>),
+    Tag(&'static str, String),
+    Extra(&'static str, Value),
 }
 
 /// Starts Sentry, unless the build names no DSN or `consent` is false. Call it before anything
@@ -95,10 +114,11 @@ struct Session {
 /// Keep the guard for the whole run: dropping it flushes and stops the client.
 pub fn init(
     release: String,
-    session_log: &Path,
+    session_log: &std::path::Path,
     consent: impl FnOnce() -> bool,
 ) -> Option<ClientInitGuard> {
     let dsn = DSN.filter(|dsn| !dsn.is_empty())?;
+    let minidumps = MINIDUMPS == Some("1");
     let reporter = MinidumpIntegration::new()
         .inherit_args(false)
         .process_name("decentra-bevy crash reporter")
@@ -114,16 +134,22 @@ pub fn init(
         // before the reporter starts, so it inherits it
         std::env::set_var(SESSION_LOG_ENV, session_log);
     }
-    let mut options = ClientOptions::default().add_integration(reporter);
+    let mut options = ClientOptions::default();
+    if minidumps {
+        options = options.add_integration(reporter);
+    }
     options.release = Some(release.into());
     // until the session's tag says, after the arguments are parsed (`prepare`)
     options.environment = Some(environment().into());
     // the machine's host name otherwise
     options.server_name = Some("decentra-bevy".into());
-    options.before_send = Some(std::sync::Arc::new(|event| Some(prepare(event))));
+    options.before_send = Some(std::sync::Arc::new(prepare));
     let guard = sentry::init((dsn, options));
     ACTIVE.store(guard.is_enabled(), Ordering::Relaxed);
     attach_log_to_panics();
+    if minidumps && guard.is_enabled() {
+        start_reporter_updates();
+    }
     Some(guard)
 }
 
@@ -132,11 +158,60 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+/// The thread that sends the reporter process its scope, in the order the updates were queued.
+fn start_reporter_updates() {
+    let (sender, updates) = sync_channel(REPORTER_QUEUE);
+    if REPORTER.set(sender).is_err() {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("crash reporter scope".to_owned())
+        .spawn(move || {
+            for update in updates {
+                sentry::with_integration(|reporter: &MinidumpIntegration, _| match update {
+                    ReporterUpdate::Breadcrumb(crumb) => reporter.add_breadcrumb(crumb),
+                    ReporterUpdate::User(user) => reporter.set_user(user.map(|id| User {
+                        id: Some(id),
+                        ..Default::default()
+                    })),
+                    ReporterUpdate::Tag(key, value) => {
+                        reporter.set_tag(key.to_owned(), Some(value))
+                    }
+                    ReporterUpdate::Extra(key, value) => {
+                        reporter.set_extra(key.to_owned(), Some(value))
+                    }
+                });
+            }
+        });
+    if let Err(e) = spawned {
+        warn!("crash reporter scope updates did not start: {e}");
+    }
+}
+
+/// Queues an update for the reporter process; dropped when the queue is full or there is none.
+fn to_reporter(update: ReporterUpdate) {
+    if let Some(reporter) = REPORTER.get() {
+        let _ = reporter.try_send(update);
+    }
+}
+
 /// An event as it is sent: with the session and the breadcrumbs this process keeps, its
-/// environment from the session's tag, and its text scrubbed of credentials. The reporter process
-/// keeps none, so its events keep what its scope was sent. The locks are only tried: a panic can
-/// start while its thread holds one.
-fn prepare(mut event: sentry::protocol::Event<'static>) -> sentry::protocol::Event<'static> {
+/// environment from the session's tag, and its text made [`private`]. A panic past
+/// [`MAX_PANIC_REPORTS`] is not sent. The reporter process keeps no session, so its events keep
+/// what its scope was sent. The locks are only tried: a panic can start while its thread holds
+/// one.
+fn prepare(
+    mut event: sentry::protocol::Event<'static>,
+) -> Option<sentry::protocol::Event<'static>> {
+    let panic = event.exception.values.iter().any(|exception| {
+        exception
+            .mechanism
+            .as_ref()
+            .is_some_and(|mechanism| mechanism.ty == "panic")
+    });
+    if panic && PANIC_REPORTS.fetch_add(1, Ordering::Relaxed) >= MAX_PANIC_REPORTS {
+        return None;
+    }
     if let Some(session) = SESSION.try_lock_ignore_poison() {
         if let Some(user) = &session.user {
             event.user = Some(User {
@@ -160,50 +235,106 @@ fn prepare(mut event: sentry::protocol::Event<'static>) -> sentry::protocol::Eve
         event.environment = Some(environment.clone().into());
     }
     if let Some(message) = &mut event.message {
-        *message = credentials(message).into_owned();
+        *message = private(message);
     }
     if let Some(entry) = &mut event.logentry {
-        entry.message = credentials(&entry.message).into_owned();
+        entry.message = private(&entry.message);
     }
     for exception in &mut event.exception.values {
         if let Some(value) = &mut exception.value {
-            *value = credentials(value).into_owned();
+            *value = private(value);
         }
     }
-    event
+    Some(event)
 }
 
-/// A panic's report attaches the session log's tail as it stands when the panic starts. The hook
-/// runs before Sentry's, which it wraps, and clears the attachment after: a caught panic must not
-/// leave it on the scope for the next report.
+/// `text` as a report may carry it: the credentials `credentials` knows replaced, and the user's
+/// home folder written `~`.
+fn private(text: &str) -> String {
+    let text = credentials(text);
+    match home_dir() {
+        Some(home) => without_home(&text, &home),
+        None => text.into_owned(),
+    }
+}
+
+/// The user's home folder, when it is long enough to name only itself.
+fn home_dir() -> Option<String> {
+    std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .ok()
+        .filter(|home| home.trim_end_matches(['/', '\\']).len() >= 4)
+}
+
+/// `text` with `home` written `~`, as written and as `Debug` escapes a Windows path, in any case
+/// on Windows.
+fn without_home(text: &str, home: &str) -> String {
+    let home = home.trim_end_matches(['/', '\\']);
+    let mut text = text.to_owned();
+    for form in [home.to_owned(), home.replace('\\', "\\\\")] {
+        text = replace_path(&text, &form, cfg!(windows));
+    }
+    text
+}
+
+fn replace_path(text: &str, path: &str, any_case: bool) -> String {
+    if !any_case {
+        return text.replace(path, "~");
+    }
+    // ASCII lowering keeps every byte offset of `text`
+    let lowered = text.to_ascii_lowercase();
+    let path = path.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (at, _) in lowered.match_indices(&path) {
+        if at < copied {
+            continue;
+        }
+        out.push_str(&text[copied..at]);
+        out.push('~');
+        copied = at + path.len();
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// A panic's report attaches the session log's tail as it stands when the panic starts, while the
+/// run still reports panics. The hook runs before Sentry's, which it wraps, and clears the
+/// attachment after: a caught panic must not leave it on the scope for the next report.
 fn attach_log_to_panics() {
     let next = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        if let Some(tail) = session_log_tail() {
-            sentry::configure_scope(|scope| scope.add_attachment(tail));
+        if PANIC_REPORTS.load(Ordering::Relaxed) < MAX_PANIC_REPORTS {
+            if let Some(tail) = session_log_tail() {
+                sentry::configure_scope(|scope| scope.add_attachment(tail));
+            }
         }
         next(info);
         sentry::configure_scope(|scope| scope.clear_attachments());
     }));
 }
 
-/// The last [`LOG_TAIL_BYTES`] of the session log, with the credentials `credentials` knows
-/// removed and the home folder written `~`.
+/// The whole lines in the last [`LOG_TAIL_BYTES`] of the session log, each made [`private`]: a
+/// line cut at the start could hide a credential's name from the scrubber.
 fn session_log_tail() -> Option<Attachment> {
     let log = PathBuf::from(std::env::var_os(SESSION_LOG_ENV)?);
     let mut file = std::fs::File::open(log).ok()?;
     let len = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(LOG_TAIL_BYTES)))
-        .ok()?;
+    let start = len.saturating_sub(LOG_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
     let mut buffer = Vec::new();
     file.read_to_end(&mut buffer).ok()?;
-    let text = String::from_utf8_lossy(&buffer);
-    let text = credentials(&text);
-    // the user's name, in every path under their home folder
-    let text = match home_dir() {
-        Some(home) if !home.is_empty() => text.replace(&home, "~"),
-        _ => text.into_owned(),
-    };
+    if start > 0 {
+        let first_line_end = buffer
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(buffer.len(), |at| at + 1);
+        buffer.drain(..first_line_end);
+    }
+    let mut text = String::with_capacity(buffer.len());
+    for line in String::from_utf8_lossy(&buffer).lines() {
+        text.push_str(&private(line));
+        text.push('\n');
+    }
     Some(Attachment {
         buffer: text.into_bytes(),
         filename: "session.log".to_owned(),
@@ -212,41 +343,33 @@ fn session_log_tail() -> Option<Attachment> {
     })
 }
 
-fn home_dir() -> Option<String> {
-    std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).ok()
-}
-
-/// Every log line at info and above as a breadcrumb, credentials removed, kept for every thread's
-/// reports and sent to the reporter process. Lines below info are not kept.
+/// Every log line at info and above as a breadcrumb, made private, kept for every thread's reports
+/// and queued for the reporter process. Lines below info are not kept.
 pub struct BreadcrumbLayer;
 
 impl<S: Subscriber> Layer<S> for BreadcrumbLayer {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
-        let metadata = event.metadata();
-        let level = match *metadata.level() {
+        let level = match *event.metadata().level() {
             Level::ERROR => sentry::Level::Error,
             Level::WARN => sentry::Level::Warning,
             Level::INFO => sentry::Level::Info,
             _ => return,
         };
-        let mut fields = CrumbFields::default();
-        event.record(&mut fields);
+        let text = event_text(event);
+        let mut data = Map::new();
+        for (name, value) in text.fields {
+            data.insert(name.to_owned(), Value::String(value));
+        }
         let mut crumb = Breadcrumb {
             ty: "log".to_owned(),
-            category: Some(
-                fields
-                    .log_target
-                    .unwrap_or_else(|| metadata.target().to_owned()),
-            ),
+            category: Some(text.category),
             level,
-            message: Some(fields.message),
-            data: fields.data,
+            message: Some(text.message),
+            data,
             ..Default::default()
         };
         scrub(&mut crumb);
-        sentry::with_integration(|reporter: &MinidumpIntegration, _| {
-            reporter.add_breadcrumb(crumb.clone())
-        });
+        to_reporter(ReporterUpdate::Breadcrumb(crumb.clone()));
         let mut crumbs = BREADCRUMBS.lock_ignore_poison();
         if crumbs.len() == MAX_BREADCRUMBS {
             crumbs.pop_front();
@@ -255,102 +378,59 @@ impl<S: Subscriber> Layer<S> for BreadcrumbLayer {
     }
 }
 
-/// An event's message, its `log` bridge target and its other fields by name.
-#[derive(Default)]
-struct CrumbFields {
-    message: String,
-    log_target: Option<String>,
-    data: Map<String, Value>,
-}
-
-impl Visit for CrumbFields {
-    fn record_str(&mut self, field: &Field, value: &str) {
-        match field.name() {
-            "message" => self.message.push_str(value),
-            "log.target" => self.log_target = Some(value.to_owned()),
-            name if name.starts_with("log.") => {}
-            name => {
-                self.data
-                    .insert(name.to_owned(), Value::String(value.to_owned()));
-            }
-        }
-    }
-
-    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        match field.name() {
-            "message" => self.message.push_str(&format!("{value:?}")),
-            name if name.starts_with("log.") => {}
-            name => {
-                self.data
-                    .insert(name.to_owned(), Value::String(format!("{value:?}")));
-            }
-        }
-    }
-}
-
-/// A breadcrumb with its credentials removed: a field named as a credential whole, any other
-/// text where it names one.
+/// A breadcrumb made private: a field named as a credential redacted whole, any other text where
+/// it names one.
 fn scrub(crumb: &mut Breadcrumb) {
     if let Some(message) = &mut crumb.message {
-        *message = credentials(message).into_owned();
+        *message = private(message);
     }
     for (name, value) in crumb.data.iter_mut() {
         if is_credential_name(name) {
             *value = Value::String(REDACTED.to_owned());
         } else if let Value::String(text) = value {
-            *text = credentials(text).into_owned();
+            *text = private(text);
         }
     }
 }
 
 /// Sets the session's tags (and the user, `None` to keep it) for every thread's reports and the
-/// reporter's; only what changed is sent.
+/// reporter's; only what changed is queued for the reporter.
 fn stamp(
     user: Option<Option<String>>,
     tags: Vec<(&'static str, String)>,
     extras: Vec<(&'static str, Value)>,
 ) {
     let mut session = SESSION.lock_ignore_poison();
-    let user = user.filter(|user| *user != session.user);
-    let tags: Vec<_> = tags
-        .into_iter()
-        .filter(|(key, value)| session.tags.get(key) != Some(value))
-        .collect();
-    let extras: Vec<_> = extras
-        .into_iter()
-        .filter(|(key, value)| session.extras.get(key) != Some(value))
-        .collect();
-    sentry::with_integration(|reporter: &MinidumpIntegration, _| {
-        if let Some(user) = &user {
-            reporter.set_user(user.clone().map(|id| User {
-                id: Some(id),
-                ..Default::default()
-            }));
-        }
-        for (key, value) in &tags {
-            reporter.set_tag((*key).to_owned(), Some(value.clone()));
-        }
-        for (key, value) in &extras {
-            reporter.set_extra((*key).to_owned(), Some(value.clone()));
-        }
-    });
-    if let Some(user) = user {
+    if let Some(user) = user.filter(|user| *user != session.user) {
+        to_reporter(ReporterUpdate::User(user.clone()));
         session.user = user;
     }
-    session.tags.extend(tags);
-    session.extras.extend(extras);
+    for (key, value) in tags {
+        if session.tags.get(key) != Some(&value) {
+            to_reporter(ReporterUpdate::Tag(key, value.clone()));
+            session.tags.insert(key, value);
+        }
+    }
+    for (key, value) in extras {
+        if session.extras.get(key) != Some(&value) {
+            to_reporter(ReporterUpdate::Extra(key, value.clone()));
+            session.extras.insert(key, value);
+        }
+    }
 }
 
-/// The session's wallet (none before a sign-in), realm, parcel, session id and environment, its
-/// feature flags and changed settings.
-fn stamp_session(
-    common: &SegmentEventCommonExplorerFields,
-    feature_flags: Option<(String, String)>,
-    settings: serde_json::Map<String, serde_json::Value>,
-) {
+/// Stamps the reports with the session from the crash snapshot when it changes: the wallet (none
+/// before a sign-in), realm, parcel, session id and environment, the feature flags and changed
+/// settings.
+fn stamp_session(mut seen: Local<u64>) {
+    let Some((generation, snapshot)) = snapshot_since(*seen) else {
+        return;
+    };
+    *seen = generation;
+    let common = &snapshot.common;
     let user = (common.dcl_eth_address != UNAUTHENTICATED).then(|| common.dcl_eth_address.clone());
-    let mut extras = vec![("settings_changed", Value::Object(settings))];
-    if let Some((flags, overridden)) = feature_flags {
+    let mut extras = vec![("settings_changed", Value::Object(snapshot.settings))];
+    if let Some((flags, overridden)) = snapshot.feature_flags {
         extras.push(("feature_flags", Value::String(flags)));
         extras.push(("feature_flags_override", Value::String(overridden)));
     }
@@ -369,85 +449,8 @@ fn stamp_session(
     );
 }
 
-/// This run's crash marker, while it may be written: [`close_session_marker`] ends that.
-struct Marker {
-    path: Option<PathBuf>,
-    /// the newest write that reached the file; an older one finishing late is dropped
-    written: u64,
-}
-
-static MARKER: Mutex<Marker> = Mutex::new(Marker {
-    path: None,
-    written: 0,
-});
-
-/// Names this run's crash marker, which [`CrashReportingPlugin`] keeps stamped with the session.
-pub fn set_session_marker(marker: PathBuf) {
-    MARKER.lock_ignore_poison().path = Some(marker);
-}
-
-/// Removes this run's crash marker on a graceful exit; a write still in flight finds it closed.
-pub fn close_session_marker() {
-    let mut marker = MARKER.lock_ignore_poison();
-    if let Some(path) = marker.path.take() {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-/// Stamps the reports and the crash marker with the session when it changes. The marker holds the
-/// session's common fields as JSON; it is written off the frame, the newest write last.
-fn stamp_crashed_session(
-    config: Res<SegmentConfig>,
-    flags: Res<FeatureFlags>,
-    settings: Res<Settings>,
-    mut marked: Local<(String, u64)>,
-) {
-    if !config.is_changed() && !flags.is_changed() && !settings.is_changed() {
-        return;
-    }
-    if active() {
-        stamp_session(
-            config.common(),
-            (flags.source() != FlagsSource::Pending)
-                .then(|| (flags.report(), flags.overrides_report())),
-            snapshot(&settings),
-        );
-    }
-    let Ok(json) = serde_json::to_string(config.common()) else {
-        return;
-    };
-    if marked.0 == json {
-        return;
-    }
-    marked.1 += 1;
-    let write = marked.1;
-    marked.0 = json.clone();
-    IoTaskPool::get()
-        .spawn(async move {
-            let mut marker = MARKER.lock_ignore_poison();
-            if write <= marker.written {
-                return;
-            }
-            let Some(path) = &marker.path else {
-                return;
-            };
-            // written whole beside it and renamed over it: a crash mid-write keeps the last stamp
-            let staged = path.with_extension("touch.tmp");
-            if let Err(e) =
-                std::fs::write(&staged, json).and_then(|()| std::fs::rename(&staged, path))
-            {
-                warn!("failed to stamp the crash marker {}: {e}", path.display());
-            }
-            marker.written = write;
-        })
-        .detach();
-}
-
 /// The GPU the session renders with, once the renderer knows it.
 fn stamp_gpu(adapter: Res<RenderAdapterInfo>) {
-    if !active() {
-        return;
-    }
     stamp(
         None,
         vec![
@@ -462,6 +465,8 @@ fn stamp_gpu(adapter: Res<RenderAdapterInfo>) {
     );
 }
 
+/// The desktop's crash reporting: the crash marker for the next run's report, and the session on
+/// Sentry's reports while Sentry runs.
 pub(crate) struct CrashReportingPlugin;
 
 impl Plugin for CrashReportingPlugin {
@@ -469,58 +474,69 @@ impl Plugin for CrashReportingPlugin {
         app.add_systems(
             Update,
             (
-                stamp_crashed_session,
-                stamp_gpu.run_if(resource_added::<RenderAdapterInfo>),
+                stamp_marker.after(refresh_crash_snapshot),
+                stamp_session.after(refresh_crash_snapshot).run_if(active),
+                stamp_gpu
+                    .run_if(active)
+                    .run_if(resource_added::<RenderAdapterInfo>),
             ),
         )
         .add_console_command::<CrashReportingDebug, _>(crash_reporting_debug)
+        .add_preview_console_command::<DebugCrash, _>(debug_crash)
         .add_debug_section(DebugSection {
             title: "Crash reporting",
             query: "/debug_crash_reporting",
             fields: &[
                 ("Service", "service"),
                 ("Reporting this run", "active"),
+                ("Minidumps", "minidumps"),
                 ("Terms accepted", "termsAccepted"),
             ],
             actions: &[
-                ("Panic", "/debug_crash_reporting panic"),
-                ("Native crash", "/debug_crash_reporting native"),
+                ("Panic (preview)", "/debug_crash panic"),
+                ("Native crash (preview)", "/debug_crash native"),
             ],
             inputs: &[],
         });
     }
 }
 
-/// Crash reporting's state, or a crash to check a report against: a Rust panic, or a native crash
-/// (a stack overflow, which faults past Rust's own handling into the minidump reporter).
+/// Crash reporting's state.
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/debug_crash_reporting")]
-struct CrashReportingDebug {
-    #[arg(value_parser = ["panic", "native"])]
-    crash: Option<String>,
-}
+struct CrashReportingDebug;
 
 fn crash_reporting_debug(mut cmd: ConsoleCommand<CrashReportingDebug>, config: Res<AppConfig>) {
+    let Some(Ok(_)) = cmd.take() else { return };
+    let service = match DSN.filter(|dsn| !dsn.is_empty()) {
+        Some(_) => "Sentry",
+        None => "None in this build",
+    };
+    let state = serde_json::json!({
+        "service": service,
+        "active": active(),
+        "minidumps": active() && MINIDUMPS == Some("1"),
+        "termsAccepted": config.terms_accepted(),
+    });
+    cmd.reply_ok(state.to_string());
+}
+
+/// A crash to check a report against, in a preview run only: a Rust panic, or a native crash (a
+/// stack overflow, which faults past Rust's own handling into the minidump reporter).
+#[derive(clap::Parser, ConsoleCommand)]
+#[command(name = "/debug_crash")]
+struct DebugCrash {
+    #[arg(value_parser = ["panic", "native"])]
+    crash: String,
+}
+
+fn debug_crash(mut cmd: ConsoleCommand<DebugCrash>) {
     let Some(Ok(args)) = cmd.take() else { return };
-    match args.crash.as_deref() {
-        Some("panic") => panic!("/debug_crash_reporting panic"),
-        Some(_) => {
-            let depth = overflow_stack(std::hint::black_box(1));
-            cmd.reply_failed(format!("the stack held {depth} frames"));
-        }
-        None => {
-            let service = match DSN.filter(|dsn| !dsn.is_empty()) {
-                Some(_) => "Sentry",
-                None => "None in this build",
-            };
-            let state = serde_json::json!({
-                "service": service,
-                "active": active(),
-                "termsAccepted": config.terms_accepted(),
-            });
-            cmd.reply_ok(state.to_string());
-        }
+    if args.crash == "panic" {
+        panic!("/debug_crash panic");
     }
+    let depth = overflow_stack(std::hint::black_box(1));
+    cmd.reply_failed(format!("the stack held {depth} frames"));
 }
 
 /// Recurses until the stack overflows; a frame holds a page so the guard page is reached quickly.
@@ -561,7 +577,7 @@ mod tests {
     }
 
     // An event is sent with the session every thread shares and its environment tag, and its
-    // panic text loses its credentials.
+    // panic text loses its credentials; panics past the cap are not sent.
     #[test]
     fn an_event_carries_the_shared_session_and_loses_its_credentials() {
         stamp(
@@ -572,18 +588,22 @@ mod tests {
             ],
             Vec::new(),
         );
-        let event = std::thread::spawn(|| {
-            prepare(sentry::protocol::Event {
-                exception: vec![sentry::protocol::Exception {
-                    value: Some(r#"panicked at {"signature":"0xsig"}"#.to_owned()),
+        let panic = || sentry::protocol::Event {
+            exception: vec![sentry::protocol::Exception {
+                value: Some(r#"panicked at {"signature":"0xsig"}"#.to_owned()),
+                mechanism: Some(sentry::protocol::Mechanism {
+                    ty: "panic".to_owned(),
                     ..Default::default()
-                }]
-                .into(),
+                }),
                 ..Default::default()
-            })
-        })
-        .join()
-        .unwrap();
+            }]
+            .into(),
+            ..Default::default()
+        };
+        let event = std::thread::spawn(move || prepare(panic()))
+            .join()
+            .unwrap()
+            .unwrap();
         assert_eq!(event.user.unwrap().id.as_deref(), Some("0xwallet"));
         assert_eq!(event.tags["realm"], "main");
         assert_eq!(event.environment.as_deref(), Some("dev"));
@@ -592,5 +612,34 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("0xsig"));
+        let sent = (1..MAX_PANIC_REPORTS + 5)
+            .filter(|_| prepare(panic()).is_some())
+            .count();
+        assert_eq!(sent as u32, MAX_PANIC_REPORTS - 1);
+    }
+
+    // The home folder is written `~` as written, as `Debug` escapes a Windows path, and in any
+    // case where paths ignore it.
+    #[test]
+    fn the_home_folder_is_written_as_a_tilde() {
+        assert_eq!(
+            without_home(
+                "config file loaded from \"/home/ada/.config/x\"",
+                "/home/ada/"
+            ),
+            "config file loaded from \"~/.config/x\""
+        );
+        assert_eq!(
+            replace_path(
+                r#"loaded from "C:\\Users\\Ada\\x""#,
+                r"C:\\Users\\Ada",
+                false
+            ),
+            r#"loaded from "~\\x""#
+        );
+        assert_eq!(
+            replace_path("C:\\USERS\\ADA\\x", "c:\\users\\ada", true),
+            "~\\x"
+        );
     }
 }

@@ -10,7 +10,11 @@
 //!   string (`\"privateKey\":\"…\"`) or a struct (`signature: "…"`), or as an event field
 //!   (`signature="…"`): an auth chain's signatures and an identity's ephemeral key;
 //! - a base64 blob that decodes to text naming a private key, which is how an `AuthIdentity`
-//!   travels in the `/login_identity` command's arguments.
+//!   travels in the `/login_identity` command's arguments;
+//! - in a URL, its user info (`user:pass@`), the value of a query parameter named as a key, token,
+//!   signature or password ([`URL_QUERY_FIELDS`]), and everything after `livekit-video://`, a
+//!   stream's token;
+//! - the token after `Bearer `.
 //!
 //! What stays is the shape of the text, so a line still says what happened. A value is replaced
 //! by [`REDACTED`]; an empty one has nothing to hide and stays.
@@ -39,6 +43,25 @@ const FIELDS: [&str; 5] = [
 /// `access_token=<value>`, which ends at the next character [`ends_bare_value`] accepts.
 const QUERY_FIELDS: [&str; 2] = ["access_token", "accesstoken"];
 
+/// The query parameters of a URL whose value is a credential, in lower case.
+const URL_QUERY_FIELDS: [&str; 15] = [
+    "access_token",
+    "accesstoken",
+    "token",
+    "key",
+    "apikey",
+    "api_key",
+    "auth",
+    "sig",
+    "signature",
+    "password",
+    "secret",
+    "credential",
+    "x-amz-signature",
+    "x-amz-credential",
+    "x-amz-security-token",
+];
+
 /// A base64 run shorter than this cannot hold the text of an identity.
 const MIN_BLOB: usize = 24;
 
@@ -57,7 +80,129 @@ pub fn credentials(text: &str) -> Cow<'_, str> {
     if let Some(changed) = redact_identities(&current) {
         current = Cow::Owned(changed);
     }
+    if let Some(changed) = redact_urls(&current) {
+        current = Cow::Owned(changed);
+    }
+    if let Some(changed) = redact_bearer(&current) {
+        current = Cow::Owned(changed);
+    }
     current
+}
+
+/// A character that ends a URL in a log line: whitespace, the quotes and brackets a line wraps
+/// one in, and the punctuation that follows one.
+fn ends_url(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '"' | '\'' | '`' | '\\' | '<' | '>' | ')' | ']' | '}' | ',' | ';'
+        )
+}
+
+/// Every URL's credentials: its user info, its credential query values and a stream link's body.
+fn redact_urls(text: &str) -> Option<String> {
+    let mut out: Option<String> = None;
+    let mut copied = 0;
+    let mut from = 0;
+    while let Some(found) = text[from..].find("://") {
+        let separator = from + found;
+        let scheme_start = text[..separator]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+            .map_or(0, |(at, c)| at + c.len_utf8());
+        let start = separator + 3;
+        let end = text[start..]
+            .find(ends_url)
+            .map_or(text.len(), |end| start + end);
+        from = end.max(start);
+        let url = &text[start..end];
+        let redacted = if text[scheme_start..separator].eq_ignore_ascii_case("livekit-video") {
+            (!url.is_empty()).then(|| REDACTED.to_owned())
+        } else {
+            redact_url(url)
+        };
+        if let Some(redacted) = redacted {
+            let out = out.get_or_insert_with(|| String::with_capacity(text.len()));
+            out.push_str(&text[copied..start]);
+            out.push_str(&redacted);
+            copied = end;
+        }
+    }
+    out.map(|mut out| {
+        out.push_str(&text[copied..]);
+        out
+    })
+}
+
+/// A URL after its `://` with its user info and credential query values replaced; None when it
+/// holds neither.
+fn redact_url(url: &str) -> Option<String> {
+    let authority_end = url.find(['/', '?', '#']).unwrap_or(url.len());
+    let mut changed = false;
+    let mut out = String::with_capacity(url.len());
+    match url[..authority_end].rfind('@') {
+        Some(at) if at > 0 => {
+            out.push_str(REDACTED);
+            out.push_str(&url[at..authority_end]);
+            changed = true;
+        }
+        _ => out.push_str(&url[..authority_end]),
+    }
+    let rest = &url[authority_end..];
+    let Some(query_at) = rest.find('?') else {
+        out.push_str(rest);
+        return changed.then_some(out);
+    };
+    out.push_str(&rest[..=query_at]);
+    let query = &rest[query_at + 1..];
+    let (query, fragment) = query.split_at(query.find('#').unwrap_or(query.len()));
+    for (n, pair) in query.split('&').enumerate() {
+        if n > 0 {
+            out.push('&');
+        }
+        match pair.split_once('=') {
+            Some((name, value))
+                if !value.is_empty()
+                    && URL_QUERY_FIELDS.contains(&name.to_ascii_lowercase().as_str()) =>
+            {
+                out.push_str(name);
+                out.push('=');
+                out.push_str(REDACTED);
+                changed = true;
+            }
+            _ => out.push_str(pair),
+        }
+    }
+    out.push_str(fragment);
+    changed.then_some(out)
+}
+
+/// The token after every `Bearer `, in any case.
+fn redact_bearer(text: &str) -> Option<String> {
+    const BEARER: &str = "bearer ";
+    let lowered = text.to_ascii_lowercase();
+    let mut out: Option<String> = None;
+    let mut copied = 0;
+    let mut from = 0;
+    while let Some(found) = lowered[from..].find(BEARER) {
+        let start = from + found + BEARER.len();
+        let end = text[start..]
+            .find(ends_bare_value)
+            .map_or(text.len(), |end| start + end);
+        from = end.max(start);
+        if start == end {
+            continue;
+        }
+        let out = out.get_or_insert_with(|| String::with_capacity(text.len()));
+        out.push_str(&text[copied..start]);
+        out.push_str(REDACTED);
+        copied = end;
+    }
+    out.map(|mut out| {
+        out.push_str(&text[copied..]);
+        out
+    })
 }
 
 /// A character that ends a value written bare: the next query parameter or fragment, whitespace,
@@ -263,6 +408,30 @@ mod tests {
         assert_eq!(
             scrubbed("livekit:wss://h/r?room=one&access_token=abc#frag"),
             "livekit:wss://h/r?room=one&access_token=REDACTED#frag"
+        );
+    }
+
+    #[test]
+    fn a_urls_user_info_credential_queries_and_stream_body_are_replaced() {
+        assert_eq!(
+            scrubbed("playing https://user:pass@media.example/v.m3u8?key=k1&quality=hd#t=1"),
+            "playing https://REDACTED@media.example/v.m3u8?key=REDACTED&quality=hd#t=1"
+        );
+        assert_eq!(
+            scrubbed(r#"path="https://s3.example/a?X-Amz-Signature=abc&X-Amz-Date=1""#),
+            r#"path="https://s3.example/a?X-Amz-Signature=REDACTED&X-Amz-Date=1""#
+        );
+        assert_eq!(
+            scrubbed("source livekit-video://stream:secret/TR_abc, retrying"),
+            "source livekit-video://REDACTED, retrying"
+        );
+        assert_eq!(
+            scrubbed("header Authorization: Bearer eyJhbGci.x-y"),
+            "header Authorization: Bearer REDACTED"
+        );
+        assert_eq!(
+            scrubbed("https://example.com/@user/page"),
+            "https://example.com/@user/page"
         );
     }
 

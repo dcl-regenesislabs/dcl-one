@@ -45,6 +45,9 @@ jobs:
       # The Sentry project the build sends crash reports to (crates/analytics/src/crash_sentry.rs);
       # unset, the build sends none.
       BEVY_SENTRY_DSN: ${{ vars.BEVY_SENTRY_DSN }}
+      # `1` to also send native crashes as minidumps, which hold unscrubbed process memory: set only
+      # under the decision record's conditions (docs/adr/2026-12-02-explorer-crash-reports-to-sentry.md)
+      BEVY_SENTRY_MINIDUMPS: ${{ vars.BEVY_SENTRY_MINIDUMPS }}
       # Line tables for Sentry to symbolicate reports with, when the build can upload them; the
       # Linux binaries are stripped of them again before packaging.
       CARGO_PROFILE_RELEASE_DEBUG: ${{ secrets.SENTRY_AUTH_TOKEN != '' && 'line-tables-only' || 'false' }}
@@ -203,6 +206,13 @@ jobs:
           SENTRY_URL: https://sentry.io/
         run: |-
           if [ -z "$SENTRY_AUTH_TOKEN" ]; then exit 0; fi
+          # an upload that cannot happen or fails warns and leaves the build as it is; the strip below
+          # still runs
+          upload=1
+          if [ -z "$SENTRY_ORG" ] || [ -z "$SENTRY_PROJECT" ]; then
+            echo "::warning::SENTRY_ORG or BEVY_SENTRY_PROJECT is unset: debug files not uploaded"
+            upload=
+          fi
           # the release binary, checked against its pinned digest rather than installed by a package
           # manager
           if [ "$RUNNER_OS" = Windows ]; then
@@ -213,9 +223,16 @@ jobs:
             digest=c958865f9d4000183509ea21b1f04925d5390de6d8d87386b9e69f2b305070c3
           fi
           cli="./$asset"
-          curl -sSfL -o "$cli" "https://github.com/getsentry/sentry-cli/releases/download/3.8.2/$asset"
-          echo "$digest  $cli" | sha256sum -c -
-          chmod +x "$cli"
+          if [ -n "$upload" ]; then
+            if curl -sSfL -o "$cli" "https://github.com/getsentry/sentry-cli/releases/download/3.8.2/$asset" &&
+              echo "$digest  $cli" | sha256sum -c -; then
+              chmod +x "$cli"
+            else
+              echo "::warning::sentry-cli could not be fetched and verified: debug files not uploaded"
+              rm -f "$cli"
+              upload=
+            fi
+          fi
           # the binaries and, on Windows, their PDBs; a missing main binary fails the step, as the
           # CLI accepts paths that do not exist
           if [ "$RUNNER_OS" = Windows ]; then main=target/release/decentra-bevy.exe; else main=target/release/decentra-bevy; fi
@@ -224,7 +241,9 @@ jobs:
           for f in target/release/{decentra-bevy,decentra-bevy-cef,dcl_deno_ipc}{,.exe} target/release/{decentra_bevy,decentra_bevy_cef,dcl_deno_ipc}.pdb; do
             if [ -e "$f" ]; then files+=("$f"); fi
           done
-          "$cli" debug-files upload "${files[@]}"
+          if [ -n "$upload" ]; then
+            "$cli" debug-files upload "${files[@]}" || echo "::warning::the debug file upload failed"
+          fi
           if [ "$RUNNER_OS" = Linux ]; then
             for binary in target/release/{decentra-bevy,decentra-bevy-cef,dcl_deno_ipc}; do
               objcopy --strip-debug "$binary"

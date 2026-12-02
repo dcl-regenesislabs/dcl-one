@@ -73,7 +73,11 @@ describe("the item route (a collection item, sold by its creator)", () => {
     itemPage({ scenario: "loading" });
     await act(async () => {});
     expect(document.querySelector(".shop-pdp[data-route]")).toBeTruthy();
-    expect(screen.getByLabelText("Loading preview").getAttribute("aria-busy")).toBe("true");
+    const placeholder = screen.getByLabelText("Loading preview");
+    expect(placeholder.getAttribute("aria-busy")).toBe("true");
+    // The preview box reserves the geometry; the placeholder carries no styling of its own.
+    expect(placeholder.parentElement).toBe(screen.getByTestId("item-preview"));
+    expect(placeholder.getAttribute("class")).toBeNull();
   });
 
   it("web3: the item, its stock and upstream's two CTAs; how to pay is Buy now's dialog, never a choice on the page", async () => {

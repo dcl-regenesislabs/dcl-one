@@ -154,7 +154,7 @@ To implement a Figma design, follow the `implement-figma-design` skill in
 recreating it. To port a capture into `library/ui`, follow
 `maintain-figma-library`.
 
-Shared UI is imported only from `@dcl/one-ui`, never from a subpath (stylesheets excepted).
+Shared UI is imported only from `@dcl/one-ui`, never from a subpath, except stylesheets and the subpaths the [UI standards review checklist](docs/ui-standards.md#review-checklist) allows, such as the Shop web preview entry `@dcl/one-ui/apps/shop/preview`.
 
 State, data fetching and structure follow [`docs/web-app-standards.md`](docs/web-app-standards.md), and tests follow [`docs/frontend-testing.md`](docs/frontend-testing.md).
 

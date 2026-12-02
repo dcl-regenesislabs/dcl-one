@@ -675,7 +675,7 @@ export default function ItemDetail() {
 
       <div className="shop-detail__main" style={{ "--glow-rgb": rarityGlowRgb(rarity), "--glow-core": rarityGlowCoreRgb(rarity) } as CSSProperties}>
         <div className="shop-detail__preview" data-testid="item-preview">
-          {current.name ? <ItemPreview item={current} /> : <div className="shop-preview" aria-busy="true" aria-label={t("itemDetail.previewLoading")} />}
+          {current.name ? <ItemPreview item={current} /> : <div aria-busy="true" aria-label={t("itemDetail.previewLoading")} />}
           {favItemId ? <FavoriteButton contractAddress={contractAddress} itemId={favItemId} name={current.name} placement="preview" /> : null}
           <div className="shop-detail__preview-actions">
             {videoQ.data ? (

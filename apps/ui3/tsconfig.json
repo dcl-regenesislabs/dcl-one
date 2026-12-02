@@ -72,7 +72,8 @@
   // src/play is the Explorer HUD moved from decentraland/bevy-explorer (react-web); it keeps that
   // project's compiler profile in tsconfig.play.json and `pnpm typecheck` runs both.
   // library/shop's and library/web-core's tests, which ui3 runs (their sources come in through their imports; each
-  // library's own profile is its tsconfig.json).
-  "include": ["src", "../../library/shop/**/*.test.ts", "../../library/web-core/**/*.test.ts"],
+  // library's own profile is its tsconfig.json). The web Shop preview's iframe tests run under library/ui's Vitest, whose
+  // bound tsconfig.json leaves out apps/; they are checked here, with the preview ui3 imports.
+  "include": ["src", "../../library/shop/**/*.test.ts", "../../library/web-core/**/*.test.ts", "../../library/ui/apps/shop/preview/*.test.tsx"],
   "exclude": ["src/play"]
 }

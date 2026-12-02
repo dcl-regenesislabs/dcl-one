@@ -180,26 +180,93 @@ pub fn write_config_file<T: Serialize>(config: &T) {
         .detach();
 }
 
-/// The contents of `name` in the origin's private file system; `None` when there is no such file.
-pub async fn read_state_file(name: &str) -> std::io::Result<Option<String>> {
-    use futures_lite::io::AsyncReadExt;
-    let mut file = match web_fs::File::open(name).await {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let mut contents = String::new();
-    file.read_to_string(&mut contents).await?;
-    Ok(Some(contents))
+/// The sequence number of the latest whole write of each state file (`state_slots`).
+static STATE_SEQ: spin::RwLock<Vec<(String, u64)>> = spin::RwLock::new(Vec::new());
+
+fn state_seq(name: &str) -> Option<u64> {
+    STATE_SEQ
+        .read()
+        .iter()
+        .find(|(known, _)| known == name)
+        .map(|(_, seq)| *seq)
 }
 
-/// Replaces `name` in the origin's private file system. A write cut short can leave it partial;
-/// readers treat an unreadable file as empty.
+fn set_state_seq(name: &str, seq: Option<u64>) {
+    let mut known = STATE_SEQ.write();
+    known.retain(|(other, _)| other != name);
+    if let Some(seq) = seq {
+        known.push((name.to_owned(), seq));
+    }
+}
+
+/// The bytes of each slot of `name` that exists.
+async fn read_state_slots(name: &str) -> std::io::Result<Vec<Vec<u8>>> {
+    use futures_lite::io::AsyncReadExt;
+    let mut slots = Vec::new();
+    for slot in crate::state_slots::slot_names(name) {
+        let mut file = match web_fs::File::open(&slot).await {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).await?;
+        slots.push(bytes);
+    }
+    Ok(slots)
+}
+
+/// The latest whole write of `name` in the origin's private file system, decoded lossily; `None`
+/// when there is none. The origin's file system has no atomic replace, so each write goes to one
+/// of two slots (`state_slots`).
+pub async fn read_state_file(name: &str) -> std::io::Result<Option<String>> {
+    let newest = crate::state_slots::newest(&read_state_slots(name).await?);
+    set_state_seq(name, Some(newest.as_ref().map_or(0, |(seq, _)| *seq)));
+    Ok(newest.map(|(_, contents)| contents))
+}
+
+/// Replaces `name` in the origin's private file system, whole or not at all: the write goes to the
+/// slot that does not hold the latest whole write, and a failed one is retried there.
 pub async fn write_state_file(name: &str, contents: &[u8]) -> std::io::Result<()> {
     use futures_lite::io::AsyncWriteExt;
-    let mut file = web_fs::File::create(name).await?;
-    file.write_all(contents).await?;
-    file.flush().await
+    let latest = match state_seq(name) {
+        Some(seq) => seq,
+        None => {
+            crate::state_slots::newest(&read_state_slots(name).await?).map_or(0, |(seq, _)| seq)
+        }
+    };
+    let seq = latest + 1;
+    let mut file = web_fs::File::create(crate::state_slots::slot_name(name, seq)).await?;
+    file.write_all(&crate::state_slots::frame(seq, contents))
+        .await?;
+    file.flush().await?;
+    set_state_seq(name, Some(seq));
+    Ok(())
+}
+
+/// Removes `name` from the origin's private file system.
+pub async fn remove_state_file(name: &str) -> std::io::Result<()> {
+    for slot in crate::state_slots::slot_names(name) {
+        match web_fs::remove_file(&slot).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    set_state_seq(name, None);
+    Ok(())
+}
+
+/// At exit: the web has no last frame to rely on, so the latest write is what the next run reads;
+/// `pending` is left to finish on its own and `contents` is not written.
+pub fn write_state_file_at_exit(
+    _name: &str,
+    _contents: Option<Vec<u8>>,
+    pending: Option<bevy::tasks::Task<std::io::Result<()>>>,
+) -> std::io::Result<()> {
+    if let Some(pending) = pending {
+        pending.detach();
+    }
+    Ok(())
 }
 
 #[derive(Default)]

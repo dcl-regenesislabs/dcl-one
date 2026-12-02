@@ -225,8 +225,10 @@ well, or its writes land a frame late. `crates/avatar/src/point_at_marker.rs` is
     processing, and `finish_processing` after processing: they measure both into diagnostics.
     The avatar crate measures `process_avatar`, which runs in `Update`, into a third, from
     `PostUpdate`.
-- **`Last`**: CEF command drain, livekit room close on app exit, the web engine heartbeat, the
-  profiler's frame fold and the benchmark summary.
+- **`Last`**: CEF command drain, livekit room close on app exit, the analytics queue's save
+  (`analytics::segment_system::save_queue`: it sees an `AppExit` sent in any earlier schedule, and
+  its exit write waits 2 s at most), the web engine heartbeat, the profiler's frame fold and the
+  benchmark summary.
 - **`OnEnter`/`OnExit`**: a few states (transmitter, receiver, microphone).
 
 Other named sets: `RealmLifecycle` for systems that react to a realm change, `TerrainSet` in

@@ -2,6 +2,8 @@
 
 pub mod client_login_store;
 mod http_client;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod state_slots;
 pub use http_client::http_client_builder;
 
 #[cfg(not(target_arch = "wasm32"))]

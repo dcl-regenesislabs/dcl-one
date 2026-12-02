@@ -7,13 +7,18 @@
 //! transaction: at least once (Slack has no idempotency contract), six
 //! attempts with exponential backoff from thirty seconds, thirty days of
 //! retention for completed and exhausted rows, deliverable retries never
-//! removed. An events row stores the public labels and renders its message
-//! at delivery; a places row stores the rendered message.
+//! removed except on the `places_ingestion` channel, whose rows are only
+//! delivered within [`INGESTION_EXPIRY_HOURS`] of their capture and removed
+//! after the retention whatever their state. An events row stores the public
+//! labels and renders its message at delivery; a places row stores the
+//! rendered message. A rendered message Slack refuses (400) is sent once more
+//! without its images, in the same attempt.
 //!
 //! The outbox is live from its first capture (`moderation_hook_activation`,
 //! the database clock, written in the author's transaction): rows older than
 //! that instant are never delivered, so an unconfigured node's history is
-//! not replayed once a webhook is set.
+//! not replayed once a webhook is set. The instant is never moved forward:
+//! setting a webhook again after a pause delivers what is still due.
 //!
 //! The table replaced `explore.event_moderation_hooks`; a node upgraded from
 //! that layout keeps its pending rows there until a worker pass adopts them
@@ -32,6 +37,9 @@ use crate::events::hooks::Links;
 
 const RETENTION_DAYS: i32 = 30;
 pub(crate) const CLEANUP_LIMIT: i64 = 1000;
+/// A place ingestion notice older than this is never delivered: it reports
+/// catalogue changes, stale once the webhook was unset for a while.
+pub(crate) const INGESTION_EXPIRY_HOURS: i32 = 24;
 
 /// The webhook a notice goes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,8 +138,10 @@ pub(crate) async fn enqueue(
 }
 
 /// Queues one notice keyed by the state change it reports, unless a row with
-/// that key is still kept on the channel (`moderation_hooks_dedupe_idx`):
-/// `true` when this call queued it.
+/// that key is still kept on the channel (`moderation_hooks_dedupe_idx`), or,
+/// with a `bucket`, a row of the same subject and kind already holds it
+/// (`UNIQUE (channel, subject, kind, edit_bucket)`): `true` when this call
+/// queued it.
 pub(crate) async fn enqueue_once(
     tx: &mut Transaction<'_, Postgres>,
     channel: Channel,
@@ -139,11 +149,12 @@ pub(crate) async fn enqueue_once(
     kind: &str,
     payload: &Value,
     dedupe_key: &str,
+    bucket: Option<NaiveDateTime>,
 ) -> Result<bool, sqlx::Error> {
     let at = capture_at(tx).await?;
     let queued = sqlx::query(
-        "INSERT INTO explore.moderation_hooks (id,channel,subject,kind,payload,dedupe_key,created_at,next_attempt_at) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$7) ON CONFLICT DO NOTHING",
+        "INSERT INTO explore.moderation_hooks (id,channel,subject,kind,payload,dedupe_key,edit_bucket,created_at,next_attempt_at) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8) ON CONFLICT DO NOTHING",
     )
     .bind(Uuid::new_v4())
     .bind(channel.as_str())
@@ -151,6 +162,7 @@ pub(crate) async fn enqueue_once(
     .bind(kind)
     .bind(payload)
     .bind(dedupe_key)
+    .bind(bucket)
     .bind(at)
     .execute(&mut **tx)
     .await?
@@ -158,9 +170,10 @@ pub(crate) async fn enqueue_once(
     Ok(queued == 1)
 }
 
-/// Drops expired terminal rows and history outside the activation boundary,
-/// a bounded batch under short timeouts; deliverable retries are never
-/// removed, delivery enabled or not.
+/// Drops expired terminal rows, expired place ingestion rows and history
+/// outside the activation boundary, a bounded batch under short timeouts;
+/// deliverable retries of the other channels are never removed, delivery
+/// enabled or not.
 pub(crate) async fn cleanup(pool: &PgPool, now: NaiveDateTime) -> anyhow::Result<u64> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET LOCAL statement_timeout = '500ms'")
@@ -175,6 +188,7 @@ pub(crate) async fn cleanup(pool: &PgPool, now: NaiveDateTime) -> anyhow::Result
             WHERE created_at < $1 - $2::int4 * interval '1 day' \
               AND (completed_at < $1 - $2::int4 * interval '1 day' \
                 OR (attempts >= 6 AND next_attempt_at < $1 - $2::int4 * interval '1 day') \
+                OR channel = 'places_ingestion' \
                 OR created_at < COALESCE((SELECT activated_at FROM explore.moderation_hook_activation WHERE singleton),$1)) \
             ORDER BY created_at,id LIMIT $3 FOR UPDATE SKIP LOCKED)",
     )
@@ -247,6 +261,7 @@ pub(crate) async fn run_once(
             "WITH due AS (SELECT id FROM explore.moderation_hooks \
              WHERE completed_at IS NULL AND attempts<6 AND next_attempt_at<=$1 AND channel=ANY($3) \
                AND created_at >= (SELECT activated_at FROM explore.moderation_hook_activation WHERE singleton) \
+               AND (channel<>'places_ingestion' OR created_at >= $1 - $4::int4 * interval '1 hour') \
              ORDER BY CASE WHEN kind IN ('approved','rejected','deleted','disabled','rating_upgraded') THEN 0 WHEN kind='submitted' THEN 1 ELSE 2 END,next_attempt_at,id LIMIT 1 FOR UPDATE SKIP LOCKED) \
              UPDATE explore.moderation_hooks h SET claim=$2,attempts=attempts+1,next_attempt_at=$1+interval '1 minute' \
              FROM due WHERE h.id=due.id RETURNING h.id,h.channel,h.subject,h.kind,h.payload,h.attempts",
@@ -254,6 +269,7 @@ pub(crate) async fn run_once(
         .bind(now)
         .bind(claim)
         .bind(&channels)
+        .bind(INGESTION_EXPIRY_HOURS)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -279,13 +295,15 @@ pub(crate) async fn run_once(
             "events" => crate::events::hooks::render(&subject, &kind, &payload, links),
             _ => payload,
         };
-        let success = client
-            .post(*endpoint)
-            .timeout(Duration::from_secs(5))
-            .json(&body)
-            .send()
-            .await
-            .is_ok_and(|response| response.status().is_success());
+        let mut status = post(client, endpoint, &body).await;
+        if status == Some(reqwest::StatusCode::BAD_REQUEST)
+            && let Some(plain) = without_images(&body)
+        {
+            // An image Slack cannot fetch fails the whole message.
+            tracing::warn!(%id, channel, "moderation hook refused; sending it without images");
+            status = post(client, endpoint, &plain).await;
+        }
+        let success = status.is_some_and(|status| status.is_success());
         sqlx::query("UPDATE explore.moderation_hooks SET completed_at=CASE WHEN $3 THEN $4 ELSE NULL END,next_attempt_at=$4 + $5::int4*interval '1 second',claim=NULL WHERE id=$1 AND claim=$2")
             .bind(id).bind(claim).bind(success).bind(now).bind(30_i32 * (1 << attempts.min(6))).execute(pool).await?;
         if success {
@@ -295,6 +313,42 @@ pub(crate) async fn run_once(
         }
     }
     Ok(sent)
+}
+
+/// Posts one message with a five-second budget: the response status, `None`
+/// when no response came. Errors are not kept: they can name the endpoint.
+async fn post(
+    client: &crate::http::Outbound,
+    endpoint: &str,
+    body: &Value,
+) -> Option<reqwest::StatusCode> {
+    client
+        .post(endpoint)
+        .timeout(Duration::from_secs(5))
+        .json(body)
+        .send()
+        .await
+        .ok()
+        .map(|response| response.status())
+}
+
+/// The message without its image blocks and image accessories, `None` when
+/// it has none.
+fn without_images(body: &Value) -> Option<Value> {
+    let mut plain = body.clone();
+    let blocks = plain.get_mut("blocks")?.as_array_mut()?;
+    let before = blocks.len();
+    blocks.retain(|block| block["type"] != "image");
+    let mut changed = blocks.len() != before;
+    for block in blocks.iter_mut() {
+        if block["accessory"]["type"] == "image"
+            && let Some(block) = block.as_object_mut()
+        {
+            block.remove("accessory");
+            changed = true;
+        }
+    }
+    changed.then_some(plain)
 }
 
 /// Moves the pending rows of the layout this outbox replaced
@@ -624,7 +678,8 @@ mod tests {
                     "p",
                     "new",
                     &message,
-                    "new:p:e"
+                    "new:p:e",
+                    None,
                 )
                 .await
                 .unwrap(),
@@ -666,6 +721,140 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(pending, vec!["places"]);
+        server.abort();
+    }
+
+    /// Slack refuses a message whose image it cannot fetch (400): the same
+    /// attempt sends it again without the image. A place ingestion notice
+    /// queued more than a day ago is not delivered when its webhook is set
+    /// again, and the retention removes it undelivered; a moderation notice
+    /// as old is still delivered, and an undeliverable events row is kept.
+    #[tokio::test]
+    async fn a_refused_image_is_dropped_and_a_stale_ingestion_notice_expires() {
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            return;
+        };
+        let bodies = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<Value>::new()));
+        let captured = bodies.clone();
+        let app = axum::Router::new().route(
+            "/hook",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let captured = captured.clone();
+                async move {
+                    let refused = body.to_string().contains("accessory");
+                    captured.lock().await.push(body);
+                    if refused {
+                        axum::http::StatusCode::BAD_REQUEST
+                    } else {
+                        axum::http::StatusCode::OK
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/hook", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let with_image = json!({ "blocks": [
+            { "type": "section", "text": { "type": "mrkdwn", "text": "fresh" },
+              "accessory": { "type": "image", "image_url": "https://img.example.invalid/x.png", "alt_text": "x" } }
+        ] });
+        let mut tx = pool.begin().await.unwrap();
+        assert!(
+            enqueue_once(
+                &mut tx,
+                Channel::PlacesIngestion,
+                "p",
+                "new",
+                &with_image,
+                "new:p:e",
+                None
+            )
+            .await
+            .unwrap()
+        );
+        tx.commit().await.unwrap();
+        // The node captured its first notice three days ago; the webhook was
+        // unset for the last two.
+        sqlx::query("UPDATE explore.moderation_hook_activation SET activated_at = timezone('UTC', now()) - interval '3 days'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (channel, kind, text) in [
+            ("places_ingestion", "summary", "stale"),
+            ("places", "disabled", "old moderation"),
+            ("events", "submitted", "undeliverable"),
+        ] {
+            sqlx::query(
+                "INSERT INTO explore.moderation_hooks (id,channel,subject,kind,payload,created_at,next_attempt_at) \
+                 VALUES ($1,$2,'old',$3,$4,timezone('UTC', now()) - interval '2 days',timezone('UTC', now()) - interval '2 days')",
+            )
+            .bind(Uuid::new_v4())
+            .bind(channel)
+            .bind(kind)
+            .bind(json!({ "text": text }))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let endpoints = Endpoints {
+            places: Some(endpoint.clone()),
+            places_ingestion: Some(endpoint),
+            ..Endpoints::default()
+        };
+        let links = Links {
+            base: "https://example.org".into(),
+            jump_in_site_url: "https://decentraland.org/jump".into(),
+            asset_base: "https://example.org/events".into(),
+            public_base: None,
+        };
+        let now = Utc::now().naive_utc();
+        let sent = run_once(
+            &pool,
+            &crate::http::Outbound::for_tests(),
+            &endpoints,
+            &links,
+            now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(sent, 2);
+        let mut stripped = with_image.clone();
+        stripped["blocks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("accessory");
+        assert_eq!(
+            *bodies.lock().await,
+            vec![json!({ "text": "old moderation" }), with_image, stripped]
+        );
+        let states: Vec<(String, i32, bool)> = sqlx::query_as(
+            "SELECT subject || ':' || channel, attempts, completed_at IS NOT NULL FROM explore.moderation_hooks ORDER BY 1",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            states,
+            vec![
+                ("old:events".to_string(), 0, false),
+                ("old:places".to_string(), 1, true),
+                ("old:places_ingestion".to_string(), 0, false),
+                ("p:places_ingestion".to_string(), 1, true),
+            ]
+        );
+
+        cleanup(&pool, now + chrono::Duration::days(31))
+            .await
+            .unwrap();
+        let kept: Vec<String> = sqlx::query_scalar(
+            "SELECT subject || ':' || channel FROM explore.moderation_hooks ORDER BY 1",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(kept, vec!["old:events"]);
         server.abort();
     }
 }

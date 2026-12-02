@@ -46,9 +46,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 
-use super::ingestion_notices::{
-    Change, FAILED_PASSES, Kind, Notices, PassNotices, Pruned, ReadError,
-};
+use super::ingestion_notices::{Change, Kind, Notices, PassNotices, Problem, Pruned, SceneError};
 use super::query::{EXCLUDE_FROM_RANKING_SQL, raw_float8_sql};
 use crate::jobs::{Jobs, PeriodicCfg};
 
@@ -571,7 +569,7 @@ async fn refresh_queued_worlds(
     .await?;
     if !worlds.is_empty() {
         lock_world_projection(&mut tx).await?;
-        let mut pass = notices.map(|cfg| PassNotices::targeted(cfg, Utc::now().naive_utc()));
+        let mut pass = notices.map(|cfg| PassNotices::new(cfg, Utc::now().naive_utc()));
         let refreshed =
             upsert_local_worlds(&mut tx, content_public_url, Some(&worlds), pass.as_mut()).await?;
         sqlx::query(DISPLACE_MIRRORED_WORLDS)
@@ -646,6 +644,15 @@ pub async fn run_once(
     run_once_with_storage(pool, scope, content_public_url, None, None).await
 }
 
+/// A stored scene.json, as read.
+enum SceneFile {
+    Read(Value),
+    /// Withheld or missing: it may become readable without a redeployment.
+    Unavailable,
+    /// Over the read limit, not JSON, or not a JSON object.
+    Invalid,
+}
+
 /// The stored, hash-addressed scene.json supplies creator/runtimeVersion.
 /// Limit each read to 2 MiB; missing, withheld or malformed metadata keeps
 /// the catalogue available without turning a storage fault into an empty pass.
@@ -653,13 +660,13 @@ async fn scene_file(
     storage: &crate::storage::Storage,
     entity: &str,
     hash: &str,
-) -> Result<Option<Value>> {
+) -> Result<SceneFile> {
     const MAX_SCENE_JSON_BYTES: u64 = 2 * 1024 * 1024;
     if storage.withholds(entity) {
-        return Ok(None);
+        return Ok(SceneFile::Unavailable);
     }
     let Some(mut file) = storage.open(hash).await? else {
-        return Ok(None);
+        return Ok(SceneFile::Unavailable);
     };
     if file.size > MAX_SCENE_JSON_BYTES {
         tracing::warn!(
@@ -668,16 +675,16 @@ async fn scene_file(
             size = file.size,
             "place scene.json exceeds metadata read limit"
         );
-        return Ok(None);
+        return Ok(SceneFile::Invalid);
     }
     let last = file.size.saturating_sub(1);
     let bytes = file.read_range(0, last).await?;
     match serde_json::from_slice::<Value>(&bytes) {
-        Ok(value) if value.is_object() => Ok(Some(value)),
-        Ok(_) => Ok(None),
+        Ok(value) if value.is_object() => Ok(SceneFile::Read(value)),
+        Ok(_) => Ok(SceneFile::Invalid),
         Err(error) => {
             tracing::debug!(entity, hash, %error, "place scene.json is not JSON metadata");
-            Ok(None)
+            Ok(SceneFile::Invalid)
         }
     }
 }
@@ -706,10 +713,7 @@ async fn run_once_with_storage(
     let started: NaiveDateTime = sqlx::query_scalar("SELECT timezone('UTC', clock_timestamp())")
         .fetch_one(pool)
         .await?;
-    let mut pass = match notices {
-        Some(cfg) => Some(PassNotices::start(pool, cfg, started).await?),
-        None => None,
-    };
+    let mut pass = notices.map(|cfg| PassNotices::new(cfg, started));
     let mut last_id = BEFORE_FIRST_SCENE;
     let mut derived = 0usize;
     loop {
@@ -743,7 +747,17 @@ async fn run_once_with_storage(
                     row.try_get::<String, _>("entity_id")?,
                     row.try_get::<Option<String>, _>("scene_json_hash")?,
                     meta,
+                    deployed_at,
                 ));
+            } else if let Some(pass) = pass.as_mut() {
+                let entity: String = row.try_get("entity_id")?;
+                pass.scene_failed(SceneError {
+                    problem: Problem::Rejected,
+                    id: entity.clone(),
+                    entity_id: entity,
+                    base_position: pointers.first().cloned(),
+                    deployed_at,
+                });
             }
         }
         // One primary-key lookup per bounded page. Immutable scene blobs are re-read only
@@ -762,7 +776,7 @@ async fn run_once_with_storage(
         .collect();
         let mut page = Vec::with_capacity(candidates.len());
         let mut failed = Vec::new();
-        for (mut place, entity, hash, meta) in candidates {
+        for (mut place, entity, hash, meta, deployed_at) in candidates {
             place.raw["entity_id"] = json!(entity);
             if let (Some(storage), Some(hash)) = (storage, hash) {
                 let previous = cached.get(&place.id).filter(|raw| {
@@ -774,9 +788,26 @@ async fn run_once_with_storage(
                         place.raw[key] = previous[key].clone();
                     }
                 } else {
-                    match scene_file(storage, &entity, &hash).await {
-                        Ok(Some(scene)) => apply_scene_file(&mut place, &scene, &meta),
-                        Ok(None) => {
+                    let file = scene_file(storage, &entity, &hash).await;
+                    if let Some(pass) = pass.as_mut() {
+                        let problem = match &file {
+                            Ok(SceneFile::Invalid) => Some(Problem::Invalid),
+                            Err(_) => Some(Problem::Unreadable),
+                            Ok(_) => None,
+                        };
+                        if let Some(problem) = problem {
+                            pass.scene_failed(SceneError {
+                                problem,
+                                entity_id: entity.clone(),
+                                id: place.id.clone(),
+                                base_position: Some(place.base_position.clone()),
+                                deployed_at,
+                            });
+                        }
+                    }
+                    match file {
+                        Ok(SceneFile::Read(scene)) => apply_scene_file(&mut place, &scene, &meta),
+                        Ok(SceneFile::Unavailable | SceneFile::Invalid) => {
                             // Missing or withheld blobs may become readable without redeployment.
                             page.push(place);
                             derived += 1;
@@ -784,13 +815,6 @@ async fn run_once_with_storage(
                         }
                         Err(error) => {
                             tracing::warn!(%entity, %hash, %error, "skipping place with unreadable scene metadata");
-                            if let Some(pass) = pass.as_mut() {
-                                pass.read_failed(ReadError {
-                                    entity_id: entity.clone(),
-                                    id: place.id.clone(),
-                                    base_position: place.base_position.clone(),
-                                });
-                            }
                             failed.push(place.id);
                             continue;
                         }
@@ -1088,8 +1112,7 @@ pub fn spawn_job(
                                 failures = failures.saturating_add(1);
                                 tracing::warn!(%error, "place catalogue reconciliation failed");
                                 ctx.error(error.to_string());
-                                if failures == FAILED_PASSES
-                                    && notices.is_some()
+                                if notices.is_some()
                                     && let Err(error) = super::ingestion_notices::pass_failed(
                                         &pool,
                                         failures,
@@ -2094,7 +2117,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_burst_posts_a_summary_and_a_first_lone_deploy_posts_itself() {
+    async fn a_burst_posts_the_budget_and_a_summary_and_a_first_lone_deploy_posts_itself() {
         let Some(db) = crate::db::scratch::OwnedDatabase::new(
             "notices_burst",
             crate::db::scratch::Schema::Full,
@@ -2114,7 +2137,8 @@ mod tests {
                 .map(|(kind, _)| kind)
                 .collect::<Vec<_>>()
         };
-        // An empty catalogue and one deployment: its own notice.
+        // An empty catalogue (a fresh Local node) and one deployment: its own
+        // notice.
         scene(&pool, "bafylone", "0,0", &["0,0"], None).await;
         pass(&pool, Some(&cfg)).await;
         assert_eq!(kinds(pool.clone()).await, vec!["new"]);
@@ -2122,13 +2146,10 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("DELETE FROM explore.place")
-            .execute(&pool)
-            .await
-            .unwrap();
 
-        // An empty catalogue and more than the budget: one summary.
-        for i in 0..budget + 5 {
+        // More than the budget at once (a fresh node's first pass has no
+        // special case): the budget one by one, the rest summarized.
+        for i in 0..budget + 3 {
             scene(
                 &pool,
                 &format!("bafyboot{i}"),
@@ -2139,25 +2160,11 @@ mod tests {
             .await;
         }
         pass(&pool, Some(&cfg)).await;
-        assert_eq!(kinds(pool.clone()).await, vec!["summary"]);
-
-        // A populated catalogue: the budget one by one, the rest summarized.
-        for i in 0..budget + 3 {
-            scene(
-                &pool,
-                &format!("bafymore{i}"),
-                &format!("2,{i}"),
-                &[&format!("2,{i}")],
-                None,
-            )
-            .await;
-        }
-        pass(&pool, Some(&cfg)).await;
         let after = kinds(pool.clone()).await;
         assert_eq!(after.iter().filter(|k| *k == "new").count(), budget);
-        assert_eq!(after.iter().filter(|k| *k == "summary").count(), 2);
+        assert_eq!(after.iter().filter(|k| *k == "summary").count(), 1);
         let summary: Value = sqlx::query_scalar(
-            "SELECT payload FROM explore.moderation_hooks WHERE kind = 'summary' ORDER BY created_at DESC LIMIT 1",
+            "SELECT payload FROM explore.moderation_hooks WHERE kind = 'summary'",
         )
         .fetch_one(&pool)
         .await
@@ -2166,6 +2173,104 @@ mod tests {
             summary["blocks"][0]["text"]["text"],
             ":package: Place catalogue pass: 3 more new and 0 more updated places and worlds"
         );
+        pass(&pool, Some(&cfg)).await;
+        assert_eq!(
+            kinds(pool.clone()).await.len(),
+            after.len(),
+            "the summarized places are not posted later"
+        );
+        db.drop().await;
+    }
+
+    /// A scene deployment `hours_ago` with the given metadata.
+    async fn raw_scene(
+        pool: &PgPool,
+        entity_id: &str,
+        meta: Value,
+        pointers: &[&str],
+        hours_ago: i32,
+    ) -> i32 {
+        sqlx::query_scalar(
+            "INSERT INTO content.deployments (deployer_address, version, entity_type, entity_id, entity_metadata,
+                 entity_timestamp, entity_pointers, local_timestamp, auth_chain)
+             VALUES ('0xAbC', 'v3', 'scene', $1, $2::json, timezone('UTC', now()) - $4 * interval '1 hour', $3,
+                     timezone('UTC', now()), '[]')
+             RETURNING id",
+        )
+        .bind(entity_id)
+        .bind(meta.to_string())
+        .bind(pointers.iter().map(|p| p.to_string()).collect::<Vec<_>>())
+        .bind(hours_ago)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// A recent scene with an invalid scene.json or no scene metadata
+    /// notifies once; the same problems on an older deployment stay silent.
+    #[tokio::test]
+    async fn an_invalid_or_rejected_recent_scene_notifies_once() {
+        let Some(db) = crate::db::scratch::OwnedDatabase::new(
+            "notices_invalid",
+            crate::db::scratch::Schema::Full,
+            2,
+        )
+        .await
+        else {
+            return;
+        };
+        let pool = db.pool.clone();
+        let cfg = notices();
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let root = std::env::temp_dir().join(format!("notice-invalid-{token}"));
+        let storage = crate::storage::Storage::from_config(&root).await.unwrap();
+        let not_an_object = bytes::Bytes::from_static(b"[1, 2]");
+        let hash = crate::auth::hash_bytes(&not_an_object);
+        storage.store(&hash, not_an_object).await.unwrap();
+        let scene_meta =
+            |base: &str| json!({ "v": { "scene": { "base": base, "parcels": [base] } } });
+        let no_scene = json!({ "v": { "display": { "title": "no scene" } } });
+        for (entity, meta, hours_ago) in [
+            ("bafyinvalid", scene_meta("7,7"), 1),
+            ("bafyoldinvalid", scene_meta("8,8"), 48),
+        ] {
+            let id = raw_scene(&pool, entity, meta, &[], hours_ago).await;
+            sqlx::query("INSERT INTO content.content_files (deployment, content_hash, key) VALUES ($1, $2, 'scene.json')")
+                .bind(id).bind(&hash).execute(&pool).await.unwrap();
+        }
+        raw_scene(&pool, "bafyrejected", no_scene.clone(), &[], 1).await;
+        raw_scene(&pool, "bafyoldrejected", no_scene, &[], 48).await;
+        for _ in 0..2 {
+            run_once_with_storage(
+                &pool,
+                DeriveScope::All,
+                "/content",
+                Some(&storage),
+                Some(&cfg),
+            )
+            .await
+            .unwrap();
+        }
+        let errors: Vec<(String, String)> = sqlx::query_as(
+            "SELECT subject, dedupe_key FROM explore.moderation_hooks WHERE kind = 'error' ORDER BY dedupe_key",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            errors,
+            vec![
+                (
+                    super::super::parcel_place_id("7,7"),
+                    "invalid:bafyinvalid".to_string()
+                ),
+                (
+                    "bafyrejected".to_string(),
+                    "rejected:bafyrejected".to_string()
+                ),
+            ]
+        );
+        tokio::fs::remove_dir_all(root).await.unwrap();
         db.drop().await;
     }
 

@@ -5717,25 +5717,38 @@ pass in steady state; none on a pass that changes nothing.
   prune's transaction. A place removed with no such neighbour is an
   undeployment and has none.
 - Atomicity: new and updated notices commit with their page, world notices
-  with the world upsert, the overwrite notice with the prune; the pass summary,
-  the read errors and a bootstrap pass's held notices commit with the pass's
-  last transaction. A crash between pages loses at most the summary.
+  with the world upsert, the overwrite notice with the prune; the pass summary
+  and the scene errors commit with the pass's last transaction. A pass that
+  fails after some pages committed loses its summary and its scene errors; the
+  next pass queues the errors again (their keys were never written), not the
+  summary.
 - Dedupe: `dedupe_key` (`new:<id>:<entity>`, `updated:<id>:<entity>`,
-  `error:<entity>`, `errors:<hour>`, `overwritten:<pass start>`,
-  `summary:<pass start>`, `failed:<instant>`) under the partial unique index
-  `moderation_hooks_dedupe_idx (channel, dedupe_key) WHERE dedupe_key IS NOT
-  NULL`, inserted with `ON CONFLICT DO NOTHING`. Two scenes that derive the same
-  place id from different pages therefore notify once per entity, not every
-  pass. A key frees when the outbox's thirty-day retention deletes its row.
-- Bounds: at most 20 new and updated notices per pass, the rest counted in one
-  summary; a pass that starts with neither leg holding a derived row (one
-  `EXISTS` on each, only with notices on) holds its notices and posts them only
-  if there are at most 20. Read errors above 20 in a pass are one notice per
-  hour. The places mirror's rows (`raw.source` other than `content` or
-  `worlds`) are never returned by the derive upserts and never notify.
+  `error:<entity>`, `invalid:<entity>`, `rejected:<entity>`, `errors:<hour>`,
+  `overwritten:<pass start>`, `summary:<pass start>`, `failed:<instant>`) under
+  the partial unique index `moderation_hooks_dedupe_idx (channel, dedupe_key)
+  WHERE dedupe_key IS NOT NULL`, inserted with `ON CONFLICT DO NOTHING`. Two
+  scenes that derive the same place id from different pages therefore notify
+  once per entity, not every pass. New and updated notices also set
+  `edit_bucket` to the hour of their pass, so the table's `UNIQUE (channel,
+  subject, kind, edit_bucket)` keeps one of each kind per place or world per
+  hour: a world redeployed in a loop posts its first change of each hour. A
+  key frees when the outbox's thirty-day retention deletes its row.
+- Bounds: at most 20 new and updated notices per pass (a full pass or a
+  targeted world refresh, a fresh node's first pass included), the rest
+  counted in one summary. Unreadable scene metadata above 20 in a pass is one
+  notice per hour; invalid metadata and scenes no place derives from notify
+  only for deployments signed in the last 24 hours, at most 20 per pass, the
+  rest on later passes. The places mirror's rows (`raw.source` other than
+  `content` or `worlds`) are never returned by the derive upserts and never
+  notify.
 - Delivery: the existing `moderation-hook` job, which runs when operator writes
   are on or the ingestion webhook is set; the moderation channels are only
-  delivered with operator writes. Step `0103_explore_place_ingestion_notices`
+  delivered with operator writes. A `places_ingestion` row is delivered only
+  within 24 hours of its capture (the claim's filter), and the retention
+  removes it after thirty days whether delivered or not; the activation
+  boundary never moves forward, so these are what keep a webhook set again
+  after a pause from posting stale notices. A 400 answer to a message with an
+  image is followed, in the same attempt, by the message without it. Step `0103_explore_place_ingestion_notices`
   adds `dedupe_key` (nullable, no rewrite) and replaces the channel and kind
   checks by name; the object pass creates the index.
 

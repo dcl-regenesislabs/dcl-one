@@ -17,24 +17,23 @@
 //! - overwritten: a derived place the pass pruned whose parcels a new or
 //!   updated place of the same pass now covers, one notice per pass. A
 //!   pruned place nothing covers (an undeployment, an unpublish) has none;
-//! - error: a scene whose stored `scene.json` cannot be read (the row keeps
-//!   its last state and the read is retried every pass), one notice per
-//!   entity; and the full pass failing [`FAILED_PASSES`] times in a row.
+//! - error: see [`Problem`]; and the full pass failing [`FAILED_PASSES`]
+//!   times in a row.
 //!
 //! Each notice carries a `dedupe_key` naming its change, inserted with
 //! `ON CONFLICT DO NOTHING`, so a pass that sees the same change again queues
-//! nothing while the outbox keeps the row (thirty days). A pass queues at
-//! most [`PASS_BUDGET`] new and updated notices; the rest are counted in one
-//! summary. A pass that starts with no derived row at all (a fresh node, a
-//! rebuilt catalogue) holds its notices to the end and posts them one by one
-//! only if they fit the budget, else one summary. The places mirror's rows
+//! nothing while the outbox keeps the row (thirty days). New and updated
+//! notices also take the hour of their pass as `edit_bucket`, so one place or
+//! world queues at most one of each kind per hour (`UNIQUE (channel, subject,
+//! kind, edit_bucket)`): a redeploy loop posts its first change of the hour
+//! and drops the rest. A pass queues at most [`PASS_BUDGET`] new and updated
+//! notices; the rest are counted in one summary. The places mirror's rows
 //! never notify.
 
-use std::collections::HashSet;
-
-use chrono::NaiveDateTime;
+use chrono::{NaiveDateTime, Timelike};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Transaction};
+use std::collections::HashSet;
 
 use super::moderation::mrkdwn_escape;
 use super::social::{canonical_position, site_url};
@@ -44,10 +43,22 @@ use crate::moderation_hooks::{Channel, configured, enqueue_once};
 pub const PASS_BUDGET: usize = 20;
 /// Consecutive failed full passes that queue one error notice.
 pub const FAILED_PASSES: u32 = 3;
-/// Places one overwrite or read-error notice lists by name.
+/// How recent a deployment must be for an invalid or rejected scene of it to
+/// notify, so a node that enables notices, or syncs old content, does not
+/// report every malformed scene it already holds.
+pub const RECENT_DEPLOYMENT_HOURS: i64 = 24;
+/// Places one overwrite or error notice lists at most.
 const LISTED: usize = 20;
-/// Slack's limit on a section's text.
+/// Slack's limit on a section's text, in characters.
 const SECTION_TEXT_MAX: usize = 3000;
+/// Slack's limit on an image's `alt_text`, in characters.
+const ALT_TEXT_MAX: usize = 2000;
+/// The characters a change notice gives the escaped title and description,
+/// so the id and entity line after them always fits the section.
+const TITLE_MAX: usize = 250;
+const DESCRIPTION_MAX: usize = 2000;
+/// The characters a list of places or entities takes in one section.
+const LIST_MAX: usize = 2500;
 
 /// What the notices link to; present only while the webhook is set.
 #[derive(Clone, Debug)]
@@ -120,12 +131,44 @@ pub struct Pruned {
     pub positions: Option<Value>,
 }
 
-/// One scene whose stored metadata could not be read.
+/// Why a scene deployment did not become, or update, its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// Its stored `scene.json` could not be read (a storage fault): the place
+    /// keeps its last state and the read is retried every pass. One notice
+    /// per entity; more than [`PASS_BUDGET`] in one pass is one notice per
+    /// hour while it lasts.
+    Unreadable,
+    /// Its stored `scene.json` is not a JSON object or exceeds the read
+    /// limit: the place is derived from the deployment's metadata alone.
+    /// One notice per entity, recent deployments only.
+    Invalid,
+    /// Its deployment metadata names no scene or no base parcel: no place is
+    /// derived from it. One notice per entity, recent deployments only.
+    Rejected,
+}
+
+impl Problem {
+    fn key(self) -> &'static str {
+        match self {
+            Problem::Unreadable => "error",
+            Problem::Invalid => "invalid",
+            Problem::Rejected => "rejected",
+        }
+    }
+}
+
+/// One scene deployment that did not derive cleanly.
 #[derive(Clone, Debug)]
-pub struct ReadError {
+pub struct SceneError {
+    pub problem: Problem,
     pub entity_id: String,
+    /// The place id, or the entity id when no place was derived.
     pub id: String,
-    pub base_position: String,
+    /// The base parcel, or the first pointer of a rejected scene.
+    pub base_position: Option<String>,
+    /// The signed deployment time.
+    pub deployed_at: Option<NaiveDateTime>,
 }
 
 /// The notices of one pass (or one targeted world refresh).
@@ -133,49 +176,26 @@ pub struct PassNotices<'a> {
     cfg: &'a Notices,
     /// The pass start, which keys its summary and overwrite notices.
     started: NaiveDateTime,
-    /// No derived row existed when the pass started.
-    bootstrap: bool,
     queued: usize,
-    held: Vec<Change>,
     over: Vec<Kind>,
     covered: HashSet<String>,
-    read_errors: Vec<ReadError>,
+    errors: Vec<SceneError>,
 }
 
 impl<'a> PassNotices<'a> {
-    /// A full pass: it holds its notices when no derived row exists yet.
-    pub async fn start(
-        pool: &PgPool,
-        cfg: &'a Notices,
-        started: NaiveDateTime,
-    ) -> sqlx::Result<Self> {
-        let bootstrap: bool = sqlx::query_scalar(
-            "SELECT NOT EXISTS (SELECT 1 FROM explore.place WHERE raw->>'source' = 'content') \
-               AND NOT EXISTS (SELECT 1 FROM explore.place_world_local WHERE raw->>'source' = 'worlds')",
-        )
-        .fetch_one(pool)
-        .await?;
-        let mut pass = Self::targeted(cfg, started);
-        pass.bootstrap = bootstrap;
-        Ok(pass)
-    }
-
-    /// A targeted refresh: its few changes post as they come.
-    pub fn targeted(cfg: &'a Notices, started: NaiveDateTime) -> Self {
+    pub fn new(cfg: &'a Notices, started: NaiveDateTime) -> Self {
         Self {
             cfg,
             started,
-            bootstrap: false,
             queued: 0,
-            held: Vec::new(),
             over: Vec::new(),
             covered: HashSet::new(),
-            read_errors: Vec::new(),
+            errors: Vec::new(),
         }
     }
 
     /// Queues the changes of one write in its transaction, within the
-    /// pass's budget; a bootstrap pass holds them to [`Self::finish`].
+    /// pass's budget.
     pub async fn changes(
         &mut self,
         tx: &mut Transaction<'_, Postgres>,
@@ -185,13 +205,7 @@ impl<'a> PassNotices<'a> {
             if change.world_name.is_none() {
                 self.covered.extend(change.positions.iter().cloned());
             }
-            if self.bootstrap {
-                if self.held.len() <= PASS_BUDGET {
-                    self.held.push(change);
-                } else {
-                    self.over.push(change.kind);
-                }
-            } else if self.queued < PASS_BUDGET {
+            if self.queued < PASS_BUDGET {
                 if self.queue_change(tx, &change).await? {
                     self.queued += 1;
                 }
@@ -215,13 +229,20 @@ impl<'a> PassNotices<'a> {
             kind,
             &change_message(self.cfg, change),
             &format!("{kind}:{}:{}", change.id, change.entity_id),
+            Some(self.hour()),
         )
         .await
     }
 
-    /// Notes a scene whose metadata could not be read; queued at the end.
-    pub fn read_failed(&mut self, error: ReadError) {
-        self.read_errors.push(error);
+    /// Notes a scene that did not derive cleanly; queued at the end. An
+    /// invalid or rejected scene of an older deployment is dropped here.
+    pub fn scene_failed(&mut self, error: SceneError) {
+        let recent = error.deployed_at.is_some_and(|at| {
+            at >= self.started - chrono::Duration::hours(RECENT_DEPLOYMENT_HOURS)
+        });
+        if error.problem == Problem::Unreadable || recent {
+            self.errors.push(error);
+        }
     }
 
     /// Queues, in the prune's transaction, one notice for the pruned places
@@ -249,22 +270,15 @@ impl<'a> PassNotices<'a> {
             "overwritten",
             &overwritten_message(&overwritten),
             &format!("overwritten:{}", self.key_instant()),
+            None,
         )
         .await?;
         Ok(())
     }
 
-    /// The end of the pass, in its last transaction: the held notices of a
-    /// bootstrap pass, the summary of what the budget left out, the read
-    /// errors.
-    pub async fn finish(mut self, tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<()> {
-        if self.held.len() > PASS_BUDGET {
-            self.over
-                .extend(std::mem::take(&mut self.held).iter().map(|c| c.kind));
-        }
-        for change in std::mem::take(&mut self.held) {
-            self.queue_change(tx, &change).await?;
-        }
+    /// The end of the pass, in its last transaction: the summary of what the
+    /// budget left out, then the scene errors.
+    pub async fn finish(self, tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<()> {
         if !self.over.is_empty() {
             let new = self.over.iter().filter(|k| **k == Kind::New).count();
             let updated = self.over.len() - new;
@@ -273,41 +287,43 @@ impl<'a> PassNotices<'a> {
                 Channel::PlacesIngestion,
                 "places-derive",
                 "summary",
-                &summary_message(new, updated, self.queued, self.bootstrap),
+                &summary_message(new, updated, self.queued),
                 &format!("summary:{}", self.key_instant()),
+                None,
             )
             .await?;
         }
-        match self.read_errors.len() {
-            0 => {}
-            // A few unreadable scenes are named once each; many at once are
-            // a storage fault, one notice per hour while it lasts.
-            n if n <= PASS_BUDGET => {
-                for error in &self.read_errors {
-                    enqueue_once(
-                        tx,
-                        Channel::PlacesIngestion,
-                        &error.id,
-                        "error",
-                        &read_error_message(self.cfg, std::slice::from_ref(error)),
-                        &format!("error:{}", error.entity_id),
-                    )
-                    .await?;
-                }
-            }
-            _ => {
-                enqueue_once(
-                    tx,
-                    Channel::PlacesIngestion,
-                    "places-derive",
-                    "error",
-                    &read_error_message(self.cfg, &self.read_errors),
-                    &format!("errors:{}", self.started.format("%Y-%m-%dT%H")),
-                )
-                .await?;
-            }
+        let (unreadable, permanent): (Vec<SceneError>, Vec<SceneError>) = self
+            .errors
+            .into_iter()
+            .partition(|e| e.problem == Problem::Unreadable);
+        if unreadable.len() > PASS_BUDGET {
+            // Many unreadable scenes at once are a storage fault: one notice
+            // per hour while it lasts.
+            enqueue_once(
+                tx,
+                Channel::PlacesIngestion,
+                "places-derive",
+                "error",
+                &scene_error_message(self.cfg, Problem::Unreadable, &unreadable),
+                &format!("errors:{}", self.started.format("%Y-%m-%dT%H")),
+                None,
+            )
+            .await?;
+        } else {
+            queue_each(tx, self.cfg, &unreadable).await?;
         }
+        // Invalid and rejected scenes stay so until redeployed: each is named
+        // once, at most the budget per pass; the rest wait for the next pass.
+        queue_each(tx, self.cfg, &permanent).await?;
         Ok(())
+    }
+
+    fn hour(&self) -> NaiveDateTime {
+        self.started
+            .date()
+            .and_hms_opt(self.started.hour(), 0, 0)
+            .unwrap_or(self.started)
     }
 
     fn key_instant(&self) -> String {
@@ -315,11 +331,43 @@ impl<'a> PassNotices<'a> {
     }
 }
 
-/// Queues the notice of [`FAILED_PASSES`] failed full passes in a row, in
-/// its own transaction.
-pub async fn pass_failed(pool: &PgPool, failures: u32, at: NaiveDateTime) -> sqlx::Result<()> {
+/// One notice per scene error, keyed by its problem and entity, until
+/// [`PASS_BUDGET`] of them are queued.
+async fn queue_each(
+    tx: &mut Transaction<'_, Postgres>,
+    cfg: &Notices,
+    errors: &[SceneError],
+) -> sqlx::Result<()> {
+    let mut queued = 0;
+    for error in errors {
+        if queued == PASS_BUDGET {
+            break;
+        }
+        if enqueue_once(
+            tx,
+            Channel::PlacesIngestion,
+            &error.id,
+            "error",
+            &scene_error_message(cfg, error.problem, std::slice::from_ref(error)),
+            &format!("{}:{}", error.problem.key(), error.entity_id),
+            None,
+        )
+        .await?
+        {
+            queued += 1;
+        }
+    }
+    Ok(())
+}
+
+/// Queues the error notice when `failures`, the full passes failed in a row,
+/// reaches [`FAILED_PASSES`], in its own transaction; `true` when it did.
+pub async fn pass_failed(pool: &PgPool, failures: u32, at: NaiveDateTime) -> sqlx::Result<bool> {
+    if failures != FAILED_PASSES {
+        return Ok(false);
+    }
     let mut tx = pool.begin().await?;
-    enqueue_once(
+    let queued = enqueue_once(
         &mut tx,
         Channel::PlacesIngestion,
         "places-derive",
@@ -328,9 +376,11 @@ pub async fn pass_failed(pool: &PgPool, failures: u32, at: NaiveDateTime) -> sql
             "The place catalogue reconciliation (job `places-derive`) failed {failures} times in a row; the node's logs name the cause."
         )]),
         &format!("failed:{}", at.format("%Y-%m-%dT%H:%M:%S%.6f")),
+        None,
     )
     .await?;
-    tx.commit().await
+    tx.commit().await?;
+    Ok(queued)
 }
 
 fn positions(value: Option<&Value>) -> Vec<String> {
@@ -352,19 +402,65 @@ fn http_url(url: &str) -> Option<&str> {
         .map(|_| url)
 }
 
-fn clip(text: String) -> String {
-    if text.len() <= SECTION_TEXT_MAX {
-        return text;
+/// `text` cut to at most `max` characters, the last one an ellipsis.
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
     }
-    let mut end = SECTION_TEXT_MAX - 1;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text
+        .char_indices()
+        .nth(max.saturating_sub(1))
+        .map_or(text.len(), |(i, _)| i);
     format!("{}…", &text[..end])
 }
 
+/// [`clip`] for escaped mrkdwn: never cut inside an entity (`&amp;`) or a
+/// link (`<url|label>`).
+fn clip_mrkdwn(text: &str, max: usize) -> String {
+    let clipped = clip(text, max);
+    let Some(cut) = clipped.strip_suffix('…').filter(|_| clipped != text) else {
+        return clipped;
+    };
+    let mut cut = cut;
+    for (open, close) in [('&', ';'), ('<', '>')] {
+        if let Some(at) = cut.rfind(open)
+            && !cut[at..].contains(close)
+        {
+            cut = &cut[..at];
+        }
+    }
+    format!("{cut}…")
+}
+
+/// `lines` joined by `sep` while they fit `max` characters, then `and N
+/// more` for the rest of `total`.
+fn listing(lines: impl IntoIterator<Item = String>, total: usize, sep: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut shown = 0;
+    for line in lines {
+        let len = out.chars().count() + sep.chars().count() + line.chars().count();
+        if shown > 0 && len > max {
+            break;
+        }
+        if shown > 0 {
+            out.push_str(sep);
+        }
+        out.push_str(&line);
+        shown += 1;
+    }
+    if total > shown {
+        out.push_str(&format!("{sep}and {} more", total - shown));
+    }
+    out
+}
+
 fn section(kind: &str, text: String) -> Value {
-    json!({ "type": "section", "text": { "type": kind, "text": clip(text) } })
+    let text = if kind == "mrkdwn" {
+        clip_mrkdwn(&text, SECTION_TEXT_MAX)
+    } else {
+        clip(&text, SECTION_TEXT_MAX)
+    };
+    json!({ "type": "section", "text": { "type": kind, "text": text } })
 }
 
 /// The place's or the world's What's On link.
@@ -383,7 +479,11 @@ fn whats_on_link(cfg: &Notices, change: &Change) -> String {
             )
         }
     };
-    format!("<{}|{}>", mrkdwn_escape(&url), mrkdwn_escape(label))
+    format!(
+        "<{}|{}>",
+        mrkdwn_escape(&url),
+        clip_mrkdwn(&mrkdwn_escape(label), TITLE_MAX)
+    )
 }
 
 /// `:tada: New place added` / `:white_check_mark: Place updated`, with the
@@ -419,8 +519,14 @@ pub fn change_message(cfg: &Notices, change: &Change) -> Value {
         None => format!("Entity {}", mrkdwn_escape(&change.entity_id)),
     };
     let body = [
-        change.title.as_deref().map(mrkdwn_escape),
-        change.description.as_deref().map(mrkdwn_escape),
+        change
+            .title
+            .as_deref()
+            .map(|t| clip_mrkdwn(&mrkdwn_escape(t), TITLE_MAX)),
+        change
+            .description
+            .as_deref()
+            .map(|d| clip_mrkdwn(&mrkdwn_escape(d), DESCRIPTION_MAX)),
         Some(format!("UUID: {} ({entity})", mrkdwn_escape(&change.id))),
     ]
     .into_iter()
@@ -432,7 +538,10 @@ pub fn change_message(cfg: &Notices, change: &Change) -> Value {
         details["accessory"] = json!({
             "type": "image",
             "image_url": image,
-            "alt_text": change.title.as_deref().filter(|t| !t.is_empty()).unwrap_or("Place - Decentraland"),
+            "alt_text": clip(
+                change.title.as_deref().filter(|t| !t.is_empty()).unwrap_or("Place - Decentraland"),
+                ALT_TEXT_MAX,
+            ),
         });
     }
     json!({ "blocks": [section("mrkdwn", header), details] })
@@ -442,59 +551,48 @@ pub fn change_message(cfg: &Notices, change: &Change) -> Value {
 /// and id.
 pub fn overwritten_message(places: &[Pruned]) -> Value {
     let n = places.len();
-    let listed = &places[..n.min(LISTED)];
-    let mut where_ = listed
-        .iter()
-        .map(|p| mrkdwn_escape(&p.base_position))
-        .collect::<Vec<_>>()
-        .join(" - ");
-    let mut lines = listed
-        .iter()
-        .map(|p| {
+    let where_ = listing(
+        places
+            .iter()
+            .take(LISTED)
+            .map(|p| mrkdwn_escape(&p.base_position)),
+        n,
+        " - ",
+        LIST_MAX,
+    );
+    let lines = listing(
+        places.iter().take(LISTED).map(|p| {
             format!(
                 "{} ({})\nUUID: {}",
-                p.title.as_deref().unwrap_or_default(),
+                clip(p.title.as_deref().unwrap_or_default(), TITLE_MAX),
                 p.base_position,
                 p.id
             )
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    if n > LISTED {
-        where_.push_str(&format!(" and {} more", n - LISTED));
-        lines.push_str(&format!("\n\nand {} more", n - LISTED));
-    }
+        }),
+        n,
+        "\n\n",
+        LIST_MAX,
+    );
     json!({ "blocks": [
         section("mrkdwn", format!(":x: {n} {} overwritten in: {where_}", if n > 1 { "places" } else { "place" })),
         section("plain_text", lines),
     ] })
 }
 
-fn summary_message(new: usize, updated: usize, posted: usize, bootstrap: bool) -> Value {
-    let header = if bootstrap {
-        format!(
-            ":package: Place catalogue derived from an empty catalogue: {new} new places and worlds"
-        )
-    } else {
-        format!(
+fn summary_message(new: usize, updated: usize, posted: usize) -> Value {
+    json!({ "blocks": [
+        section("mrkdwn", format!(
             ":package: Place catalogue pass: {new} more new and {updated} more updated places and worlds"
-        )
-    };
-    let detail = if bootstrap {
-        "Too many to post one by one; nothing was posted individually.".to_string()
-    } else {
-        format!("{posted} were posted individually; these were not.")
-    };
-    json!({ "blocks": [section("mrkdwn", header), section("plain_text", detail)] })
+        )),
+        section("plain_text", format!("{posted} were posted individually; these were not.")),
+    ] })
 }
 
-fn read_error_message(cfg: &Notices, errors: &[ReadError]) -> Value {
+fn scene_error_message(cfg: &Notices, problem: Problem, errors: &[SceneError]) -> Value {
     let base = http_url(&cfg.content_public_url);
     let n = errors.len();
-    let mut lines = errors
-        .iter()
-        .take(LISTED)
-        .map(|e| {
+    let lines = listing(
+        errors.iter().take(LISTED).map(|e| {
             let entity = match base {
                 Some(base) => format!(
                     "<{}|{}>",
@@ -507,24 +605,36 @@ fn read_error_message(cfg: &Notices, errors: &[ReadError]) -> Value {
                 ),
                 None => mrkdwn_escape(&e.entity_id),
             };
-            format!(
-                "Entity {entity} (place {}, UUID: {})",
-                mrkdwn_escape(&e.base_position),
-                mrkdwn_escape(&e.id)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    if n > LISTED {
-        lines.push_str(&format!("\nand {} more", n - LISTED));
-    }
-    error_message(&[
-        format!(
-            "The stored scene.json of {n} {} could not be read; the place keeps its last state until a read succeeds.",
-            if n > 1 { "scenes" } else { "scene" }
+            let at = e
+                .base_position
+                .as_deref()
+                .map(|p| clip_mrkdwn(&mrkdwn_escape(p), 100))
+                .unwrap_or_default();
+            match problem {
+                Problem::Rejected => format!("Entity {entity} (pointer {at})"),
+                _ => format!(
+                    "Entity {entity} (place {at}, UUID: {})",
+                    mrkdwn_escape(&e.id)
+                ),
+            }
+        }),
+        n,
+        "\n",
+        LIST_MAX,
+    );
+    let scenes = if n > 1 { "scenes" } else { "scene" };
+    let cause = match problem {
+        Problem::Unreadable => format!(
+            "The stored scene.json of {n} {scenes} could not be read; the place keeps its last state until a read succeeds."
         ),
-        lines,
-    ])
+        Problem::Invalid => format!(
+            "The stored scene.json of {n} {scenes} is not a JSON object or exceeds 2 MiB; the place is derived from the deployment's metadata alone."
+        ),
+        Problem::Rejected => format!(
+            "The deployment metadata of {n} {scenes} names no scene or no base parcel; no place is derived from it."
+        ),
+    };
+    error_message(&[cause, lines])
 }
 
 /// `:exclamation: There was an error`, one section per message.
@@ -626,13 +736,171 @@ mod tests {
     }
 
     #[test]
-    fn a_section_never_exceeds_slacks_limit() {
+    fn a_long_title_and_description_fit_slacks_limits_and_keep_the_id_line() {
         let mut long = change(Kind::New, None);
-        long.description = Some("é".repeat(4000));
-        let text = change_message(&cfg(), &long)["blocks"][1]["text"]["text"]
+        long.title = Some("&".repeat(5000));
+        long.description = Some("é<".repeat(4000));
+        let message = change_message(&cfg(), &long);
+        let text = message["blocks"][1]["text"]["text"].as_str().unwrap();
+        assert!(text.chars().count() <= SECTION_TEXT_MAX, "{}", text.len());
+        assert!(
+            text.ends_with("(<https://peer.example.org/content/contents/bafyentity|Entity>)"),
+            "{text}"
+        );
+        let title = text.split("\n\n").next().unwrap();
+        assert!(title.ends_with("&amp;…"), "an entity is never cut: {title}");
+        let alt = message["blocks"][1]["accessory"]["alt_text"]
             .as_str()
+            .unwrap();
+        assert_eq!(alt.chars().count(), ALT_TEXT_MAX);
+    }
+
+    #[test]
+    fn a_clip_never_ends_inside_an_entity_or_a_link() {
+        assert_eq!(clip_mrkdwn("short", 10), "short");
+        assert_eq!(clip_mrkdwn("ab&amp;cd", 5), "ab…");
+        assert_eq!(clip_mrkdwn("x <https://a.example|label> tail", 12), "x …");
+        assert_eq!(
+            clip_mrkdwn("x <https://a|b> tail", 18),
+            "x <https://a|b> t…"
+        );
+        assert_eq!(
+            clip("a & b <c", 7),
+            "a & b …",
+            "plain text is cut by characters"
+        );
+    }
+
+    #[test]
+    fn the_overwrite_notice_escapes_its_mrkdwn_and_keeps_its_plain_text() {
+        let pruned = Pruned {
+            id: "<!channel>".into(),
+            base_position: "<!here>&1,0".into(),
+            title: Some("<https://evil.example|click> & co".into()),
+            positions: None,
+        };
+        let message = overwritten_message(&[pruned]);
+        assert_eq!(
+            message["blocks"][0]["text"],
+            json!({ "type": "mrkdwn", "text": ":x: 1 place overwritten in: &lt;!here&gt;&amp;1,0" })
+        );
+        // Slack renders plain_text literally: no mention, no link.
+        assert_eq!(
+            message["blocks"][1]["text"],
+            json!({ "type": "plain_text",
+                    "text": "<https://evil.example|click> & co (<!here>&1,0)\nUUID: <!channel>" })
+        );
+    }
+
+    #[test]
+    fn an_error_notice_names_its_problem_and_fits_one_section() {
+        let errors: Vec<SceneError> = (0..LISTED)
+            .map(|i| SceneError {
+                problem: Problem::Unreadable,
+                entity_id: format!("bafy{}", "e".repeat(150)) + &i.to_string(),
+                id: format!("id-{i}"),
+                base_position: Some(format!("{i},0")),
+                deployed_at: None,
+            })
+            .collect();
+        let message = scene_error_message(&cfg(), Problem::Unreadable, &errors);
+        let lines = message["blocks"][2]["text"]["text"].as_str().unwrap();
+        assert!(lines.chars().count() <= LIST_MAX + 20, "{}", lines.len());
+        assert!(lines.ends_with(" more"), "{lines}");
+        assert!(!lines.ends_with('…'), "whole lines only: {lines}");
+        let rejected = scene_error_message(
+            &cfg(),
+            Problem::Rejected,
+            &[SceneError {
+                problem: Problem::Rejected,
+                entity_id: "bafyx".into(),
+                id: "bafyx".into(),
+                base_position: Some("<3,3>".into()),
+                deployed_at: None,
+            }],
+        );
+        assert_eq!(
+            rejected["blocks"][2]["text"]["text"],
+            "Entity <https://peer.example.org/content/contents/bafyx|bafyx> (pointer &lt;3,3&gt;)"
+        );
+    }
+
+    /// A world redeployed in a loop: its first update of each hour is
+    /// queued, the rest of that hour dropped; a new notice has its own slot.
+    #[tokio::test]
+    async fn a_place_or_world_queues_one_change_of_each_kind_per_hour() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let cfg = cfg();
+        let base = chrono::NaiveDate::from_ymd_opt(2026, 1, 1)
             .unwrap()
-            .len();
-        assert!(text <= SECTION_TEXT_MAX + '…'.len_utf8(), "{text}");
+            .and_hms_opt(10, 5, 0)
+            .unwrap();
+        for (minutes, entity, kind) in [
+            (0, "bafy1", Kind::Updated),
+            (20, "bafy2", Kind::Updated),
+            (30, "bafy3", Kind::New),
+            (54, "bafy4", Kind::Updated),
+            (60, "bafy5", Kind::Updated),
+        ] {
+            let mut tx = pool.begin().await.unwrap();
+            let mut pass = PassNotices::new(&cfg, base + chrono::Duration::minutes(minutes));
+            let mut redeployed = change(kind, Some("loop.dcl.eth"));
+            redeployed.entity_id = entity.into();
+            pass.changes(&mut tx, vec![redeployed]).await.unwrap();
+            pass.finish(&mut tx).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+        let keys: Vec<String> = sqlx::query_scalar(
+            "SELECT dedupe_key FROM explore.moderation_hooks WHERE channel = 'places_ingestion' ORDER BY created_at, id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let id = change(Kind::New, None).id;
+        assert_eq!(
+            keys,
+            [
+                format!("updated:{id}:bafy1"),
+                format!("new:{id}:bafy3"),
+                format!("updated:{id}:bafy5"),
+            ]
+        );
+    }
+
+    /// The third failed full pass in a row queues the notice, the fourth
+    /// none; a success restarts the count.
+    #[tokio::test]
+    async fn three_failed_passes_in_a_row_queue_one_notice() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let at = chrono::Utc::now().naive_utc();
+        let mut queued = Vec::new();
+        // Two runs of failures with a success between them.
+        for (run, failures) in [(0, 4_u32), (1, 3)] {
+            for n in 1..=failures {
+                let instant = at + chrono::Duration::minutes(i64::from(run * 10 + n));
+                queued.push(pass_failed(&pool, n, instant).await.unwrap());
+            }
+        }
+        assert_eq!(
+            queued,
+            [false, false, true, false, false, false, true],
+            "the third failure of each run notifies"
+        );
+        let rows: Vec<(String, Value)> = sqlx::query_as(
+            "SELECT kind, payload FROM explore.moderation_hooks WHERE channel = 'places_ingestion'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].0, "error");
+        assert_eq!(
+            rows[0].1["blocks"][1]["text"]["text"],
+            "The place catalogue reconciliation (job `places-derive`) failed 3 times in a row; the node's logs name the cause."
+        );
     }
 }

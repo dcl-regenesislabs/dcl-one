@@ -9494,8 +9494,8 @@ async fn a_reservation_under_one_operation_key_takes_one_set_of_lines() {
     }
     let (ga, gb) = (group(&id_a, &addr), group(&id_b, &addr));
     let (a, b) = tokio::join!(
-        credits.reserve_credit_group(&ga, &key, Some(&digest_a)),
-        credits.reserve_credit_group(&gb, &key, Some(&digest_b))
+        credits.reserve_credit_group(&ga, &key, Some(&digest_a), None),
+        credits.reserve_credit_group(&gb, &key, Some(&digest_b), None)
     );
     let outcomes = [a.unwrap(), b.unwrap()];
     assert_eq!(
@@ -9523,14 +9523,14 @@ async fn a_reservation_under_one_operation_key_takes_one_set_of_lines() {
         (&gb, &digest_b, &ga, &digest_a)
     };
     let replay = credits
-        .reserve_credit_group(won, &key, Some(won_digest))
+        .reserve_credit_group(won, &key, Some(won_digest), None)
         .await
         .unwrap()
         .unwrap();
     assert!(replay.replayed);
     assert_eq!(replay.id, won.id);
     let refused = credits
-        .reserve_credit_group(lost, &key, Some(lost_digest))
+        .reserve_credit_group(lost, &key, Some(lost_digest), None)
         .await
         .unwrap();
     assert!(
@@ -13883,6 +13883,7 @@ async fn a_grouped_purchase_is_reported_per_line() {
                 lines: &lines,
             },
             &unique("authz-group"),
+            None,
             None,
         )
         .await

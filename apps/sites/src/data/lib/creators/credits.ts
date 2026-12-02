@@ -1,7 +1,8 @@
-// credits-server client (shop credits, USD-denominated: 1 credit = 10 US cents). Requests are
-// ADR-44 signed through the lib/auth chokepoint.
-import { config } from './config'
+// Client of the node's credits (shop credits, USD-denominated: 1 credit = 10 US cents), which answers
+// the paths credits-server served under `/credits`. Requests are ADR-44 signed through the lib/auth chokepoint.
+import { catalystUrl } from '../catalyst/bases'
 import { signedFetch } from './auth'
+import { isDecentralandHost } from './config/env'
 
 export type CreditsBalance = {
   credits: number
@@ -42,7 +43,18 @@ export class CreditsServerError extends Error {
   }
 }
 
-const baseUrl = () => config.get('CREDITS_SERVER_URL')
+/** The node's credits, on every host. */
+export const creditsUrl = () => `${catalystUrl()}/credits`
+
+/**
+ * Whether a publication fee can be paid with the node's credits here.
+ * @returns true only where the page's own node also serves the builder, since the node co-signs the call of a
+ *   draft it holds; on a Decentraland host the drafts live in the environment's builder, so the fee is paid in MANA
+ */
+export const creditsCanPayPublication = (host = typeof window === 'undefined' ? '' : window.location.host) =>
+  !isDecentralandHost(host)
+
+const baseUrl = creditsUrl
 
 async function parseError(response: Response, fallback: string): Promise<CreditsServerError> {
   const body = (await response.json().catch(() => null)) as { error?: string } | null
@@ -52,7 +64,7 @@ async function parseError(response: Response, fallback: string): Promise<Credits
 /** The creator's shop-credit balance: GET /users/{address}/credits (the `usd` block). */
 export async function fetchCreditsBalance(address: string): Promise<CreditsBalance> {
   const response = await signedFetch(address, baseUrl(), `/users/${address}/credits`)
-  if (!response.ok) throw await parseError(response, 'credits-server request failed')
+  if (!response.ok) throw await parseError(response, 'credits request failed')
   const data = (await response.json()) as { usd?: { balanceCents: number; credits: number } }
   return { credits: data.usd?.credits ?? 0, balanceCents: data.usd?.balanceCents ?? 0 }
 }
@@ -100,7 +112,7 @@ export async function createCreditsCheckout(
   if (!response.ok) throw await parseError(response, 'Failed to start the checkout')
   const data = (await response.json()) as Partial<CreditsCheckout>
   if (!data.orderId || !data.url) {
-    throw new CreditsServerError('credits-server answered an incomplete checkout', response.status)
+    throw new CreditsServerError('the node answered an incomplete checkout', response.status)
   }
   return { orderId: data.orderId, url: data.url }
 }
@@ -202,7 +214,7 @@ export async function authorizePublication(
   const data = (await response.json()) as Partial<PublicationAuthorization>
   const credit = data.credit
   if (!credit?.id || !credit.amount || !credit.expiresAt || !credit.signature || !data.externalCallSignature) {
-    throw new CreditsServerError('credits-server answered an incomplete authorization', response.status)
+    throw new CreditsServerError('the node answered an incomplete authorization', response.status)
   }
   return { credit, externalCallSignature: data.externalCallSignature }
 }

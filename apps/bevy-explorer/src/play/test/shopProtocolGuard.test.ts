@@ -9,7 +9,7 @@ import { metaTxTypedData } from '@ui/shop/checkout/chain/metatx'
 import { createFakeWallet, creatorTrade } from '@ui/shop/checkout/fakes'
 import { buildStoreUseCreditsArgs, buildUseCreditsArgs, encodeUseCredits, type SpendableCredit, type StoreItemToBuy, type UseCreditsArgs } from '@ui/shop/checkout/purchase/encoding'
 import { BOOK, ITEM } from '@shop/payment/fixtures'
-import { ADDRESS, OPERATION_STATES, parseBuyNameRequest, parseBuyRequest, parseLines, parseOperationEvent, SHOP_EVENT, SHOP_PROTOCOL } from '@dcl/one-ui/apps/shop/shopProtocol'
+import { ADDRESS, OPERATION_STATES, parseBuyNameRequest, parseBuyRequest, parseCartAck, parseLines, parseOperationEvent, SHOP_EVENT, SHOP_PROTOCOL } from '@dcl/one-ui/apps/shop/shopProtocol'
 import { AMOY_ADD_PARAMS } from '@ui/shop/wallet/chain'
 import { guardedProvider, type PurchaseIntent } from '../shell/shop/walletGuard'
 import { RefusedBeforeWallet } from '@ui/shop/checkout/chain/wallet'
@@ -32,6 +32,8 @@ describe('the shop.buy request', () => {
     expect(parseBuyRequest(ok)).toEqual({ v: 1, items: [{ contract: '0x' + 'ab'.repeat(20), itemId: '7', quantity: 1 }], method: 'credits' })
     expect(parseBuyRequest({ ...ok, input: 'keyboard' }).input).toBe('keyboard')
     expect(parseBuyRequest({ ...ok, cart: true }).cart).toBe(true)
+    expect(parseBuyRequest({ ...ok, cart: true, receipts: true }).receipts).toBe(true)
+    expect(() => parseBuyRequest({ ...ok, receipts: 'yes' })).toThrow()
     const cart = parseBuyRequest({ ...ok, items: [line, { ...line, itemId: '8', quantity: 3 }, { ...line, contract: '0x' + 'cd'.repeat(20) }] })
     expect(cart.items.map((l) => `${l.itemId}x${l.quantity}`)).toEqual(['7x1', '8x3', '7x1'])
     expect(() => parseBuyRequest({ ...ok, input: 'touch' })).toThrow()
@@ -140,6 +142,47 @@ describe('the operations the HUD reads', () => {
     ['a transaction that isn’t text', { ...item, txHash: 7 }]
   ])('refuses %s', (_, message) => {
     expect(parseOperationEvent(message as Record<string, unknown>)).toBeNull()
+  })
+
+  describe('a mixed checkout part with its cart receipt', () => {
+    const OP = '0f3a9c2e-0001'
+    const receipt = { buyer: BUYER, operation: OP, items: [line], boughtAt: 1_800_000_000_000, acked: false, auto: true }
+    const part = { ...item, operation: OP, cartReceipt: receipt }
+
+    it('reads it bound to its succeeded operation: the same buyer and id, its lines, when it was bought and both flags', () => {
+      expect(parseOperationEvent(part)).toMatchObject({ operation: OP, cartReceipt: { ...receipt, items: [{ ...line }] } })
+      // The same lines in another order are the same lines.
+      const two = [line, { ...line, itemId: '8', quantity: 2 }]
+      expect(parseOperationEvent({ ...part, items: two, cartReceipt: { ...receipt, items: [...two].reverse() } })).not.toBeNull()
+      expect(parseOperationEvent({ ...part, cartReceipt: { ...receipt, buyer: BUYER.toUpperCase().replace('0X', '0x'), acked: true, auto: false } })).toMatchObject({ cartReceipt: { buyer: BUYER, acked: true, auto: false } })
+    })
+
+    it.each([
+      ['beside a cart flag', { ...part, cart: true }],
+      ['before it succeeded', { ...part, state: 'pending' }],
+      ['for another buyer', { ...part, cartReceipt: { ...receipt, buyer: OTHER } }],
+      ['for no buyer', { ...part, buyer: null }],
+      ['for another operation', { ...part, cartReceipt: { ...receipt, operation: '0f3a9c2e-0002' } }],
+      ['on an operation no acknowledgement can name', { ...part, operation: 'a', cartReceipt: { ...receipt, operation: 'a' } }],
+      ['naming more units than the operation bought', { ...part, cartReceipt: { ...receipt, items: [{ ...line, quantity: 2 }] } }],
+      ['naming another item than the operation bought', { ...part, cartReceipt: { ...receipt, items: [{ ...line, itemId: '8' }] } }],
+      ['naming fewer lines than the operation bought', { ...part, items: [line, { ...line, itemId: '8' }], cartReceipt: receipt }],
+      ['without lines', { ...part, cartReceipt: { ...receipt, items: [] } }],
+      ['without the time it was bought', { ...part, cartReceipt: { ...receipt, boughtAt: undefined } }],
+      ['bought at no time', { ...part, cartReceipt: { ...receipt, boughtAt: 0 } }],
+      ['with a flag that isn’t one', { ...part, cartReceipt: { ...receipt, auto: 'yes' } }],
+      ['with a field it doesn’t know', { ...part, cartReceipt: { ...receipt, credits: 3 } }],
+      ['on a NAME', { ...name, cartReceipt: receipt }]
+    ])('refuses one %s', (_, message) => {
+      expect(parseOperationEvent(message as Record<string, unknown>)).toBeNull()
+    })
+
+    it('takes an acknowledgement of exactly a version and an operation id', () => {
+      expect(parseCartAck({ v: 1, operation: '0f3a9c2e-0001' })).toBe('0f3a9c2e-0001')
+      for (const bad of [{ operation: '0f3a9c2e-0001' }, { v: 2, operation: '0f3a9c2e-0001' }, { v: 1, operation: 'not one' }, { v: 1, operation: '0f3a9c2e-0001', buyer: BUYER }, null]) {
+        expect(() => parseCartAck(bad)).toThrow()
+      }
+    })
   })
 
   // The parser a HUD built before NAMEs runs, as it shipped: anything it can't read as items is no operation.

@@ -1,12 +1,13 @@
 {
   // The core's own compile profile: ES only, no DOM and no Node types, so a module that reaches for a
   // host global (window, document, fetch, storage, WebSocket, process...) does not compile. Its tests
-  // run in node and are type-checked by apps/ui3's tsconfig.json, which includes this folder.
+  // run in node and are type-checked by the /play web host's tsconfig.json (apps/bevy-explorer/src/play), which
+  // includes them.
   "compilerOptions": {
     "paths": {
       "@catalyst-api/*": ["../catalyst-api/*"],
       // No node_modules here: the types come from the host that runs the core's suite.
-      "viem": ["../../apps/ui3/node_modules/viem"]
+      "viem": ["../../apps/bevy-explorer/src/play/node_modules/viem"]
     },
     "target": "ES2023",
     "lib": ["ES2023"],

@@ -1,11 +1,11 @@
 // The *.browser.test files drive Chrome or Chromium over the DevTools protocol, on a page that Vite serves from an
-// entry in this folder: jsdom has no top layer, no focus return and no input that reaches the browser as input.
+// entry beside the test: jsdom has no top layer, no focus return and no input that reaches the browser as input.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer, loadConfigFromFile, type ViteDevServer } from "vite";
-import { findBrowser, openSession } from "../../../../../library/ui/figma/review/scripts/capture-browser.mjs";
+import { findBrowser, openSession } from "../../../../../../library/ui/figma/review/scripts/capture-browser.mjs";
 
 export type Point = { x: number; y: number };
 
@@ -20,9 +20,9 @@ const BROWSERS = [
 ];
 
 type PageOptions = {
-  /** The folder Vite serves the entry from: ui3 unless another package (the /play web host) runs the test. */
+  /** The folder Vite serves the entry from: Sites unless another package runs the test. */
   root?: string;
-  /** The Vitest config whose aliases `aliases` applies: ui3's unless `root` names another package. */
+  /** The Vitest config whose aliases `aliases` applies: Sites' unless `root` names another package. */
   config?: string;
   /** Resolve the aliases of `config` (@shop and the like), as that Vitest config does. */
   aliases?: boolean;
@@ -33,14 +33,14 @@ type PageOptions = {
 };
 
 /**
- * The page of `entry` (a path under `root`, such as `/src/test/browser/dialogOverlay.tsx` in ui3) in a 1024x768
+ * The page of `entry` (a path under `root`, such as `/src/features/shop/discovery/components/assetCard.browser.tsx` in Sites) in a 1024x768
  * browser window. Give `open` to beforeAll and `close` to afterAll.
  */
 export function browserPage(
   entry: string,
   {
-    root = fileURLToPath(new URL("../../..", import.meta.url)),
-    config = fileURLToPath(new URL("../../../vitest.config.ts", import.meta.url)),
+    root = fileURLToPath(new URL("../../../..", import.meta.url)),
+    config = fileURLToPath(new URL("../../../../vitest.config.ts", import.meta.url)),
     aliases = false,
     dedupe = [],
     prebundle = [],
@@ -77,20 +77,20 @@ export function browserPage(
       await session!.send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point });
     },
     async open() {
-      const ui3 = aliases
+      const host = aliases
         ? await loadConfigFromFile({ command: "serve", mode: "development" }, config)
         : null;
       // Each fixture starts a Vite server and can prebundle a different dependency set.
-      cacheDir = await mkdtemp(join(tmpdir(), "ui3-browser-vite-"));
+      cacheDir = await mkdtemp(join(tmpdir(), "sites-browser-vite-"));
       server = await createServer({
         cacheDir,
         configFile: false,
         root,
         appType: "custom",
         logLevel: "error",
-        resolve: { alias: ui3?.config.resolve?.alias, dedupe: ["react", "react-dom", ...dedupe] },
+        resolve: { alias: host?.config.resolve?.alias, dedupe: ["react", "react-dom", ...dedupe] },
         optimizeDeps: { noDiscovery: true, include: ["react", "react-dom", "react-dom/client", "react/jsx-dev-runtime", ...prebundle] },
-        server: { host: "127.0.0.1", port: 0, fs: ui3?.config.server?.fs },
+        server: { host: "127.0.0.1", port: 0, fs: host?.config.server?.fs },
       });
       server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/") return next();

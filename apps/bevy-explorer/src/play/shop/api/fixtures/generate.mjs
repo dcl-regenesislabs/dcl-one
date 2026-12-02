@@ -2,7 +2,7 @@
 // tests/fixtures/shop (never edit the output by hand). `node generate.mjs --check` exits 1 when the
 // committed file is stale. The mocks in ../fixtures.ts answer from this file only.
 //
-//   node ui3/src/shop/api/fixtures/generate.mjs [--check]
+//   node apps/bevy-explorer/src/play/shop/api/fixtures/generate.mjs [--check]
 
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repo = join(here, "../../../../../..");
+const repo = join(here, "../../../../../../..");
 const wire = join(repo, "services/catalyst/tests/fixtures/shop/credits-server@465e628bc/wire");
 export const OUTPUT = join(here, "credits-wire.json");
 
@@ -30,7 +30,7 @@ function expand(value) {
 }
 
 export function build(readText = (path) => readFileSync(path, "utf8")) {
-  const out = { generatedBy: "ui3/src/shop/api/fixtures/generate.mjs", sources: [], setup: {}, cases: [] };
+  const out = { generatedBy: "apps/bevy-explorer/src/play/shop/api/fixtures/generate.mjs", sources: [], setup: {}, cases: [] };
   for (const { file, sections } of SOURCES) {
     const path = join(wire, file);
     const text = readText(path);

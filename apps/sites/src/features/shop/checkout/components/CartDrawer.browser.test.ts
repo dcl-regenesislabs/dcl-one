@@ -2,10 +2,10 @@
 // The cart drawer is a modal <dialog>: the browser moves focus into it, keeps the page behind still, closes it on Esc
 // and gives focus back on close. jsdom has none of these, so this drives Chrome or Chromium.
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { browserPage } from "../../../test/browser/harness";
+import { browserPage } from "../../../test-utils/browser/harness";
 
-const page = browserPage("/src/test/browser/cartDrawer.tsx", {
-  // library/ has no node_modules: viem resolves to ui3's copy.
+const page = browserPage("/src/features/shop/checkout/components/cartDrawer.browser.tsx", {
+  // library/ has no node_modules: viem resolves to Sites' copy.
   aliases: true,
   dedupe: ["viem", "zod"],
   prebundle: ["react/jsx-runtime", "react-router", "viem", "zod"],

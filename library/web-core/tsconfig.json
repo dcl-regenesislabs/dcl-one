@@ -1,15 +1,15 @@
 {
   // The library's own compile profile: ES and the DOM, with only the host globals in globals.d.ts, so a
-  // module that leans on a declaration one app makes (ui3's or Sites' window globals) does not compile.
-  // Its tests run in apps/ui3's Vitest and are type-checked by apps/ui3's tsconfig.json.
+  // module that leans on a declaration one app makes (/play's or Sites' window globals) does not compile.
+  // Its tests run in the /play web host's Vitest and are type-checked by its tsconfig.json (apps/bevy-explorer/src/play).
   "compilerOptions": {
     "paths": {
       // No node_modules here: the packages resolve to the copy of the host that runs the suite.
-      "zod": ["../../apps/ui3/node_modules/zod"],
-      "viem": ["../../apps/ui3/node_modules/viem"],
-      "viem/*": ["../../apps/ui3/node_modules/viem/*"],
-      "@walletconnect/sign-client": ["../../apps/ui3/node_modules/@walletconnect/sign-client"],
-      "qrcode-generator": ["../../apps/ui3/node_modules/qrcode-generator"],
+      "zod": ["../../apps/bevy-explorer/src/play/node_modules/zod"],
+      "viem": ["../../apps/bevy-explorer/src/play/node_modules/viem"],
+      "viem/*": ["../../apps/bevy-explorer/src/play/node_modules/viem/*"],
+      "@walletconnect/sign-client": ["../../apps/bevy-explorer/src/play/node_modules/@walletconnect/sign-client"],
+      "qrcode-generator": ["../../apps/bevy-explorer/src/play/node_modules/qrcode-generator"],
       // Type-checked against the checking implementation, as every host does.
       "dcl-validate-impl": ["./validate/checked.ts"]
     },

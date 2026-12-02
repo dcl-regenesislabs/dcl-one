@@ -5,8 +5,6 @@
 // the salt is a bytes32 from the cancel case, `expiresAt` is now + the handler's TTL in seconds, and a
 // batch's `lines` echo the request lines with each charge rounded up to a whole credit.
 
-import { http, HttpResponse } from "msw";
-
 import { chargeForQuote, usdCents } from "@shop/model/money";
 import { ENDPOINTS } from "@shop/api/endpoints";
 import type { ShopTransport, TransportRequest } from "@shop/api/signer";
@@ -126,27 +124,28 @@ const WIRE_ENDPOINTS = [
 ];
 
 /**
- * The same answers as MSW handlers, for stories that call the default client: both the canonical
- * path and the legacy alias of each credit-authorization route. A request carrying auth-chain
- * headers counts as signed.
+ * The same answers as a `fetch`, for code that calls the client over the browser host's transport: both the canonical
+ * path and the legacy alias of each credit-authorization route. A request carrying auth-chain headers counts as
+ * signed. Any other request throws, so a test never reaches the network.
  */
-export function wireHandlers(opts: Omit<FixtureTransportOptions, "log"> = {}) {
+export function wireFetch(opts: Omit<FixtureTransportOptions, "log"> = {}): typeof fetch {
   const transport = fixtureTransport(opts);
-  const paths = WIRE_ENDPOINTS.flatMap((e) => [`/shop-api${e.path}`, e.legacy!]);
-  return paths.map((path) =>
-    http.post(`*${path}`, async ({ request }) => {
-      const body = await request.text();
-      const answer = await transport({
-        url: request.url,
-        method: "POST",
-        headers: {},
-        body: body || undefined,
-        signed: request.headers.has("x-identity-auth-chain-0"),
-        signPath: new URL(request.url).pathname,
-      });
-      return answer.body
-        ? new HttpResponse(answer.body, { status: answer.status, headers: { "content-type": "application/json" } })
-        : new HttpResponse(null, { status: answer.status });
-    }),
-  );
+  const paths = new Set(WIRE_ENDPOINTS.flatMap((e) => [`/shop-api${e.path}`, e.legacy!]));
+  return async (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    if (request.method !== "POST" || !paths.has(path)) throw new Error(`no fixture answers ${request.method} ${path}`);
+    const body = await request.text();
+    const answer = await transport({
+      url: request.url,
+      method: "POST",
+      headers: {},
+      body: body || undefined,
+      signed: request.headers.has("x-identity-auth-chain-0"),
+      signPath: path,
+    });
+    return answer.body
+      ? new Response(answer.body, { status: answer.status, headers: { "content-type": "application/json" } })
+      : new Response(null, { status: answer.status });
+  };
 }

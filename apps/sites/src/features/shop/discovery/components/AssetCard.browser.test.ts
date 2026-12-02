@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { browserPage } from "../../../../test/browser/harness";
+import { browserPage } from "../../../test-utils/browser/harness";
 
 const page = browserPage("/src/features/shop/discovery/components/assetCard.browser.tsx", {
   aliases: true,

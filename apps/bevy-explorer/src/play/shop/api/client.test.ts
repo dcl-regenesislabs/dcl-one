@@ -1,16 +1,15 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { generateEphemeralKey, type AuthIdentity } from "@web-core/auth/identity";
 import { createShopApi, creditsDisabled, insufficientCredits, ShopApiError, tooManyLiveCredits } from "@shop/api/client";
 import { ENDPOINTS } from "@shop/api/endpoints";
-import { setupServer } from "msw/node";
 
-import { FIXTURE_BUYER, fixtureTransport, wireHandlers } from "./fixtures";
+import { FIXTURE_BUYER, fixtureTransport, wireFetch } from "./fixtures";
 import { build, OUTPUT } from "./fixtures/generate.mjs";
 import { createShopClient } from "@shop/api/shop";
-import { hostApiOptions, identitySigner } from "../../../../bevy-explorer/src/play/shop/api/host";
+import { hostApiOptions, identitySigner } from "./host";
 import type { ShopSigner, TransportRequest } from "@shop/api/signer";
 
 const SHOP_UI_ROUTES: readonly [route: string, legacyAliases: string[]][] = [
@@ -143,7 +142,7 @@ function norm(path: string): string {
 
 function shopUiRoutes(): Map<string, Set<string>> {
   const routes = new Map(SHOP_UI_ROUTES.map(([route, aliases]) => [route, new Set(aliases)]));
-  const quoteSource = readFileSync(join(__dirname, "../../../../../services/catalyst/shop/src/mana/quote.rs"), "utf8");
+  const quoteSource = readFileSync(join(__dirname, "../../../../../../services/catalyst/shop/src/mana/quote.rs"), "utf8");
   expect(quoteSource).toContain('pub const ROUTE: &str = "/v1/purchase-offers";');
   routes.set("POST /shop-api/v1/purchase-offers", new Set());
   return routes;
@@ -279,19 +278,19 @@ describe("fixture-backed mocks (tests/fixtures/shop/credits-server@465e628bc/wir
   });
 });
 
-describe("the same fixtures as MSW handlers", () => {
+describe("the same fixtures as a fetch", () => {
   it("answers the canonical path and the alias over fetch", async () => {
-    const server = setupServer(...wireHandlers({ now: () => 1_800_000_000_000 }));
-    server.listen({ onUnhandledFrame: "error" });
-    try {
-      const signer: ShopSigner = { address: FIXTURE_BUYER, sign: async () => ({ "x-identity-auth-chain-0": "{}" }) };
-      for (const mode of ["canonical", "legacy"] as const) {
-        // Over fetch, which the MSW server answers: the browser host's transport.
-        const client = createShopClient(hostApiOptions({ base: "https://node.test", mode, signer }));
-        expect((await client.authorizations.authorize({ usdPriceCents: 200, tradeId: "trade-99" })).usdCents).toBe(200);
-      }
-    } finally {
-      server.close();
+    const fetchImpl = vi.fn(wireFetch({ now: () => 1_800_000_000_000 }));
+    const signer: ShopSigner = { address: FIXTURE_BUYER, sign: async () => ({ "x-identity-auth-chain-0": "{}" }) };
+    for (const mode of ["canonical", "legacy"] as const) {
+      // Over fetch: the browser host's transport.
+      const client = createShopClient(hostApiOptions({ base: "https://node.test", mode, signer, fetchImpl }));
+      expect((await client.authorizations.authorize({ usdPriceCents: 200, tradeId: "trade-99" })).usdCents).toBe(200);
     }
+    expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(["/shop-api/v1/credit-authorizations", "/credits/credits/authorize"]);
+  });
+
+  it("refuses a request no credit-authorization route names", async () => {
+    await expect(wireFetch()("https://node.test/shop-api/v1/cart", { method: "GET" })).rejects.toThrow("GET /shop-api/v1/cart");
   });
 });

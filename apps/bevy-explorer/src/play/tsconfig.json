@@ -4,8 +4,6 @@
   // override checks. Sites type-checks what it imports from here with its own profile.
   "compilerOptions": {
     "paths": {
-      // The Shop and data modules this host shares with the web Shop, until they move to library/.
-      "@ui/*": ["../../../ui3/src/*"],
       // `dcl-validate-impl` is the seam the performance-mode build swaps; types resolve to the checking one.
       "dcl-validate-impl": ["../../../../library/web-core/validate/checked.ts"],
       "@web-core/*": ["../../../../library/web-core/*"],
@@ -60,6 +58,9 @@
     "noUnusedParameters": true,
     "allowUnreachableCode": true
   },
-  "include": ["."],
+  // library/shop's and library/web-core's tests, which this package runs (each library's own profile is its
+  // tsconfig.json), and the web Shop preview's iframe tests, which run under library/ui's Vitest, whose bound
+  // tsconfig.json leaves out apps/.
+  "include": [".", "../../../../library/shop/**/*.test.ts", "../../../../library/web-core/**/*.test.ts", "../../../../library/ui/apps/shop/preview/*.test.tsx"],
   "exclude": ["node_modules"]
 }

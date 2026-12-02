@@ -1,5 +1,5 @@
 {
-  "generatedBy": "ui3/src/shop/api/fixtures/generate.mjs",
+  "generatedBy": "apps/bevy-explorer/src/play/shop/api/fixtures/generate.mjs",
   "sources": [
     {
       "path": "services/catalyst/tests/fixtures/shop/credits-server@465e628bc/wire/credits-authorize.json",

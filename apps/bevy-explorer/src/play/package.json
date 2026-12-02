@@ -11,7 +11,7 @@
   "scripts": {
     "check:generated": "node scripts/check-generated.mts",
     "pretypecheck": "node scripts/check-generated.mts",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p ../../../../library/shop/tsconfig.json --noEmit && tsc -p ../../../../library/web-core/tsconfig.json --noEmit",
     "pretest": "node scripts/check-generated.mts",
     "test": "vitest run --project '!play-browser'",
     "test:browser": "vitest run --project play-browser"

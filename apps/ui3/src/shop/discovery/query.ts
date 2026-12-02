@@ -229,6 +229,8 @@ export function useInfiniteShopQuery<T, M = undefined>(
     if (p && (p.id !== id || p.base !== base)) {
       p.controller.abort();
       pending.current = null;
+      // the aborted read settles nothing, so the state it owned would stay loading if this key and first page return
+      setMore((m) => (m.id === p.id && m.base === p.base ? { ...m, loading: false } : m));
     }
   }, [id, base]);
   useEffect(() => () => pending.current?.controller.abort(), []);

@@ -104,6 +104,30 @@ describe("useInfiniteShopQuery's later pages", () => {
     await waitFor(() => expect(screen.getByTestId("items")).toHaveTextContent("item 1,item 2"));
   });
 
+  it("never stays loading when it comes back to a key whose page was abandoned in flight", async () => {
+    const stalled = deferred<{ items: string[]; total: number }>();
+    let stall = true;
+    const { result, rerender } = renderHook(
+      ({ grid }: { grid: string }) =>
+        useInfiniteShopQuery<string>([grid], async (skip) => {
+          if (skip > 0 && stall) return stalled.promise;
+          return { items: [`${grid} ${skip + 1}`], total: 2 };
+        }),
+      { initialProps: { grid: "grid left" } },
+    );
+    await waitFor(() => expect(result.current.hasNextPage).toBe(true));
+    act(() => result.current.fetchNextPage());
+    expect(result.current.isFetchingNextPage).toBe(true);
+    rerender({ grid: "grid right" });
+    await waitFor(() => expect(result.current.items).toEqual(["grid right 1"]));
+    rerender({ grid: "grid left" });
+    expect(result.current.items).toEqual(["grid left 1"]);
+    expect(result.current.isFetchingNextPage).toBe(false);
+    stall = false;
+    act(() => result.current.fetchNextPage());
+    await waitFor(() => expect(result.current.items).toEqual(["grid left 1", "grid left 2"]));
+  });
+
   it("drops the later pages when the first page is read again", async () => {
     let reads = 0;
     const { result } = renderHook(() =>

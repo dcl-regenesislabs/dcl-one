@@ -230,7 +230,8 @@ mod tests {
         let (unrelated, before) = open(&pool).await;
         tokio::time::sleep(Duration::from_millis(800)).await;
         let any = read_horizon(&pool, Scope::AnyTransaction).await.unwrap();
-        assert_eq!(any.ms, before - 1, "{any:?} from {before}");
+        // any transaction counts, an autovacuum worker's too, so an older one may hold it further back
+        assert!(any.ms < before, "{any:?} from {before}");
         assert!(any.lag_ms >= 750, "{any:?}");
         assert!(!any.clamped);
         let writers = read_horizon(&pool, scope(60)).await.unwrap();

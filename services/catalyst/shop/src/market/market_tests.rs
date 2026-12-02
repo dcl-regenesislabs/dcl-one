@@ -4210,11 +4210,11 @@ async fn a_read_verifies_only_the_trades_its_branches_take() {
         build_shop_listings_sql, build_unified_items_sql, build_unified_listings_sql,
         parse_legacy_filters, parse_shop_filters, parse_unified_filters,
     };
-    let Some(state) = state_with_db(Settings::for_tests()).await else {
+    // A database of its own: the cursors this test publishes and the rows it reads are no other test's.
+    let Some(own) = super::tests::support::OwnDb::create("trades_read_by").await else {
         return;
     };
-    let pool = state.pool.clone();
-    let _mirror = MIRROR_STATE_LOCK.lock().await;
+    let pool = own.pool.clone();
     super::trade_events::tests::publish_cursors(&pool).await;
     super::owned_items::test_support::publish(
         &pool,
@@ -4294,9 +4294,10 @@ async fn a_read_verifies_only_the_trades_its_branches_take() {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
     };
+    // One clock for every statement, so the two reads of a pair decide on the same instant.
+    let clock = FeedClock::unbounded();
     let build = |kind: &str, params: &[(&str, &str)]| {
         let p = pairs(params);
-        let clock = FeedClock::unbounded();
         match kind {
             "items" => build_unified_items_sql(&parse_unified_filters(&p), rate, clock),
             "listings" => build_unified_listings_sql(&parse_unified_filters(&p), rate, clock),
@@ -4307,7 +4308,7 @@ async fn a_read_verifies_only_the_trades_its_branches_take() {
         }
     };
     let rows = async |b: super::catalog::Builder| -> Vec<Value> {
-        let sql = format!("SELECT to_jsonb(q) - 'total' FROM ({}) q", b.sql);
+        let sql = format!("SELECT to_jsonb(q) FROM ({}) q", b.sql);
         sqlx::query_scalar_with(sqlx::AssertSqlSafe(sql), b.args)
             .fetch_all(&pool)
             .await
@@ -4351,13 +4352,8 @@ async fn a_read_verifies_only_the_trades_its_branches_take() {
         whole.sql = format!(
             "{head}t.effective_since <= $1 AND NOT EXISTS (SELECT 1 FROM shop.trade_cancellations{tail}"
         );
-        // Other tests write trades meanwhile: compare this test's contract's rows.
-        let ours = |rows: Vec<Value>| -> Vec<Value> {
-            rows.into_iter()
-                .filter(|r| r["contract_address"] == c.as_str())
-                .collect()
-        };
-        let (scoped, whole) = (ours(rows(scoped).await), ours(rows(whole).await));
+        // The complete ordered results, the total and an empty page's counted row included.
+        let (scoped, whole) = (rows(scoped).await, rows(whole).await);
         assert_eq!(scoped, whole, "{kind} {params:?}");
         for row in &whole {
             if let Some(id) = row["trade_id"].as_str() {
@@ -4372,15 +4368,7 @@ async fn a_read_verifies_only_the_trades_its_branches_take() {
         assert!(!seen.contains(id), "refused trade {id} was read");
     }
 
-    for id in listed.iter().chain(&refused) {
-        delete_trade(&pool, id).await;
-    }
-    sqlx::query("DELETE FROM shop.nft WHERE network = 'matic' AND contract_address = $1")
-        .bind(&c)
-        .execute(&pool)
-        .await
-        .unwrap();
-    cleanup_mirror(&pool, &[c]).await;
+    own.drop().await;
 }
 
 #[tokio::test]

@@ -63,6 +63,7 @@ pub struct JobReport {
     /// Passes completed, whatever their outcome: a periodic job counts one
     /// per run of its task, a hand-rolled loop through [`JobContext::pass_done`].
     pub passes: u64,
+    pub fleet_wide: bool,
 }
 
 #[derive(Default)]
@@ -71,6 +72,7 @@ struct Trace {
     last_error: Option<String>,
     state: Option<JobState>,
     passes: u64,
+    fleet_wide: bool,
 }
 
 /// Handed to the job body: its cancellation token and the trace it reports into.
@@ -288,7 +290,7 @@ impl Jobs {
         F: FnOnce(JobContext) -> Fut,
         Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
-        self.spawn_with_token(name, self.root.child_token(), body)
+        self.spawn_with_token(name, self.root.child_token(), false, body)
     }
 
     /// Like [`Jobs::spawn`], under `parent`: the job ends when the parent
@@ -303,13 +305,14 @@ impl Jobs {
         F: FnOnce(JobContext) -> Fut,
         Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
-        self.spawn_with_token(name, parent.cancel.child_token(), body)
+        self.spawn_with_token(name, parent.cancel.child_token(), false, body)
     }
 
     fn spawn_with_token<F, Fut>(
         &self,
         name: impl Into<String>,
         cancel: CancellationToken,
+        fleet_wide: bool,
         body: F,
     ) -> CancellationToken
     where
@@ -317,7 +320,10 @@ impl Jobs {
         Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
         let name = name.into();
-        let trace = Arc::new(Mutex::new(Trace::default()));
+        let trace = Arc::new(Mutex::new(Trace {
+            fleet_wide,
+            ..Trace::default()
+        }));
         let ctx = JobContext {
             cancel: cancel.clone(),
             trace: trace.clone(),
@@ -394,7 +400,7 @@ impl Jobs {
         let lease_name = name.clone();
         let leases = self.leases.clone();
         let fleet_jobs = self.fleet_jobs;
-        self.spawn(name, move |ctx| async move {
+        self.spawn_with_token(name, self.root.child_token(), true, move |ctx| async move {
             if !fleet_jobs {
                 ctx.set_state(Some(JobState::StoodDown));
                 ctx.progress("stood down: this process runs no fleet jobs");
@@ -524,7 +530,7 @@ impl Jobs {
         let log_name = name.clone();
         let cfg = self.periodic_cfg(cfg);
         let task = Arc::new(tokio::sync::Mutex::new(task));
-        self.spawn_with_token(name, parent.cancel.child_token(), move |ctx| {
+        self.spawn_with_token(name, parent.cancel.child_token(), false, move |ctx| {
             run_periodic(ctx, log_name, cfg, task)
         })
     }
@@ -573,6 +579,7 @@ impl Jobs {
                     progress: t.progress.clone(),
                     last_error: t.last_error.clone(),
                     passes: t.passes,
+                    fleet_wide: t.fleet_wide,
                 }
             })
             .collect()
@@ -796,6 +803,21 @@ struct Holding {
     _metric: instrumentation::HeldLease,
     lost: CancellationToken,
     acquisition: u64,
+    backend_pid: i32,
+    backend_started_at: Option<String>,
+    namespace_hash: i32,
+    name_hash: i32,
+}
+
+/// Sampled lease identity for diagnostics. It never authorizes work.
+#[derive(Debug, Clone)]
+pub struct LeaseObservation {
+    pub name: String,
+    pub acquisition: u64,
+    pub backend_pid: i32,
+    pub backend_started_at: Option<String>,
+    pub namespace_hash: i32,
+    pub name_hash: i32,
 }
 
 /// Whether `err` ended the session. A statement the database refused with
@@ -944,6 +966,22 @@ impl Leases {
         names
     }
 
+    /// Copies identities captured on acquisition without waiting for the lease session.
+    pub fn observations(&self) -> Vec<LeaseObservation> {
+        self.held
+            .lock()
+            .iter()
+            .map(|(name, holding)| LeaseObservation {
+                name: name.clone(),
+                acquisition: holding.acquisition,
+                backend_pid: holding.backend_pid,
+                backend_started_at: holding.backend_started_at.clone(),
+                namespace_hash: holding.namespace_hash,
+                name_hash: holding.name_hash,
+            })
+            .collect()
+    }
+
     /// The lease session, dropped (losing every lease) first if the keeper
     /// marked it stale.
     async fn session(&self) -> tokio::sync::MutexGuard<'_, Option<PgConnection>> {
@@ -1004,16 +1042,17 @@ impl Leases {
             *slot = Some(self.connect().await?);
         }
         let conn = slot.as_mut().expect("connected above");
-        let taken: Result<bool, sqlx::Error> = self
+        let taken: Result<(bool, i32, Option<String>, i32, i32), sqlx::Error> = self
             .bounded(
-                sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtext($1), hashtext($2))")
+                sqlx::query_as("SELECT pg_try_advisory_lock(hashtext($1), hashtext($2)), pg_backend_pid(), \
+                    (SELECT backend_start::text FROM pg_stat_activity WHERE pid = pg_backend_pid()), hashtext($1), hashtext($2)")
                     .bind(&self.settings.namespace)
                     .bind(name)
                     .fetch_one(&mut *conn),
             )
             .await;
         match taken {
-            Ok(true) => {
+            Ok((true, backend_pid, backend_started_at, namespace_hash, name_hash)) => {
                 let lost = CancellationToken::new();
                 let acquisition =
                     LEASE_ACQUISITIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -1023,6 +1062,10 @@ impl Leases {
                         _metric: instrumentation::HeldLease::new(),
                         lost: lost.clone(),
                         acquisition,
+                        backend_pid,
+                        backend_started_at,
+                        namespace_hash,
+                        name_hash,
                     },
                 );
                 Ok(Some(LeaseGuard {
@@ -1033,7 +1076,7 @@ impl Leases {
                     released: false,
                 }))
             }
-            Ok(false) => Ok(None),
+            Ok((false, _, _, _, _)) => Ok(None),
             Err(err) => {
                 *slot = None;
                 self.lose_all("the lease connection failed while acquiring");

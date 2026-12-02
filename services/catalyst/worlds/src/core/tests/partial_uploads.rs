@@ -648,6 +648,52 @@ async fn an_expired_upload_is_refused_and_reclaimed_by_the_cleanup() {
 }
 
 #[tokio::test]
+async fn cleanup_records_failure_without_advancing_the_last_success() {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let f = fixture_on_pool(
+        pool,
+        PersonalWorldsPolicy::disabled(),
+        None,
+        None,
+        test_settings(),
+        "",
+    )
+    .await;
+    let first = partial::delete_expired_uploads(&f.state).await;
+    assert_eq!(first.outcome, "success");
+    let before: (i64, chrono::NaiveDateTime) = sqlx::query_as(
+        "SELECT attempt, last_success_at FROM worlds.partial_upload_cleanup WHERE singleton",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "CREATE FUNCTION worlds.fail_cleanup_prune() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'cleanup prune fault'; END; $$; \
+         CREATE TRIGGER fail_cleanup_prune BEFORE DELETE ON worlds.partial_upload_rates \
+         FOR EACH STATEMENT EXECUTE FUNCTION worlds.fail_cleanup_prune()",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let failed = partial::delete_expired_uploads(&f.state).await;
+    assert_eq!(failed.outcome, "error");
+    let after: (i64, String, chrono::NaiveDateTime, chrono::NaiveDateTime) = sqlx::query_as(
+        "SELECT attempt, outcome, finished_at, last_success_at \
+         FROM worlds.partial_upload_cleanup WHERE singleton",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert!(after.0 > before.0);
+    assert_eq!(after.1, "error");
+    assert!(after.2 >= before.1);
+    assert_eq!(after.3, before.1);
+}
+
+#[tokio::test]
 async fn one_cleanup_run_reclaims_several_uploads() {
     let Some(f) = fixture().await else { return };
     let (world, owner) = owned(&f).await;

@@ -56,6 +56,30 @@ CREATE TABLE meta.schema_steps (
 
 -- ── content: entities, pointers, files ─────────────────────────────────────
 
+-- Operator intent survives process restarts. Only table creation seeds defaults.
+CREATE TABLE content.sync_control (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    paused boolean NOT NULL DEFAULT false,
+    revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0),
+    force_generation bigint NOT NULL DEFAULT 0 CHECK (force_generation >= 0),
+    updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', clock_timestamp())
+);
+INSERT INTO content.sync_control (singleton) VALUES (true);
+
+CREATE TABLE content.snapshot_control (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    requested_generation bigint NOT NULL DEFAULT 0 CHECK (requested_generation >= 0),
+    completed_generation bigint NOT NULL DEFAULT 0 CHECK (completed_generation >= 0 AND completed_generation <= requested_generation),
+    updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', clock_timestamp())
+);
+INSERT INTO content.snapshot_control (singleton) VALUES (true);
+
+CREATE TABLE content.deployment_cache_control (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    epoch bigint NOT NULL DEFAULT 0 CHECK (epoch >= 0)
+);
+INSERT INTO content.deployment_cache_control (singleton) VALUES (true);
+
 CREATE SEQUENCE content.deployments_id_seq
     AS integer START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;
 

@@ -190,7 +190,11 @@ async fn every_admin_api_route_is_403_without_a_valid_same_origin_cookie() {
 
     let cookie = session_cookie(&app, &signer).await;
     let (status, _, _) = send(&app, "GET", "/admin/api/jobs", &[("cookie", &cookie)], None).await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "authenticated but database unavailable"
+    );
     let (status, _, body) = send(
         &app,
         "GET",
@@ -208,7 +212,11 @@ async fn every_admin_api_route_is_403_without_a_valid_same_origin_cookie() {
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "authenticated but database unavailable"
+    );
 }
 
 #[tokio::test]
@@ -400,88 +408,114 @@ pub(super) async fn cleanup(pool: &PgPool, actor: &str) {
 
 #[tokio::test]
 async fn the_sync_controls_stay_open_while_writes_are_disabled_and_are_audited() {
-    let Some(pool) = crate::db::scratch::pool(4).await else {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let other = PgPool::connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let admin = PrivateKeySigner::random();
+    let actor = wallet(&admin);
+    let (app, _) = harness(pool.clone(), false, None, &actor).await;
+    let (replica, _) = harness(other.clone(), false, None, &actor).await;
+    let cookie = session_cookie(&app, &admin).await;
+    let replica_cookie = session_cookie(&replica, &admin).await;
+    let h = [("cookie", cookie.as_str())];
+    for path in OPEN_WHILE_WRITES_DISABLED {
+        assert!(path.starts_with("/admin/api/content/sync/"));
+    }
+    let (status, _, body) = send(&app, "POST", "/admin/api/content/sync/pause", &h, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["body"]["control"], "paused");
+    assert_eq!(body["body"]["workerConfiguredLocally"], false);
+    let (status, _, body) = send(
+        &replica,
+        "GET",
+        "/admin/api/sync",
+        &[("cookie", &replica_cookie)],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["body"]["control"], "paused");
+    for (action, desired) in [("resume", "run"), ("force", "run")] {
+        let (status, _, body) = send(
+            &app,
+            "POST",
+            &format!("/admin/api/content/sync/{action}"),
+            &h,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["body"]["control"], desired);
+    }
+    let rows = audit_rows(&pool, &actor).await;
+    assert_eq!(
+        rows.iter().map(|r| r.action.as_str()).collect::<Vec<_>>(),
+        ["sync.force", "sync.resume", "sync.pause"]
+    );
+    assert!(
+        rows.iter()
+            .all(|r| r.result == "ok" && r.detail["revision"].as_i64().is_some())
+    );
+    let intent = crate::content::operator_control::read_sync(&other)
+        .await
+        .unwrap();
+    assert!(!intent.paused);
+    assert_eq!(intent.force_generation, 1);
+    other.close().await;
+}
+
+#[tokio::test]
+async fn durable_controls_rollback_with_audit_and_refuse_missing_authority() {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
         return;
     };
     let admin = PrivateKeySigner::random();
     let actor = wallet(&admin);
-    let control = SyncControl::default();
-    let (app, _) = harness(pool.clone(), false, Some(control.clone()), &actor).await;
+    let (app, state) = harness(pool.clone(), true, None, &actor).await;
+    let app = app.merge(super::snapshots::router(state.clone(), None));
     let cookie = session_cookie(&app, &admin).await;
     let h = [("cookie", cookie.as_str())];
-
-    for path in OPEN_WHILE_WRITES_DISABLED {
-        assert!(path.starts_with("/admin/api/content/sync/"), "{path}");
-    }
-    let (status, _, body) = send(&app, "POST", "/admin/api/content/sync/pause", &h, None).await;
-    assert_eq!(
-        (status, body),
-        (
-            StatusCode::OK,
-            json!({ "ok": true, "status": 200, "body": { "control": "paused" } })
-        )
-    );
-    assert!(control.is_paused());
-    let (status, _, body) = send(&app, "GET", "/admin/api/sync", &h, None).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["body"]["control"], "paused");
-    assert_eq!(body["body"]["state"], "Bootstrapping");
-    assert_eq!(body["body"]["writesEnabled"], false);
-    let (status, _, body) = send(&app, "POST", "/admin/api/content/sync/resume", &h, None).await;
-    assert_eq!(
-        (status, body["body"]["control"].as_str()),
-        (StatusCode::OK, Some("run"))
-    );
-    assert!(!control.is_paused());
-    control.pause();
-    let (status, _, body) = send(&app, "POST", "/admin/api/content/sync/force", &h, None).await;
-    assert_eq!(
-        (status, body["body"]["forced"].as_bool()),
-        (StatusCode::OK, Some(true))
-    );
-    assert!(!control.is_paused());
-
-    let rows = audit_rows(&pool, &actor).await;
-    let actions: Vec<(&str, &str, &str)> = rows
-        .iter()
-        .map(|r| (r.domain.as_str(), r.action.as_str(), r.result.as_str()))
-        .collect();
-    assert_eq!(
-        actions,
-        vec![
-            ("content", "sync.force", "ok"),
-            ("content", "sync.resume", "ok"),
-            ("content", "sync.pause", "ok")
-        ],
-        "newest first"
-    );
-    assert!(
-        rows.iter()
-            .all(|r| r.target.is_none() && r.detail == json!({}))
-    );
-
-    // No sync worker attached: the old backend's 501, audited as an error.
-    let (app, _) = harness(pool.clone(), false, None, &actor).await;
-    let cookie = session_cookie(&app, &admin).await;
-    let (status, _, body) = send(
-        &app,
-        "POST",
+    state
+        .content
+        .deployments_cache
+        .insert("warm".into(), bytes::Bytes::from_static(b"old"));
+    sqlx::raw_sql("CREATE FUNCTION ops.refuse_control_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit unavailable'; END; $$; \
+        CREATE TRIGGER refuse_control_audit BEFORE INSERT ON ops.admin_audit FOR EACH ROW EXECUTE FUNCTION ops.refuse_control_audit();")
+        .execute(&pool).await.unwrap();
+    let paths = [
         "/admin/api/content/sync/pause",
-        &[("cookie", &cookie)],
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+        "/admin/api/content/snapshots/regenerate",
+        "/admin/api/content/flush-cache",
+    ];
+    for path in paths {
+        let (status, _, body) = send(&app, "POST", path, &h, None).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
+    }
+    use crate::content::operator_control;
     assert_eq!(
-        body["body"]["error"],
-        "sync pause not supported by this backend"
+        operator_control::read_sync(&pool).await.unwrap().revision,
+        0
     );
-    let newest = &audit_rows(&pool, &actor).await[0];
     assert_eq!(
-        (newest.action.as_str(), newest.result.as_str()),
-        ("sync.pause", "error")
+        operator_control::read_snapshot(&pool)
+            .await
+            .unwrap()
+            .requested_generation,
+        0
     );
-    cleanup(&pool, &actor).await;
+    assert_eq!(operator_control::read_cache_epoch(&pool).await.unwrap(), 0);
+    assert_eq!(state.content.deployments_cache.len(), 1);
+    assert!(audit_rows(&pool, &actor).await.is_empty());
+    sqlx::raw_sql("DROP TRIGGER refuse_control_audit ON ops.admin_audit; \
+        DELETE FROM content.sync_control; DELETE FROM content.snapshot_control; DELETE FROM content.deployment_cache_control;")
+        .execute(&pool).await.unwrap();
+    for path in paths {
+        let (status, _, _) = send(&app, "POST", path, &h, None).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+    }
 }
 
 #[tokio::test]
@@ -643,7 +677,9 @@ async fn gated_writes_answer_503_until_enabled_then_land_with_their_audit_row() 
         rows[0].detail,
         json!({ "scope": "one", "entityId": entity, "removed": 1 })
     );
-    assert_eq!(rows[1].detail, json!({ "entries": 1 }));
+    assert_eq!(rows[1].detail["entries"], 1);
+    assert_eq!(rows[1].detail["entriesScope"], "local");
+    assert!(rows[1].detail["epoch"].as_i64().is_some());
     cleanup(&pool, &actor).await;
 }
 
@@ -665,6 +701,10 @@ async fn the_reports_read_the_registry_the_caches_the_cursors_and_the_mirror_row
         Ok(())
     });
     tokio::task::yield_now().await;
+    let process_id = uuid::Uuid::new_v4();
+    super::fleet_jobs::publish(&pool, &state.jobs, process_id, "test-process<script>")
+        .await
+        .unwrap();
     let (status, _, body) = send(&app, "GET", "/admin/api/jobs", &h, None).await;
     assert_eq!(status, StatusCode::OK);
     let job = body["body"]["jobs"]
@@ -682,6 +722,35 @@ async fn the_reports_read_the_registry_the_caches_the_cursors_and_the_mirror_row
         ),
         (Some("running"), Some("ticking"), true, Some(1))
     );
+
+    assert_eq!(job["processId"], process_id.to_string());
+    assert_eq!(job["leaseObservation"], "not-leased");
+    sqlx::query("UPDATE ops.process_jobs SET sampled_at=timezone('UTC', clock_timestamp())-interval '31 seconds' WHERE process_id=$1")
+        .bind(process_id).execute(&pool).await.unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/admin/content")
+                .header(header::HOST, HOST)
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), 4 << 20)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains(&process_id.to_string()));
+    assert!(html.contains("test-process&lt;script&gt;"));
+    assert!(html.contains("stale"));
+    assert!(html.contains("not-leased"));
 
     state.content.denylist.add("bafy-denied");
     let (status, _, body) = send(&app, "GET", "/admin/api/cache", &h, None).await;
@@ -806,4 +875,64 @@ async fn the_reports_read_the_registry_the_caches_the_cursors_and_the_mirror_row
         .unwrap_err();
     assert!(err.to_string().contains("unknown domain"), "{err}");
     cleanup(&pool, &actor).await;
+}
+
+mod lost_commit {
+    include!(concat!(
+        env!("DCL_ONE_ROOT"),
+        "/services/catalyst/tests/support/lost_commit.rs"
+    ));
+}
+
+#[tokio::test]
+async fn control_lock_timeout_rolls_back_but_lost_commit_ack_reports_unknown() {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let actor = "0x00000000000000000000000000000000000000aa";
+    let (app, state) = harness(pool.clone(), false, None, actor).await;
+    let cookie = minted_cookie(&state, actor);
+    let h = [("cookie", cookie.as_str())];
+    let mut locked = pool.begin().await.unwrap();
+    sqlx::query("UPDATE content.sync_control SET paused = false WHERE singleton")
+        .execute(&mut *locked)
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    let (status, _, body) = send(&app, "POST", "/admin/api/content/sync/pause", &h, None).await;
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["body"]["outcome"], "not-committed");
+    locked.rollback().await.unwrap();
+    assert_eq!(
+        crate::content::operator_control::read_sync(&pool)
+            .await
+            .unwrap()
+            .revision,
+        0
+    );
+    assert!(audit_rows(&pool, actor).await.is_empty());
+
+    let proxy = lost_commit::LostCommitProxy::start(&pool).await;
+    let (app, state) = harness(proxy.pool.clone(), false, None, actor).await;
+    let cookie = minted_cookie(&state, actor);
+    proxy.lose_next_commit();
+    let (status, _, body) = send(
+        &app,
+        "POST",
+        "/admin/api/content/sync/pause",
+        &[("cookie", cookie.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["body"]["outcome"], "unknown");
+    assert_eq!(body["body"]["statusPath"], "/admin/api/sync");
+    assert_eq!(proxy.dropped_commits(), 1);
+    let intent = crate::content::operator_control::read_sync(&pool)
+        .await
+        .unwrap();
+    assert!(intent.paused);
+    assert_eq!(intent.revision, 1);
+    assert_eq!(audit_rows(&pool, actor).await.len(), 1);
 }

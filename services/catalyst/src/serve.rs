@@ -242,6 +242,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         tracing::info!("FLEET_JOBS_ENABLED=false: fleet jobs stand down in this process");
     }
     let jobs = Arc::new(crate::settings::jobs_from_config(&config, &pool));
+    ops::admin::fleet_jobs::spawn(&jobs, pool.clone());
+    content::operator_control::spawn_cache_refresh(&jobs, content.clone());
     // Every process mirrors the sync leader's state from the database into its
     // own SyncStatus; the leader (the process holding the `sync` lease) writes it.
     content::sync::status_mirror::spawn_mirror(&jobs, pool.clone(), sync_status.clone());
@@ -249,7 +251,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     // The snapshot generator: the time-windowed files /snapshots lists, so
     // another catalyst can name this node in its SYNC_SOURCE. With the sync
     // worker attached it waits for Syncing; SNAPSHOT_GENERATION_INTERVAL_HOURS=0
-    // turns it off (the console's regenerate then answers 501).
+    // turns the local worker off; fleet regeneration requests can still be queued.
     let snapshot_gen = content::snapshot_gen::Settings::from_hours(
         config.content.snapshot_generation_interval_hours,
     )
@@ -1402,8 +1404,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         );
     }
 
-    // The orchestrator's pause/resume/force handle goes to the operator
-    // console; without a sync worker its controls answer 501.
+    // The local sync observation goes to the operator console; durable controls
+    // remain available even when this process runs no worker.
     let sync_control = match &sync_settings {
         Some(settings) => Some(
             worker::start(

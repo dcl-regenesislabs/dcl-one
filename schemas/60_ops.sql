@@ -33,6 +33,16 @@
 CREATE SCHEMA credits;
 CREATE SCHEMA ops;
 
+-- Each serve replaces its diagnostic snapshot as a unit. This is not job authority.
+CREATE TABLE ops.process_jobs (
+    process_id uuid PRIMARY KEY,
+    process_label text NOT NULL CHECK (length(process_label) <= 256),
+    sampled_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', clock_timestamp()),
+    jobs jsonb NOT NULL CHECK (jsonb_typeof(jobs) = 'array' AND jsonb_array_length(jobs) <= 512 AND octet_length(jobs::text) <= 4194304),
+    truncated boolean NOT NULL DEFAULT false
+);
+CREATE INDEX process_jobs_sampled_at_idx ON ops.process_jobs (sampled_at);
+
 -- ══════════════════════════════════════════════════════════════════════════
 -- credits
 -- ══════════════════════════════════════════════════════════════════════════

@@ -121,6 +121,85 @@ node that accepted it. A new deployment or a replay of that manifest fails
 validation. The `content_sync_manifest_rejections_total` counter reports peer
 rejections with the reason `declaration_limit` or `invalid_cid`.
 
+## Fleet operator controls and job observations
+
+Workload: low-rate operator edits; one keyed sync-control read before a new peer
+fetch or snapshot pass and while waiting (one-second poll); one keyed cache-epoch
+read per process on a non-leased one-second tick, including API-only replicas; the existing 15-second snapshot tick reads its
+pending generation. Production rates and latency are unmeasured. Content owns
+`content.sync_control`, `content.snapshot_control` and
+`content.deployment_cache_control`, each a typed singleton with a primary key.
+The operator console updates them through passed transactions, committing the
+`ops.admin_audit` record atomically. Bootstrap seeds only newly created tables;
+neither restart nor repeated migration resets intent. Missing authority fails
+closed for controlled work; cache refresh errors preserve the last observation.
+Authority reads and operator edits use local two-second statement, one-second lock
+and three-second idle-transaction timeouts under a three-second client deadline.
+A lost COMMIT result is reported as unknown, with a status endpoint for reconciliation.
+The TS importer does not read or write these control tables.
+
+Sync revision changes serialize on the singleton; force increments its generation
+and resumes. Fresh reads admit new work; already-admitted external work may
+finish, including the remaining queued downloads of an admitted snapshot pass.
+A snapshot pass acknowledges only its captured generation after success,
+using the active lease session when leased. Failed/cancelled work does not consume
+requests. Pending requests, including later requests, respect a failed pass or acknowledgment's
+15-minute cooldown (or its shorter configured interval); that local cooldown
+resets on generator restart. A pause stops a sync stream cleanly and retains an
+incomplete bootstrap phase without failure reporting or retry-delay growth.
+Cache keys carry the monotonically observed process epoch, so a late fill under
+an old epoch cannot populate a new epoch. A local flush observes its commit at
+once; remote observation has a healthy target of at most five seconds. Cache
+hits require no SQL. Data caches keep their existing five-second TTL and bounds.
+Authenticated sync and snapshot controls remain emergency exceptions to
+OPS_WRITES_ENABLED, including durable fleet edits from a writes-off API replica;
+cache flush and operator data edits remain gated.
+
+The root operator plane owns `ops.process_jobs`: one UUID incarnation key, process
+label, database sample time, truncation marker and one JSONB job snapshot replaced
+as a unit. This document contains diagnostics only, never independently mutable
+control authority. Each serve publishes every five seconds even with fleet jobs
+disabled. The snapshot holds at most 512 jobs, bounded text fields and 4 MiB;
+the sample-time index supports deletion of at most 128 rows older than 24 hours
+per publication. Reads consider at most 128 recent processes and return at most
+4,096 jobs, reporting truncation. Freshness expires after 30 seconds. Cost is
+O(processes × jobs) retained data and one small transaction per process per tick.
+
+Lease acquisition captures the PostgreSQL backend PID/start timestamp and exact
+two-integer advisory key hashes under the existing bounded lease operation.
+Admin reads compare these identities to `pg_locks` and `pg_stat_activity` in the
+current database. A missing/hidden identity is unknown, not permission; a stale
+job snapshot never becomes authoritative because its reported state says running.
+Both HTML and API use this reader and include durable sync intent, requested and
+completed snapshot generations, cache epoch and the Worlds cleanup singleton's
+attempt, start/finish, interval, outcome and last success. A pending generation
+requires an enabled, ready worker; accepting it does not prove one exists.
+The jobs API's rows are per process and job; database failure returns 503 and
+HTML reports unavailable, never zero or an empty fleet. No new
+connection pool or scheduler is introduced.
+
+Worlds owns `worlds.partial_upload_cleanup`, a typed singleton recording attempt
+generation, start/finish, runner interval, outcome and independent last success.
+There are O(1) writes per cleanup attempt, and a keyed read only on throttled
+upload paths through the transaction's existing connection. Database time drives
+the retry estimate; a finished attempt plus its interval informs the next retry
+even after failure, while success advances only on actual success. An older
+completion cannot overwrite a newer attempt's status. Missing/running observation
+uses a conservative full interval. A failed diagnostic SQL read preserves the
+429 with a conservative full configured expiry plus cleanup interval, without
+borrowing another connection. The optional read uses local SQL statement, lock
+and idle-transaction bounds so queued rollback and entity-session unlock can
+finish while a diagnostic table remains locked. The attempt generation is the stale-completion
+guard; the other timestamps and outcome are also shown by operator diagnostics.
+The estimate is not a guarantee of reclaim
+or an exact scheduler wake after manual runs/failover. Existing staging error and
+429 response contracts remain in place. The importer does not target this table.
+
+All new tables use the additive object pass; no reset or data rewrite is needed.
+Drain older serving binaries before relying on durable fleet controls. The
+[fleet operator decision](docs/adr/2026-12-01-fleet-operator-controls.md) states the
+authorization/completion boundary and rollout constraints.
+
 ## Worlds, persistent storage and scene hosting
 
 One worlds subsystem owns deployment/permission lookup, world/player storage

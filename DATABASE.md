@@ -1502,7 +1502,7 @@ Writers, all through `social.enqueue_profile_image_job`:
   one is served while its pictures are stored or the origin has them and queues nothing after
   that. It raises a queued job's priority and reopens a closed one. A `failed` one it reopens
   for one more attempt, and only an hour after it failed, twice as long after each further
-  failure (`failures`, up to about ten days);
+  failure (`failures`, up to about ten days; a job that closes starts the count again);
 - `catalyst profile-images-backfill`, priority 2: it pages `content.active_pointers` by `pointer`
   (its primary key) for `entity_type = 'profile'`, joined to `content.deployments` on
   `entity_id`. A profile that has a job keeps it, so the command can be stopped and run again.
@@ -1521,8 +1521,10 @@ The worker's statements:
 - per claim, one read of `content.deployments` by `entity_id` (`entity_type`,
   `deleter_deployment`, the first avatar of `entity_metadata`) with the keys of the entity's
   `content.content_files`, and per entity a read of its stored pictures, rows and blobs;
-- the reuse probe: `avatar_hash` over `profile_image_jobs_avatar_hash_idx` (drawn jobs only),
-  and for each match a count of its `social.profile_images` rows that are still `render` ones;
+- the reuse probe: the newest drawn jobs with the same `avatar_hash`, read in order from
+  `profile_image_jobs_avatar_hash_idx` (`(avatar_hash, updated_at DESC)`, drawn jobs only),
+  each checked for its two `social.profile_images` rows still being `render` ones; it stops at
+  the first four that pass, however many profiles wear the avatar;
 - store and close: both `social.profile_images` rows and the job's status in one transaction,
   under the blob store's shared lock (`gc::store_for_row`);
 - a failure: one update of the run's jobs, which gives them back or counts the attempt and

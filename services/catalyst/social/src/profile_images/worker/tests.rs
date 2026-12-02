@@ -521,6 +521,14 @@ async fn a_job_claimed_past_its_attempts_with_no_outcome_fails_undrawn() {
     drain(&f, 2).await;
     assert_eq!(status(&f.pool, &lost).await, "done");
     assert_eq!(*f.stub.runs.lock(), vec![vec![lost.clone()]]);
+    // Drawn after all: a later failure is a first failure again.
+    let failures: i32 =
+        sqlx::query_scalar("SELECT failures FROM social.profile_image_jobs WHERE entity_id = $1")
+            .bind(&lost)
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    assert_eq!(failures, 0);
 }
 
 #[tokio::test]

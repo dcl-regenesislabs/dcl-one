@@ -191,7 +191,8 @@ pub async fn due_shared(pool: &PgPool, now: NaiveDateTime, limit: i64) -> Result
 }
 
 /// Closes the job a worker holds under `claim`, on the connection that
-/// stored its pictures. `false`: the claim no longer holds the job (its
+/// stored its pictures. A job that closes has not failed: its count of
+/// failures starts again. `false`: the claim no longer holds the job (its
 /// lease ran out and another worker took it), and nothing changed.
 pub async fn close(
     conn: &mut PgConnection,
@@ -203,7 +204,8 @@ pub async fn close(
 ) -> Result<bool, sqlx::Error> {
     let done = sqlx::query(
         "UPDATE social.profile_image_jobs \
-         SET status = $3, avatar_hash = COALESCE($4, avatar_hash), last_error = NULL, updated_at = $5 \
+         SET status = $3, avatar_hash = COALESCE($4, avatar_hash), last_error = NULL, \
+             failures = 0, updated_at = $5 \
          WHERE entity_id = $1 AND status = 'rendering' AND claim = $2",
     )
     .bind(entity)

@@ -120,9 +120,11 @@ pub enum Change {
     OpenRejected,
 }
 
-/// Why a request is refused.
+/// Why the table refuses a request, which [`crate::curation::writes`] turns
+/// into a status and upstream's words. It is not [`crate::http::Refusal`],
+/// which names the status a refusal answers with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Refusal {
+pub enum TransitionRefusal {
     /// 403: only the committee changes a status.
     StatusIsCommittees,
     /// 403: only the committee assigns.
@@ -150,11 +152,11 @@ pub fn decide(
     from: Option<Status>,
     request: Request,
     actor: Actor,
-) -> Result<Change, Refusal> {
+) -> Result<Change, TransitionRefusal> {
     let creator = actor == Actor::Creator;
     let verdict = matches!(request, Request::Reject | Request::Reopen);
     if verdict != (actor == Actor::Validator) || (verdict && curation == Curation::Item) {
-        return Err(Refusal::VerdictOnly);
+        return Err(TransitionRefusal::VerdictOnly);
     }
     let item_status = matches!(
         (curation, request),
@@ -167,7 +169,7 @@ pub fn decide(
         )
     );
     if actor == Actor::Operator && !item_status {
-        return Err(Refusal::ItemStatusOnly);
+        return Err(TransitionRefusal::ItemStatusOnly);
     }
     match (curation, request) {
         (_, Request::Reject) => match from {
@@ -176,42 +178,48 @@ pub fn decide(
                 status: Some(Status::Rejected),
                 assignee: false,
             }),
-            Some(_) => Err(Refusal::Decided),
+            Some(_) => Err(TransitionRefusal::Decided),
         },
         (_, Request::Reopen) if from == Some(Status::Rejected) => {
             Ok(Change::Open { assignee: false })
         }
-        (_, Request::Reopen) => Err(Refusal::Decided),
+        (_, Request::Reopen) => Err(TransitionRefusal::Decided),
         (_, Request::Update { assignee: true, .. }) if creator => {
-            Err(Refusal::AssigneeIsCommittees)
+            Err(TransitionRefusal::AssigneeIsCommittees)
         }
-        (Curation::Item, Request::Update { assignee: true, .. }) => Err(Refusal::ItemAssignee),
+        (Curation::Item, Request::Update { assignee: true, .. }) => {
+            Err(TransitionRefusal::ItemAssignee)
+        }
         (
             Curation::Collection,
             Request::Update {
                 status: Some(_), ..
             },
-        ) if creator => Err(Refusal::StatusIsCommittees),
+        ) if creator => Err(TransitionRefusal::StatusIsCommittees),
         (
             Curation::Item,
             Request::Update {
                 status: Some(Status::Approved | Status::Rejected),
                 ..
             },
-        ) if creator => Err(Refusal::StatusIsCommittees),
-        (_, Request::Update { .. }) if from.is_none() => Err(Refusal::NoCuration),
+        ) if creator => Err(TransitionRefusal::StatusIsCommittees),
+        (_, Request::Update { .. }) if from.is_none() => Err(TransitionRefusal::NoCuration),
         (
             Curation::Item,
             Request::Update {
                 status: Some(Status::Pending),
                 ..
             },
-        ) if creator && from != Some(Status::Pending) => Err(Refusal::StatusIsCommittees),
+        ) if creator && from != Some(Status::Pending) => Err(TransitionRefusal::StatusIsCommittees),
         (_, Request::Update { status, assignee }) => Ok(Change::Update { status, assignee }),
-        (Curation::Item, Request::Open { .. }) if from.is_none() => Err(Refusal::NeverCurated),
-        (_, Request::Open { .. }) if from == Some(Status::Pending) => Err(Refusal::Ongoing),
+        (Curation::Item, Request::Open { .. }) if from.is_none() => {
+            Err(TransitionRefusal::NeverCurated)
+        }
+        (_, Request::Open { .. }) if from == Some(Status::Pending) => {
+            Err(TransitionRefusal::Ongoing)
+        }
         (Curation::Collection, Request::Open { assignee: true }) if creator => {
-            Err(Refusal::AssigneeIsCommittees)
+            Err(TransitionRefusal::AssigneeIsCommittees)
         }
         (Curation::Item, Request::Open { .. }) => Ok(Change::Open { assignee: false }),
         (Curation::Collection, Request::Open { assignee }) => Ok(Change::Open { assignee }),
@@ -223,8 +231,8 @@ pub(crate) mod tests {
     use super::*;
     use Actor::{Committee, Creator, Operator, Validator};
     use Curation::{Collection, Item};
-    use Refusal::*;
     use Status::{Approved, Pending, Rejected};
+    use TransitionRefusal::*;
 
     const FROM: [Option<Status>; 4] = [None, Some(Pending), Some(Approved), Some(Rejected)];
 
@@ -239,7 +247,7 @@ pub(crate) mod tests {
         from: Option<Status>,
         request: Request,
         actor: Actor,
-    ) -> Result<Change, Refusal> {
+    ) -> Result<Change, TransitionRefusal> {
         let decided = matches!(from, Some(Approved | Rejected));
         match (curation, request, actor) {
             (_, Request::Reject | Request::Reopen, Operator) => Err(VerdictOnly),

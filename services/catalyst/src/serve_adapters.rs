@@ -361,7 +361,7 @@ mod publication_refusal_tests {
         for (case, refusal, status) in [
             (
                 "a collection the node is publishing",
-                BuilderError::locked(Subject::Collection, "c1", "published"),
+                BuilderError::locked_subject(Subject::Collection, "c1", "published"),
                 423,
             ),
             (

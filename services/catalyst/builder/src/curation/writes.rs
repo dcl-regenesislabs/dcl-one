@@ -15,7 +15,7 @@ use super::rows::{
     self, CollectionCurationOpened, CollectionCurationOut, ItemCurationOpened, ItemCurationOut,
 };
 use super::slack::Notice;
-use super::transitions::{self, Actor, Change, Curation, Refusal, Request, Status};
+use super::transitions::{self, Actor, Change, Curation, Request, Status, TransitionRefusal};
 use crate::SharedState;
 use crate::access::{self, Curator, Operator};
 use crate::chain_state;
@@ -165,22 +165,26 @@ pub fn parse_open(curation: Option<&Value>) -> Result<Open, ApiError> {
     Ok(open)
 }
 
-fn refused(refusal: Refusal, id: Uuid) -> ApiError {
+fn refused(refusal: TransitionRefusal, id: Uuid) -> ApiError {
     let data = json!({ "id": id });
     match refusal {
-        Refusal::StatusIsCommittees => {
+        TransitionRefusal::StatusIsCommittees => {
             ApiError::forbidden("Only committee members can approve or reject a curation")
         }
-        Refusal::AssigneeIsCommittees => {
+        TransitionRefusal::AssigneeIsCommittees => {
             ApiError::forbidden("Only committee members can modify the assignee")
         }
-        Refusal::NoCuration => ApiError::not_found("Curation does not exist"),
-        Refusal::Ongoing => ApiError::bad_request("There is already an ongoing review request"),
-        Refusal::NeverCurated => ApiError::bad_request(
+        TransitionRefusal::NoCuration => ApiError::not_found("Curation does not exist"),
+        TransitionRefusal::Ongoing => {
+            ApiError::bad_request("There is already an ongoing review request")
+        }
+        TransitionRefusal::NeverCurated => ApiError::bad_request(
             "Item curations can't be created for items that weren't curated before",
         ),
-        Refusal::ItemAssignee => return invalid_schema(),
-        Refusal::VerdictOnly | Refusal::Decided | Refusal::ItemStatusOnly => {
+        TransitionRefusal::ItemAssignee => return invalid_schema(),
+        TransitionRefusal::VerdictOnly
+        | TransitionRefusal::Decided
+        | TransitionRefusal::ItemStatusOnly => {
             return ApiError::internal(format!("a curation request refused as {refusal:?}"));
         }
     }
@@ -200,10 +204,10 @@ fn actor(curator: &Curator) -> Actor {
 /// The refusals the decision before the transaction leaves to the one
 /// inside it: a move the committee alone makes, which the caller may still
 /// be admitted for once the locked rows name the status to decide from.
-fn settled_in_the_transaction(refusal: Refusal) -> bool {
+fn settled_in_the_transaction(refusal: TransitionRefusal) -> bool {
     matches!(
         refusal,
-        Refusal::StatusIsCommittees | Refusal::AssigneeIsCommittees
+        TransitionRefusal::StatusIsCommittees | TransitionRefusal::AssigneeIsCommittees
     )
 }
 
@@ -215,7 +219,7 @@ async fn admitted(
     request: Request,
 ) -> Result<Curator, ApiError> {
     match transitions::decide(curation, from, request, actor(&curator)) {
-        Err(Refusal::StatusIsCommittees | Refusal::AssigneeIsCommittees) => {
+        Err(TransitionRefusal::StatusIsCommittees | TransitionRefusal::AssigneeIsCommittees) => {
             let curator = access::as_committee(state, curator).await?;
             Ok(curator)
         }
@@ -402,7 +406,7 @@ pub async fn update_collection(
     let from = newest_status(state, &curator).await?;
     let id = curator.collection();
     if let Err(refusal) = transitions::decide(Curation::Collection, from, request, actor(&curator))
-        && refusal != Refusal::NoCuration
+        && refusal != TransitionRefusal::NoCuration
         && !settled_in_the_transaction(refusal)
     {
         return Err(refused(refusal, id));
@@ -422,7 +426,7 @@ pub async fn update_collection(
     unassignable(state, assignee_of, id).await?;
     transitions::decide(Curation::Collection, from, request, actor(&curator))
         .map_err(|r| refused(r, id))?;
-    let previous = previous.ok_or_else(|| refused(Refusal::NoCuration, id))?;
+    let previous = previous.ok_or_else(|| refused(TransitionRefusal::NoCuration, id))?;
     let decision = match update.status {
         Some(status @ (Status::Approved | Status::Rejected)) => {
             Some((status, classify(&mut tx, &previous, status, &update).await?))
@@ -733,12 +737,12 @@ pub async fn update_item(
         transitions::decide(Curation::Item, from, request, actor(&curator))
             .map_err(|r| refused(r, item))?
     else {
-        return Err(refused(Refusal::NoCuration, item));
+        return Err(refused(TransitionRefusal::NoCuration, item));
     };
     if approved && update.content_hash.is_none() {
         return Err(approval_names_content(item));
     }
-    let previous = previous.ok_or_else(|| refused(Refusal::NoCuration, item))?;
+    let previous = previous.ok_or_else(|| refused(TransitionRefusal::NoCuration, item))?;
     let approves = update.content_hash.as_deref().filter(|_| approved);
     let (updated, hash) = set_item_curation(
         &mut tx,
@@ -844,7 +848,7 @@ pub async fn operate_items(
         } = transitions::decide(Curation::Item, from, request, Actor::Operator)
             .map_err(|r| refused(r, *item))?
         else {
-            return Err(refused(Refusal::ItemStatusOnly, *item));
+            return Err(refused(TransitionRefusal::ItemStatusOnly, *item));
         };
         let reviewed = match (approves, named.get(item)) {
             (true, None) => return Err(approval_names_content(*item)),

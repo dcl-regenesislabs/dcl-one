@@ -23,7 +23,7 @@ use super::support::{
     FakeCommittee, FakeRegistry, OWNER_KEY, address, call, on_chain, own_pool, registry_index,
 };
 use crate::curation::transitions::{
-    self, Actor, Change, Curation, Refusal, Request as Asked, Status,
+    self, Actor, Change, Curation, Request as Asked, Status, TransitionRefusal,
 };
 use crate::shared::signed_fetch::test_support::signer;
 
@@ -297,12 +297,16 @@ async fn audits(pool: &PgPool, target: Uuid) -> i64 {
     .unwrap()
 }
 
-fn refusal_status(refusal: Refusal) -> u16 {
+fn refusal_status(refusal: TransitionRefusal) -> u16 {
     match refusal {
-        Refusal::StatusIsCommittees | Refusal::AssigneeIsCommittees => 403,
-        Refusal::NoCuration => 404,
-        Refusal::Ongoing | Refusal::NeverCurated | Refusal::ItemAssignee => 400,
-        Refusal::VerdictOnly | Refusal::Decided | Refusal::ItemStatusOnly => {
+        TransitionRefusal::StatusIsCommittees | TransitionRefusal::AssigneeIsCommittees => 403,
+        TransitionRefusal::NoCuration => 404,
+        TransitionRefusal::Ongoing
+        | TransitionRefusal::NeverCurated
+        | TransitionRefusal::ItemAssignee => 400,
+        TransitionRefusal::VerdictOnly
+        | TransitionRefusal::Decided
+        | TransitionRefusal::ItemStatusOnly => {
             unreachable!("no curation route sends a verdict or an operator's request")
         }
     }
@@ -511,7 +515,7 @@ async fn the_operator_sets_an_item_status_only_as_the_table_gives_it_and_every_w
             .await
             .unwrap();
             match transitions::tests::expected(Curation::Item, from, request, Actor::Operator) {
-                Err(Refusal::NoCuration) => {
+                Err(TransitionRefusal::NoCuration) => {
                     if status != 404 || after != before || !audited.is_empty() {
                         failures.push(format!("{label}: {status} {answer} {after:?} {audited:?}"));
                     }

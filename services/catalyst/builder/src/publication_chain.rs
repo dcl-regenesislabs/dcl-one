@@ -245,10 +245,7 @@ fn unavailable(error: RpcError) -> ApiError {
 }
 
 fn another_recorded() -> ApiError {
-    ApiError::http(
-        409,
-        "Another transaction is already recorded for this publication",
-    )
+    ApiError::conflict("Another transaction is already recorded for this publication")
 }
 
 async fn pending(

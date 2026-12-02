@@ -133,7 +133,7 @@ pub async fn for_call(
     let stored = access::confirm_collection_manage(&mut conn, &view, &manage).await?;
     drop(conn);
     if stored.pending {
-        return Err(ApiError::locked(
+        return Err(ApiError::locked_subject(
             Subject::Collection,
             &id.to_string(),
             "published",

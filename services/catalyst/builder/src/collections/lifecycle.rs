@@ -146,7 +146,7 @@ pub async fn delete(state: &State, manage: &CollectionManage) -> Result<(), ApiE
         ));
     }
     if c.pending || c.locked {
-        return Err(ApiError::locked(
+        return Err(ApiError::locked_subject(
             Subject::Collection,
             &id.to_string(),
             "deleted",

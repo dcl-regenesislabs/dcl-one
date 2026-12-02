@@ -588,16 +588,18 @@ State, in every build:
   without `--since`; with it, the most it can be). A `/reload` starts the scene's ring again: the
   new scene's lines take later seqs, so the cursor still selects only them, but the lines the old
   scene wrote after the cursor are gone and `dropped` does not count them. `count` keeps the
-  newest lines (20, or all with `--since`). `--severity` is the least severity shown; a scene's
-  `console.log` is `info`, and both what a scene writes with `console.error` or throws
-  (`SceneError`) and what the engine reports about it (`SystemError`) are `error`, so `--severity
-  error` reads every failure of the scene; the plain form's level tells the two apart. `--client`
-  adds the engine's own warnings and errors from a ring of the last 1000 (never its info lines; a
-  line is cut at 4096 bytes and a credential in it is replaced). On the web a client line logged
-  while the ring is being read or written is not kept, and `dropped` counts it. Without `--since`, `--severity` or `--client` a line
-  reads `<seq> [<scene time>] <Level>: <text>` (`Log`, `SceneError`, `SystemError`); with any of
-  them `<seq> [scene] <severity> <text>` or `<seq> [client:<target>] <severity> <text>`. A text's
-  further lines are indented four spaces.
+  newest lines (20, or all with `--since`). `--client` adds the engine's own warnings and errors
+  from a ring of the last 1000 (never its info lines; a line is cut at 4096 bytes and a credential
+  in it is replaced). On the web a client line logged while the ring is being read or written is
+  not kept, and a read whose cursor it follows counts it in `dropped`. Every line reads
+  `<seq> [<time>] [scene] <severity> <text>` or `<seq> [<time>] [client:<target>] <severity>
+  <text>`, whatever the flags. A scene line's time is the scene's own clock, in seconds since it
+  started; a client line's is the engine's, in seconds since launch: the two clocks differ, and
+  the seq gives the order across them. A text's further lines are indented four spaces.
+  `--severity` is the least severity shown. A scene's lines are `info` (its `console.log`) or
+  `error` (what it writes with `console.error` or throws, and what the engine reports about it),
+  so `--severity error` reads every failure of the scene; the client's lines are `warn` or
+  `error`. So `trace`, `debug` and `info` show the same lines.
 - `/media_state`: the loaded video players and audio streams as JSON, the Media player debug
   section's reading. On the web each row also carries the source's reopen state:
   `retryAttempt` (reopens since its last 5 s of playback), `retryFailures` (failures since the

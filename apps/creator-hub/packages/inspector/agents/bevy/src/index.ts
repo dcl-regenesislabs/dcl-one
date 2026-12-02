@@ -208,25 +208,33 @@ async function reportSceneErrors(): Promise<void> {
   } catch {
     return; // no pinned scene yet / command failed — nothing to report
   }
-  // Each entry is `<seq> [<ts>] <Level>: <message>` after a header line; an engine
-  // without the log cursor leaves the seq out. SceneError = a scene-side throw the
-  // SDK caught and console.error'd (prefixed "ERROR "); SystemError = an engine-level
-  // failure. Report either — both mean the scene is broken.
+  // Each entry is `<seq> [<ts>] [scene] <severity> <message>` after a header line; a
+  // scene-side throw the SDK caught and console.error'd (prefixed "ERROR ") and an
+  // engine-level failure are both `error`, and both mean the scene is broken.
   for (const line of reply.split('\n')) {
-    const match = line.match(/^(?:\d+\s+)?(\[[\d.]+\]\s+(SceneError|SystemError):\s*(.*))$/);
-    if (!match) continue;
-    // keyed without the seq, so an entry reads the same from either engine
-    if (reportedErrors.has(match[1])) continue;
-    reportedErrors.add(match[1]);
+    const error = sceneError(line);
+    if (!error) continue;
+    if (reportedErrors.has(error.key)) continue;
+    reportedErrors.add(error.key);
     // Skip benign DEV WARNINGS: React (and react-ecs) log warnings via console.error,
     // so they arrive as SceneError entries (e.g. "ERROR Warning: Each child in a list
     // should have a unique key prop"). These aren't fatal — the scene keeps running —
     // so they must NOT trigger the "runtime error, can't run" toast + stop the scene.
     // A real error never carries the framework's "Warning:" tag.
-    const stripped = match[3].replace(/^ERROR\s+/, '').trim();
+    const stripped = error.message.replace(/^ERROR\s+/, '').trim();
     if (/^Warning:/i.test(stripped)) continue;
-    bus.postToPage({ kind: 'scene-error', message: cleanErrorMessage(match[3]) });
+    bus.postToPage({ kind: 'scene-error', message: cleanErrorMessage(error.message) });
   }
+}
+
+/** A scene error in a `/scene_logs` line, keyed on its seq. An engine without the log
+ * cursor writes `[<ts>] SceneError|SystemError: <message>` with no seq; that entry is
+ * keyed on the whole line. */
+function sceneError(line: string): { key: string; message: string } | undefined {
+  const entry = line.match(/^(\d+) \[[\d.]+\] \[scene\] error (.*)$/);
+  if (entry) return { key: entry[1], message: entry[2] };
+  const older = line.match(/^\[[\d.]+\]\s+(?:SceneError|SystemError):\s*(.*)$/);
+  return older ? { key: line, message: older[1] } : undefined;
 }
 
 /** Turn a raw log message into a short, single-line summary for the toast, or '' if

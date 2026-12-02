@@ -40,7 +40,10 @@ use dcl_component::proto_components::kernel::comms::rfc4;
 use dcl_types::{SceneLogLevel, SceneLogMessage};
 use history::ChatHistoryPlugin;
 use input_manager::{InputManager, InputPriority};
-use scene_runner::{renderer_context::RendererSceneContext, ContainingScene};
+use scene_runner::{
+    renderer_context::{RendererSceneContext, SceneLogLine},
+    ContainingScene,
+};
 use social::FriendshipEvent;
 use system_bridge::{ChatMessage, ChatReactionData, NativeUi, SystemApi};
 use ui_core::{
@@ -130,7 +133,7 @@ pub struct ChatBox {
     chat_log: RingBuffer<DisplayChatMessage>,
     pub active_tab: &'static str,
     active_chat_sink: Option<RingBufferReceiver<DisplayChatMessage>>,
-    active_log_sink: Option<(Entity, RingBufferReceiver<SceneLogMessage>)>,
+    active_log_sink: Option<(Entity, RingBufferReceiver<SceneLogLine>)>,
 }
 
 pub const BUTTON_SCALE: f32 = 6.0;
@@ -519,23 +522,23 @@ fn display_chat(
                             },
                         ));
                     }
-                    for message in backlog.into_iter() {
-                        msgs.push(make_log(&mut commands, message));
+                    for line in backlog.into_iter() {
+                        msgs.push(make_log(&mut commands, line.log));
                     }
                     commands.entity(entity).replace_children(&msgs);
                 }
 
                 if let Some((_, ref mut rec)) = chatbox.active_log_sink.as_mut() {
-                    while let Ok(log) = rec.try_recv() {
-                        let msg = make_log(&mut commands, log);
+                    while let Ok(line) = rec.try_recv() {
+                        let msg = make_log(&mut commands, line.log);
                         commands.entity(entity).add_child(msg);
                     }
                 }
             }
         } else if let Some((_, sink)) = chatbox.active_log_sink.as_mut() {
             let mut msgs = Vec::default();
-            while let Ok(message) = sink.try_recv() {
-                msgs.push(make_log(&mut commands, message));
+            while let Ok(line) = sink.try_recv() {
+                msgs.push(make_log(&mut commands, line.log));
             }
             commands.entity(entity).try_push_children(&msgs);
         }

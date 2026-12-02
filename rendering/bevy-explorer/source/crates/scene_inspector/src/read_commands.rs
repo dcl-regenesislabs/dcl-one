@@ -1,21 +1,24 @@
 use base64::{prelude::BASE64_STANDARD, Engine};
+use bevy::log::Level;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::Screenshot;
 use bevy::tasks::IoTaskPool;
 use bevy_console::ConsoleCommand;
 use common::frame::{self, Encoding, Scale};
 use console::{
-    log_ring::{self, LogLine, LogQuery, SceneLines, Severity, Source},
+    log_ring::{self, LogLine, LogQuery, SceneLines, Source},
     DoAddConsoleCommand, PendingConsoleResponses,
 };
 use dcl_component::{
     component_name_registry::InspectFn, ComponentNameRegistry, SceneComponentId, SceneEntityId,
 };
-use dcl_types::{interface::CrdtStore, SceneLogLevel, SceneLogMessage};
+use dcl_types::{interface::CrdtStore, SceneLogLevel};
 use ipfs::IpfsResource;
 use scene_runner::{
-    initialize_scene::SuperUserScene, renderer_context::RendererSceneContext,
-    update_world::material::VideoTextureOutput, ContainerEntity,
+    initialize_scene::SuperUserScene,
+    renderer_context::{RendererSceneContext, SceneLogLine},
+    update_world::material::VideoTextureOutput,
+    ContainerEntity,
 };
 use texture_camera::TextureCamera;
 
@@ -163,8 +166,7 @@ fn scene_target_cmd(
 
 /// Print the active scene's recent log lines from the log ring, oldest first, after a header
 /// `latestSeq=N dropped=N source=scene|scene+client`: pass a read's latestSeq as --since to get
-/// only newer lines. Without --since, --severity or --client each line reads `<seq> [<time>]
-/// <Level>: <text>`; with any of them `<seq> [scene]|[client:<target>] <severity> <text>`
+/// only newer lines. Each line reads `<seq> [<time>] [scene]|[client:<target>] <severity> <text>`
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/scene_logs")]
 struct SceneLogsCommand {
@@ -176,9 +178,10 @@ struct SceneLogsCommand {
     /// Only lines after this seq (a read's latestSeq)
     #[arg(long)]
     since: Option<u64>,
-    /// The least severity shown: trace, debug, info, warn or error
+    /// The least severity shown: trace, debug, info, warn or error. A scene's lines are info or
+    /// error and the client's warn or error, so trace, debug and info show the same lines
     #[arg(long)]
-    severity: Option<String>,
+    severity: Option<Level>,
     /// The client's warnings and errors too, as [client:<target>]
     #[arg(long)]
     client: bool,
@@ -200,19 +203,10 @@ fn scene_logs_cmd(
         } else {
             resolver.resolve()
         };
-        let min = match cmd.severity.as_deref().map(Severity::parse) {
-            None => Severity::Trace,
-            Some(Some(min)) => min,
-            Some(None) => {
-                input.reply_failed("--severity takes trace, debug, info, warn or error");
-                return;
-            }
-        };
         match target {
             Err(e) => input.reply_failed(e),
             Ok((_, ctx)) => {
-                let plain = cmd.since.is_none() && cmd.severity.is_none() && !cmd.client;
-                let (evicted, lines) = ctx.log_lines();
+                let (evicted, lines, _) = ctx.logs.read();
                 let scene = SceneLines {
                     evicted: evicted as u64,
                     lines: lines.into_iter().map(scene_log_line).collect(),
@@ -222,11 +216,11 @@ fn scene_logs_cmd(
                     &LogQuery {
                         client: cmd.client,
                         since: cmd.since,
-                        min,
+                        min: cmd.severity.unwrap_or(Level::TRACE),
                         count: cmd.count.or(cmd.since.is_none().then_some(20)),
                     },
                 );
-                input.reply_ok(page.render(plain));
+                input.reply_ok(page.render());
             }
         }
     }
@@ -234,21 +228,17 @@ fn scene_logs_cmd(
 
 /// A scene's line as `/scene_logs` shows it. A `SceneError` (what the scene wrote with
 /// `console.error`, or threw) is an error like a `SystemError`: a reader that asks for
-/// `--severity error` asks whether the scene failed, and the plain form's label tells the two
-/// apart. The stdout echo logs it at `warn` because there it is the client's own log, where a
-/// scene's mistake is not the client's error.
-fn scene_log_line((seq, log): (u64, SceneLogMessage)) -> LogLine {
-    let (severity, label) = match log.level {
-        SceneLogLevel::Log => (Severity::Info, "Log"),
-        SceneLogLevel::SceneError => (Severity::Error, "SceneError"),
-        SceneLogLevel::SystemError => (Severity::Error, "SystemError"),
-    };
+/// `--severity error` asks whether the scene failed. The stdout echo logs it at `warn` because
+/// there it is the client's own log, where a scene's mistake is not the client's error.
+fn scene_log_line(SceneLogLine { seq, log }: SceneLogLine) -> LogLine {
     LogLine {
         seq,
-        severity,
+        level: match log.level {
+            SceneLogLevel::Log => Level::INFO,
+            SceneLogLevel::SceneError | SceneLogLevel::SystemError => Level::ERROR,
+        },
         source: Source::Scene,
-        time: Some(log.timestamp),
-        label,
+        time: log.timestamp,
         text: log.message,
     }
 }

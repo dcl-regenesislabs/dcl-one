@@ -1390,7 +1390,7 @@ export class Explorer {
     return this.json<MediaRetryDelay>(ms === undefined ? '/media_retry_delay' : `/media_retry_delay ${ms}`)
   }
 
-  /** The target scene's last log lines, oldest first, without the header (`<seq> [<time>] <Level>: <text>`). */
+  /** The target scene's last log lines, oldest first, without the header (`<seq> [<time>] [scene] <severity> <text>`). */
   async sceneLogs(count = 20): Promise<string[]> {
     return (await this.sceneLogRead({ count })).lines
   }

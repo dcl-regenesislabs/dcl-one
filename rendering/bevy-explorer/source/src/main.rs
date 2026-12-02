@@ -73,7 +73,7 @@ fn main() {
                 .with_writer(non_blocking)
                 .with_ansi(false)
                 .and_then(PerfLogLayer::new(&BENCHMARK_LOG))
-                .and_then(LogRingLayer);
+                .and_then(LogRingLayer::new());
             #[cfg(feature = "performance-profiler")]
             let layer =
                 layer.and_then(webgpu_build::perf::profiled_scopes::profiled_scopes_layer());

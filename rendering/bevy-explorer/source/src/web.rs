@@ -1,6 +1,9 @@
 use bevy::{
     asset::WasmLoaderHandle,
-    log::{tracing_subscriber::Layer, BoxedLayer, Level, LogPlugin},
+    log::{
+        tracing_subscriber::{Layer, Registry},
+        BoxedLayer, Level, LogPlugin,
+    },
     prelude::*,
     render::{render_resource::PipelineCompilationHandler, renderer::RenderDevice},
     tasks::BoxedFuture,
@@ -603,22 +606,22 @@ pub fn engine_run(options: JsValue) -> Result<(), JsValue> {
             console_hook(info);
         }));
     }
-    let decentraland_app =
-        DecentralandApp::new(LogPlugin {
-            level: Level::INFO,
-            filter,
-            custom_layer: |_| {
-                // the benchmark log when the page streams it, then the client lines `/scene_logs` reads
-                let benchmark_log = perf_output::stream::log_sink().map(PerfLogLayer::new);
-                let layer = <Option<PerfLogLayer> as Layer<
-                    bevy::log::tracing_subscriber::Registry,
-                >>::and_then(benchmark_log, LogRingLayer);
-                // and in a `performance-profiler` build the scope profiler's layer
-                #[cfg(feature = "performance-profiler")]
-                let layer = layer.and_then(crate::perf::profiled_scopes::profiled_scopes_layer());
-                Some(Box::new(layer) as BoxedLayer)
-            },
-        });
+    let decentraland_app = DecentralandApp::new(LogPlugin {
+        level: Level::INFO,
+        filter,
+        custom_layer: |_| {
+            // the benchmark log when the page streams it, then the ring `/scene_logs` reads
+            let benchmark_log = perf_output::stream::log_sink().map(PerfLogLayer::new);
+            let layer = <Option<PerfLogLayer> as Layer<Registry>>::and_then(
+                benchmark_log,
+                LogRingLayer::new(),
+            );
+            // and in a `performance-profiler` build the scope profiler's layer
+            #[cfg(feature = "performance-profiler")]
+            let layer = layer.and_then(crate::perf::profiled_scopes::profiled_scopes_layer());
+            Some(Box::new(layer) as BoxedLayer)
+        },
+    });
 
     let decentraland_app_config = DecentralandAppConfig::new(
         decentraland_serialized_app_config(),

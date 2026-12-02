@@ -4,7 +4,7 @@ overrides:
   # @dcl/inspector asks for ^2.17.0; the scene keeps the version it was imported with.
   '@dcl/asset-packs': 2.15.3
   # @dcl/quests-client asks for the "latest" @dcl/sdk; this keeps it on the scene's version.
-  '@dcl/quests-client>@dcl/sdk': 7.33.1-45449076924.commit-76c9960
+  '@dcl/quests-client>@dcl/sdk': 7.27.1-33247605236.commit-732120a
 minimumReleaseAge: 1440
 allowBuilds:
   '@dcl/sdk-commands': false

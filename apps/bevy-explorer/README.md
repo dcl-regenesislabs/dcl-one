@@ -92,9 +92,9 @@ of the compiled engine's cache key, so that build recompiles the WASM.
 Crash reports: a desktop build names its Sentry project with `BEVY_SENTRY_DSN` (a repository
 variable; unset, the build sends no crash reports) and reports only for a user who accepted the
 terms before the run started. A panic goes out from the app with its stack; a native crash goes out
-as a minidump from a reporter process, the same binary run again. Both carry the session's tags
-(wallet, realm, parcel, session id, GPU), its last log lines as breadcrumbs and the session log's
-tail. With the `SENTRY_AUTH_TOKEN` secret and the `SENTRY_ORG` and `BEVY_SENTRY_PROJECT` variables,
+as a minidump from a reporter process, the same binary run again. Both carry the wallet as the
+Sentry user, the session's tags (realm, parcel, session id, GPU), its last log lines as breadcrumbs
+and the session log's tail. With the `SENTRY_AUTH_TOKEN` secret and the `SENTRY_ORG` and `BEVY_SENTRY_PROJECT` variables,
 the desktop workflow builds with line tables and uploads the binaries' debug files for
 symbolication. `/debug_crash_reporting` (the debug panel's "Crash reporting" section) shows whether
 the run reports and triggers a panic or a native crash to check a report with. The next run still

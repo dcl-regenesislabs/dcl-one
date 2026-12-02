@@ -198,9 +198,13 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.BEVY_SENTRY_PROJECT }}
+          # set here, so nothing the build wrote to $GITHUB_ENV or a .sentryclirc points the token
+          # elsewhere
+          SENTRY_URL: https://sentry.io/
         run: |-
           if [ -z "$SENTRY_AUTH_TOKEN" ]; then exit 0; fi
-          # the release binary, checked against its pinned digest: nothing else runs with the token
+          # the release binary, checked against its pinned digest rather than installed by a package
+          # manager
           if [ "$RUNNER_OS" = Windows ]; then
             asset=sentry-cli-Windows-x86_64.exe
             digest=50009f23c49d6e9ff7624204c7035855303b49c5e326708ee783c1fdf783ac83
@@ -212,8 +216,14 @@ jobs:
           curl -sSfL -o "$cli" "https://github.com/getsentry/sentry-cli/releases/download/3.8.2/$asset"
           echo "$digest  $cli" | sha256sum -c -
           chmod +x "$cli"
-          shopt -s nullglob
-          files=(target/release/{decentra-bevy,decentra-bevy-cef,dcl_deno_ipc}{,.exe} target/release/{decentra_bevy,decentra_bevy_cef,dcl_deno_ipc}.pdb)
+          # the binaries and, on Windows, their PDBs; a missing main binary fails the step, as the
+          # CLI accepts paths that do not exist
+          if [ "$RUNNER_OS" = Windows ]; then main=target/release/decentra-bevy.exe; else main=target/release/decentra-bevy; fi
+          [ -e "$main" ] || { echo "missing $main"; exit 1; }
+          files=()
+          for f in target/release/{decentra-bevy,decentra-bevy-cef,dcl_deno_ipc}{,.exe} target/release/{decentra_bevy,decentra_bevy_cef,dcl_deno_ipc}.pdb; do
+            if [ -e "$f" ]; then files+=("$f"); fi
+          done
           "$cli" debug-files upload "${files[@]}"
           if [ "$RUNNER_OS" = Linux ]; then
             for binary in target/release/{decentra-bevy,decentra-bevy-cef,dcl_deno_ipc}; do

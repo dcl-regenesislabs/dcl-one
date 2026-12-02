@@ -27,6 +27,9 @@ out loses it. The web Explorer reported only the trapped worker's error message.
   exception values and the log attachment. It removes the credentials it knows: comms access
   tokens, auth chain signatures and identity keys. Other secrets a log line might hold are not
   detected.
+- The log attachment has the home folder written `~`. A minidump is not scrubbed: it holds raw
+  stack memory, module paths (with the OS user name) and, on Linux, the process environment and
+  command line. The Sentry project keeps minidumps only as long as triage needs them.
 - The wallet address is the Sentry user id; the log attachment can hold other players' addresses.
   Reports go out only under the accepted terms, as the Segment events do. The SDK sends no IP address
   (`send_default_pii` off); the Sentry project should not store the connection's address either.

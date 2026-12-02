@@ -1,5 +1,5 @@
 //! A crash report the host can post once the engine no longer can: the engine keeps what an
-//! Explorer Error batch needs in a static snapshot, with the last log lines ([`RecentLogLayer`]),
+//! Explorer Error batch needs in a static snapshot, with the last log lines (`RecentLogLayer`),
 //! and [`crash_batch`] builds the request from them. On the web the page thread holds a wasm
 //! instance on the shared memory, so `src/web.rs` exposes it to boot.js's crash watchdog there.
 //! The trapped engine worker may hold any lock, and a blocking wait traps on the page thread, so
@@ -8,10 +8,12 @@
 use common::sync::MutexExt;
 use std::{collections::VecDeque, sync::Mutex};
 
+#[cfg(target_arch = "wasm32")]
 use bevy::log::{
     tracing::{Event, Subscriber},
     tracing_subscriber::{layer::Context, Layer},
 };
+#[cfg(target_arch = "wasm32")]
 use perf_output::{layer::event_text, scrub::credentials};
 
 use bevy::prelude::*;
@@ -74,15 +76,18 @@ pub fn refresh_crash_snapshot(
 }
 
 /// The most log text kept for a crash report; [`crash_batch`] sends the newest lines that fit.
+#[cfg(any(target_arch = "wasm32", test))]
 const RECENT_LOG_BYTES: usize = 24 * 1024;
 
-/// The last log lines, at most [`RECENT_LOG_BYTES`] of them, and their total length.
+/// The last log lines, at most `RECENT_LOG_BYTES` of them, and their total length.
 static RECENT_LOG: Mutex<(VecDeque<String>, usize)> = Mutex::new((VecDeque::new(), 0));
 
 /// Keeps the last log lines for a crash report, credentials removed. A line logged while another
 /// thread holds them is dropped rather than waited for.
+#[cfg(target_arch = "wasm32")]
 pub struct RecentLogLayer;
 
+#[cfg(target_arch = "wasm32")]
 impl<S: Subscriber> Layer<S> for RecentLogLayer {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         let (category, message) = event_text(event);
@@ -94,6 +99,7 @@ impl<S: Subscriber> Layer<S> for RecentLogLayer {
     }
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 fn keep_line((lines, bytes): &mut (VecDeque<String>, usize), line: String) {
     *bytes += line.len() + 1;
     lines.push_back(line);
@@ -114,28 +120,58 @@ fn recent_log() -> Vec<String> {
 }
 
 /// The Segment request for an Explorer Error, `(url, body)`, with the common fields as the engine
-/// last knew them and, after the message, the newest log lines that keep the item within
-/// Segment's size limit. None before the terms are accepted, or while the engine holds the
+/// last knew them and, after the message (cut to [`MAX_MESSAGE_BYTES`]), the newest log lines that
+/// keep the item within Segment's size limit. None before the terms are accepted, or while the engine holds the
 /// snapshot.
 pub fn crash_batch(message: &str, source: &str) -> Option<(String, String)> {
     let guard = SNAPSHOT.try_lock_ignore_poison()?;
     let snapshot = guard.as_ref().filter(|s| s.consent)?;
-    let message = format!("[{source}] {message}");
+    let mut message = format!("[{source}] {message}");
+    truncate(&mut message, MAX_MESSAGE_BYTES);
+    // what the item has room for once it carries the message alone: the newest lines whose
+    // escaped text fits there; an item over the limit is refused whole
+    let bare = crash_item(snapshot, &message)?;
+    let mut room = SEGMENT_EVENT_SIZE_LIMIT_BYTES.saturating_sub(bare.len() + escaped_len("\n\n"));
     let lines = recent_log();
-    // the newest lines that fit: an item over the limit is refused whole
-    let mut item = None;
-    for first in 0..=lines.len() {
-        let built = crash_item(snapshot, &with_log(&message, &lines[first..]))?;
-        let fits = built.len() <= SEGMENT_EVENT_SIZE_LIMIT_BYTES;
-        item = Some(built);
-        if fits {
+    let mut first = lines.len();
+    while first > 0 {
+        let cost = escaped_len(&lines[first - 1]) + escaped_len("\n");
+        if cost > room {
             break;
         }
+        room -= cost;
+        first -= 1;
     }
+    let item = if first < lines.len() {
+        crash_item(snapshot, &with_log(&message, &lines[first..]))
+            .filter(|item| item.len() <= SEGMENT_EVENT_SIZE_LIMIT_BYTES)
+            .unwrap_or(bare)
+    } else {
+        bare
+    };
     Some((
         SEGMENT_BATCH_URL.to_owned(),
-        batch_body(&snapshot.write_key, &[item?]),
+        batch_body(&snapshot.write_key, &[item]),
     ))
+}
+
+/// The most of the watchdog's message a crash report carries: its stack has no bound of its own.
+const MAX_MESSAGE_BYTES: usize = 8 * 1024;
+
+/// `text` cut to at most `max` bytes, at a character boundary.
+fn truncate(text: &mut String, max: usize) {
+    if text.len() > max {
+        let end = (0..=max)
+            .rev()
+            .find(|&i| text.is_char_boundary(i))
+            .unwrap_or(0);
+        text.truncate(end);
+    }
+}
+
+/// The length of `text` inside a JSON string.
+fn escaped_len(text: &str) -> usize {
+    serde_json::to_string(text).map_or(text.len(), |json| json.len() - 2)
 }
 
 /// The message, then the log lines after a blank line when there are any.
@@ -261,6 +297,14 @@ mod tests {
         assert!(message.starts_with("[panic] panicked at x\n\n"));
         assert!(message.ends_with("ERROR wgpu: lost\n"));
         assert!(message.len() < 4 * quoted.len());
+
+        // a message with no bound of its own is cut, and still leaves room for the newest line
+        let (_, body) = crash_batch(&"\"".repeat(40_000), "panic").unwrap();
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let item = &body["batch"][0];
+        assert!(item.to_string().len() <= SEGMENT_EVENT_SIZE_LIMIT_BYTES);
+        let message = item["properties"]["error_message"].as_str().unwrap();
+        assert!(message.ends_with("ERROR wgpu: lost\n"));
     }
 
     // The kept lines stay under the budget, dropping the oldest first.

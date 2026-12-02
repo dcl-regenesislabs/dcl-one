@@ -116,6 +116,8 @@ pub fn init(
     }
     let mut options = ClientOptions::default().add_integration(reporter);
     options.release = Some(release.into());
+    // until the session's tag says, after the arguments are parsed (`prepare`)
+    options.environment = Some(environment().into());
     // the machine's host name otherwise
     options.server_name = Some("decentra-bevy".into());
     options.before_send = Some(std::sync::Arc::new(|event| Some(prepare(event))));
@@ -186,7 +188,7 @@ fn attach_log_to_panics() {
 }
 
 /// The last [`LOG_TAIL_BYTES`] of the session log, with the credentials `credentials` knows
-/// removed.
+/// removed and the home folder written `~`.
 fn session_log_tail() -> Option<Attachment> {
     let log = PathBuf::from(std::env::var_os(SESSION_LOG_ENV)?);
     let mut file = std::fs::File::open(log).ok()?;
@@ -196,12 +198,22 @@ fn session_log_tail() -> Option<Attachment> {
     let mut buffer = Vec::new();
     file.read_to_end(&mut buffer).ok()?;
     let text = String::from_utf8_lossy(&buffer);
+    let text = credentials(&text);
+    // the user's name, in every path under their home folder
+    let text = match home_dir() {
+        Some(home) if !home.is_empty() => text.replace(&home, "~"),
+        _ => text.into_owned(),
+    };
     Some(Attachment {
-        buffer: credentials(&text).into_owned().into_bytes(),
+        buffer: text.into_bytes(),
         filename: "session.log".to_owned(),
         content_type: Some("text/plain".to_owned()),
         ..Default::default()
     })
+}
+
+fn home_dir() -> Option<String> {
+    std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).ok()
 }
 
 /// Every log line at info and above as a breadcrumb, credentials removed, kept for every thread's
@@ -419,7 +431,11 @@ fn stamp_crashed_session(
             let Some(path) = &marker.path else {
                 return;
             };
-            if let Err(e) = std::fs::write(path, json) {
+            // written whole beside it and renamed over it: a crash mid-write keeps the last stamp
+            let staged = path.with_extension("touch.tmp");
+            if let Err(e) =
+                std::fs::write(&staged, json).and_then(|()| std::fs::rename(&staged, path))
+            {
                 warn!("failed to stamp the crash marker {}: {e}", path.display());
             }
             marker.written = write;

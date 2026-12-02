@@ -80,7 +80,6 @@ pub mod nametag;
 #[cfg(feature = "explorer")]
 pub mod npc_dynamics;
 pub mod pause_hidden;
-pub mod picture;
 pub mod point_at_ik;
 #[cfg(feature = "explorer")]
 pub mod point_at_marker;
@@ -146,8 +145,8 @@ use scene_runner::{
 
 use crate::{
     animate::{
-        AvatarAnimPlayer, FrozenPose, StandingClip, StandingIdle, LOWER_BODY_BONES,
-        LOWER_BODY_MASK_GROUP,
+        AvatarAnimPlayer, FrozenPose, FrozenPoseFailed, StandingClip, StandingIdle,
+        LOWER_BODY_BONES, LOWER_BODY_MASK_GROUP,
     },
     material_cache::{bounds_bits, AvatarMaskKey, AvatarMatKey, BoundsBits},
 };
@@ -748,6 +747,9 @@ pub struct RetryRenderAvatar;
 pub struct AvatarLoadFailures {
     bodies: HashSet<WearableUrn>,
     wearables: HashSet<WearableUrn>,
+    /// the wearables, defaults too, whose fetch failed in the last pass over the avatar. A build
+    /// passes over them and the next change of the avatar asks again, so no fallback reads it
+    fetches: HashSet<WearableUrn>,
 }
 
 /// Whether a mesh of `model` glows while its avatar is hovered: a wearable opts out with
@@ -772,6 +774,16 @@ impl AvatarLoadFailures {
 
     fn wearable_failed(failures: Option<&Self>, urn: &WearableUrn) -> bool {
         failures.is_some_and(|failures| failures.wearables.contains(urn))
+    }
+
+    /// The bodies whose model failed, the wearables whose model failed and the wearables whose
+    /// fetch failed, each in order.
+    pub fn sorted(&self) -> [Vec<String>; 3] {
+        [&self.bodies, &self.wearables, &self.fetches].map(|urns| {
+            let mut urns: Vec<_> = urns.iter().map(ToString::to_string).collect();
+            urns.sort_unstable();
+            urns
+        })
     }
 }
 
@@ -811,6 +823,30 @@ fn record_avatar_failures(
             failures.bodies.extend(body);
             failures.wearables.extend(wearables);
             entity.insert((failures, RetryRenderAvatar));
+        });
+}
+
+/// Keeps, on the avatar on `avatar`, the wearables whose fetch failed in this pass. No rebuild
+/// follows: the build passes over them, and the next change of the avatar asks again.
+fn note_failed_fetches(
+    commands: &mut Commands,
+    avatar: Entity,
+    current: Option<&AvatarLoadFailures>,
+    fetches: HashSet<WearableUrn>,
+) {
+    let unchanged = match current {
+        Some(current) => current.fetches == fetches,
+        None => fetches.is_empty(),
+    };
+    if unchanged {
+        return;
+    }
+    commands
+        .entity(avatar)
+        .queue_silenced(move |mut entity: EntityWorldMut| {
+            let mut failures = entity.take::<AvatarLoadFailures>().unwrap_or_default();
+            failures.fetches = fetches;
+            entity.insert(failures);
         });
 }
 
@@ -954,6 +990,7 @@ fn update_render_avatar(
 
         // get wearables
         let mut all_loaded = true;
+        let mut failed_fetches = HashSet::new();
         let specified_wearables: Vec<_> = selection
             .shape
             .0
@@ -972,6 +1009,10 @@ fn update_render_avatar(
                     }
                     Err(other) => {
                         debug!("skipping failed wearable {wearable:?}: {other:?}");
+                        // absent or unfit for the body is the server's answer, not a failure
+                        if matches!(other, CollectibleError::Failed) {
+                            failed_fetches.insert(wearable);
+                        }
                         None
                     }
                 }
@@ -1001,11 +1042,15 @@ fn update_render_avatar(
                     // instead of a retry every frame
                     Err(other) => {
                         warn!("skipping failed default wearable {default:?}: {other:?}");
+                        if matches!(other, CollectibleError::Failed) {
+                            failed_fetches.insert(default.base().to_owned());
+                        }
                         None
                     }
                 }
             })
             .collect();
+        note_failed_fetches(&mut commands, entity, maybe_failures, failed_fetches);
 
         if !all_loaded {
             commands.entity(entity).try_insert(RetryRenderAvatar);
@@ -1258,17 +1303,77 @@ fn update_render_avatar(
     }
 }
 
-/// Whether a face wearable's texture or mask is still loading. A failed one does not hold the
-/// build: that face is drawn without it.
-fn face_images_loading<'a>(
+/// What the load states of the face textures and masks say.
+#[derive(Default, Debug, PartialEq)]
+struct FaceImages {
+    /// one is still loading: the build waits for it
+    loading: bool,
+    /// the paths of the ones that failed. A failed one does not hold the build: that face is
+    /// drawn without it
+    failed: Vec<String>,
+}
+
+fn face_images<'a>(
     wearables: impl IntoIterator<Item = &'a Wearable>,
     load_state: impl Fn(&Handle<Image>) -> Option<bevy::asset::LoadState>,
-) -> bool {
-    wearables
+) -> FaceImages {
+    let mut face = FaceImages::default();
+    for image in wearables
         .into_iter()
         .flat_map(|wearable| wearable.texture.iter().chain(&wearable.mask))
-        .any(|image| matches!(load_state(image), Some(bevy::asset::LoadState::Loading)))
+    {
+        match load_state(image) {
+            Some(bevy::asset::LoadState::Loading) => face.loading = true,
+            Some(bevy::asset::LoadState::Failed(_)) => face.failed.push(match image.path() {
+                Some(path) => path.to_string(),
+                None => format!("{:?}", image.id()),
+            }),
+            _ => (),
+        }
+    }
+    face
 }
+
+/// The textures a glTF names in a material: the ones a base mesh or a wearable's
+/// `StandardMaterial` can carry.
+fn material_textures(material: &StandardMaterial) -> impl Iterator<Item = &Handle<Image>> {
+    [
+        &material.base_color_texture,
+        &material.emissive_texture,
+        &material.metallic_roughness_texture,
+        &material.normal_map_texture,
+        &material.occlusion_texture,
+        &material.depth_map,
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// The paths of the textures in `handles` that failed to load, each once. A handle the asset
+/// server does not know (made in memory) has not failed. One still loading is not looked at:
+/// the build waits for the dependencies of its materials (`instance_is_really_ready`), the
+/// textures among them, so none is loading when it gets here, and a failed one passes that gate.
+fn failed_textures<'a>(
+    handles: impl IntoIterator<Item = &'a Handle<Image>>,
+    load_state: impl Fn(&Handle<Image>) -> Option<bevy::asset::LoadState>,
+) -> Vec<String> {
+    let mut seen = HashSet::new();
+    handles
+        .into_iter()
+        .filter(|handle| seen.insert(handle.id()))
+        .filter(|handle| matches!(load_state(handle), Some(bevy::asset::LoadState::Failed(_))))
+        .map(|handle| match handle.path() {
+            Some(path) => path.to_string(),
+            None => format!("{:?}", handle.id()),
+        })
+        .collect()
+}
+
+/// On a build that is drawn without images because they failed to load: their paths. They are
+/// the face textures and masks (`spawn_scenes`) and the textures of the materials of the meshes
+/// the avatar shows (`process_avatar`). A capture reads it to tell a complete avatar.
+#[derive(Component, Debug)]
+pub struct AvatarFailedImages(pub Vec<String>);
 
 #[derive(Component)]
 pub struct AvatarLoaded {
@@ -1402,12 +1507,12 @@ fn spawn_scenes(
 
         // the face's textures and masks too: the avatar on show stays until this one can draw its
         // eyes, eyebrows and mouth, instead of showing a bare face while they load
-        let face_loading = face_images_loading(
+        let face = face_images(
             def.wearables.iter().map(|(_, wearable)| wearable),
             |image| asset_server.get_load_state(image),
         );
 
-        if any_loading || face_loading {
+        if any_loading || face.loading {
             continue;
         }
 
@@ -1541,6 +1646,11 @@ fn spawn_scenes(
             });
 
         debug!("avatar files loaded");
+        if !face.failed.is_empty() {
+            commands
+                .entity(ent)
+                .try_insert(AvatarFailedImages(face.failed));
+        }
         commands.entity(ent).try_insert((
             AvatarLoaded {
                 body_instance,
@@ -1615,9 +1725,9 @@ fn process_avatar(
         previous_animator,
         mut reports,
         frozen_poses,
-        mut app_exit,
         asset_server,
         standing_idle,
+        mut failed_images,
     ): (
         Query<(&Name, &ChildOf)>,
         Query<(&Transform, &ChildOf)>,
@@ -1633,9 +1743,9 @@ fn process_avatar(
         >,
         EventWriter<AvatarLoadReport>,
         Query<(), With<FrozenPose>>,
-        EventWriter<AppExit>,
         Res<AssetServer>,
-        Option<Res<StandingIdle>>,
+        Res<StandingIdle>,
+        Query<&mut AvatarFailedImages>,
     ),
 ) {
     let started = bevy::platform::time::Instant::now();
@@ -1657,18 +1767,18 @@ fn process_avatar(
         }
 
         // a frozen avatar is built only once its standing clip is in: it is never photographed
-        // without the pose, and a clip that cannot load ends the run
+        // without the pose, and a clip that cannot load is recorded for the renderer to end the
+        // run on
+        let frozen = frozen_poses.contains(root_player_entity.parent());
         let mut frozen_clip = None;
-        if frozen_poses.contains(root_player_entity.parent()) {
-            match standing_idle
-                .as_deref()
-                .map_or(StandingClip::Loading, |idle| {
-                    idle.clip(&gltfs, &asset_server)
-                }) {
+        if frozen {
+            match standing_idle.clip(&gltfs, &asset_server) {
                 StandingClip::Loading => continue,
                 StandingClip::Ready(clip) => frozen_clip = Some(clip),
                 StandingClip::Failed(reason) => {
-                    animate::fail_frozen_pose(&mut app_exit, &def.body_shape, &reason);
+                    commands
+                        .entity(root_player_entity.parent())
+                        .try_insert(FrozenPoseFailed(reason));
                     continue;
                 }
             }
@@ -1689,6 +1799,10 @@ fn process_avatar(
         let mut instance_scene_materials = HashMap::new();
         let mut armature_node = None;
         let mut target_armature_entities = HashMap::new();
+        // the textures of each mesh's material, and the meshes the avatar does not show: the
+        // textures a picture of it needs
+        let mut mesh_textures: Vec<(Entity, Vec<Handle<Image>>)> = Vec::new();
+        let mut hidden_meshes = HashSet::new();
 
         // hide and colour the base model
         for scene_ent in scene_spawner.iter_instance_entities(loaded_avatar.body_instance) {
@@ -1721,14 +1835,17 @@ fn process_avatar(
                 commands.entity(scene_ent).try_insert(AvatarBodyMesh);
                 if def.hides.contains(&WearableCategory::BODY_SHAPE) {
                     commands.entity(scene_ent).try_insert(Visibility::Hidden);
+                    hidden_meshes.insert(scene_ent);
                 }
 
                 if name.contains("head") && def.hides.contains(&WearableCategory::HEAD) {
                     commands.entity(scene_ent).try_insert(Visibility::Hidden);
+                    hidden_meshes.insert(scene_ent);
                 }
 
                 if name.contains("hands") && def.hides.contains(&WearableCategory::HANDS) {
                     commands.entity(scene_ent).try_insert(Visibility::Hidden);
+                    hidden_meshes.insert(scene_ent);
                 }
 
                 upload_cpu_mesh(&mut meshes, h_mesh);
@@ -1759,6 +1876,7 @@ fn process_avatar(
                     .remove::<MeshMaterial3d<StandardMaterial>>();
 
                 if let Some(mat) = standard_materials.get(h_mat) {
+                    mesh_textures.push((scene_ent, material_textures(mat).cloned().collect()));
                     let instance_mat = instance_scene_materials
                         .entry(h_mat.clone_weak())
                         .or_insert_with(|| {
@@ -1807,6 +1925,7 @@ fn process_avatar(
             for (suffix, color, category, no_mask_means_ignore_color) in masks.into_iter() {
                 if parent_name.ends_with(suffix) {
                     *vis = Visibility::Hidden;
+                    hidden_meshes.insert(scene_ent);
 
                     if let Some((_, wearable)) =
                         def.wearables.iter().find(|(_, w)| w.category == category)
@@ -1876,6 +1995,7 @@ fn process_avatar(
                         // blended either way
                         set_hover_glows(&mut commands.entity(scene_ent), false);
                         *vis = Visibility::Inherited;
+                        hidden_meshes.remove(&scene_ent);
                     }
                 }
             }
@@ -1900,6 +2020,7 @@ fn process_avatar(
                         })
                     {
                         *vis = Visibility::Hidden;
+                        hidden_meshes.insert(scene_ent);
                     }
                 }
             }
@@ -1939,7 +2060,11 @@ fn process_avatar(
             }) {
                 let ix = graph.add_clip(clip, 1.0, graph.root);
                 clips.named.insert("Idle_Male".into(), (ix, 0.0));
-                transitions.play(&mut player, ix, Duration::from_secs_f32(0.2));
+                let playing = transitions.play(&mut player, ix, Duration::from_secs_f32(0.2));
+                if frozen {
+                    // held at its first frame: `animate` does not touch a frozen avatar
+                    playing.repeat().set_speed(0.0).seek_to(0.0);
+                }
             }
             let graph = graphs.add(graph);
             new_graph = Some(graph.clone());
@@ -2124,6 +2249,7 @@ fn process_avatar(
                         .remove::<MeshMaterial3d<StandardMaterial>>();
 
                     if let Some(mat) = standard_materials.get(h_mat) {
+                        mesh_textures.push((scene_ent, material_textures(mat).cloned().collect()));
                         let instance_mat = instance_scene_materials
                             .entry(h_mat.clone_weak())
                             .or_insert_with(|| {
@@ -2236,6 +2362,26 @@ fn process_avatar(
             "avatar processed, 1+{} models, {} textures. hides: {:?}, skin mats: {:?}, hair mats: {:?}, used mats: {:?}",
             wearable_models, wearable_texs, def.hides, loaded_avatar.skin_materials.len(), loaded_avatar.hair_materials.len(), instance_scene_materials.len()
         );
+
+        // the engine draws a material without a texture that failed to load: the build says so
+        // with the face images it was drawn without, for a capture to read
+        let failed = failed_textures(
+            mesh_textures
+                .iter()
+                .filter(|(mesh, _)| !hidden_meshes.contains(mesh))
+                .flat_map(|(_, textures)| textures),
+            |texture| asset_server.get_load_state(texture),
+        );
+        if !failed.is_empty() {
+            match failed_images.get_mut(avatar_ent) {
+                Ok(mut images) => images.0.extend(failed),
+                Err(_) => {
+                    commands
+                        .entity(avatar_ent)
+                        .try_insert(AvatarFailedImages(failed));
+                }
+            }
+        }
 
         commands
             .entity(avatar_ent)

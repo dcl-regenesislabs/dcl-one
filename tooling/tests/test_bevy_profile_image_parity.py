@@ -8,6 +8,7 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest import mock
 import zlib
 
 SPEC = importlib.util.spec_from_file_location(
@@ -107,6 +108,26 @@ class PngTest(unittest.TestCase):
         palette = struct.pack(">I", 6) + b"PLTE" + bytes((9, 8, 7, 1, 2, 3)) + struct.pack(">I", zlib.crc32(b"PLTE" + bytes((9, 8, 7, 1, 2, 3))))
         self.assertEqual(parity.decode_png(png(3, 1, [bytes((1, 0))], palette))[2], bytes((1, 2, 3, 255, 9, 8, 7, 255)))
 
+    def test_malformed_pictures_raise_value_error(self):
+        def chunk(name, body):
+            return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+
+        def png(header, data=b"\x00\x00", palette=b""):
+            return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + (chunk(b"PLTE", palette) if palette else b"")
+                    + chunk(b"IDAT", zlib.compress(data)) + chunk(b"IEND", b""))
+
+        def header(kind):
+            return struct.pack(">IIBBBBB", 1, 1, 8, kind, 0, 0, 0)
+
+        cases = {"colour type 1": png(header(1)), "colour type 5": png(header(5)), "colour type 7": png(header(7)),
+                 "palette index": png(header(3), b"\x00\x05", bytes((1, 2, 3))), "short header": png(b"\x00\x00\x00\x01"),
+                 "bad data": png(header(6), b"\x00")[:-30], "not zlib": b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header(6))
+                 + chunk(b"IDAT", b"garbage")}
+        for name, data in cases.items():
+            for alpha_only in (False, True):
+                with self.subTest(case=name, alpha_only=alpha_only), self.assertRaises(ValueError):
+                    parity.decode_png(data, alpha_only)
+
     def test_what_is_not_supported_is_refused(self):
         with self.assertRaises(ValueError):
             parity.decode_png(b"not a png at all")
@@ -144,7 +165,20 @@ class FitTest(unittest.TestCase):
                 self.assertAlmostEqual(fit["scale"], scale, delta=0.01)
                 self.assertAlmostEqual(fit["dx"], dx, delta=1.0)
                 self.assertAlmostEqual(fit["dy"], dy, delta=1.0)
+                self.assertAlmostEqual(fit["centre_dx"], (scale - 1) * 128 + dx, delta=1.0)
+                self.assertAlmostEqual(fit["centre_dy"], (scale - 1) * 128 + dy, delta=1.0)
                 self.assertGreater(fit["overlap_after"], 0.97)
+
+    def test_a_centred_render_that_is_small_has_no_centre_offset(self):
+        small = 1 / 1.04
+        _, _, reference = figure(FACE, 1)
+        w, h, source = figure(FACE, 4, small, (1 - small) * 128, (1 - small) * 128)
+        prod = parity.Silhouette.from_alpha(reference[3::4], *FACE)
+        fit = parity.best_fit(prod, parity.Silhouette.from_alpha(source[3::4], w, h, k=4), FACE)
+        self.assertAlmostEqual(fit["scale"], 1.04, delta=0.01)
+        self.assertLess(abs(fit["centre_dx"]), 1.0)
+        self.assertLess(abs(fit["centre_dy"]), 1.0)
+        self.assertGreater(abs(fit["dx"]), 4.0)  # the corner-anchored shift is what made this read as a shift
 
     def test_a_source_at_one_pixel_per_pixel_fits_too(self):
         prod, bevy = self.silhouettes(1.1, 5.0, 3.0, factor=1)
@@ -199,7 +233,8 @@ class ToleranceTest(unittest.TestCase):
 
     def entry(self):
         edges = {"partial_per_edge": 0.8, "colour_ratio": {"a": {"pixels": 30, "mean_alpha": 0.5, "colour_ratio": 0.8}}}
-        return {"fit": {"scale": 1.04, "dx": 1.0, "dy": -4.0, "overlap_before": 0.9, "overlap_after": 0.95},
+        return {"fit": {"scale": 1.04, "dx": 1.0, "dy": -4.0, "centre_dx": 1.0, "centre_dy": -4.0,
+                        "overlap_before": 0.9, "overlap_after": 0.95},
                 "edges": {"prod": {"partial_per_edge": 2.9, "colour_ratio": {}}, "bevy": edges, "bevy_encoding": "other"}}
 
     def test_nothing_is_checked_unless_stated(self):
@@ -210,6 +245,21 @@ class ToleranceTest(unittest.TestCase):
                               ("min_overlap_after", 0.99), ("max_edge_delta", 1.0), ("expect_encoding", "premultiplied")):
             with self.subTest(option=option):
                 self.assertEqual(len(parity.violations(self.entry(), self.limits(**{option: value}))), 1)
+
+    def test_the_offset_gate_reads_the_centre_offset(self):
+        entry = self.entry()
+        entry["fit"].update(dx=-9.0, dy=-9.0, centre_dx=0.5, centre_dy=-1.0)
+        self.assertEqual(parity.violations(entry, self.limits(max_offset=3)), [])
+        entry["fit"].update(centre_dx=5.0)
+        self.assertEqual(len(parity.violations(entry, self.limits(max_offset=3))), 1)
+
+    def test_an_edge_gate_cannot_pass_without_edge_pixels(self):
+        entry = self.entry()
+        entry["edges"]["bevy"]["partial_per_edge"] = None
+        found = parity.violations(entry, self.limits(max_edge_delta=100))
+        self.assertEqual(len(found), 1)
+        self.assertIn("not measured", found[0])
+        self.assertEqual(parity.violations(entry, self.limits()), [])
 
     def test_values_inside_the_tolerance_pass(self):
         self.assertEqual(parity.violations(self.entry(), self.limits(max_scale_error=0.05, max_offset=4, min_overlap_after=0.95,
@@ -276,6 +326,37 @@ class CommandTest(unittest.TestCase):
             width, height, _ = parity.decode_png((root / "out/t.png").read_bytes())
             self.assertEqual((width, height), (3 * 512 + 2 * 6, 512))
 
+    def test_an_unknown_shot_is_a_usage_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.folders(root, 1.0)
+            with contextlib.redirect_stderr(io.StringIO()) as shown, self.assertRaises(SystemExit) as raised:
+                parity.main(["--out", str(root / "out"), "--prod", str(root / "prod"), "--shots", "face,head"])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("--shots", shown.getvalue())
+
+    def test_a_missing_or_malformed_picture_exits_2_not_1(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.folders(root, 1.0)
+            self.assertEqual(self.run_command(root, "--max-scale-error", "0.05"), 0)
+            (root / "bevy" / "t_face.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(8))
+            self.assertEqual(self.run_command(root, "--max-scale-error", "0.05"), 2)
+            (root / "bevy" / "t_face.png").unlink()
+            self.assertEqual(self.run_command(root), 2)
+            self.assertIn("error", json.loads((root / "out/result.json").read_text())["t/face"])
+
+    def test_no_large_ignores_an_earlier_run_large_picture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.folders(root, 1.25)
+            self.run_command(root)
+            fitted = json.loads((root / "out/result.json").read_text())["t/face"]["fit"]
+            self.assertEqual(fitted["fitted_from"], "4x picture")
+            self.run_command(root, "--no-large")
+            fitted = json.loads((root / "out/result.json").read_text())["t/face"]["fit"]
+            self.assertEqual(fitted["fitted_from"], "1x picture")
+
     def test_a_renderer_that_draws_smaller_fails_a_stated_tolerance_unless_ignored(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -283,6 +364,57 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(self.run_command(root), 0)
             self.assertEqual(self.run_command(root, "--max-scale-error", "0.05", "--ignore", "t/face"), 0)
             self.assertEqual(self.run_command(root, "--max-scale-error", "0.05"), 1)
+
+
+class ReferenceCacheTest(unittest.TestCase):
+    """Production pictures belong to an entity, not to the label a profile has in one run."""
+
+    def test_a_label_reused_for_another_entity_gets_that_entity_pictures(self):
+        served = []
+
+        def http(url, *args, **kwargs):
+            served.append(url)
+            return url.encode()
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(parity, "http", http):
+            cache, prod = Path(folder) / "reference", Path(folder) / "prod"
+            prod.mkdir()
+            parity.fetch_reference("https://pictures.example/", "entityA", cache, prod, "p1")
+            self.assertEqual((prod / "p1_face.png").read_bytes(), b"https://pictures.example/entities/entityA/face.png")
+            parity.fetch_reference("https://pictures.example/", "entityB", cache, prod, "p1")
+            self.assertEqual((prod / "p1_face.png").read_bytes(), b"https://pictures.example/entities/entityB/face.png")
+            self.assertEqual((prod / "p1_body.png").read_bytes(), b"https://pictures.example/entities/entityB/body.png")
+            self.assertEqual(len(served), 4)
+            parity.fetch_reference("https://pictures.example/", "entityA", cache, prod, "p1")
+            self.assertEqual(len(served), 4)  # kept by entity id, not fetched again
+            self.assertEqual((prod / "p1_face.png").read_bytes(), b"https://pictures.example/entities/entityA/face.png")
+
+    def test_an_entity_id_cannot_leave_the_cache(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for entity in ("../x", "a/b", "", "a b"):
+                with self.assertRaises(ValueError):
+                    parity.fetch_reference("https://pictures.example", entity, Path(folder) / "c", Path(folder), "p1")
+
+    def test_a_second_run_with_another_profile_is_compared_with_its_own_pictures(self):
+        pictures = {"entityA": figure(FACE, 1), "entityB": figure(FACE, 1, 1.25)}
+
+        def http(url, *args, **kwargs):
+            w, h, rgba = pictures[url.split("/")[-2]] if url.endswith("face.png") else figure((256, 512), 1)
+            return parity.encode_png(w, h, rgba)
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(parity, "http", http):
+            root = Path(folder)
+            (root / "bevy").mkdir()
+            w, h, rgba = figure(FACE, 1)
+            (root / "bevy" / "p1_face.png").write_bytes(parity.encode_png(w, h, rgba))
+            codes = []
+            for entity in ("entityA", "entityB"):
+                listing = root / f"{entity}.json"
+                listing.write_text(json.dumps([{"entity": entity, "avatar": {}}]))
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    codes.append(parity.main(["--out", str(root / "out"), "--profiles", str(listing), "--shots", "face",
+                                              "--bevy", str(root / "bevy"), "--no-large", "--max-scale-error", "0.05"]))
+            self.assertEqual(codes, [0, 1])  # the second profile picture is 25% larger, not the first one
 
 
 if __name__ == "__main__":

@@ -116,17 +116,38 @@ pub const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(30);
 
 const MEMO_MAX_ENTRIES: usize = 256;
 
-/// Short-lived memo of successful responses for param-less methods.
+/// Short-lived memo of successful responses to the requests callers repeat
+/// most: the chain's identity, its gas price and its head, asked over and
+/// over with the same (or no) parameters. Each entry is keyed by network,
+/// method and the one tag it was asked for, never by caller.
 #[derive(Default)]
 pub struct RpcMemo {
     entries: Mutex<HashMap<String, (Instant, Value)>>,
 }
 
 impl RpcMemo {
+    /// How long a param-less answer of `method` is reused.
     pub fn ttl_for(method: &str) -> Option<Duration> {
         match method {
-            "eth_blockNumber" => Some(Duration::from_secs(1)),
+            "eth_blockNumber" | "eth_gasPrice" | "eth_maxPriorityFeePerGas" => {
+                Some(Duration::from_secs(1))
+            }
             "net_version" | "web3_clientVersion" => Some(Duration::from_secs(2)),
+            // A network's upstream answers one chain; an operator's edit of
+            // the upstream map is seen within the minute.
+            "eth_chainId" => Some(Duration::from_secs(60)),
+            _ => None,
+        }
+    }
+
+    /// How long an `eth_getBlockByNumber` answer for `tag` without
+    /// transactions is reused: the head as long as `eth_blockNumber`, the
+    /// finalized and safe blocks, which move far slower, a little longer.
+    /// A numbered block, or one asked with its transactions, is not memoized.
+    pub fn block_tag_ttl(tag: &str) -> Option<Duration> {
+        match tag {
+            "latest" => Some(Duration::from_secs(1)),
+            "finalized" | "safe" => Some(Duration::from_secs(2)),
             _ => None,
         }
     }

@@ -202,7 +202,7 @@
       "candidate": [
         {
           "path": "services/catalyst/social/src/rpc/stream.rs",
-          "line": 176,
+          "line": 178,
           "kind": "counter",
           "scope": "production_file_inline_test_possible",
           "labels": [
@@ -370,7 +370,7 @@
       "candidate": [
         {
           "path": "services/catalyst/shared/src/rpc/ws.rs",
-          "line": 478,
+          "line": 493,
           "kind": "counter",
           "scope": "production_file_inline_test_possible",
           "labels": []
@@ -678,7 +678,7 @@
       "candidate": [
         {
           "path": "services/catalyst/social/src/rpc/stream.rs",
-          "line": 705,
+          "line": 740,
           "kind": "counter",
           "scope": "production_file_inline_test_possible",
           "labels": [
@@ -687,7 +687,7 @@
         },
         {
           "path": "services/catalyst/social/src/rpc/stream.rs",
-          "line": 716,
+          "line": 751,
           "kind": "counter",
           "scope": "production_file_inline_test_possible",
           "labels": [
@@ -707,7 +707,16 @@
       "candidate": [
         {
           "path": "services/catalyst/social/src/rpc/stream.rs",
-          "line": 689,
+          "line": 373,
+          "kind": "counter",
+          "scope": "production_file_inline_test_possible",
+          "labels": [
+            "event"
+          ]
+        },
+        {
+          "path": "services/catalyst/social/src/rpc/stream.rs",
+          "line": 715,
           "kind": "counter",
           "scope": "production_file_inline_test_possible",
           "labels": [
@@ -727,7 +736,7 @@
       "candidate": [
         {
           "path": "services/catalyst/social/src/rpc/pubsub/queue.rs",
-          "line": 121,
+          "line": 197,
           "kind": "counter",
           "scope": "production_file_inline_test_possible",
           "labels": [
@@ -736,7 +745,7 @@
         },
         {
           "path": "services/catalyst/social/src/rpc/stream.rs",
-          "line": 497,
+          "line": 529,
           "kind": "counter",
           "scope": "production_file_inline_test_possible",
           "labels": [
@@ -745,7 +754,7 @@
         },
         {
           "path": "services/catalyst/social/src/rpc/stream.rs",
-          "line": 503,
+          "line": 535,
           "kind": "counter",
           "scope": "production_file_inline_test_possible",
           "labels": [
@@ -765,7 +774,7 @@
       "candidate": [
         {
           "path": "services/catalyst/social/src/rpc/stream.rs",
-          "line": 536,
+          "line": 568,
           "kind": "counter",
           "scope": "production_file_inline_test_possible",
           "labels": [
@@ -774,7 +783,7 @@
         },
         {
           "path": "services/catalyst/social/src/rpc/stream.rs",
-          "line": 605,
+          "line": 637,
           "kind": "counter",
           "scope": "production_file_inline_test_possible",
           "labels": [
@@ -794,7 +803,7 @@
       "candidate": [
         {
           "path": "services/catalyst/social/src/rpc/stream.rs",
-          "line": 252,
+          "line": 254,
           "kind": "counter",
           "scope": "production_file_inline_test_possible",
           "labels": [
@@ -875,7 +884,7 @@
         },
         {
           "path": "services/catalyst/shared/src/rpc/ws.rs",
-          "line": 479,
+          "line": 494,
           "kind": "histogram",
           "scope": "production_file_inline_test_possible",
           "labels": [
@@ -1025,7 +1034,7 @@
       "candidate": [
         {
           "path": "services/catalyst/social/src/rpc/pubsub/queue.rs",
-          "line": 111,
+          "line": 187,
           "kind": "counter",
           "scope": "production_file_inline_test_possible",
           "labels": [

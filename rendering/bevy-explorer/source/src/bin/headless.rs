@@ -13,7 +13,9 @@ use bevy::tasks::IoTaskPool;
 use bevy::{app::ScheduleRunnerPlugin, log::LogPlugin, prelude::*};
 use clap::Parser;
 use common::{
-    structs::{AppConfig, AppError, IVec2Arg, PreviewMode, SceneLoadDistance, StartupScenes},
+    structs::{
+        AppConfig, AppError, IVec2Arg, PreviewMode, SceneLoadDistance, StartupScene, StartupScenes,
+    },
     util::{TaskCompat, TaskExt},
 };
 use comms::{
@@ -194,13 +196,6 @@ fn parse_args() -> Args {
     }
     if args.server_mode && args.launch.portables.is_some() {
         usage_error("--portables is for a client run: --server-mode runs no startup scenes");
-    }
-    // a client runs the movement scene its build ships, as the desktop one does
-    if !args.server_mode {
-        webgpu_build::bundled::default_portables(
-            &mut args.launch,
-            webgpu_build::bundled::bundle_roots(),
-        );
     }
     args
 }
@@ -453,7 +448,19 @@ fn main() -> AppExit {
         // default) drive the player through the scene movement controller
         app.add_plugins(AvatarMovementPlugin)
             .insert_resource(StartupScenes {
-                scenes: webgpu_build::bundled::startup_portables(&args.launch, false),
+                scenes: args
+                    .launch
+                    .portable_sources()
+                    .map(|source| StartupScene {
+                        source: source.to_owned(),
+                        super_user: false,
+                        preview: false,
+                        hot_reload: None,
+                        hash: None,
+                        failed: false,
+                        flagged: false,
+                    })
+                    .collect(),
             })
             .add_systems(Update, process_startup_scenes);
     }

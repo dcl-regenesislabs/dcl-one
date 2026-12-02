@@ -43,14 +43,9 @@ unexpected messages still fail those tests.
 ```sh
 make web          # engine WASM, scene WASM, sandbox guard, HUD tests, bridge scene -> dist/web
 make web-dev      # same, skipping wasm-opt
-make headless     # headless engine + sidecar + movement scene -> dist/headless/native
+make headless     # headless engine + sidecar -> dist/headless/native
 python3 build-headless.py --target x86_64-unknown-linux-gnu
 ```
-
-`build-headless.py` also exports the movement scene beside the engine
-(`dist/headless/<target>/assets/movement-scene`), the startup portable of a headless client run; the
-export needs the scene's Git LFS assets
-(`git lfs pull --include "rendering/bevy-explorer/source/movement-scene/**"`).
 
 Windows has no `make`, and `python3` there is a Microsoft Store stub: run `python build-web.py`
 (`--no-opt` for `web-dev`) from PowerShell or Git Bash, or `make web PYTHON=python` where make is

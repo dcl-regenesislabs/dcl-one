@@ -194,13 +194,6 @@ Check the bin and feature every time; the wrong bin exits 0 through a pipe. Run 
 real scene before pushing anything touching shared systems, because a `Res<>` from a plugin the
 headless build skips panics only at runtime.
 
-A client run (no `--server-mode`) takes its startup portables as the desktop binary does: the
-movement scene in `assets/movement-scene` under the executable's directory, then under the
-checkout when the executable lies inside it (and in a debug build under the working directory),
-else the world `movecontroller.dcl.eth`. `apps/bevy-explorer/build-headless.py`
-exports the scene and puts it beside the executable in `dist/headless`. A scene server runs no
-startup scenes.
-
 ## The console
 
 The console (`crates/console`) is the debugging surface in every build: `/help` lists

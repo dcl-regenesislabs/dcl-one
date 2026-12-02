@@ -1,4 +1,5 @@
 .card:is(dialog, [role='dialog']) {
+  --ink-6: var(--dcl-text-secondary-on-brand);
   box-sizing: border-box;
   min-width: 0;
   background: var(--dcl-brand-purple);
@@ -25,6 +26,11 @@
   grid-column: 2 / -1;
   color: var(--dcl-text-secondary-on-brand);
   font-size: var(--dcl-font-size-body-xs);
+}
+
+.option small[data-tone='warn'],
+.shortfall {
+  color: var(--dcl-feedback-warning);
 }
 
 .option:has(:checked),

@@ -265,7 +265,7 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
                   <span>Credits</span>
                   <span>{priceCredits !== null ? `${priceCredits.toLocaleString("en-US")} Credits` : "—"}</span>
                   {creditsState && creditsState.kind !== "ready" ? (
-                    <small>{closedCredits ? "Registering a NAME with Credits is not available right now." : optionStateText("credits", creditsState)}</small>
+                    <small data-tone="warn">{closedCredits ? "Registering a NAME with Credits is not available right now." : optionStateText("credits", creditsState)}</small>
                   ) : null}
                 </label>
               ) : null}
@@ -275,7 +275,7 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
                   <span>MANA on {chainLabel(ethChain)}</span>
                   <span>{manaQuote !== null ? `${formatMana(manaQuote, { group: true })} MANA` : "—"}</span>
                   <small>Registered directly with your wallet. Your wallet pays the {chainLabel(ethChain)} network fee.</small>
-                  {manaOpt.state.kind !== "ready" ? <small>{optionStateText("mana", manaOpt.state)}</small> : null}
+                  {manaOpt.state.kind !== "ready" ? <small data-tone="warn">{optionStateText("mana", manaOpt.state)}</small> : null}
                 </label>
               ) : null}
               {manaOpt && mixed ? (
@@ -532,7 +532,7 @@ function TopUp({ shortBy, iapMode, name, client, navigate, account }: { shortBy:
   return (
     <div className={styles.topUp} role="status">
       <p>
-        <b>Insufficient Credits.</b> You need <b>{shortBy.toLocaleString("en-US")} more Credits</b> to purchase this NAME.
+        <b className={styles.shortfall}>Insufficient Credits.</b> You need <b>{shortBy.toLocaleString("en-US")} more Credits</b> to purchase this NAME.
       </p>
       {iapMode ? null : packs.status === "ready" && packs.data.length ? (
         <>

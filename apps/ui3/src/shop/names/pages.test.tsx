@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { Hex } from "viem";
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import nameBuyStyles from "@dcl/one-ui/apps/shop/ShopNameBuyModal.module.css";
 import { setSplitPaymentForTests } from "@shop/payment/present";
 
 import { LAND_NETWORKS } from "@shop/land/contracts";
@@ -215,6 +216,17 @@ describe("the NAME buy dialog", () => {
     expect(within(dialog).getByRole("button", { name: "Continue" })).toBeDisabled();
   });
 
+  it("places the shortfall message, pack grid and checkout button in the same panel", async () => {
+    setup({ session: "web3", balanceCents: 0 });
+    const dialog = await open();
+    const grid = await within(dialog).findByRole("group", { name: "Buy Credits" });
+    const panel = within(dialog).getByRole("status");
+    expect(panel.classList).toContain(nameBuyStyles.topUp);
+    expect(grid.classList).toContain(nameBuyStyles.packs);
+    expect(within(panel).getByText("Insufficient Credits.").classList).toContain(nameBuyStyles.shortfall);
+    expect(grid.nextElementSibling).toBe(within(panel).getByRole("button", { name: "Buy Credits" }));
+  });
+
   it("lets the buyer change the pack with the keyboard and keeps Credits selected", async () => {
     const user = userEvent.setup();
     setup({ session: "web3", balanceCents: 0 });
@@ -248,7 +260,8 @@ describe("the NAME buy dialog", () => {
   it("keeps an unavailable credits price as the main action, with the reason; MANA stays a choice for web3", async () => {
     setup({ session: "web3", creditsQuote: null });
     const dialog = await open();
-    expect(await within(dialog).findByText("The Credits price is unavailable right now: the MANA price feed is not answering. Try again in a moment.")).toBeInTheDocument();
+    expect(await within(dialog).findByText("The Credits price is unavailable right now: the MANA price feed is not answering. Try again in a moment.")).toHaveAttribute("data-tone", "warn");
+    expect(within(dialog).getByText(/Your wallet pays the Ethereum network fee/)).not.toHaveAttribute("data-tone");
     const radios = within(dialog).getAllByRole("radio");
     expect(radios[0]).toBeChecked();
     expect(within(dialog).getByRole("button", { name: "Continue" })).toBeDisabled();

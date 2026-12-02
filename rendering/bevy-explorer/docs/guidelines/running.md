@@ -673,8 +673,8 @@ The HUD and input:
 - `/debug_pointer [true|false]` (preview only): show, hide or (without an argument) toggle the
   pointer target in the debug overlay, and reply JSON with what the pointer targets now: `kind`
   (`scene_entity`, `ui`, `avatar`, `nothing`), `container`, `scene`, `mesh`, `inPlayerScene`,
-  `hitPoint`, `playerDistance`, `cameraDistance`, `hasPointerEvents`, `withinRange`,
-  `hoverText`, `entries`, `cursorLocked`, `rayFromScreenCenter`, `aimedByCommand` and `ray`. It
+  `hitPoint`, `playerDistance`, `cameraDistance`, `entries`, `rayFromScreenCenter`,
+  `aimedByCommand` and `ray`. It
   presses and hovers nothing ([Interaction](interaction.md#reading-the-pointer-target)).
 - `/raycast_stats` (JSON: the capped tier's `budgetMs`, `ran`, `deferred` and `spentMs`, and the
   uncapped tier's `uncappedRan` and `uncappedSpentMs`, each for its last frame with raycasts to

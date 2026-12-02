@@ -153,7 +153,8 @@ until then.
 ## Reading the pointer target
 
 `/debug_pointer [true|false]` (preview only, `pointer_results.rs`) shows or hides the pointer
-target in the debug overlay, toggling it without an argument, and replies, as JSON, with what the
+target in the debug overlay (a one-line summary of the same reading), toggling it without an
+argument, and replies, as JSON, with what the
 pointer targets now. It reads the pipeline's last target and ray, so it presses and hovers
 nothing; under a `/hover_entity` or `/click_entity` aim it reads that aim's target.
 
@@ -161,29 +162,30 @@ nothing; under a `/hover_entity` or `/click_entity` aim it reads that aim's targ
 {"kind": "scene_entity", "container": 512, "scene": "pointer-targets", "mesh": null,
  "inPlayerScene": true, "hitPoint": {"x": 8.0, "y": 1.0, "z": 6.0},
  "playerDistance": 4.0, "cameraDistance": 5.22,
- "hasPointerEvents": true, "withinRange": true, "hoverText": "Near",
  "entries": [{"button": "IaPointer", "event": "PetDown", "hoverText": "Near", "enabled": true, "tooFar": false}],
- "cursorLocked": true, "rayFromScreenCenter": true, "aimedByCommand": false,
+ "rayFromScreenCenter": true, "aimedByCommand": false,
  "ray": {"origin": {"x": 8.0, "y": 2.5, "z": 1.0}, "direction": {"x": 0.0, "y": -0.2873, "z": 0.9578}}}
 ```
 
 - `kind`: `scene_entity` (a collider of any scene, the player's or a neighbouring one), `ui` (a
   scene UI element), `avatar` or `nothing`.
-- `container` and `scene`: the scene entity that owns the target, named as in `/click_entity`'s
-  `hit`, and its scene's title, or `null` (an avatar); `mesh` names the collider mesh hit, when it
-  has a name.
+- `container` and `scene`: the scene entity that owns the target and its scene's title, or `null`
+  (an avatar); `mesh` names the collider mesh hit, when it has a name. `container` is named as in
+  `/click_entity`'s `hit`, but for a neighbouring scene's entity it is that scene's own id, where
+  `hit.container` gives `4294967295` (no entity of the clicked entity's scene).
 - `inPlayerScene`: the player stands in the target's scene. Cursor entries reach only such a
   target, so a neighbouring scene's entity reads `false` with every entry out of reach and not
   `tooFar`.
-- `hitPoint` and `ray` are in world coordinates, as `/world_state` reports them; `hitPoint` is
-  `null` for a UI target. `playerDistance` and `cameraDistance` are measured and named as in
-  `/click_entity`'s `hit`, rounded to the centimetre.
-- `entries` are the target's cursor entries, as in `/click_entity`'s reply; `hasPointerEvents`
-  says it has any, `withinRange` that one is in reach, and `hoverText` is the text of one in reach
-  before one out of reach.
-- `cursorLocked`: the camera holds the cursor; `rayFromScreenCenter`: the ray goes through the
-  screen centre (locked, and no command aims); `aimedByCommand`: a pointer command's aim drives
-  the ray. `ray` is `null` when the pipeline's last pass cast none: no camera or player, the
+- `hitPoint` and `ray` are in world coordinates, as `/world_state` reports them. `playerDistance`
+  and `cameraDistance` are measured and named as in `/click_entity`'s `hit`, rounded to the
+  centimetre. A screen-space UI target has no place in the world, so its `hitPoint`, distances
+  and `inPlayerScene` are `null`; a UI target in the world has no `hitPoint` either.
+- `entries` are the target's cursor entries, in the shape of `/click_entity`'s `entries`, each
+  with its `hoverText` as the scene set it; whether one is in reach is its `enabled`. The tooltip
+  the engine draws is its own choice among them, which this reply does not repeat.
+- `rayFromScreenCenter`: the ray goes through the screen centre (the camera holds the cursor, and
+  no command aims; `/inspect_component camera PointerLock` reads the lock itself);
+  `aimedByCommand`: a pointer command's aim drives the ray. `ray` is `null` when the pipeline's last pass cast none: no camera or player, the
   cursor outside the window, or an aim at an entity not placed yet.
 
 The reply reads the pipeline's last results without waiting for a fresh pass. The ray is cast

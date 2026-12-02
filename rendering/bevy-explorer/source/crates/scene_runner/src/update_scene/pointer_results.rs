@@ -970,9 +970,8 @@ fn resolve_pointer_target(
 
 /// Show or hide the pointer target in the debug overlay (toggle without an argument), and answer,
 /// as JSON, with what the pointer targets now: kind (scene_entity, ui, avatar or nothing),
-/// container, scene, mesh, inPlayerScene, hitPoint, playerDistance, cameraDistance,
-/// hasPointerEvents, withinRange, hoverText, entries, cursorLocked, rayFromScreenCenter,
-/// aimedByCommand and ray
+/// container, scene, mesh, inPlayerScene, hitPoint, playerDistance, cameraDistance, entries,
+/// rayFromScreenCenter, aimedByCommand and ray
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/debug_pointer")]
 struct DebugPointerCommand {
@@ -1005,6 +1004,7 @@ struct PointerReading<'w, 's> {
     target: Res<'w, PointerTarget>,
     ray: Res<'w, PointerRay>,
     synthetic: Res<'w, SyntheticPointer>,
+    ui_target: Res<'w, UiPointerTarget>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     containers: Query<'w, 's, &'static ContainerEntity>,
     scenes: Query<'w, 's, &'static RendererSceneContext>,
@@ -1012,6 +1012,27 @@ struct PointerReading<'w, 's> {
 }
 
 impl PointerReading<'_, '_> {
+    /// The reading on one line, as the debug overlay shows it.
+    fn summary(&self) -> String {
+        let reading = self.json();
+        if reading["kind"] == "nothing" {
+            return "none".to_owned();
+        }
+        let field = |name: &str| match &reading[name] {
+            serde_json::Value::Null => "-".to_owned(),
+            serde_json::Value::String(text) => text.clone(),
+            value => value.to_string(),
+        };
+        format!(
+            "{} {}-{} from scene {} [{}]",
+            field("kind"),
+            field("container"),
+            field("mesh"),
+            field("scene"),
+            field("playerDistance"),
+        )
+    }
+
     fn json(&self) -> serde_json::Value {
         // a world point as the scene sees it: Decentraland's axes, z flipped from bevy's
         let point = |v: Vec3| {
@@ -1019,6 +1040,11 @@ impl PointerReading<'_, '_> {
             json!({ "x": reply::round(x), "y": reply::round(y), "z": reply::round(z) })
         };
         let info = self.target.0.as_ref();
+        // a screen-space UI target has no place in the world: no distances, no scene to stand in
+        let placed = info.filter(|info| {
+            !matches!(self.ui_target.0, UiPointerTargetValue::Primary(entity, _)
+                if info.ty == PointerTargetType::Ui && entity == info.container)
+        });
         let container = info.and_then(|info| self.containers.get(info.container).ok());
         let entries = info
             .and_then(|info| {
@@ -1048,20 +1074,11 @@ impl PointerReading<'_, '_> {
                 .map(|scene| scene.title.clone()),
             "mesh": info.and_then(|info| info.mesh_name.clone()),
             // the cursor entries reach only a target in a scene the player stands in
-            "inPlayerScene": info.map(|info| info.in_scene),
+            "inPlayerScene": placed.map(|info| info.in_scene),
             "hitPoint": info.and_then(|info| info.position).map(point),
-            "playerDistance": info.map(|info| reply::round(info.distance.0)),
-            "cameraDistance": info.map(|info| reply::round(info.camera_distance.0)),
-            "hasPointerEvents": !entries.is_empty(),
-            "withinRange": entries.iter().any(|entry| entry.enabled),
-            // that of an entry in reach before that of one out of reach
-            "hoverText": entries
-                .iter()
-                .filter(|entry| entry.hover_text.is_some())
-                .max_by_key(|entry| entry.enabled)
-                .and_then(|entry| entry.hover_text.clone()),
+            "playerDistance": placed.map(|info| reply::round(info.distance.0)),
+            "cameraDistance": placed.map(|info| reply::round(info.camera_distance.0)),
             "entries": entries,
-            "cursorLocked": cursor_locked,
             "rayFromScreenCenter": cursor_locked && !aimed,
             "aimedByCommand": aimed,
             "ray": self.ray.0.map(|ray| json!({
@@ -1079,56 +1096,10 @@ impl PointerReading<'_, '_> {
 fn debug_pointer(
     debug: Res<DebugPointers>,
     mut debug_info: ResMut<DebugInfo>,
-    ui_target: Res<UiPointerTarget>,
-    pointer_target: Res<PointerTarget>,
-    target: Query<&ContainerEntity>,
-    scene: Query<&RendererSceneContext>,
-    colliders: Query<&MeshCollider<CtCollider>>,
+    reading: PointerReading,
 ) {
     if debug.0 {
-        let info = if let UiPointerTargetValue::Primary(ui_ent, mesh) = &ui_target.0 {
-            if let Ok(target) = target.get(*ui_ent) {
-                if let Ok(scene) = scene.get(target.root) {
-                    format!(
-                        "ui element {}-{mesh:?} from scene {}",
-                        target.container_id, scene.title
-                    )
-                } else {
-                    format!("ui element {} unknown scene", target.container_id)
-                }
-            } else {
-                format!("ui element (not found - bevy entity {ui_ent:?})")
-            }
-        } else if let Some(PointerTargetInfo {
-            container,
-            ref mesh_name,
-            distance,
-            ..
-        }) = pointer_target.0
-        {
-            if let Ok(target) = target.get(container) {
-                if let Ok(scene) = scene.get(target.root) {
-                    format!(
-                        "world entity {}-{:?} from scene {}, [{}], container: {:?}",
-                        target.container_id,
-                        mesh_name,
-                        scene.title,
-                        distance.0,
-                        colliders.get(container)
-                    )
-                } else {
-                    format!(
-                        "world entity {}-{:?} unknown scene [{}]",
-                        target.container_id, mesh_name, distance.0
-                    )
-                }
-            } else {
-                format!("world entity (not found - bevy entity {container:?})")
-            }
-        } else {
-            "none".to_owned()
-        };
-        debug_info.info.insert("pointer", info);
+        debug_info.info.insert("pointer", reading.summary());
     } else {
         debug_info.info.remove(&"pointer");
     }
@@ -2238,6 +2209,7 @@ mod debug_pointer_tests {
         world.init_resource::<PointerTarget>();
         world.init_resource::<PointerRay>();
         world.init_resource::<SyntheticPointer>();
+        world.init_resource::<UiPointerTarget>();
         let mut state = SystemState::<PointerReading>::new(world);
         state.get(world).json()
     }
@@ -2250,8 +2222,10 @@ mod debug_pointer_tests {
         assert!(reading["inPlayerScene"].is_null());
         assert!(reading["playerDistance"].is_null());
         assert!(reading["ray"].is_null());
-        assert_eq!(reading["hasPointerEvents"], false);
+        assert_eq!(reading["entries"], json!([]));
         assert_eq!(reading["rayFromScreenCenter"], false);
+        assert!(reading.get("hoverText").is_none());
+        assert!(reading.get("cursorLocked").is_none());
     }
 
     /// A world with the pointer on entity 512 of a scene, carrying a `PetDown` entry in reach
@@ -2305,10 +2279,9 @@ mod debug_pointer_tests {
         assert_eq!(reading["hitPoint"], json!({ "x": 1.0, "y": 2.0, "z": 3.0 }));
         assert_eq!(reading["playerDistance"], 2.0);
         assert_eq!(reading["cameraDistance"], 4.5);
-        assert_eq!(reading["hasPointerEvents"], true);
-        assert_eq!(reading["withinRange"], true);
-        assert_eq!(reading["hoverText"], "Open");
         assert_eq!(reading["entries"][0]["button"], "IaPrimary");
+        assert_eq!(reading["entries"][0]["hoverText"], "Open");
+        assert_eq!(reading["entries"][0]["enabled"], true);
         assert_eq!(reading["ray"]["direction"]["z"], 1.0);
     }
 
@@ -2318,9 +2291,29 @@ mod debug_pointer_tests {
         assert_eq!(reading["kind"], "scene_entity");
         assert_eq!(reading["container"], 512);
         assert_eq!(reading["inPlayerScene"], false);
-        assert_eq!(reading["hasPointerEvents"], true);
-        assert_eq!(reading["withinRange"], false);
+        assert_eq!(reading["entries"][0]["enabled"], false);
         assert_eq!(reading["entries"][0]["tooFar"], false);
+    }
+
+    #[test]
+    fn a_screen_ui_target_has_no_distances_and_no_scene_to_stand_in() {
+        let mut world = pointing_at_a_scene_entity(true);
+        let container = world
+            .resource::<PointerTarget>()
+            .0
+            .as_ref()
+            .unwrap()
+            .container;
+        world.resource_mut::<PointerTarget>().0.as_mut().unwrap().ty = PointerTargetType::Ui;
+        world.insert_resource(UiPointerTarget(UiPointerTargetValue::Primary(
+            container, None,
+        )));
+        let reading = read(&mut world);
+        assert_eq!(reading["kind"], "ui");
+        assert_eq!(reading["container"], 512);
+        assert!(reading["inPlayerScene"].is_null());
+        assert!(reading["playerDistance"].is_null());
+        assert!(reading["cameraDistance"].is_null());
     }
 }
 

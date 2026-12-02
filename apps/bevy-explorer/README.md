@@ -3,6 +3,11 @@
 Builds and publishes the Explorer in `../../rendering/bevy-explorer/source` (its own Cargo
 workspace and `target/`); artifacts go to this app's ignored `dist/`.
 
+`src/play` is the Sites `/play` web host: its entry points, shell and the host modules behind
+`@hud-host` and `@shop-host`. Sites compiles it, and nothing here builds it
+([ADR](../../docs/adr/2026-11-30-play-web-host-in-bevy-explorer.md)); its
+[README](src/play/README.md) covers its tests and checks.
+
 ## Build locally
 
 Prerequisites: the [Explorer README](../../rendering/bevy-explorer/source/readme.md)'s platform
@@ -168,15 +173,21 @@ scripts' tests (`test-*.sh`, against a stubbed `gh`) run in CI's *Integration gu
 On main, a new push does not cancel a running CI run: it waits, replacing any run already waiting,
 so each completed run tests every earlier commit. A manual dispatch or re-run on main also waits
 and can replace a waiting push; to re-test main, push or dispatch rather than re-running an older
-run. A pull request push replaces that pull request's running run. Image and headless publishers
-run on successful main CI completion. They verify the source repository, workflow, SHA, attempt,
-complete platform matrix and artifacts before publishing. The launcher takes its version from all
-four platform packages, never the callback run ID. An APIs + Sites or headless release is
-superseded only by a newer main run that changed that component and succeeded or was re-run (an
-earlier attempt may have published); a newer first attempt still waiting or failed does not. Any
-failed consumer build also fails the coordinated run and prevents automatic publication; graphical
-acceptance is still a separate verdict. The standalone manual build/release entrypoints remain
-available.
+run. To publish after the newest main run failed, use "re-run failed jobs" on it within 3 days,
+the retention of its image artifacts: the APIs + Sites images publish once the run passes,
+including image builds kept from an earlier attempt while the web artifact they imported is still
+the run's. After the web package is published, any retry that re-runs the web jobs, "re-run all
+jobs" included, fails, because npm refuses the version again. Otherwise push, or dispatch: a
+dispatched run on main publishes nothing (no web package, rollout, headless packages or images);
+once it passes, run `apis-sites-images.yml` on main with `publish` for the images. A pull request
+push replaces that pull request's running run. Image and headless publishers run on successful
+main CI completion. They verify the source repository, workflow, SHA, attempt, complete platform
+matrix and artifacts before publishing. The launcher takes its version from all four platform
+packages, never the callback run ID. An APIs + Sites or headless release is superseded only by a
+newer main run that changed that component and succeeded or was re-run (an earlier attempt may
+have published); a newer first attempt still waiting or failed does not. Any failed consumer build
+also fails the coordinated run and prevents automatic publication; graphical acceptance is still a
+separate verdict. The standalone manual build/release entrypoints remain available.
 
 For timing queries, image jobs now appear under `Bevy Explorer / CI` as `APIs + Sites / build (...)`;
 non-Linux package jobs use `Headless packages / build (...)`. Linux package compilation is the
@@ -232,8 +243,13 @@ manual headless run on main, a chosen `publish-tag` from a branch. npm trusted p
 of the six names must list `decentraland/dcl-one` and its workflow on npmjs.com. Before the npm
 publish, `decentraland/actions/cdn-deploy` uploads the web package over OIDC without a rollout;
 once a main build's npm publish succeeds, the `rollout-web` job rolls that version out at
-`decentraland.zone/play`. Retry with "re-run failed jobs": the upload skips a version already on the
-CDN, and a failed rollout re-runs alone.
+`decentraland.zone/play`, unless the `next` dist-tag already names a newer run's version: the CDN
+broker also accepts older versions, so a re-run of an older run rolls nothing out (unless oddish
+could not read the dist-tags when it published and moved `next` back). It fails when it cannot
+read the dist-tags. Retry with "re-run failed jobs": the upload skips a version already on the
+CDN, and a failed rollout re-runs alone. The check reads `next`, not what the zone serves: after a
+manual rollout, the rollout of the run that `next` names rolls its version out again, whether it is
+re-run after a failure or was still queued behind the manual one.
 
 Same-repo PRs publish under the `pr-<n>` dist-tag. The CI status *Build* section links the exact
 package version for the run after checking its CDN completion marker's commit against the web
@@ -244,7 +260,7 @@ publisher needs "npm dist-tag"). A `pr-<n>` version is for testing only, never f
 while `BENCHMARK_ENABLED_RUNNERS` is `none`, a PR that compiles the engine also skips wasm-opt. The
 automatic rollout takes only main builds, so `publish-tag` builds need "Manual CDN rollout".
 Before archiving `decentraland/bevy-explorer`, verify one `next` of each package and re-adapt
-`apps/ui3/src/play`.
+`apps/bevy-explorer/src/play`.
 
 ## Container runtime
 

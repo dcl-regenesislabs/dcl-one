@@ -2,9 +2,9 @@
   max-width: 620px;
   margin: 40px auto;
   padding: 24px 28px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-card);
-  background: var(--panel);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  background: var(--dcl-neutrals-shadow);
 }
 
 .mp-unpaired__title {
@@ -17,7 +17,7 @@
   margin: 0 0 12px;
   font-size: 14px;
   line-height: 1.55;
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .mp-unpaired__command {
@@ -26,9 +26,9 @@
   gap: 10px;
   margin: 0 0 12px;
   padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--fill-1);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
 }
 .mp-unpaired__command code {
   flex: 1;
@@ -38,10 +38,10 @@
 }
 .mp-unpaired__command button {
   padding: 6px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--fill-2);
-  color: var(--text);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--dcl-neutrals-snow);
   font-size: 12px;
   cursor: pointer;
 }
@@ -49,9 +49,9 @@
 .mp-unpaired__shell {
   margin: 0;
   padding: 10px 14px;
-  border: 1px solid color-mix(in srgb, var(--warning, #c90) 40%, transparent);
-  border-radius: var(--r-control);
-  background: color-mix(in srgb, var(--warning, #c90) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--dcl-system-orange) 40%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--dcl-system-orange) 8%, transparent);
   font-size: 13px;
   line-height: 1.5;
 }

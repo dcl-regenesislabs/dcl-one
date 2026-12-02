@@ -1,6 +1,7 @@
 // The Shop's avatar preview in the bridge (bridge-scene/src/domains/avatarPreview): the camera framed as the Shop's
 // page draws the avatar, eased from one page's framing to another's while the stage stays up, the engine's own
-// nametag put on the avatar as the page asks, and the emote the Shop or the Backpack plays on it. The engine's ECS is a fake that keeps components as plain records.
+// nametag put on the avatar as the page asks, and the emote the Shop or the Backpack plays on it. Also the outfit
+// pictures' queues: the Backpack's and the off-screen ones. The engine's ECS is a fake that keeps components as plain records.
 import { describe, expect, it, vi } from 'vitest'
 import type { Ctx } from '../../bridge-scene/src/bridge'
 import type { PageToScene } from '@explorer-core/engine/protocol'
@@ -50,7 +51,7 @@ vi.mock('../../bridge-scene/node_modules/@dcl/sdk/ecs.js', () => ecs.module)
 vi.mock('../../bridge-scene/node_modules/@dcl/sdk/math.js', () => {
   const v = (x: number, y: number, z: number) => ({ x, y, z })
   return {
-    Vector3: { create: v, Zero: () => v(0, 0, 0), One: () => v(1, 1, 1) },
+    Vector3: { create: v, Zero: () => v(0, 0, 0), One: () => v(1, 1, 1), rotate: (a: unknown) => a },
     Color4: { create: (r: number, g: number, b: number, a: number) => ({ r, g, b, a }), lerp: (a: unknown) => a },
     Quaternion: {
       create: (x = 0, y = 0, z = 0, w = 1) => ({ x, y, z, w }),
@@ -323,5 +324,55 @@ describe("the Shop's avatar nametag", () => {
     delete api.setAvatarShapeNametag
     shop.emit({ kind: 'previewNametag', nametag: { name: 'Ada', claimed: true } } as PageToScene)
     expect(() => shop.frame()).not.toThrow()
+  })
+})
+
+describe("the outfit pictures' queues", () => {
+  const LOOK = { bodyShape: 'urn:decentraland:off-chain:base-avatars:BaseFemale', eyes: null, hair: null, skin: null, wearables: [], forceRender: [] }
+  const LOADING_FINISHED = 4
+
+  async function openBackpack() {
+    const preview = await openShop('catalog')
+    const consoleCommand = vi.fn(async (_command: string, _args: string[]) => 'PNG')
+    api.consoleCommand = consoleCommand
+    const { captureAvatarThumbnail, renderOutfitPicture } = await import('../../bridge-scene/src/domains/avatarPreview')
+    const frames = async (count: number): Promise<void> => {
+      for (let i = 0; i < count; i++) {
+        preview.frame()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+    }
+    /** The avatars put up off screen, in order: the Backpack's own has no shape here (no look is known). */
+    const offScreen = (): number[] => [...ecs.stores.get('AvatarShape')!.keys()]
+    const loaded = (avatar: number): void => {
+      ecs.stores.get('AssetLoadLoadingState')!.set(avatar, [{ timestamp: 1, currentState: LOADING_FINISHED }] as never)
+    }
+    return { consoleCommand, captureAvatarThumbnail, renderOutfitPicture, frames, offScreen, loaded }
+  }
+
+  it("takes the Backpack's picture while an outfit is still loading off screen", async () => {
+    const { consoleCommand, captureAvatarThumbnail, renderOutfitPicture, frames, offScreen } = await openBackpack()
+    void renderOutfitPicture(LOOK as never)
+    await frames(2)
+    expect(offScreen()).toHaveLength(1)
+
+    const picture = captureAvatarThumbnail()
+    await frames(8)
+    expect(consoleCommand.mock.calls).toEqual([['texture_camera_screenshot', ['13', '480']]])
+    expect(await picture).toBe('data:image/png;base64,PNG')
+  })
+
+  it('pictures one outfit at a time off screen', async () => {
+    const { consoleCommand, renderOutfitPicture, frames, offScreen, loaded } = await openBackpack()
+    const first = renderOutfitPicture(LOOK as never)
+    void renderOutfitPicture(LOOK as never)
+    await frames(8)
+    expect(offScreen()).toHaveLength(1)
+
+    loaded(offScreen()[0])
+    await frames(60)
+    expect(await first).toBe('data:image/png;base64,PNG')
+    expect(consoleCommand.mock.calls).toEqual([['texture_camera_screenshot', ['14', '480']]])
+    expect(offScreen()).toHaveLength(2)
   })
 })

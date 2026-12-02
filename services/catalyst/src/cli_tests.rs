@@ -289,3 +289,44 @@ fn notice_rewind_takes_one_starting_point_in_range() {
         assert_eq!(actor.as_deref(), Some("ops-oncall"));
     });
 }
+
+/// `storage gc` refuses while another run holds the fleet-wide run lock, and runs once it ends.
+#[tokio::test]
+async fn storage_gc_refuses_while_another_run_holds_the_run_lock() {
+    use catalyst::storage::gc;
+    // Advisory locks are per database: a fresh one keeps other tests' runs out.
+    let Some(pool) = catalyst_db::scratch::isolated_pool(4).await else {
+        eprintln!("skipping: CATALYST_TEST_DATABASE_URL not set");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("catalyst-cli-gc-{}", std::process::id()));
+    let storage = catalyst::storage::Storage::from_config(&root)
+        .await
+        .unwrap();
+    let options = gc::GcOptions {
+        dry_run: true,
+        min_age: gc::MIN_ORPHAN_AGE,
+        allow_empty_reference_set: true,
+    };
+
+    let other = gc::try_lock_run(&pool)
+        .await
+        .unwrap()
+        .expect("a fresh database");
+    let refused = crate::storage_gc(&pool, &storage, &[], options)
+        .await
+        .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("another storage gc run is in progress"),
+        "{refused}"
+    );
+    other.rollback().await.unwrap();
+
+    let report = crate::storage_gc(&pool, &storage, &[], options)
+        .await
+        .unwrap();
+    assert!(report.dry_run);
+    let _ = std::fs::remove_dir_all(&root);
+}

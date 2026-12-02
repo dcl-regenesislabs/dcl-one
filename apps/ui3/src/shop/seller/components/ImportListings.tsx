@@ -5,6 +5,7 @@
 // the listing-import restriction). Items import one at a time, each telling which wallet prompt or wait
 // it is in; a failure after the old listing came down says the item is now unlisted.
 
+import { useReviewAttempts } from "../../checkout/useReviewAttempts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -41,6 +42,8 @@ export function ImportListingsView({ creations, owned }: { creations: ImportItem
   const [prices, setPrices] = useState<Record<string, string>>(() => Object.fromEntries(creations.map((c) => [c.oldTradeId, c.suggestedCredits ? String(c.suggestedCredits) : ""])));
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [running, setRunning] = useState(false);
+  // The seller's confirmation of this run (`@shop/model/review`), ended when the screen goes.
+  const attempts = useReviewAttempts();
   const [confirmations, setConfirmations] = useState<{ total: number } | null>(null);
 
   const chosen = useMemo(() => creations.filter((c) => selected[c.oldTradeId] && outcomes[c.oldTradeId]?.state !== "done"), [creations, selected, outcomes]);
@@ -61,6 +64,7 @@ export function ImportListingsView({ creations, owned }: { creations: ImportItem
   }, [account, chosen]);
 
   async function run() {
+    const review = attempts.begin();
     if (!provider) return;
     setRunning(true);
     for (const item of chosen) {
@@ -69,6 +73,7 @@ export function ImportListingsView({ creations, owned }: { creations: ImportItem
       try {
         await importListing(item, price, {
           provider,
+          review,
           cancelOld: outcomes[item.oldTradeId]?.state === "failed" && (outcomes[item.oldTradeId] as { unlisted: boolean }).unlisted ? false : true,
           onPhase: (p) => setOutcomes((o) => ({ ...o, [item.oldTradeId]: { state: "working", phase: p.step === "indexing" ? `${PHASE_TEXT.indexing} (attempt ${p.attempt} of ${p.of})` : PHASE_TEXT[p.step] } })),
         });

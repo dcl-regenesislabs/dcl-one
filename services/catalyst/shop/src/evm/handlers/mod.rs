@@ -22,8 +22,11 @@ pub(crate) fn idempotency_key(headers: &HeaderMap, body_key: Option<&str>) -> Op
         .map(str::to_string)
 }
 
-pub(crate) fn require_broadcast_enabled(state: &SharedState, what: &str) -> Result<(), ApiError> {
-    if state.runtime.relayer_enabled() {
+pub(crate) async fn require_broadcast_enabled(
+    state: &SharedState,
+    what: &str,
+) -> Result<(), ApiError> {
+    if state.relayer_control.read().await?.enabled {
         return Ok(());
     }
     Err(ApiError::RelayerUnavailable(format!(

@@ -4,7 +4,7 @@
   display: flex;
   padding: 20px; overflow: auto;
   font-family: var(--font-sans);
-  animation: u-fade-in .3s linear;
+  animation: modal-fade-in .3s linear;
 }
 .modal__card {
   position: relative;
@@ -17,7 +17,7 @@
   box-shadow: 0 24px 64px rgba(0,0,0,.45);
   color: var(--text);
   max-width: 100%;
-  animation: u-fade-in .3s linear;
+  animation: modal-fade-in .3s linear;
 }
 .modal__backdrop--inline {
   position: relative; inset: auto; z-index: auto;
@@ -51,3 +51,4 @@
   background: none;
   box-shadow: none;
 }
+@keyframes modal-fade-in { from { opacity: 0; } to { opacity: 1; } }

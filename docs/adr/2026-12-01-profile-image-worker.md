@@ -152,7 +152,7 @@ running:
 
 - A run of eight avatars takes 7.5 s alone and 11.3 s beside three others, so this host gains little
   past four renderer processes: 2.7 avatars a second, about 230,000 profiles a day. The default ceiling
-  stops at four for that reason.
+  stops at four processes, the readers' slot among them, for that reason.
 - Keeping the engine's data between runs takes a single profile from 4.2 s to 1.6 s.
 - With a stand-in renderer that answers at once, the worker and the stores close 200 jobs in 1.2 s
   (166 a second): the renderer is the limit, not the queue.
@@ -188,8 +188,11 @@ Vulkan, llvmpipe), drawing the 12 newest profiles:
 | 3 | 6 and 6 side by side | 356 s | 0.034 |
 | 5 | 3, 3, 3 and 3 side by side | 197 s | 0.061 |
 
-- Without a GPU a backlog of 12 at ceiling 5 takes 197 s where the laptop took 14.8 s for a backlog of
-  the same size, 13 times longer: about 5,000 profiles a day.
+- Without a GPU a backlog of 12 at ceiling 5 takes 197 s, 0.061 avatars a second against the laptop's
+  2.68 at that ceiling: about 5,000 profiles a day.
+- The workflow gives a run 900 s (`PROFILE_IMAGES_RENDER_TIMEOUT_SECONDS`). The default is 120 s and
+  15 s for each further avatar, which every batched run of this table exceeds: at the defaults each
+  would be ended at its limit and its unfinished avatars drawn again alone. A run of one avatar fits.
 - One profile alone still fits the reader's 25 s budget: 8.4 s with kept engine data, 17.4 s without.
 - An avatar costs more in a batch than alone: one profile alone takes 8.4 s, but a run of eight followed
   by a run of four took 347 s, 29 s an avatar. The second run below measures one avatar to a run.
@@ -212,6 +215,7 @@ One profile alone took 14.8 s with empty engine data and 8.1 s with kept data.
   Set `PROFILE_IMAGES_RENDER_BATCH=1` on a host without a GPU.
 - More renderer processes add little there: four side by side take 31 s a run against 10 s for one
   alone, so ceiling 5 drains the backlog 18% sooner than ceiling 1.
+- Runs of one avatar, 10 to 31 s, fit the default time limit of 120 s; the batched runs do not.
 
 The runner's figures come from the workflow *Profile images / Benchmark*, which runs the benchmark on such a
 runner when a pull request gets the label `profile-images-benchmark` and writes its report to the run's

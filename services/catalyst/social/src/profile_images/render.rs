@@ -53,8 +53,16 @@ fn declined(backend: RenderBackend, code: Option<i32>) -> bool {
 /// What each avatar after the first adds to a run's time limit.
 const ENTRY_TIMEOUT: Duration = Duration::from_secs(15);
 /// A run's work directory older than this was left by a run that never
-/// cleaned up (its worker was killed); far past any run's time limit.
+/// cleaned up (its worker was killed); far past any run's time limit at the
+/// default settings. [`stale_workdir_age`] raises it for longer limits.
 const STALE_WORKDIR_AGE: Duration = Duration::from_secs(60 * 60);
+
+/// The age past which a work directory is no live run's: [`STALE_WORKDIR_AGE`],
+/// or twice the time limit of the longest run where the settings make that
+/// longer, so another worker's run that is still loading is never swept.
+fn stale_workdir_age(longest_run: Duration) -> Duration {
+    STALE_WORKDIR_AGE.max(longest_run.saturating_mul(2))
+}
 /// What every run's work directory is named with. The rest is unique per
 /// run: every pod runs as process 1, so a process id alone would let two
 /// workers on one volume share, and delete, one directory.
@@ -171,11 +179,13 @@ pub struct AvatarRenderer {
 impl AvatarRenderer {
     pub fn new(cfg: RenderSettings, content_base: String) -> Self {
         // A worker that was killed left its runs' work directories behind.
+        let renderer = Self { cfg, content_base };
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let root = PathBuf::from(&cfg.workdir_root);
-            runtime.spawn_blocking(move || sweep_stale_workdirs(&root, STALE_WORKDIR_AGE));
+            let root = PathBuf::from(&renderer.cfg.workdir_root);
+            let age = stale_workdir_age(renderer.time_limit(renderer.cfg.batch));
+            runtime.spawn_blocking(move || sweep_stale_workdirs(&root, age));
         }
-        Self { cfg, content_base }
+        renderer
     }
 
     /// Runs the renderer once over `entries` in `workdir`. `Err` is a
@@ -497,6 +507,22 @@ mod peer_base_tests {
             assert!(!declined(Bevy, code), "{code:?}");
         }
         assert!(!declined(Godot, Some(INCOMPLETE_AVATAR_EXIT)));
+    }
+
+    #[test]
+    fn a_work_directory_is_stale_only_past_the_longest_run_twice_over() {
+        use super::{STALE_WORKDIR_AGE, stale_workdir_age};
+        use std::time::Duration;
+        // The defaults: 120 s and 15 s for each of seven more avatars.
+        assert_eq!(
+            stale_workdir_age(Duration::from_secs(225)),
+            STALE_WORKDIR_AGE
+        );
+        // A node given an hour a run.
+        assert_eq!(
+            stale_workdir_age(Duration::from_secs(3600)),
+            Duration::from_secs(7200)
+        );
     }
 
     #[test]

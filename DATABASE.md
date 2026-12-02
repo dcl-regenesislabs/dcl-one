@@ -1530,8 +1530,8 @@ The worker's statements:
 - a failure: one update of the run's jobs, which gives them back or counts the attempt and
   sets the retry time;
 - a stop: a worker that is asked to stop gives its runs 20 s to finish, ends the others and
-  gives their jobs back by the same update, one per run, by primary key and claim token:
-  `queued`, the claim not counted, due at once. A restart or a deploy therefore waits for no
+  gives their jobs back by the same update, one per run and all within 5 s, by primary key and
+  claim token: `queued`, the claim not counted, due at once. A restart or a deploy therefore waits for no
   lease and uses up none of a job's attempts. Only a worker that is killed, or one whose
   give-back failed, leaves its jobs `rendering` until their leases end.
 

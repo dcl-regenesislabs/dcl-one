@@ -27,6 +27,8 @@ pub(crate) struct Stub {
     pub(crate) refused: Mutex<HashSet<String>>,
     /// Avatars the renderer dies on.
     pub(crate) crashing: Mutex<HashSet<String>>,
+    /// Avatars whose run panics in the worker.
+    pub(crate) panicking: Mutex<HashSet<String>>,
     /// Avatars whose body picture comes out too large to store.
     pub(crate) oversized: Mutex<HashSet<String>>,
     /// Every run ends this way, whatever it holds.
@@ -69,6 +71,11 @@ impl Draw for Stub {
                     ..Run::default()
                 };
             }
+            let panicking = self.panicking.lock().clone();
+            assert!(
+                !entries.iter().any(|e| panicking.contains(&e.entity)),
+                "the run panics"
+            );
             let crashing = self.crashing.lock().clone();
             if entries.iter().any(|e| crashing.contains(&e.entity)) {
                 return Run {
@@ -888,6 +895,28 @@ async fn a_worker_stopped_mid_run_gives_its_jobs_back_uncounted_and_the_next_dra
         .await
         .expect("the worker stops")
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_run_that_panics_keeps_its_claim_counted_and_is_not_given_back_at_a_stop() {
+    let Some(f) = fixture(Stub::default(), 2, 8).await else {
+        return;
+    };
+    let e = entity("p");
+    deploy(&f.pool, &e, Some(&avatar()), 1).await;
+    f.stub.panicking.lock().insert(e.clone());
+
+    let mut runs = JoinSet::new();
+    let mut slots = HashMap::new();
+    f.worker.fill(&mut runs, &mut slots, 2).await.unwrap();
+    assert!(runs.join_next().await.unwrap().is_err(), "the run panicked");
+
+    // Nothing is left for a stopping worker to give back uncounted: the job
+    // waits for its lease with the claim counted.
+    assert!(f.worker.holding.lock().is_empty());
+    assert_eq!(f.worker.give_back_held().await, 0);
+    let (state, attempts, ..) = job(&f.pool, &e).await;
+    assert_eq!((state.as_str(), attempts), ("rendering", 1));
 }
 
 #[test]

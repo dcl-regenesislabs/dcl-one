@@ -31,10 +31,12 @@
 //! a lease nor counts as an attempt.
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dcl_metrics::{Descriptor, Unit};
+use futures::FutureExt;
 use parking_lot::Mutex;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -54,8 +56,8 @@ pub const RENDER_VERSION: u32 = 2;
 
 /// A lease outlasts its run's time limit by this much.
 const LEASE_MARGIN: Duration = Duration::from_secs(60);
-/// How long giving one stopped run's jobs back may take before the lease is
-/// left to do it.
+/// How long giving the stopped runs' jobs back may take, all runs together,
+/// before the leases are left to do it.
 const GIVE_BACK_LIMIT: Duration = Duration::from_secs(5);
 /// What a job given back by a stopping worker carries as its last error.
 const STOPPED: &str = "the worker stopped during the run";
@@ -326,31 +328,39 @@ impl Worker {
     /// worker ended: the next worker neither waits for their leases nor finds
     /// a claim counted that had no outcome. A job such a run had already
     /// closed, or that another worker took, is not under its claim any more
-    /// and stays as it is. Answers how many jobs went back; one that could
-    /// not returns when its lease ends.
+    /// and stays as it is. The runs go back side by side within
+    /// [`GIVE_BACK_LIMIT`] in all, so the stop takes the grace and that
+    /// limit at most. Answers how many jobs went back; one that could not
+    /// returns when its lease ends.
     async fn give_back_held(&self) -> u64 {
         let held: Vec<(uuid::Uuid, Vec<String>)> = self.holding.lock().drain().collect();
-        let mut given = 0;
-        for (claim, entities) in held {
-            let back = jobs::put_back(
+        let now = jobs::now();
+        let backs = held.iter().map(|(claim, entities)| {
+            jobs::put_back(
                 &self.pool,
-                &entities,
-                claim,
+                entities,
+                *claim,
                 false,
                 Duration::ZERO,
                 STOPPED,
-                jobs::now(),
+                now,
+            )
+        });
+        let Ok(backs) =
+            tokio::time::timeout(GIVE_BACK_LIMIT, futures::future::join_all(backs)).await
+        else {
+            tracing::warn!(
+                runs = held.len(),
+                "giving the stopped runs' profile image jobs back took too long; those still held return when their leases end"
             );
-            match tokio::time::timeout(GIVE_BACK_LIMIT, back).await {
-                Ok(Ok(jobs)) => given += jobs,
-                Ok(Err(e)) => {
+            return 0;
+        };
+        let mut given = 0;
+        for (back, (_, entities)) in backs.into_iter().zip(&held) {
+            match back {
+                Ok(jobs) => given += jobs,
+                Err(e) => {
                     tracing::warn!(jobs = entities.len(), error = %e, "giving a stopped run's profile image jobs back failed; they return when their lease ends");
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        jobs = entities.len(),
-                        "giving a stopped run's profile image jobs back took too long; they return when their lease ends"
-                    );
                 }
             }
         }
@@ -449,16 +459,24 @@ impl Worker {
 
     /// Works one claim off; answers whether the renderer could not run.
     /// While it does, the claim's jobs are noted as held; a run that is ended
-    /// from outside leaves the note for [`Worker::give_back_held`].
+    /// from outside leaves the note for [`Worker::give_back_held`]. A run
+    /// that panics takes its note with it: its claim stays counted and its
+    /// jobs wait for their lease, so a job that panics its run every time
+    /// ends `failed` and is not given back for ever.
     async fn run_batch(&self, claimed: Vec<Claimed>) -> bool {
         let Some(claim) = claimed.first().map(|job| job.claim) else {
             return false;
         };
         let ids: Vec<String> = claimed.iter().map(|c| c.entity_id.clone()).collect();
         self.holding.lock().insert(claim, ids.clone());
-        let fault = self.work_off(claimed, claim, ids).await;
+        let outcome = AssertUnwindSafe(self.work_off(claimed, claim, ids))
+            .catch_unwind()
+            .await;
         self.holding.lock().remove(&claim);
-        fault
+        match outcome {
+            Ok(fault) => fault,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
     }
 
     /// Every job of the claim ends closed, given back or failed here, each on

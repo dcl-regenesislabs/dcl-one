@@ -88,6 +88,10 @@ impl Directives {
                 None if directive.parse::<LevelFilter>().is_ok() => {
                     directives.default = Some(directive.to_owned())
                 }
+                // a plain target enables it at every level
+                None if !directive.contains(['[', '{']) => {
+                    directives.insert(directive, &LevelFilter::TRACE.to_string())
+                }
                 None => directives.insert(directive, ""),
             }
         }
@@ -352,6 +356,14 @@ mod tests {
         assert!(enables(&matrix, "bevy_render", Level::DEBUG));
         assert!(enables(&matrix, "bevy_kira_audio", Level::WARN));
         assert!(!enables(&matrix, "bevy_kira_audio", Level::INFO));
+    }
+
+    #[test]
+    fn a_plain_target_counts_as_trace_for_a_longer_prefix() {
+        let mut matrix = LevelMatrix::new("info,bevy");
+        matrix.set("engine", Some(LevelFilter::WARN)).unwrap();
+        assert!(!enables(&matrix, "bevy_render", Level::INFO));
+        assert!(enables(&matrix, "bevy_kira_audio", Level::TRACE));
     }
 
     #[test]

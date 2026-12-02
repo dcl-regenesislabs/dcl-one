@@ -33,7 +33,7 @@ const REMEMBERED_MESSAGES: usize = 1024;
 /// Targets shown on every repeat: a reader counts them. The web page's GPU-fault flood detector
 /// (`deploy/web/engine/boot.js`, `FATAL_SIGNALS`) counts bevy's uncaptured wgpu error, and a crash
 /// report needs every panic (`log_panics`).
-const UNDEBOUNCED_TARGETS: &[&str] = &["bevy_render::web_worker", "panic"];
+const UNDEBOUNCED_TARGETS: &[&str] = &["bevy_render::web_worker", perf_output::layer::PANIC_TARGET];
 
 /// The longest debounce window.
 pub(super) const MAX_WINDOW: Duration = Duration::from_secs(60);

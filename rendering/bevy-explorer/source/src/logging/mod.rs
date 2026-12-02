@@ -1,10 +1,11 @@
 //! The engine's tracing subscriber, in place of Bevy's `LogPlugin`: its level filter is
-//! reloaded while the client runs, one level per category ([`matrix`]), and the human-facing
+//! replaced while the client runs ([`runtime_filter`]), one level per category ([`matrix`]), and the human-facing
 //! outputs drop repeated messages ([`debounce`]).
 
 mod debounce;
 mod debug_panel;
 mod matrix;
+mod runtime_filter;
 
 use std::{sync::Arc, time::Duration};
 
@@ -12,10 +13,7 @@ use std::{sync::Arc, time::Duration};
 use bevy::log::tracing_subscriber::fmt::writer::BoxMakeWriter;
 use bevy::{
     log::{
-        tracing_subscriber::{
-            layer::{Layered, SubscriberExt},
-            reload, EnvFilter, Layer, Registry,
-        },
+        tracing_subscriber::{layer::SubscriberExt, EnvFilter, Layer, Registry},
         BoxedLayer,
     },
     prelude::*,
@@ -25,8 +23,7 @@ use tracing::level_filters::LevelFilter;
 use debounce::{Debounce, DebounceFilter};
 pub(crate) use debug_panel::LogLevelsDebugPanelPlugin;
 use matrix::LevelMatrix;
-
-type FilterHandle = reload::Handle<EnvFilter, Layered<Option<BoxedLayer>, Registry>>;
+use runtime_filter::RuntimeFilter;
 
 /// How the client logs from its first line.
 pub struct Logging {
@@ -53,11 +50,12 @@ impl Logging {
         }
 
         let matrix = LevelMatrix::new(&self.filter);
-        let (filter, handle) =
-            reload::Layer::new(EnvFilter::builder().parse_lossy(matrix.filter()));
+        let filter = RuntimeFilter::new(EnvFilter::builder().parse_lossy(matrix.filter()));
         let debounce = Arc::new(Debounce::new(debounce::DEFAULT_WINDOW));
 
-        let subscriber = Registry::default().with(self.record_layer).with(filter);
+        let subscriber = Registry::default()
+            .with(self.record_layer)
+            .with(filter.clone());
         #[cfg(feature = "performance-profiler")]
         let subscriber = subscriber.with(tracing_error::ErrorLayer::default());
 
@@ -88,7 +86,7 @@ impl Logging {
 
         app.insert_resource(LogLevels {
             matrix,
-            handle,
+            filter,
             debounce,
         });
     }
@@ -109,20 +107,17 @@ fn set_global(subscriber: impl tracing::Subscriber + Send + Sync + 'static) {
 #[derive(Resource)]
 pub(crate) struct LogLevels {
     matrix: LevelMatrix,
-    handle: FilterHandle,
+    filter: RuntimeFilter,
     debounce: Arc<Debounce>,
 }
 
 impl LogLevels {
-    /// Sets a category's level (`None`: the startup filter's) and reloads the filter. The level
-    /// is kept only once the reloaded filter is in effect.
+    /// Sets a category's level (`None`: the startup filter's) and replaces the filter. Runs on
+    /// the engine's own thread, which may wait for the filter's lock.
     pub(crate) fn set(&mut self, category: &str, level: Option<LevelFilter>) -> Result<(), String> {
-        let mut matrix = self.matrix.clone();
-        matrix.set(category, level)?;
-        self.handle
-            .reload(EnvFilter::builder().parse_lossy(matrix.filter()))
-            .map_err(|e| format!("could not reload the log filter: {e}"))?;
-        self.matrix = matrix;
+        self.matrix.set(category, level)?;
+        self.filter
+            .replace(EnvFilter::builder().parse_lossy(self.matrix.filter()));
         Ok(())
     }
 

@@ -488,6 +488,8 @@ Actual source verifier captures and real socket replays cover 81
 combinations. The Bevy Social client, the Unity explorer and
 `social-rpc-client-js` sign `/`.
 
+A fleet configures the same `NATS_URL` on every Serve process. A single Serve process may opt into brokerless local messaging with `SERVE_STANDALONE=true`. Brokerless startup requires `ARCHIPELAGO_CONTROL_V4_AUDIENCE` to be unset.
+
 When the shared bus is enabled, Social registers its event subscription before
 checking the existing NATS subscription readiness fence. Until the first ready
 transition, valid RPC and JSON WebSocket upgrade requests receive an empty HTTP

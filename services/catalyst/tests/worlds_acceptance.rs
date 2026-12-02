@@ -331,6 +331,8 @@ impl Rig {
         .collect();
         if let Some(url) = &self.nats_url {
             env.push(("NATS_URL".into(), url.clone()));
+        } else {
+            env.push(("SERVE_STANDALONE".into(), "true".into()));
         }
         env
     }

@@ -667,12 +667,11 @@ fn check_posture(config: &Config) -> anyhow::Result<()> {
     posture::check(config, &|key: &str| std::env::var(key).ok())
 }
 
-/// `serve`'s config refusals: the shared posture checks, then the DCL NAME
-/// reader that world writes need (`index` takes no world writes).
+/// Checks Serve's configuration before initializing V8 or starting the runtime.
 fn serve_preflight(config: &Config, env: &posture::Lookup) -> anyhow::Result<()> {
     posture::check(config, env)?;
     posture::worlds_names_reader(config)?;
-    Ok(())
+    config.worlds.validate_serve_messaging()
 }
 
 #[allow(

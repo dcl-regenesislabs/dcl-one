@@ -162,6 +162,7 @@ mod metrics_tests {
 }
 
 pub async fn serve(mut config: Config) -> anyhow::Result<()> {
+    config.worlds.validate_serve_messaging()?;
     config.node.init_tracing();
     install_metrics(&config.node.serve_metrics_bind)?;
     shop::market::lambdas_metrics::record_build_info(&config.commit_hash().unwrap_or_default());

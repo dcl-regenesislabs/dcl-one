@@ -244,6 +244,7 @@ async function startNode(dir: string, ports: Ports, databaseUrl: string, livekit
     SERVE_METRICS_BIND: `127.0.0.1:${ports.metrics}`,
     PUBLIC_URL: base,
     REALM_NAME: "cast-drive",
+    SERVE_STANDALONE: "true",
     SERVE_UNSYNCED: "true",
     SYNC_ENABLED: "false",
     STORAGE_ROOT_FOLDER: path.join(dir, "content"),

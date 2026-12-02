@@ -58,6 +58,7 @@ async fn node_readiness_uses_the_configured_services_on_a_real_replica() {
             .env("HTTP_SERVER_HOST", "127.0.0.1")
             .env("HTTP_SERVER_PORT", port.to_string())
             .env("SERVE_METRICS_BIND", "127.0.0.1:0")
+            .env("SERVE_STANDALONE", "true")
             .env("FLEET_JOBS_ENABLED", "false")
             .env("LIVEKIT_ALLOW_DEV_CREDS", "true")
             .env("ENCRYPTION_KEY", "07".repeat(32))
@@ -69,6 +70,12 @@ async fn node_readiness_uses_the_configured_services_on_a_real_replica() {
             .env("PROFILE_IMAGES_CACHE_DIR", root.join("profiles"))
             .kill_on_drop(true)
             .stdout(Stdio::null());
+        // Winsock loads its provider catalogue relative to SystemRoot.
+        #[cfg(windows)]
+        cmd.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+        cmd.env("TEMP", &root)
+            .env("TMP", &root)
+            .env("TMPDIR", &root);
         if !standalone {
             cmd.env("COMMS_FIXED_ADAPTER", "archipelago:ws://127.0.0.1/ws");
         }

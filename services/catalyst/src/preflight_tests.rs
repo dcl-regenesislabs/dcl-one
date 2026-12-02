@@ -30,10 +30,11 @@ fn serve_starts_with_the_reader_or_without_chain_access() {
         "https://reader.example/subgraph",
     );
     let skip = ("IGNORE_BLOCKCHAIN_ACCESS_CHECKS", "true");
+    let standalone = ("SERVE_STANDALONE", "true");
     for pairs in [
-        &[DB][..],
-        &[DB, WRITES, reader][..],
-        &[DB, WRITES, skip][..],
+        &[DB, standalone][..],
+        &[DB, standalone, WRITES, reader][..],
+        &[DB, standalone, WRITES, skip][..],
     ] {
         run(pairs).unwrap_or_else(|e| panic!("{pairs:?}: {e}"));
     }

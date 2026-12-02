@@ -119,7 +119,7 @@ fn cli_preflight_precedes_role_startup() {
         assert!(text.contains(expected), "{args:?}: {text}");
         assert!(!text.contains("fixture-secret"));
     }
-    let (code, stdout, stderr) = invoke(&["serve"], &[]);
+    let (code, stdout, stderr) = invoke(&["serve", "--serve-standalone"], &[]);
     assert_eq!(code, 1);
     let text = format!("{stdout}{stderr}");
     assert!(text.contains("SERVE_METRICS_BIND"), "{text}");
@@ -142,7 +142,7 @@ fn serve_warns_once_with_only_the_names_of_retired_metrics_settings() {
         "CAMERA_REEL_METRICS_BEARER_TOKEN_FILE",
     ];
     let variables = settings.map(|name| (name, "private-fixture-value-or-path"));
-    let (code, stdout, stderr) = invoke(&["serve"], &variables);
+    let (code, stdout, stderr) = invoke(&["serve", "--serve-standalone"], &variables);
     let output = format!("{stdout}{stderr}");
     assert_eq!(code, 1);
     assert!(output.contains("SERVE_METRICS_BIND"));
@@ -158,4 +158,39 @@ fn serve_warns_once_with_only_the_names_of_retired_metrics_settings() {
         !output.contains("private-fixture-value-or-path"),
         "{output}"
     );
+}
+
+#[test]
+fn serve_requires_a_broker_unless_standalone_is_explicit() {
+    for broker in [None, Some(""), Some("  ")] {
+        let variables: Vec<_> = broker.map(|url| ("NATS_URL", url)).into_iter().collect();
+        let (code, stdout, stderr) = invoke(&["serve"], &variables);
+        assert_eq!(code, 1);
+        let output = format!("{stdout}{stderr}");
+        assert!(output.contains("NATS_URL"), "{output}");
+        assert!(output.contains("SERVE_STANDALONE"), "{output}");
+        assert!(!output.contains("SERVE_METRICS_BIND"), "{output}");
+    }
+    let (code, stdout, stderr) = invoke(
+        &["serve"],
+        &[
+            ("SERVE_STANDALONE", "true"),
+            ("ARCHIPELAGO_CONTROL_V4_AUDIENCE", "fleet"),
+        ],
+    );
+    assert_eq!(code, 1);
+    let output = format!("{stdout}{stderr}");
+    assert!(
+        output.contains("ARCHIPELAGO_CONTROL_V4_AUDIENCE requires NATS_URL"),
+        "{output}"
+    );
+    for variables in [
+        vec![("SERVE_STANDALONE", "true")],
+        vec![("NATS_URL", "nats://127.0.0.1:4222")],
+    ] {
+        let (code, stdout, stderr) = invoke(&["serve"], &variables);
+        assert_eq!(code, 1);
+        let output = format!("{stdout}{stderr}");
+        assert!(output.contains("SERVE_METRICS_BIND"), "{output}");
+    }
 }

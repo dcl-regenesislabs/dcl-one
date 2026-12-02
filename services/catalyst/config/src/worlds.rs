@@ -528,9 +528,13 @@ pub struct WorldsConfig {
     #[arg(long, env = "BLOCKED_WORLD_NAMES", default_value = "")]
     pub blocked_world_names: String,
 
-    /// The NATS broker `serve` (comms' one link) and `catalyst pulse` meet on; unset, no island is ever delivered.
+    /// The NATS broker shared by Serve and Pulse. Required by Serve unless standalone mode is enabled.
     #[arg(long, env = "NATS_URL")]
     pub nats_url: Option<String>,
+
+    /// Permit one Serve process to run without a broker. A configured broker still carries fanout.
+    #[arg(long, env = "SERVE_STANDALONE", action = clap::ArgAction::SetTrue)]
+    pub serve_standalone: bool,
 
     #[arg(
         long,
@@ -580,6 +584,21 @@ pub struct WorldsConfig {
 }
 
 impl WorldsConfig {
+    /// A brokerless Serve can provide local messaging only for an explicitly standalone deployment.
+    pub fn validate_serve_messaging(&self) -> anyhow::Result<()> {
+        if crate::config::Config::non_empty(&self.nats_url).is_none() {
+            anyhow::ensure!(
+                crate::config::Config::non_empty(&self.archipelago_control_v4_audience).is_none(),
+                "ARCHIPELAGO_CONTROL_V4_AUDIENCE requires NATS_URL"
+            );
+            anyhow::ensure!(
+                self.serve_standalone,
+                "catalyst serve requires NATS_URL. For a single brokerless process, set SERVE_STANDALONE=true"
+            );
+        }
+        Ok(())
+    }
+
     /// The wallet denylist document: `DENY_LIST_URL`, else `DENYLIST_JSON_URL`.
     pub fn deny_list(&self) -> Option<String> {
         crate::config::Config::non_empty(&self.deny_list_url)

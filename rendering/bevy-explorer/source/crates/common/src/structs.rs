@@ -3134,6 +3134,9 @@ pub struct DmPrivacyOf {
 #[derive(Asset, Debug, Clone, TypePath)]
 pub struct SceneJsFile(pub Arc<String>);
 
+/// Starts the `localStorage` root of a system scene (`scene_runner::initialize_scene::storage_root`).
+pub const SYSTEM_SCENE_STORAGE_PREFIX: &str = "system-scene.";
+
 /// A world password the HUD must ask for (see `ipfs::world_access`); answered with the password,
 /// or `None` when the player gives up. Dropped unanswered when the realm change no longer needs it.
 pub struct WorldPasswordPrompt {

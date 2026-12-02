@@ -12,6 +12,7 @@
 // Donate is offered to a web3 wallet sign-in only (AGENTS.md: MANA is shown to logged-in web3 wallets), and that is
 // checked again here on every open, not only in the capabilities the HUD reads.
 
+import type { ReviewToken } from '@shop/model/review'
 import type { Eip1193Provider } from '@ui/data/auth/wallet'
 import { catalystBase, forwardFailure, getJSON } from '@ui/data/catalyst/client'
 import { fetchProfile, mapProfile, profileFaceUrl } from '@ui/data/catalyst/profile'
@@ -94,7 +95,8 @@ export interface ShellDonateServices {
    * Relays the token meta-transaction; `fetchImpl` carries the relay POST (its timeout, and whether it was made).
    * With `nonce`, it signs exactly that meta-transaction nonce.
    */
-  sendGasless(provider: Eip1193Provider, token: ContractData, data: `0x${string}`, fetchImpl: typeof fetch, nonce?: bigint): Promise<string>
+  /** `review`: the donation still open and current (`@shop/model/review`), read before the wallet is asked and before the relay. */
+  sendGasless(provider: Eip1193Provider, token: ContractData, data: `0x${string}`, fetchImpl: typeof fetch, nonce: bigint | undefined, review: ReviewToken): Promise<string>
   /** A fresh id for a pending tip's record. */
   newId(): string
   /**
@@ -199,7 +201,7 @@ const LIVE: ShellDonateServices = {
   tipTarget: () => fetchTipTarget().catch(() => null),
   chainId: () => settlementChainId(),
   guard: guardedDonationProvider,
-  sendGasless: (provider, token, data, fetchImpl, nonce) => sendMetaTransaction({ provider, contract: token, kind: 'collection', functionData: data, fetchImpl, nonce }),
+  sendGasless: (provider, token, data, fetchImpl, nonce, review) => sendMetaTransaction({ provider, contract: token, kind: 'collection', functionData: data, fetchImpl, nonce, review }),
   newId: () => crypto.randomUUID(),
   claim: (account, wait) => webLock(pageLocks(), `dcl-donate:account:${account}`, wait),
   locksAvailable: () => pageLocks() != null,
@@ -791,7 +793,7 @@ export function createShellDonate(deps: ShellDonateDeps): ShellDonate {
 
       let hash: string
       try {
-        hash = await svc.sendGasless(wallet, token, encodeManaTransfer(intent.to, wei), relayFetch, pin)
+        hash = await svc.sendGasless(wallet, token, encodeManaTransfer(intent.to, wei), relayFetch, pin, { live })
       } catch (e) {
         const p = signed()
         if (!p) return cancelled() ? undefined : failed(amount)

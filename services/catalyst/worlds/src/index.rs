@@ -1,5 +1,5 @@
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Query, State};
@@ -21,20 +21,66 @@ const INDEX_MEMO_TTL: Duration = Duration::from_secs(30);
 const INDEX_MEMO_PAGES: usize = 256;
 
 struct IndexPage {
+    revision: i64,
     body: bytes::Bytes,
     etag: HeaderValue,
 }
 
-fn index_memo() -> &'static TtlMap<(i64, i64), Arc<IndexPage>> {
-    static MEMO: OnceLock<TtlMap<(i64, i64), Arc<IndexPage>>> = OnceLock::new();
-    MEMO.get_or_init(|| TtlMap::bounded(INDEX_MEMO_TTL, INDEX_MEMO_PAGES))
+pub struct IndexState {
+    pages: TtlMap<(i64, i64), Arc<IndexPage>>,
+    revision: std::sync::atomic::AtomicI64,
 }
 
-/// Drops every memoized page: the mirror calls it after a pass that wrote or
-/// retired scenes, so the index never serves a world past its retirement
-/// for the memo's lifetime.
-pub fn invalidate_index_memo() {
-    index_memo().clear();
+impl Default for IndexState {
+    fn default() -> Self {
+        Self {
+            pages: TtlMap::bounded(INDEX_MEMO_TTL, INDEX_MEMO_PAGES),
+            revision: std::sync::atomic::AtomicI64::new(0),
+        }
+    }
+}
+
+async fn load_page(state: &SharedState, limit: i64, offset: i64) -> AppResult<Arc<IndexPage>> {
+    let revision = state
+        .index
+        .revision
+        .load(std::sync::atomic::Ordering::Acquire);
+    let index = build_index(state, limit, offset).await?;
+    let body = serde_json::to_vec(&index)
+        .map_err(|e| AppError::Internal(format!("serialize index: {e}")))?;
+    let page = Arc::new(IndexPage {
+        revision,
+        etag: etag_for(&body),
+        body: body.into(),
+    });
+    Ok(page)
+}
+
+pub(crate) fn spawn_reload(state: &SharedState, jobs: &crate::jobs::Jobs) {
+    let state = state.clone();
+    jobs.spawn_periodic(
+        "world-index-reload",
+        crate::jobs::PeriodicCfg::every(Duration::from_secs(5)).after_first_interval(),
+        move |_ctx| {
+            let state = state.clone();
+            async move { reload_revision(&state.index, &state.pool).await }
+        },
+    );
+}
+
+async fn reload_revision(index: &IndexState, pool: &sqlx::PgPool) -> anyhow::Result<()> {
+    let revision: i64 = tokio::time::timeout(
+        Duration::from_secs(5),
+        sqlx::query_scalar(
+            "SELECT COALESCE((SELECT revision FROM worlds.index_revision WHERE singleton), 0)",
+        )
+        .fetch_one(pool),
+    )
+    .await??;
+    index
+        .revision
+        .store(revision, std::sync::atomic::Ordering::Release);
+    Ok(())
 }
 
 fn etag_for(body: &[u8]) -> HeaderValue {
@@ -94,18 +140,39 @@ pub async fn get_index(
         query_param(&q, "limit").and_then(js_parse_int),
         query_param(&q, "offset").and_then(js_parse_int),
     );
-    let page = match index_memo().get_fresh(&(limit, offset)) {
+    let page = match state
+        .index
+        .pages
+        .get_fresh(&(limit, offset))
+        .filter(|page| {
+            page.revision
+                == state
+                    .index
+                    .revision
+                    .load(std::sync::atomic::Ordering::Acquire)
+        }) {
         Some(hit) => hit,
         None => {
-            let index = build_index(&state, limit, offset).await?;
-            let body = serde_json::to_vec(&index)
-                .map_err(|e| AppError::Internal(format!("serialize index: {e}")))?;
-            let page = Arc::new(IndexPage {
-                etag: etag_for(&body),
-                body: body.into(),
-            });
-            index_memo().insert((limit, offset), page.clone());
-            page
+            let refreshed = tokio::time::timeout(
+                Duration::from_secs(5),
+                state.index.pages.get_or_fetch_if(
+                    (limit, offset),
+                    |page| {
+                        page.revision
+                            == state
+                                .index
+                                .revision
+                                .load(std::sync::atomic::Ordering::Acquire)
+                    },
+                    || load_page(&state, limit, offset),
+                ),
+            )
+            .await
+            .unwrap_or_else(|_| Err(AppError::Internal("world index refresh timed out".into())));
+            match refreshed {
+                Ok(page) => page,
+                Err(error) => state.index.pages.get_stale(&(limit, offset)).ok_or(error)?,
+            }
         }
     };
     if headers
@@ -225,6 +292,132 @@ mod tests {
     use super::{MAX_INDEX_LIMIT, bound_index_params, scene_summary};
     use crate::queries::WorldScene;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn index_revision_preserves_hot_hits_and_old_page_fallback() {
+        let Some(writer) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let reader = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with((*writer.connect_options()).clone())
+            .await
+            .unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("catalyst-index-revision-{}", uuid::Uuid::new_v4()));
+        let state = std::sync::Arc::new(crate::WorldsState::new(
+            reader.clone(),
+            std::sync::Arc::new(catalyst_storage::Storage::from_config(&dir).await.unwrap()),
+            crate::Settings::for_tests("https://worlds.example.org"),
+            None,
+            crate::http::Outbound::for_tests(),
+        ));
+        let old = std::sync::Arc::new(super::IndexPage {
+            revision: 0,
+            body: bytes::Bytes::from_static(b"old-page"),
+            etag: super::etag_for(b"old-page"),
+        });
+        state
+            .index
+            .pages
+            .insert((super::MAX_INDEX_LIMIT, 0), old.clone());
+        let held = reader.acquire().await.unwrap();
+        let response = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            super::get_index(
+                axum::extract::State(state.clone()),
+                axum::extract::Query(vec![]),
+                axum::http::HeaderMap::new(),
+            ),
+        )
+        .await
+        .expect("hot index must not acquire SQL")
+        .unwrap();
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), 100)
+                .await
+                .unwrap(),
+            "old-page"
+        );
+        drop(held);
+        sqlx::query("INSERT INTO worlds.worlds(name) VALUES ('index-revision.dcl.eth')")
+            .execute(&writer)
+            .await
+            .unwrap();
+        super::reload_revision(&state.index, &reader).await.unwrap();
+        assert_ne!(
+            state
+                .index
+                .revision
+                .load(std::sync::atomic::Ordering::Acquire),
+            old.revision
+        );
+        // The probe marks pages; it does not scan/rebuild unused catalogue pages.
+        assert!(std::sync::Arc::ptr_eq(
+            &state
+                .index
+                .pages
+                .get_stale(&(super::MAX_INDEX_LIMIT, 0))
+                .unwrap(),
+            &old
+        ));
+        reader.close().await;
+        assert!(super::reload_revision(&state.index, &reader).await.is_err());
+        let response = super::get_index(
+            axum::extract::State(state),
+            axum::extract::Query(vec![]),
+            axum::http::HeaderMap::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), 100)
+                .await
+                .unwrap(),
+            "old-page"
+        );
+        writer.close().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn index_statement_deadline_releases_a_single_connection_pool() {
+        let Some(writer) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let reader = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with((*writer.connect_options()).clone())
+            .await
+            .unwrap();
+        let mut lock = writer.begin().await.unwrap();
+        sqlx::query("LOCK TABLE worlds.world_scenes IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(4),
+            crate::queries::list_index_scenes(&reader, 1, 0, &[]),
+        )
+        .await
+        .expect("server cancels before request deadline");
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("statement timeout")
+        );
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            sqlx::query("SELECT 1").execute(&reader),
+        )
+        .await
+        .expect("cancelled statement releases the pool connection")
+        .unwrap();
+        lock.rollback().await.unwrap();
+        reader.close().await;
+        writer.close().await;
+    }
 
     #[test]
     fn scene_summary_includes_runtime_version_from_metadata() {

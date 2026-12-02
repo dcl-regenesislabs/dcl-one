@@ -52,6 +52,9 @@ pub fn valid_width(width: u32) -> bool {
 }
 
 async fn entity_by_pointer(state: &ContentState, pointer: &str) -> AppResult<Value> {
+    if !super::denylist::valid_id(pointer) {
+        return Err(AppError::not_found("Entity not found."));
+    }
     let pointers = [pointer.to_string()];
     let docs = active_entity_docs(
         &state.pool,
@@ -61,8 +64,10 @@ async fn entity_by_pointer(state: &ContentState, pointer: &str) -> AppResult<Val
         Some(&state.denylist),
     )
     .await?;
-    docs.first()
-        .and_then(|d| d.to_value())
+    let doc = docs
+        .first()
+        .ok_or_else(|| AppError::not_found("Entity not found."))?;
+    doc.to_value()
         .ok_or_else(|| AppError::not_found("Entity not found."))
 }
 
@@ -104,16 +109,37 @@ pub async fn get_entity_thumbnail(
     let entity = entity_by_pointer(&state, &pointer).await?;
     let hash = file_hash(&entity, "thumbnail")
         .ok_or_else(|| AppError::not_found("Entity has no thumbnail."))?;
-    if state.denylist.contains(&hash) {
-        return Err(AppError::not_found("Entity has no thumbnail."));
-    }
+    let entity_id = entity
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError::not_found("Entity not found."))?;
+    let mut pointers: Vec<&str> = entity
+        .get("pointers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    pointers.push(&pointer);
+    let checked = state
+        .storage
+        .check_of(&hash, &[entity_id], &pointers)
+        .await?
+        .ok_or_else(|| AppError::not_found("Entity has no thumbnail."))?;
     if let Some(width) = width {
-        return serve_variant(&state, &hash, width, &method, &headers).await;
+        return serve_variant(&state, &checked, width, &method, &headers).await;
     }
     if let Some(h) = check_not_modified(&headers, &hash) {
         return Ok(not_modified(h));
     }
-    serve_content_blob(&state, &hash, &method, &headers, "Entity has no thumbnail.").await
+    serve_content_blob(
+        &state,
+        &checked,
+        &method,
+        &headers,
+        "Entity has no thumbnail.",
+    )
+    .await
 }
 
 /// `GET`/`HEAD .../{pointer}/image`.
@@ -126,13 +152,27 @@ pub async fn get_entity_image(
     let entity = entity_by_pointer(&state, &pointer).await?;
     let hash =
         file_hash(&entity, "image").ok_or_else(|| AppError::not_found("Entity has no image."))?;
-    if state.denylist.contains(&hash) {
-        return Err(AppError::not_found("Entity has no image."));
-    }
+    let entity_id = entity
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError::not_found("Entity not found."))?;
+    let mut pointers: Vec<&str> = entity
+        .get("pointers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    pointers.push(&pointer);
+    let checked = state
+        .storage
+        .check_of(&hash, &[entity_id], &pointers)
+        .await?
+        .ok_or_else(|| AppError::not_found("Entity has no image."))?;
     if let Some(h) = check_not_modified(&headers, &hash) {
         return Ok(not_modified(h));
     }
-    serve_content_blob(&state, &hash, &method, &headers, "Entity has no image.").await
+    serve_content_blob(&state, &checked, &method, &headers, "Entity has no image.").await
 }
 
 fn apply(response: &mut Response, headers: &[(&'static str, String)]) {
@@ -147,14 +187,14 @@ fn apply(response: &mut Response, headers: &[(&'static str, String)]) {
 /// A stored file, filled from the sync sources first when read-through is on.
 async fn open_blob(
     state: &ContentState,
-    hash: &str,
+    checked: &crate::storage::CheckedContent<'_>,
 ) -> AppResult<Option<crate::storage::OpenedContent>> {
-    if let Some(opened) = state.storage.open(hash).await? {
+    if let Some(opened) = checked.open().await? {
         return Ok(Some(opened));
     }
     match state.read_through() {
-        Some(read_through) if read_through.fill_content(hash).await => {
-            Ok(state.storage.open(hash).await?)
+        Some(read_through) if read_through.fill_checked(checked).await => {
+            Ok(checked.open().await?)
         }
         _ => Ok(None),
     }
@@ -163,12 +203,13 @@ async fn open_blob(
 /// `missing` is upstream's 404 message for a file the store does not hold.
 async fn serve_content_blob(
     state: &ContentState,
-    hash: &str,
+    checked: &crate::storage::CheckedContent<'_>,
     method: &Method,
     headers: &HeaderMap,
     missing: &'static str,
 ) -> AppResult<Response> {
-    let mut opened = open_blob(state, hash)
+    let hash = checked.hash();
+    let mut opened = open_blob(state, checked)
         .await?
         .ok_or_else(|| AppError::not_found(missing))?;
     let range_header = headers.get("range").and_then(|v| v.to_str().ok());
@@ -261,11 +302,12 @@ fn variant_key(hash: &str, width: u32) -> String {
 
 async fn serve_variant(
     state: &ContentState,
-    hash: &str,
+    checked: &crate::storage::CheckedContent<'_>,
     width: u32,
     method: &Method,
     headers: &HeaderMap,
 ) -> AppResult<Response> {
+    let hash = checked.hash();
     let key = variant_key(hash, width);
     if check_not_modified(headers, &key).is_some() {
         return Ok((
@@ -279,7 +321,7 @@ async fn serve_variant(
     }
     let (kind, bytes) = CACHE
         .get_or_fetch(key.clone(), || async {
-            let mut source = open_blob(state, hash)
+            let mut source = open_blob(state, checked)
                 .await?
                 .ok_or_else(|| AppError::not_found("Entity has no thumbnail."))?;
             if source.size > MAX_SOURCE {
@@ -849,7 +891,7 @@ mod tests {
         for message in ["Entity has no thumbnail.", "Entity has no image."] {
             let err = serve_content_blob(
                 &node.state,
-                TEST_CID,
+                &node.state.storage.check(TEST_CID).await.unwrap().unwrap(),
                 &Method::GET,
                 &HeaderMap::new(),
                 message,
@@ -875,10 +917,15 @@ mod tests {
         let blob = Bytes::from(blob);
         node.store(TEST_CID, blob.clone()).await;
         for method in [Method::GET, Method::HEAD] {
-            let resp =
-                serve_content_blob(&node.state, TEST_CID, &method, &HeaderMap::new(), "missing")
-                    .await
-                    .unwrap();
+            let resp = serve_content_blob(
+                &node.state,
+                &node.state.storage.check(TEST_CID).await.unwrap().unwrap(),
+                &method,
+                &HeaderMap::new(),
+                "missing",
+            )
+            .await
+            .unwrap();
             assert_eq!(resp.status(), StatusCode::OK);
             assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/heic");
             let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
@@ -895,9 +942,15 @@ mod tests {
         headers.insert(header::RANGE, "bytes=100-4999".parse().unwrap());
 
         for method in [Method::GET, Method::HEAD] {
-            let resp = serve_content_blob(&node.state, TEST_CID, &method, &headers, "missing")
-                .await
-                .unwrap();
+            let resp = serve_content_blob(
+                &node.state,
+                &node.state.storage.check(TEST_CID).await.unwrap().unwrap(),
+                &method,
+                &headers,
+                "missing",
+            )
+            .await
+            .unwrap();
             let get = |name| resp.headers()[name].to_str().unwrap().to_string();
             assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
             assert_eq!(get(header::CONTENT_TYPE), "image/avif");
@@ -923,10 +976,15 @@ mod tests {
         let svg = b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>";
         node.store(TEST_CID, Bytes::from_static(svg)).await;
         for method in [Method::GET, Method::HEAD] {
-            let resp =
-                serve_content_blob(&node.state, TEST_CID, &method, &HeaderMap::new(), "missing")
-                    .await
-                    .unwrap();
+            let resp = serve_content_blob(
+                &node.state,
+                &node.state.storage.check(TEST_CID).await.unwrap().unwrap(),
+                &method,
+                &HeaderMap::new(),
+                "missing",
+            )
+            .await
+            .unwrap();
             assert_eq!(
                 resp.headers()[header::CONTENT_TYPE],
                 "application/octet-stream",
@@ -953,9 +1011,15 @@ mod tests {
         let serve = |method: Method, headers: HeaderMap| {
             let state = node.state.clone();
             async move {
-                serve_content_blob(&state, TEST_CID, &method, &headers, "missing")
-                    .await
-                    .unwrap()
+                serve_content_blob(
+                    &state,
+                    &state.storage.check(TEST_CID).await.unwrap().unwrap(),
+                    &method,
+                    &headers,
+                    "missing",
+                )
+                .await
+                .unwrap()
             }
         };
         let first = serve(Method::HEAD, HeaderMap::new()).await;
@@ -1090,6 +1154,150 @@ mod tests {
         let (status, _, _) =
             get(format!("/lambdas/collections/contents/{pointer}/thumbnail")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn independent_parent_entity_denial_controls_warm_images_variants_and_validators() {
+        use crate::tests::support::TestNode;
+        use tower::ServiceExt;
+        let Some(writer) = crate::db::scratch::isolated_pool(4).await else {
+            return;
+        };
+        let reader = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with((*writer.connect_options()).clone())
+            .await
+            .unwrap();
+        let node = TestNode::with_pool_settings(
+            "entity-image-authority",
+            writer.clone(),
+            crate::Settings::for_tests(),
+        )
+        .await;
+        node.state.denylist.bind_authority(reader.clone());
+        let pointer =
+            "urn:decentraland:matic:collections-v2:0x1111111111111111111111111111111111111111:1";
+        let entity_id = "parent-image-entity";
+        let image = image::RgbaImage::from_pixel(160, 80, image::Rgba([10, 20, 30, 255]));
+        let mut png = Cursor::new(Vec::new());
+        image.write_to(&mut png, ImageFormat::Png).unwrap();
+        let png = Bytes::from(png.into_inner());
+        let hash = crate::auth::hash_bytes_v1(&png);
+        node.store(&hash, png).await;
+        let deployment: i32 = sqlx::query_scalar("INSERT INTO content.deployments(deployer_address,version,entity_type,entity_id,entity_metadata,entity_timestamp,entity_pointers,local_timestamp,auth_chain)
+            VALUES ('0x1','v3','wearable',$1,$2,to_timestamp(1700000000),ARRAY[$3],now(),'[]'::json) RETURNING id")
+            .bind(entity_id).bind(serde_json::json!({"v":{"thumbnail":"thumbnail.png","image":"image.png"}})).bind(pointer)
+            .fetch_one(&writer).await.unwrap();
+        for name in ["thumbnail.png", "image.png"] {
+            sqlx::query(
+                "INSERT INTO content.content_files(deployment,content_hash,key) VALUES($1,$2,$3)",
+            )
+            .bind(deployment)
+            .bind(&hash)
+            .bind(name)
+            .execute(&writer)
+            .await
+            .unwrap();
+        }
+        sqlx::query("INSERT INTO content.active_pointers(pointer,entity_id,entity_type) VALUES($1,$2,'wearable')")
+            .bind(pointer).bind(entity_id).execute(&writer).await.unwrap();
+        let mut routes = Vec::new();
+        for prefix in [
+            "/queries/items",
+            "/content/queries/items",
+            "/lambdas/collections/contents",
+        ] {
+            for suffix in ["image", "thumbnail", "thumbnail?width=80"] {
+                routes.push(format!("{prefix}/{pointer}/{suffix}"));
+            }
+        }
+        let request = |uri: String, conditional: bool, method: Method| {
+            let router = node.router();
+            async move {
+                let mut request = axum::http::Request::builder().method(method).uri(uri);
+                if conditional {
+                    request = request.header(header::IF_NONE_MATCH, "*");
+                }
+                router
+                    .oneshot(request.body(Body::empty()).unwrap())
+                    .await
+                    .unwrap()
+                    .status()
+            }
+        };
+        for route in &routes {
+            let before = node.state.denylist.authority_statement_count();
+            assert_eq!(
+                request(route.clone(), false, Method::GET).await,
+                StatusCode::OK
+            );
+            assert_eq!(
+                request(route.clone(), true, Method::GET).await,
+                StatusCode::NOT_MODIFIED
+            );
+            assert_eq!(node.state.denylist.authority_statement_count() - before, 2);
+        }
+        for denied_pointer in [pointer.to_owned(), pointer.to_uppercase()] {
+            sqlx::query("INSERT INTO content.denylist(id,added_by) VALUES($1,'test')")
+                .bind(&denied_pointer)
+                .execute(&writer)
+                .await
+                .unwrap();
+            assert!(!node.state.denylist.denies_pointer(pointer));
+            for route in &routes {
+                for method in [Method::GET, Method::HEAD] {
+                    assert_eq!(
+                        request(route.clone(), true, method).await,
+                        StatusCode::NOT_FOUND
+                    );
+                }
+            }
+            sqlx::query("DELETE FROM content.denylist WHERE id=$1")
+                .bind(&denied_pointer)
+                .execute(&writer)
+                .await
+                .unwrap();
+        }
+        sqlx::query("INSERT INTO content.denylist(id,added_by) VALUES($1,'test')")
+            .bind(entity_id)
+            .execute(&writer)
+            .await
+            .unwrap();
+        assert!(
+            !node.state.denylist.contains(entity_id),
+            "no follower or local mutation has run"
+        );
+        for route in &routes {
+            for (conditional, method) in [
+                (false, Method::GET),
+                (true, Method::GET),
+                (true, Method::HEAD),
+            ] {
+                assert_eq!(
+                    request(route.clone(), conditional, method).await,
+                    StatusCode::NOT_FOUND
+                );
+            }
+        }
+        sqlx::query("DELETE FROM content.denylist WHERE id=$1")
+            .bind(entity_id)
+            .execute(&writer)
+            .await
+            .unwrap();
+        for route in &routes {
+            assert_eq!(
+                request(route.clone(), false, Method::GET).await,
+                StatusCode::OK
+            );
+        }
+        reader.close().await;
+        for route in routes {
+            assert_eq!(
+                request(route, true, Method::HEAD).await,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
+        writer.close().await;
     }
 
     #[test]

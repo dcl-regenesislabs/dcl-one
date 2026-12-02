@@ -24,12 +24,31 @@ const localStorage = {
   getItem: vi.fn((key: string) => storage.get(key) ?? null),
   setItem: vi.fn((key: string, value: string) => {
     storage.set(key, value)
-    if (key.startsWith('outfit-thumb:')) pictureWrites.push([key, value])
+    if (key.startsWith('outfit-thumb:')) pictureWrites.push([key, storedPicture(value)])
   }),
   removeItem: vi.fn((key: string) => {
     storage.delete(key)
     if (key.startsWith('outfit-thumb:')) pictureWrites.push([key, null])
   })
+}
+
+// A slot's picture is kept with the look it shows: [body shape, eye, hair and skin colours (rgba), wearables, forceRender].
+const lookPrint = (wearables: string[]): string =>
+  JSON.stringify([FEMALE, [0.5, 0.5, 0.5, 1], [0.5, 0.5, 0.5, 1], [0.5, 0.5, 0.5, 1], wearables, []])
+function storedPicture(value: string): string {
+  try {
+    return (JSON.parse(value) as { picture: string }).picture
+  } catch {
+    return value
+  }
+}
+/** This device keeps `picture` for slot `slot` of player 0xA, taken of the grey outfit wearing `wearables`. */
+function keep(slot: number, wearables: string[], picture: string = PICTURE): void {
+  storage.set(`outfit-thumb:0xa:${slot}`, JSON.stringify({ outfit: lookPrint(wearables), picture }))
+}
+function pictureIn(slot: number): string | undefined {
+  const value = storage.get(`outfit-thumb:0xa:${slot}`)
+  return value == null ? undefined : storedPicture(value)
 }
 
 const getJson = vi.fn<(url: string) => Promise<unknown>>()
@@ -52,9 +71,13 @@ vi.mock('../../bridge-scene/src/domains/avatarDraft', () => ({
 }))
 const captureAvatarThumbnail = vi.fn<() => Promise<string | null>>()
 const lookShown = vi.fn<() => Promise<void>>()
+const renderOutfitPicture = vi.fn<(look: Partial<AvatarLook>) => Promise<string | null>>()
+const waitFrames = vi.fn<() => Promise<void>>()
 vi.mock('../../bridge-scene/src/domains/avatarPreview', () => ({
   captureAvatarThumbnail: () => captureAvatarThumbnail(),
-  lookShown: () => lookShown()
+  lookShown: () => lookShown(),
+  renderOutfitPicture: (look: Partial<AvatarLook>) => renderOutfitPicture(look),
+  waitFrames: () => waitFrames()
 }))
 let accountChanged: () => void = () => {}
 vi.mock('../../bridge-scene/src/identity', () => ({
@@ -118,7 +141,9 @@ describe('the bridge outfits domain', () => {
     deployOutfits.mockResolvedValue(undefined)
     readOwnedNames.mockResolvedValue([])
     captureAvatarThumbnail.mockResolvedValue(PICTURE)
+    renderOutfitPicture.mockResolvedValue(PICTURE)
     lookShown.mockResolvedValue(undefined)
+    waitFrames.mockResolvedValue(undefined)
     editLook.mockImplementation((change) => {
       if (look != null) look = { ...look, ...change }
     })
@@ -147,7 +172,7 @@ describe('the bridge outfits domain', () => {
         ],
         namesForExtraSlots: []
       })
-      expect(storage.get('outfit-thumb:0xa:1')).toBe(PICTURE)
+      expect(pictureIn(1)).toBe(PICTURE)
       expect(lastOutfits()?.outfits.find((o) => o.slot === 1)?.thumbnail).toBe(PICTURE)
     })
 
@@ -408,8 +433,8 @@ describe('the bridge outfits domain', () => {
       }
       getJson.mockResolvedValue({ metadata: stored })
       readOwnedNames.mockResolvedValue([])
-      storage.set('outfit-thumb:0xa:6', PICTURE)
-      storage.set('outfit-thumb:0xa:8', PICTURE)
+      keep(6, ['urn:six'])
+      keep(8, ['urn:eight'])
     })
 
     it('should deploy without any extra slot and drop their pictures', async () => {
@@ -433,8 +458,8 @@ describe('the bridge outfits domain', () => {
         { kind: 'outfitSaveFailed', action: 'delete', slot: 6, message: 'Error: failed to deploy' }
       ])
       expect(lastOutfits()?.outfits.map((o) => o.slot)).toEqual([0, 6, 8])
-      expect(storage.get('outfit-thumb:0xa:6')).toBe(PICTURE)
-      expect(storage.get('outfit-thumb:0xa:8')).toBe(PICTURE)
+      expect(pictureIn(6)).toBe(PICTURE)
+      expect(pictureIn(8)).toBe(PICTURE)
     })
   })
 
@@ -551,6 +576,163 @@ describe('the bridge outfits domain', () => {
       const { request, lastOutfits } = await bridge()
       await request({ kind: 'getOutfits' })
       expect(lastOutfits()).toEqual(shown(stored))
+    })
+
+    it('should show them without waiting for the storage, and once', async () => {
+      const { request, sent } = await bridge()
+      // the wait for the storage never ends
+      waitFrames.mockReturnValue(new Promise(() => {}))
+      void request({ kind: 'getOutfits' })
+      await vi.waitFor(() => expect(waitFrames).toHaveBeenCalled())
+      expect(sent.filter((m) => m.kind === 'outfits')).toEqual([{ kind: 'outfits', metadata: shown(stored) }])
+    })
+
+    it('should take no picture while the Saved Outfits are shown', async () => {
+      const { request } = await bridge()
+      await request({ kind: 'showOutfits', shown: true })
+      expect(renderOutfitPicture).not.toHaveBeenCalled()
+    })
+  })
+
+  // On the web the player's storage opens after sign-in, started by the first read; reads throw until then.
+  describe('when the storage opens only after the first read', () => {
+    beforeEach(() => {
+      player = { userId: '0xA', isGuest: false }
+      keep(0, ['urn:old'])
+      let closedReads = 2
+      localStorage.getItem.mockImplementation((key: string) => {
+        if (closedReads-- > 0) throw new Error("localStorage is not available: the player's storage is not open")
+        return storage.get(key) ?? null
+      })
+    })
+
+    afterEach(() => {
+      localStorage.getItem.mockImplementation((key: string) => storage.get(key) ?? null)
+    })
+
+    /** The storage stays closed, the wait for it pending, until the returned function is called. */
+    const closedUntilOpened = (): (() => void) => {
+      let open = false
+      let waited: () => void = () => {}
+      localStorage.getItem.mockImplementation((key: string) => {
+        if (!open) throw new Error("localStorage is not available: the player's storage is not open")
+        return storage.get(key) ?? null
+      })
+      waitFrames.mockReturnValueOnce(new Promise((resolve) => (waited = resolve)))
+      return () => {
+        open = true
+        waited()
+      }
+    }
+
+    it('should show the outfits at once, then with the pictures kept on this device', async () => {
+      const { request, sent } = await bridge()
+      await request({ kind: 'getOutfits' })
+      const pictures = sent.flatMap((m) => (m.kind === 'outfits' ? [m.metadata.outfits.find((o) => o.slot === 0)?.thumbnail] : []))
+      expect(pictures).toEqual([undefined, PICTURE])
+    })
+
+    describe('and the player saves an outfit before it has opened', () => {
+      it('should show the saved outfit with the pictures', async () => {
+        const { request, lastOutfits } = await bridge()
+        const opened = closedUntilOpened()
+        const asked = request({ kind: 'getOutfits' })
+        await vi.waitFor(() => expect(waitFrames).toHaveBeenCalled())
+        await request({ kind: 'saveOutfit', slot: 1 })
+        opened()
+        await asked
+        expect(lastOutfits()?.outfits.map((o) => [o.slot, o.thumbnail])).toEqual([[0, PICTURE], [1, PICTURE]])
+      })
+    })
+
+    describe('and another account signs in before it has opened', () => {
+      it('should not show the earlier account its pictures', async () => {
+        const { request, sent } = await bridge()
+        const opened = closedUntilOpened()
+        const asked = request({ kind: 'getOutfits' })
+        await vi.waitFor(() => expect(waitFrames).toHaveBeenCalled())
+        accountChanged()
+        opened()
+        await asked
+        expect(sent.filter((m) => m.kind === 'outfits')).toHaveLength(1)
+      })
+    })
+  })
+
+  describe('while the Saved Outfits are shown', () => {
+    beforeEach(() => {
+      player = { userId: '0xA', isGuest: false }
+      stored = {
+        outfits: [
+          { slot: 0, outfit: outfit(['urn:old']) },
+          { slot: 2, outfit: outfit(['urn:two']) }
+        ],
+        namesForExtraSlots: []
+      }
+      getJson.mockResolvedValue({ metadata: stored })
+      keep(0, ['urn:old'], 'data:image/png;base64,KEPT')
+    })
+
+    it('should picture each outfit without one, off screen, with its colours and wearables', async () => {
+      const { request, lastOutfits } = await bridge()
+      await request({ kind: 'showOutfits', shown: true })
+      expect(renderOutfitPicture).toHaveBeenCalledTimes(1)
+      expect(renderOutfitPicture).toHaveBeenCalledWith({
+        bodyShape: FEMALE,
+        eyes: grey.color,
+        hair: grey.color,
+        skin: grey.color,
+        wearables: ['urn:two'],
+        forceRender: []
+      })
+      expect(pictureWrites).toEqual([['outfit-thumb:0xa:2', PICTURE]])
+      expect(lastOutfits()?.outfits.map((o) => o.thumbnail)).toEqual(['data:image/png;base64,KEPT', PICTURE])
+    })
+
+    it('should not touch the look the Backpack shows', async () => {
+      const { request } = await bridge()
+      await request({ kind: 'showOutfits', shown: true })
+      expect(editLook).not.toHaveBeenCalled()
+      expect(captureAvatarThumbnail).not.toHaveBeenCalled()
+    })
+
+    describe('and they are hidden while a picture is taken', () => {
+      it('should keep no picture', async () => {
+        const { request } = await bridge()
+        renderOutfitPicture.mockImplementationOnce(async () => {
+          await request({ kind: 'showOutfits', shown: false })
+          return PICTURE
+        })
+        await request({ kind: 'showOutfits', shown: true })
+        expect(pictureWrites).toEqual([])
+      })
+    })
+
+    describe('and the outfit is deleted while its picture is taken', () => {
+      it('should not picture the deleted slot', async () => {
+        const { request } = await bridge()
+        renderOutfitPicture.mockImplementationOnce(async () => {
+          await request({ kind: 'deleteOutfit', slot: 2 })
+          return PICTURE
+        })
+        await request({ kind: 'showOutfits', shown: true })
+        expect(pictureWrites).toEqual([['outfit-thumb:0xa:2', null]])
+      })
+    })
+
+    describe('and the picture cannot be taken', () => {
+      beforeEach(() => {
+        renderOutfitPicture.mockResolvedValue(null)
+      })
+
+      it('should not try that outfit again this session', async () => {
+        const { request } = await bridge()
+        await request({ kind: 'showOutfits', shown: true })
+        await request({ kind: 'showOutfits', shown: false })
+        await request({ kind: 'showOutfits', shown: true })
+        expect(renderOutfitPicture).toHaveBeenCalledTimes(1)
+        expect(pictureWrites).toEqual([])
+      })
     })
   })
 
@@ -672,7 +854,7 @@ describe('the bridge outfits domain', () => {
   describe('when this device holds pictures from an earlier session', () => {
     beforeEach(() => {
       player = { userId: '0xA', isGuest: false }
-      storage.set('outfit-thumb:0xa:0', PICTURE)
+      keep(0, ['urn:old'])
     })
 
     it('should show them on the catalyst outfits', async () => {
@@ -682,10 +864,45 @@ describe('the bridge outfits domain', () => {
     })
   })
 
+  // The slot was emptied and filled again elsewhere (another device, another explorer).
+  describe('when this device keeps the picture of another outfit for the slot', () => {
+    beforeEach(() => {
+      player = { userId: '0xA', isGuest: false }
+      keep(0, ['urn:gone'], 'data:image/png;base64,GONE')
+    })
+
+    it('should show the outfit without that picture', async () => {
+      const { request, lastOutfits } = await bridge()
+      await request({ kind: 'getOutfits' })
+      expect(lastOutfits()?.outfits[0]?.thumbnail).toBeUndefined()
+    })
+
+    it('should picture the outfit the slot holds while the Saved Outfits are shown', async () => {
+      const { request, lastOutfits } = await bridge()
+      await request({ kind: 'showOutfits', shown: true })
+      expect(renderOutfitPicture).toHaveBeenCalledWith(expect.objectContaining({ wearables: ['urn:old'] }))
+      expect(pictureWrites).toEqual([['outfit-thumb:0xa:0', PICTURE]])
+      expect(lastOutfits()?.outfits[0]?.thumbnail).toBe(PICTURE)
+    })
+  })
+
+  describe('when this device keeps a picture without the outfit it shows', () => {
+    beforeEach(() => {
+      player = { userId: '0xA', isGuest: false }
+      storage.set('outfit-thumb:0xa:0', PICTURE)
+    })
+
+    it('should show the outfit without a picture', async () => {
+      const { request, lastOutfits } = await bridge()
+      await request({ kind: 'getOutfits' })
+      expect(lastOutfits()?.outfits[0]?.thumbnail).toBeUndefined()
+    })
+  })
+
   describe('when this device holds a picture that is not a PNG data URL', () => {
     beforeEach(() => {
       player = { userId: '0xA', isGuest: false }
-      storage.set('outfit-thumb:0xa:0', 'https://tracker.example/pixel.gif')
+      keep(0, ['urn:old'], 'https://tracker.example/pixel.gif')
     })
 
     it('should show the outfit without a picture', async () => {
@@ -698,7 +915,7 @@ describe('the bridge outfits domain', () => {
   describe('when this device holds a picture over 1 MiB', () => {
     beforeEach(() => {
       player = { userId: '0xA', isGuest: false }
-      storage.set('outfit-thumb:0xa:0', PICTURE + 'A'.repeat(1024 * 1024))
+      keep(0, ['urn:old'], PICTURE + 'A'.repeat(1024 * 1024))
     })
 
     it('should show the outfit without a picture', async () => {

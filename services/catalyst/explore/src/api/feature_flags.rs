@@ -26,6 +26,9 @@ pub use crate::shared::feature_flags::{
 };
 
 pub const MIRROR: &str = "feature-flags";
+/// The builder's application, whose document the pass also stores for the
+/// builder to read its automated review's flag from.
+pub const BUILDER_APP: &str = "builder";
 const EMBEDDED_FLAGS: &str = include_str!("feature-flags.explorer.json");
 
 pub fn embedded_document() -> Value {
@@ -35,20 +38,33 @@ pub fn embedded_document() -> Value {
 /// The mirrored row for `app` (the embedded asset when there is none yet)
 /// with every local override applied to `flags`, into `snapshot`.
 pub async fn reload(snapshot: &Snapshot, pool: &PgPool, app: &str) -> sqlx::Result<()> {
-    let row: Option<(Value,)> =
-        sqlx::query_as("SELECT document FROM explore_api.feature_flags WHERE app = $1")
-            .bind(app)
-            .fetch_optional(pool)
-            .await?;
+    let _reload = snapshot.lock_reload().await;
+    let (row, overrides): (Option<Value>, Value) = sqlx::query_as(
+        "SELECT (SELECT document FROM explore_api.feature_flags WHERE app = $1),
+                COALESCE((SELECT jsonb_object_agg(name, value)
+                          FROM explore_api.feature_flags_local WHERE app = $1), '{}'::jsonb)",
+    )
+    .bind(app)
+    .fetch_one(pool)
+    .await?;
     let sourced = row.is_some();
-    let doc = row.map(|(d,)| d).unwrap_or_else(|| {
+    let mut doc = row.unwrap_or_else(|| {
         if app == "explorer" {
             embedded_document()
         } else {
             json!({"flags": {}, "variants": {}})
         }
     });
-    let doc = with_local_overrides(pool, app, doc).await?;
+    if let (Some(flags), Some(overrides)) = (
+        doc.get_mut("flags").and_then(Value::as_object_mut),
+        overrides.as_object(),
+    ) {
+        flags.extend(
+            overrides
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone())),
+        );
+    }
     snapshot.replace_sourced(doc, sourced);
     Ok(())
 }
@@ -66,6 +82,16 @@ pub async fn store(pool: &PgPool, app: &str, doc: &Value, etag: Option<&str>) ->
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// The sibling document of the same feature-flags service: the source names
+/// one `<app>.json`; `builder.json` lives beside it.
+fn sibling_document(url: &str, app: &str) -> Option<String> {
+    let (dir, file) = url.rsplit_once('/')?;
+    if dir.is_empty() || !file.ends_with(".json") {
+        return None;
+    }
+    Some(format!("{dir}/{app}.json"))
 }
 
 /// One document: fetched with the referer strategy header, validated and
@@ -132,7 +158,9 @@ pub async fn refresh_app(
     Ok(())
 }
 
-/// One pass of the explorer document, served by this mirror's routes.
+/// One pass of the explorer document, served by this mirror's routes. The
+/// `builder` document beside it is stored too; failing to read it is logged
+/// and keeps the stored one.
 pub async fn run_pass(state: &Shared, ctx: &JobContext) -> anyhow::Result<()> {
     mirror::run(&state.pool, MIRROR, ctx, || async {
         let app = state.settings.feature_flags_app.as_str();
@@ -141,6 +169,12 @@ pub async fn run_pass(state: &Shared, ctx: &JobContext) -> anyhow::Result<()> {
         reload(&state.flags, &state.pool, app)
             .await
             .context("reloading the feature flags")?;
+        if BUILDER_APP != app
+            && let Some(builder_url) = sibling_document(url, BUILDER_APP)
+            && let Err(error) = mirror_document(state, BUILDER_APP, &builder_url).await
+        {
+            tracing::warn!(%error, "feature flags: the builder document was not mirrored");
+        }
         Ok(mirror::PassOutcome {
             items: count_entries(&state.flags.document()),
             cursor: etag,
@@ -216,4 +250,29 @@ async fn get_flag(State(state): State<Shared>, Path(name): Path<String>) -> Resp
         Json(json!({ "error": "flag_not_found", "name": name })),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BUILDER_APP, sibling_document};
+
+    #[test]
+    fn the_builder_document_sits_beside_the_explorer_one() {
+        assert_eq!(
+            sibling_document(
+                "https://feature-flags.decentraland.org/explorer.json",
+                BUILDER_APP
+            ),
+            Some("https://feature-flags.decentraland.org/builder.json".into())
+        );
+        assert_eq!(
+            sibling_document("http://127.0.0.1:9/flags/explorer.json", BUILDER_APP),
+            Some("http://127.0.0.1:9/flags/builder.json".into())
+        );
+        assert_eq!(sibling_document("explorer.json", BUILDER_APP), None);
+        assert_eq!(
+            sibling_document("https://x.example/flags", BUILDER_APP),
+            None
+        );
+    }
 }

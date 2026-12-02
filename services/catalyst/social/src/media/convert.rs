@@ -345,6 +345,24 @@ async fn serve(state: &SharedState, url: String, output: Output) -> Response {
                 .into_response();
         }
     };
+    let hash = match &source {
+        Source::Own(hash) => Some(hash.as_str()),
+        Source::Remote { hash, .. } => hash.as_deref(),
+    };
+    if let (Some(hash), Some(storage)) = (hash, state.convert_sources.storage.as_ref()) {
+        match storage.denylist().contains_authoritative(hash).await {
+            Ok(true) => return (StatusCode::NOT_FOUND, "not found").into_response(),
+            Err(_) => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    [(header::CACHE_CONTROL, "no-store")],
+                    "content authority temporarily unavailable",
+                )
+                    .into_response();
+            }
+            Ok(false) => {}
+        }
+    }
     let key = match output {
         Output::Original => url,
         Output::Thumbnail(width) => format!("thumbnail:{width}:{url}"),
@@ -459,15 +477,25 @@ async fn open_stored(
     let Some(storage) = sources.storage.as_ref() else {
         return Ok(None);
     };
-    if storage.denylist().contains(hash) {
-        return Err((StatusCode::NOT_FOUND, "not found").into_response());
-    }
-    let mut opened = storage.open(hash).await.ok().flatten();
+    let checked = match storage.check(hash).await {
+        Ok(Some(checked)) => checked,
+        Ok(None) => return Err((StatusCode::NOT_FOUND, "not found").into_response()),
+        Err(crate::storage::StorageError::Authority(_)) => {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::CACHE_CONTROL, "no-store")],
+                "content authority temporarily unavailable",
+            )
+                .into_response());
+        }
+        Err(_) => return Ok(None),
+    };
+    let mut opened = checked.open().await.ok().flatten();
     if opened.is_none()
         && let Some(read_through) = &sources.read_through
-        && read_through.fill_content(hash).await
+        && read_through.fill_checked(&checked).await
     {
-        opened = storage.open(hash).await.ok().flatten();
+        opened = checked.open().await.ok().flatten();
     }
     let Some(opened) = opened else {
         return Ok(None);
@@ -1246,6 +1274,59 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn local_content_moderation_guards_warm_originals_and_derivatives() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "catalyst-convert-moderation-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let storage = Arc::new(crate::storage::Storage::from_config(&dir).await.unwrap());
+        storage.denylist().bind_authority(pool.clone());
+        let hash = cid(1);
+        storage.store(&hash, png(320, 160)).await.unwrap();
+        let app = app_reading(
+            crate::http::Outbound::for_tests(),
+            ConvertSources {
+                remote: false,
+                own_url: Some(url::Url::parse("https://node.example.org").unwrap()),
+                storage: Some(storage),
+                read_through: None,
+            },
+        );
+        let uri = format!(
+            "/convert?url={}",
+            q(&format!("https://node.example.org/content/contents/{hash}"))
+        );
+        let thumb = format!("{uri}&width=80");
+        for uri in [&uri, &thumb] {
+            assert_eq!(get(&app, uri).await.0, StatusCode::OK);
+        }
+        sqlx::query("INSERT INTO content.denylist(id,added_by) VALUES ($1,'test')")
+            .bind(&hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for uri in [&uri, &thumb] {
+            assert_eq!(get(&app, uri).await.0, StatusCode::NOT_FOUND);
+        }
+        sqlx::query("DELETE FROM content.denylist WHERE id=$1")
+            .bind(&hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for uri in [&uri, &thumb] {
+            assert_eq!(get(&app, uri).await.0, StatusCode::OK);
+        }
+        pool.close().await;
+        for uri in [&uri, &thumb] {
+            assert_eq!(get(&app, uri).await.0, StatusCode::SERVICE_UNAVAILABLE);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A content URL: `bafkrei` and 52 base32 characters, the `n`th.

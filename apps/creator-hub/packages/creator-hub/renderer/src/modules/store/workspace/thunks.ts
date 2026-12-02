@@ -2,7 +2,7 @@ import type { Scene } from '@dcl/schemas';
 import { getProjectWorldName } from '/@/lib/project-world';
 import { captureException } from '@sentry/electron/renderer';
 
-import { shouldUpdateDependencies } from './utils';
+import { FORCE_UPDATE_SDK_VERSIONS, FORCE_UPDATE_TAG, shouldUpdateDependencies } from './utils';
 import { actions } from './index';
 import { fs, npm, pkg, scene, settings, skills, workspace } from '#preload';
 
@@ -68,6 +68,22 @@ export const fetchSdkCommandsVersion = createAsyncThunk(
   }),
 );
 
+const installForcedSdkUpdate = async (path: string) => {
+  try {
+    const installed = await pkg.getPackageVersion(path, PACKAGES.SDK_PACKAGE);
+    if (!installed || !FORCE_UPDATE_SDK_VERSIONS.includes(installed)) return;
+    await npm.install(
+      path,
+      [PACKAGES.SDK_PACKAGE, PACKAGES.JS_RUNTIME].map(name => `${name}@${FORCE_UPDATE_TAG}`),
+    );
+  } catch (error) {
+    captureException(error, {
+      tags: { source: 'workspace', event: 'forced-sdk-update' },
+      extra: { path },
+    });
+  }
+};
+
 export const installProject = createAsyncThunk(
   'npm/install',
   async ({ path, packages }: { path: string; packages?: string[] }, { dispatch }) => {
@@ -80,6 +96,7 @@ export const installProject = createAsyncThunk(
       });
       throw error;
     }
+    if (!packages) await installForcedSdkUpdate(path);
     await npm.getContextFiles(path);
     await dispatch(fetchSdkCommandsVersion(path));
   },
@@ -179,12 +196,9 @@ export const runProject = createAsyncThunk(
     let dependencyAvailableUpdates: DependencyState = {};
 
     try {
-      dependencyAvailableUpdates = hasNodeModules
-        ? await workspace.getOutdatedPackages(project.path)
-        : await (async () => {
-            await dispatch(installProject({ path: project.path })).unwrap();
-            return workspace.getOutdatedPackages(project.path);
-          })();
+      if (hasNodeModules) await installForcedSdkUpdate(project.path);
+      else await dispatch(installProject({ path: project.path })).unwrap();
+      dependencyAvailableUpdates = await workspace.getOutdatedPackages(project.path);
     } catch (error) {
       console.warn(
         'Failed to check for outdated packages, continuing without update check:',

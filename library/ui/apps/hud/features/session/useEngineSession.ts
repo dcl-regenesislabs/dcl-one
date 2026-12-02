@@ -37,7 +37,7 @@ import { showTextureOptimization } from '../preview/textureOptimizationToast'
 import { bootMode, IN_WORLD_SHOP, unattendedRun } from '@hud-host'
 import { notificationTimeMs } from '@explorer-core/lib/notificationTime'
 import { showHideUiToast, type UiHidden } from '../hideUi/hideUiToast'
-import { getBindingsSnapshot, isCancelKey, isEditableTarget, keyHintFor, setBindingsSnapshot, useBindingsSnapshot } from '../../lib/bindingLabels'
+import { getBindingsSnapshot, isCancelKey, isEditableTarget, isSliderTarget, keyHintFor, setBindingsSnapshot, useBindingsSnapshot } from '../../lib/bindingLabels'
 import { dispatchCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { isInputLocked, subscribeInputLock } from '@explorer-core/lib/inputLock'
 import { applyProfileEdit } from '@explorer-core/engine/profileEdit'
@@ -138,8 +138,9 @@ import type {
 } from '@explorer-core/engine/protocol'
 
 // Set by the wasm via boot.js __setEngineTextFocus (web) / the CEF relay (native): true while
-// an engine-rendered text field (e.g. a scene textinput) holds keyboard focus. Those fields
-// live on the canvas, so document.activeElement can't see them.
+// anything claims the keyboard: an engine-rendered text field (e.g. a scene textinput),
+// press-a-key capture, or the HUD's own declared `text` focus. Engine fields live on the
+// canvas, so document.activeElement can't see them.
 type EngineFocusWindow = Window & { __engineTextFocus?: boolean }
 
 // Unity's wording (CommunityCardController *_ERROR_MESSAGE); the raw HTTP error only goes to the log.
@@ -275,6 +276,10 @@ export interface BackpackState {
   /** Zoom the preview avatar's camera: `zoom` × the framing in use, 1 to PREVIEW_MAX_ZOOM, keeping the height
    *  `anchor` (0 top, 1 bottom of the camera's view) where it is (the wheel over it). */
   zoom: (zoom: number, anchor: number) => void
+  /** The wheel over the Backpack's preview avatar (previewScroll). */
+  scroll: (delta: number) => void
+  /** The right button's drag over the Backpack's preview avatar (previewPan). */
+  pan: (dy: number) => void
   /** Categories shown even though an equipped item hides them. */
   forceRender: string[]
   /** Replace the force-render list (shown at once, deployed with the look on close). */
@@ -303,6 +308,8 @@ export interface BackpackState {
   previewOutfit: (slot: number) => void
   /** Put back the look from before the first outfit preview, unless an outfit was equipped since. */
   restoreOutfitPreview: () => void
+  /** Tell the scene whether Saved Outfits are on screen; it pictures outfits without one meanwhile. */
+  showOutfits: (shown: boolean) => void
   /** The randomize bar's state for this Backpack session. */
   outfitHistory: OutfitHistory
   /** Put a random look from the owned and base wearables on (keeps body shape and colors). */
@@ -1241,6 +1248,8 @@ export interface EngineSession {
   connectivity: ReturnType<typeof useConnectivity>
   /** One 0–100 value for the whole loader, across every stage it waits on; it only rises. */
   loadingProgress: number
+  /** Counts each step the loading moves forward (`LoadingProgress.advances`). */
+  loadingAdvances: number
   /** Why the last in-world travel failed (the engine kept the player where they were), shown as a notice. */
   travelError: string | null
   dismissTravelError: () => void
@@ -1650,7 +1659,8 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   // Engine hotkey edges arrive on the run-once driver subscription; dispatch through a ref
   // assigned every render so the handler sees current toggles/state without stale closures
   // (same idiom as chatOpenRef).
-  const systemActionRef = useRef<(action: string, pressed: boolean) => void>(() => {})
+  // `heldByHud`: the HUD held the key from the engine itself and acts on it (a slider's cancel key).
+  const systemActionRef = useRef<(action: string, pressed: boolean, heldByHud?: boolean) => void>(() => {})
   // The active press-a-key capture. Only the newest matters: the engine has no capture
   // cancel (a stale request resolves on the NEXT input), so anything but the active id is
   // dropped when an inputCaptured message lands.
@@ -4336,6 +4346,12 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const zoomPreview = useCallback((zoom: number, anchor: number) => {
     driverRef.current?.send({ kind: 'previewZoom', zoom, anchor })
   }, [])
+  const scrollPreview = useCallback((delta: number) => {
+    driverRef.current?.send({ kind: 'previewScroll', delta })
+  }, [])
+  const panPreview = useCallback((dy: number) => {
+    driverRef.current?.send({ kind: 'previewPan', dy })
+  }, [])
   const setForceRender = useCallback((categories: string[]) => {
     setForceRenderState(categories)
     driverRef.current?.send({ kind: 'setForceRender', categories })
@@ -4413,6 +4429,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   }, [])
   const restoreOutfitPreview = useCallback(() => {
     driverRef.current?.send({ kind: 'restoreOutfitPreview' })
+  }, [])
+  const showOutfits = useCallback((shown: boolean) => {
+    driverRef.current?.send({ kind: 'showOutfits', shown })
   }, [])
   // The bridge re-emits the full `wearables` set after each step, like equipOutfit.
   const randomizeOutfit = useCallback(() => {
@@ -5217,6 +5236,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       ? MOCK_HOLD_LOADING_PROGRESS
       : loadingTracker.current.next({ scene: sceneLoading, playerReady, revealing, travelling: travellingTo != null })
     : 100
+  const loadingAdvances = loadingTracker.current.advances()
 
   const phase: SessionPhase = !submitted
     ? 'login'
@@ -5275,8 +5295,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     settleHudLogin(new Error(fatalError.message))
   }, [fatalError, settleHudLogin, restoreHudSignIn])
 
-  // The shell's question before the page goes (apps/ui3 shell/mount.ts) is for a session (the
-  // start screen has none to lose), and only for a player who turned it on in Settings.
+  // The shell's question before the page goes (apps/bevy-explorer/src/play/shell/mount.ts) is for
+  // a session (the start screen has none to lose), and only for a player who turned it on in
+  // Settings.
   const askBeforeLeaving = useAskBeforeLeaving()
   const sessionLive = phase !== 'login' && askBeforeLeaving
   useEffect(() => {
@@ -5329,9 +5350,15 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     const onFocusOut = (): void => void setTimeout(update, 0) // activeElement settles next tick
     // The cancel key blurs a focused text field (fields are otherwise sticky: while one
     // holds focus no actions resolve, so cancel could never escape it). Bubble phase, so a
-    // widget that owns the key — chat's layered Escape — can stopPropagation first.
+    // widget that owns the key — chat's layered Escape — can stopPropagation first. A focused
+    // slider's cancel key also closes the top layer, once per press and only while the engine
+    // reports the claim (the exception bindingLabels states).
     const onKey = (e: KeyboardEvent): void => {
-      if (isCancelKey(e) && isEditableTarget(e.target)) (e.target as HTMLElement).blur()
+      if (!isCancelKey(e) || !isEditableTarget(e.target)) return
+      const field = e.target as HTMLElement
+      field.blur()
+      const engineHoldsKeys = (window as EngineFocusWindow).__engineTextFocus === true
+      if (isSliderTarget(field) && engineHoldsKeys && !e.repeat) systemActionRef.current('Cancel', true, true)
     }
     document.addEventListener('focusin', update, true)
     document.addEventListener('focusout', onFocusOut, true)
@@ -5503,7 +5530,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   // keys fire regardless of where keyboard focus sits. The engine already resolves nothing
   // while `text` focus is declared; the DOM-focus guards stay as defence for the declaration
   // race (a keystroke landing before the uiFocus relay does).
-  systemActionRef.current = (action, pressed) => {
+  systemActionRef.current = (action, pressed, heldByHud = false) => {
     // Scroll edges (both edges — held scrolls continuously) drive the hovered panel via
     // the driver above. Wheel-sourced edges are skipped: the DOM scrolled natively on the
     // wheel event itself, and acting on its echo would double-scroll.
@@ -5517,7 +5544,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     }
     if (!pressed || (phase !== 'world' && phase !== 'lobby') || isInputLocked()) return
     if (isEditableTarget(document.activeElement)) return
-    if ((window as EngineFocusWindow).__engineTextFocus) return
+    // A key the HUD held from the engine itself never reached it: the claim this guard sees is
+    // the slider's own, still being released (the engine reports every keyboard claim).
+    if (!heldByHud && (window as EngineFocusWindow).__engineTextFocus) return
     if (EDITOR_BUILD && !hudActsOn(editorMode, action)) return
     // 'Cancel' is the one action handled even with a popup open: the engine resolved the
     // cancel key or gamepad button, and this is the single layered close — the most recent of
@@ -5651,6 +5680,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     sceneLoading,
     connectivity,
     loadingProgress,
+    loadingAdvances,
     travelError,
     dismissTravelError,
     platformBan: { notice: platformBan, travelRefused: banRefusedTravel, dismissTravelRefused: dismissBanRefusedTravel },
@@ -5751,9 +5781,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     queryGifting,
     backpack: {
       list: catalogItems, total: catalogTotal, loading: catalogLoading, failed: catalogFailed, query: queryCatalog, retry: retryCatalog,
-      equipped: equippedWearables, open: backpackOpen, toggle: toggleBackpack, bodyShape, colors: avatarColors, setColor: setAvatarColor, equip: equipWearables, saveError, retrySave, revertSave, preview: previewWearables, focus: focusPreview, stage: stagePreview, nametag: nametagPreview, emote: emotePreview, rotate: rotatePreview, zoom: zoomPreview, forceRender, setForceRender,
+      equipped: equippedWearables, open: backpackOpen, toggle: toggleBackpack, bodyShape, colors: avatarColors, setColor: setAvatarColor, equip: equipWearables, saveError, retrySave, revertSave, preview: previewWearables, focus: focusPreview, stage: stagePreview, nametag: nametagPreview, emote: emotePreview, rotate: rotatePreview, zoom: zoomPreview, scroll: scrollPreview, pan: panPreview, forceRender, setForceRender,
       outfits: outfits.outfits, outfitSlots: extraOutfitSlots ? 10 : 5, outfitsLoaded, outfitOperation, outfitEquipping, warnAboutClearingExtraOutfits,
-      saveOutfit, deleteOutfit, outfitError, dismissOutfitError, equipOutfit, previewOutfit, restoreOutfitPreview,
+      saveOutfit, deleteOutfit, outfitError, dismissOutfitError, equipOutfit, previewOutfit, restoreOutfitPreview, showOutfits,
       outfitHistory, randomizeOutfit, undoOutfit, redoOutfit
     },
     communities: { list: communities, browse: communityBrowse, loadBrowse: loadCommunityBrowse, loadMoreBrowse: loadMoreCommunityBrowse, open: communitiesOpen, toggle: toggleCommunities, create: createCommunity, update: updateCommunity, remove: deleteCommunity, deleted: deletedCommunity, save: communitySave, clearSave: clearCommunitySave, placeOptions: communityPlaceOptions, loadPlaceOptions: loadCommunityPlaceOptions, clearPlaceOptions: clearCommunityPlaceOptions, removePlace: removeCommunityPlace, memberAction: communityMemberAction, join: joinCommunity, requestToJoin: requestToJoinCommunity, cancelRequest: cancelJoinRequest, leave: leaveCommunity, error: communityError, detail: communityDetail, loadDetail: loadCommunityDetail, cards: communityCards, fetch: fetchCommunity, invites: communityInvites, loadInvites: loadCommunityInvites, pendingCount, loadInvitesCount: loadCommunityInvitesCount, manageRequest: manageCommunityRequest, memberSections, cardOpen: setOpenCard, loadMemberSection, invitable, loadInvitable, invite: inviteToCommunity, unban: unbanCommunityMember, posts: communityPosts, loadPosts: loadCommunityPosts, loadMorePosts: loadMoreCommunityPosts, createPost: createCommunityPost, deletePost: deleteCommunityPost, likePost: likeCommunityPost },

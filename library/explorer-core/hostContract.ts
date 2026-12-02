@@ -1,7 +1,7 @@
 // What each HUD host supplies through the `@hud-host` alias: the behaviours that differ between the
 // Explorer's own HUD (rendering/bevy-explorer/source/react-web) and the Sites /play host. Each host
 // maps `@hud-host` to a module implementing this contract (react-web/src/host.ts,
-// apps/ui3/src/play/host.ts), so the shared HUD code stays one copy.
+// apps/bevy-explorer/src/play/host.ts), so the shared HUD code stays one copy.
 import type { LoginDriver } from './engine/driver'
 import type { LaunchOptions } from './lib/webParams'
 
@@ -189,8 +189,7 @@ export interface HudHost {
   /** Whether the engine ended its own run (react-web's benchmark autopilot): the bridge scene went
    *  with it, so its silence is no fault. */
   engineExited(): boolean
-  /** Set the bridge session id the engine forwards to the scene sandbox, before it boots (/play's
-   *  editor embed uses the editor's); a no-op where the host has none. */
+  /** Set the bridge session id the engine forwards to the scene sandbox, before it boots; a no-op where the host has none. */
   seedBridgeSession(): void
   /** The web engine's launch for this entry url. */
   engineLaunch(params: URLSearchParams): EngineLaunch

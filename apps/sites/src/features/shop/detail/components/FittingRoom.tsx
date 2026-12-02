@@ -1,7 +1,7 @@
 // from: shop@94584a5c:app/src/components/FittingRoom/FittingRoom.tsx
 // Try the item on together with the wearables already in the cart: one per slot (equipping one swaps
 // out what held its slot), emotes never worn, the body chosen so nothing renders invisible. The 3D
-// preview is the wearable-preview iframe; the list works without it.
+// preview is the wearable-preview iframe; the list works without it, and the stage says when it can't draw.
 
 import { ShopFittingRoom } from "@dcl/one-ui";
 import { useMemo, useState } from "react";
@@ -40,11 +40,11 @@ export default function FittingRoom({ items, onClose }: { items: CatalogItem[]; 
       }}
       renderStage={
         urns.length
-          ? (cover) => (
+          ? (cover, unavailable) => (
               <AvatarStage
                 options={{ urns, profile: "default", bodyShape: body, type: "avatar", emote: "fashion", disableBackground: true, disableFadeEffect: true }}
                 cover={cover}
-                unavailable={false}
+                unavailable={unavailable}
               />
             )
           : undefined

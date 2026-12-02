@@ -175,6 +175,15 @@ describe("what the iframe mounts with", () => {
     expect(frame()).toBeNull();
   });
 
+  test("a NAME, which has no image, shows its art in the preview's place", () => {
+    render(<ItemPreview item={item({ category: "ens", name: "jedinotaur", thumbnail: "" } as Partial<CatalogItem>)} />);
+    const art = screen.getByRole("img", { name: "jedinotaur.dcl.eth" });
+    expect(art).toHaveTextContent(/^jedinotaurDCL\.ETH$/);
+    expect(art.getAttribute("style")).toContain("linear-gradient");
+    expect(frame()).toBeNull();
+    expect(screen.queryByTestId("show-3d")).toBeNull();
+  });
+
   test("an emote plays on the avatar, with no view type and a closer wheel zoom", () => {
     flag(false);
     render(<ItemPreview item={item({ category: "emote" } as Partial<CatalogItem>)} renderer="full" />);

@@ -209,6 +209,8 @@ pub fn assemble(
     crate::launch::apply(app, launch, &config, &map_realm_name(realm));
 
     scene_runtime_resources(app);
+    // no stand-ins here: the live ring alone
+    let ring = config.ring_range(false);
     app.insert_resource(config)
         .insert_resource(wallet)
         .insert_resource(TimeOfDay {
@@ -219,6 +221,8 @@ pub fn assemble(
             load: 100.0,
             unload: 0.0,
             load_imposter: 0.0,
+            ring,
+            stand_ins: false,
         })
         // servers must never join realm-wide comms (archipelago / world room) — they would
         // show up as a ghost participant. A non-server headless follows its realm about's

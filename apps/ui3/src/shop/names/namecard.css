@@ -1,0 +1,42 @@
+/* A NAME's gradient art, drawn in an item page's preview where a NAME has no image. Cards use ShopNameCard. */
+.shop-namecard__art {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  aspect-ratio: 1 / 1;
+  padding: 18px;
+  color: #fff;
+  background: linear-gradient(160deg, var(--purple) 0%, #5a1a8c 55%, #2d0b4d 100%);
+}
+.shop-namecard__mark { display: inline-flex; color: #fff; opacity: 0.5; }
+/* A square as tall as an item's thumbnail. */
+.shop-namecard__art--large {
+  box-sizing: border-box;
+  height: 72%;
+  max-width: 100%;
+  gap: 16px;
+  padding: 32px;
+  border-radius: 24px;
+}
+.shop-namecard__art--large .shop-namecard__name { font-size: clamp(24px, 4vw, 44px); }
+.shop-namecard__art--large .shop-namecard__sub { font-size: clamp(16px, 2vw, 22px); }
+.shop-namecard__name {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.1;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shop-namecard__sub {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  color: rgba(252, 252, 252, 0.8);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}

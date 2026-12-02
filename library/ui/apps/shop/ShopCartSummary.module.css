@@ -5,7 +5,7 @@
     display: grid;
     gap: 12px;
     margin: 0;
-    color: #fcfcfc;
+    color: var(--dcl-neutrals-snow);
   }
 
   .total {
@@ -16,7 +16,7 @@
   }
 
   .total dt {
-    color: var(--shop-gray-4, #cfcdd4);
+    color: var(--shop-gray-4, var(--dcl-neutrals-gray));
     font-size: 14px;
     font-weight: 600;
     line-height: 1.57;
@@ -56,7 +56,7 @@
   }
 
   .row dt {
-    color: var(--shop-gray-4, #cfcdd4);
+    color: var(--shop-gray-4, var(--dcl-neutrals-gray));
   }
 
   .row dd {
@@ -69,7 +69,7 @@
   }
 
   .sub {
-    color: var(--shop-gray-4, #cfcdd4);
+    color: var(--shop-gray-4, var(--dcl-neutrals-gray));
     font-size: 12px;
     font-weight: 400;
     line-height: 1;
@@ -86,14 +86,14 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    color: #fcfcfc;
+    color: var(--dcl-neutrals-snow);
     font-weight: inherit;
   }
 
   .amount .coin {
     width: 30px;
     height: 30px;
-    color: #fcfcfc;
+    color: var(--dcl-neutrals-snow);
     -webkit-mask-size: 24px 24px;
     mask-size: 24px 24px;
     -webkit-mask-position: left center;

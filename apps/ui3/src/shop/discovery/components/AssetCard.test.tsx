@@ -159,6 +159,10 @@ describe("the card's price row", () => {
     expect(now).toHaveTextContent("14");
     expect(within(now).getByText("14 Credits")).toBeTruthy();
     expect(within(was).getByText("was 20 Credits")).toBeTruthy();
+    // The unit is for assistive technology only: clipped, never drawn beside the coin.
+    for (const unit of [within(now).getByText("14 Credits"), within(was).getByText("was 20 Credits")]) {
+      expect(getComputedStyle(unit)).toMatchObject({ position: "absolute", width: "1px", height: "1px", overflow: "hidden" });
+    }
     expect(screen.getByTestId("card-price-mana")).toHaveTextContent("MANA");
   });
 
@@ -190,6 +194,10 @@ describe("the card's price row", () => {
     await settle();
     expect(screen.getByTestId("card-nfs")).toHaveTextContent("Not for Sale");
     expect(screen.queryByTestId("card-sold-out")).toBeNull();
+    // The rarity card's host rule still reaches the shared price through its `shop-price` hook.
+    expect(screen.getByTestId("card-nfs")).toHaveClass("shop-price");
+    expect(screen.getByTestId("card-nfs").closest("[data-rarity]")).not.toBeNull();
+    expect(getComputedStyle(screen.getByTestId("card-nfs")).color).toBe("rgba(255, 255, 255, 0.7)");
   });
 
   it("a view card, as a creator's unlisted item, says NOT FOR SALE and shows VIEW too, as upstream's", async () => {

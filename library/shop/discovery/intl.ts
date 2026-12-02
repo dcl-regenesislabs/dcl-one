@@ -331,6 +331,8 @@ export const EN_MESSAGES: Readonly<Record<string, string>> = {
   "fittingRoom.sub": "Turn items on and off to see the look.",
   "fittingRoom.emptyStageTitle": "Nothing on right now.",
   "fittingRoom.emptyStageBody": "Turn on an item from the list to try it.",
+  "fittingRoom.previewUnavailableTitle": "The preview is unavailable.",
+  "fittingRoom.previewUnavailableBody": "You can still turn items on and off.",
   "fittingRoom.onePerSlot": "1 per slot",
   "fittingRoom.conflictTooltip": "Only one item per slot can be worn",
   "fittingRoom.shapeOnly": "{shape} only",

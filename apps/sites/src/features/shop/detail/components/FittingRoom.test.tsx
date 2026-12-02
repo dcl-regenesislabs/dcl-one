@@ -16,7 +16,10 @@ const MALE = "urn:decentraland:off-chain:base-avatars:BaseMale";
 const HOODIE = "urn:decentraland:matic:collections-v2:0x0768847951fddd4e73e670800da26d953a77059b:0";
 const HAT = "urn:decentraland:matic:collections-v2:0x0768847951fddd4e73e670800da26d953a77059b:1";
 
-vi.mock("@ui/shop/detail/lib/pickRenderer", () => ({ pickRenderer: () => ({ renderer: "full", reason: "connection-ok" }) }));
+const device = vi.hoisted(() => ({ webgl: true }));
+vi.mock("@ui/shop/detail/lib/pickRenderer", () => ({
+  pickRenderer: () => (device.webgl ? { renderer: "full", reason: "connection-ok" } : { renderer: "lite", reason: "no-webgl" }),
+}));
 vi.mock("@ui/wearable-preview/WearablePreview", () => ({
   default: () => {
     throw new Error("the fitting room must not draw the three.js scene");
@@ -34,6 +37,18 @@ beforeEach(() => primeRemoteFlags({ "dapps-unity-wearable-preview": true }));
 afterEach(() => {
   cleanup();
   primeRemoteFlags(null);
+  device.webgl = true;
+});
+
+test("without WebGL the stage says the preview is unavailable, and the list still works", () => {
+  device.webgl = false;
+  render(<FittingRoom items={ITEMS} onClose={() => {}} />);
+  expect(screen.queryByTitle("3D preview")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("The preview is unavailable.");
+  const hat = screen.getByRole("checkbox", { name: /Hat/ });
+  fireEvent.click(hat);
+  expect(hat).not.toBeChecked();
+  expect(screen.getByRole("status")).toHaveTextContent("The preview is unavailable.");
 });
 
 test("the ticked items go on a default mannequin through Unity's builder mode, and unticking one updates the scene in place", () => {

@@ -89,6 +89,7 @@ const COPY = {
   bodyShape: "Body shape",
   shape: { unisex: "Both", male: "Male", female: "Female" } as Record<OutfitBodyShape, string>,
   previewEmpty: "Pick items to see them on the mannequin.",
+  previewUnavailable: "The preview is unavailable. You can still edit and save your outfit.",
   needName: "Give the outfit a name to save it.",
   cardPreview: "Card preview",
   import: "Import from a preview link",
@@ -460,7 +461,8 @@ function StudioEditor({ outfitId }: { outfitId: string | null }) {
                   disableBackground: true,
                   disableFadeEffect: true,
                 }}
-                unavailable={false}
+                // a browser without WebGL, or a preview that failed: said so over the outfit's colours
+                unavailable={<p className="shop-studio__preview-empty">{COPY.previewUnavailable}</p>}
               />
             ) : null}
             {urns.length === 0 && !resolving ? <p className="shop-studio__preview-empty">{COPY.previewEmpty}</p> : null}

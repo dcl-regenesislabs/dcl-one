@@ -49,6 +49,7 @@ describe("the overview's Buy the Look row", () => {
     expect(cards[0]).toHaveTextContent("1 item");
     expect(cards[0]).toHaveTextContent("12");
     expect(within(cards[0]!).getByText("12 Credits")).toBeTruthy();
+    expect(getComputedStyle(within(cards[0]!).getByText("12 Credits"))).toMatchObject({ position: "absolute", width: "1px", overflow: "hidden" });
     expect(cards[0]!.getAttribute("href")).toBe("/shop/items/outfits/o1");
   });
 });

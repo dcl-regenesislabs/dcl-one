@@ -545,10 +545,11 @@ pub async fn claim(pool: &PgPool, call: &CallClaim<'_>) -> sqlx::Result<Claim> {
     .bind(call.token)
     .bind(naive(locked.now))
     .bind(naive(
+        // A ceiling past the calendar (a misconfiguration) never makes the claim stale at once.
         locked
             .now
             .checked_add_signed(call.ceiling)
-            .unwrap_or(locked.now),
+            .unwrap_or(DateTime::<Utc>::MAX_UTC),
     ))
     .execute(&mut *tx)
     .await?;

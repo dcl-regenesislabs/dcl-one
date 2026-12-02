@@ -258,6 +258,14 @@ pub const NOT_STORE_KEYS: &[(&str, &str)] = &[
         "explore_api.auth_identity_tombstones.identity_id",
         "an /auth-api identity's random id",
     ),
+    (
+        "explore_api.auth_request_relays.call_hash",
+        "a keccak of a relayed signed call",
+    ),
+    (
+        "explore_api.auth_request_relays.tx_hash",
+        "a transaction hash",
+    ),
     ("explore.place.image_url", "a URL"),
     ("explore.place_world_local.image_url", "a URL"),
     (

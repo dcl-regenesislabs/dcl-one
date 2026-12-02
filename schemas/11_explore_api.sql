@@ -132,6 +132,7 @@ CREATE TABLE explore_api.auth_request_relays (
     token text NOT NULL,
     state text NOT NULL CHECK (state IN ('in_flight', 'sent', 'unknown')),
     tx_hash text,
+    -- When the claim was taken, for diagnosis: nothing reads it.
     claimed_at timestamp without time zone NOT NULL,
     -- Past it, a claim still in flight reads as unknown: the session that
     -- took it can no longer be sending.

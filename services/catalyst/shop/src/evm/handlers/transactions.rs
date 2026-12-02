@@ -402,6 +402,13 @@ async fn record_relay_hash(
         settle_named_sent(&state.pool, session_id, claim, &hash).await;
         return;
     }
+    confirm_reservation_hash(state, session_id, tx_hash).await;
+    settle_sent(state, claim, Some(tx_hash)).await;
+}
+
+/// Records `tx_hash`, the hash a relayer observed, on the quota reservation, which still counts
+/// toward the buyer's quota if this fails.
+async fn confirm_reservation_hash(state: &SharedState, session_id: &str, tx_hash: &str) {
     if let Err(err) = state
         .transaction
         .confirm_reservation(session_id, tx_hash)
@@ -413,7 +420,6 @@ async fn record_relay_hash(
             "economy: could not record the relayed transaction hash on the quota reservation"
         );
     }
-    settle_sent(state, claim, Some(tx_hash)).await;
 }
 
 /// Inline attempts of a named settlement before it is left to [`retry_named_sent`].
@@ -611,7 +617,12 @@ async fn settle_sent(state: &SharedState, claim: Option<&RequestClaim>, answer: 
 
 /// A failed send or forward: the slot is released, and the answer says nothing was sent, only
 /// for an error that proves it (`reservation_disposition`). An approval request's claim follows
-/// the slot: released with it, kept as unknown with it, sent when the error carries a hash.
+/// the slot: released with it, kept as unknown otherwise.
+///
+/// A relayer that gave up on a transaction it broadcast (`BroadcastFailed`: failed, canceled or
+/// expired, with its hash) reports a failure, not a sent call: the slot keeps the hash it
+/// observed, and the claim ends unknown, so the request is never relayed again and the app is
+/// told its fate is unknown, never that hash as its result.
 async fn failed_send(
     state: &SharedState,
     session_id: &str,
@@ -620,7 +631,8 @@ async fn failed_send(
     err: ApiError,
 ) -> Failure {
     if let ApiError::BroadcastFailed { tx_hash, .. } = &err {
-        record_relay_hash(state, session_id, claim, tx_hash).await;
+        confirm_reservation_hash(state, session_id, tx_hash).await;
+        settle_claim(state, claim, Settled::Unknown).await;
         return Failure::MaybeSent(err);
     }
     match reservation_disposition(&err) {

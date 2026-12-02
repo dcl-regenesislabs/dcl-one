@@ -124,8 +124,14 @@ pub fn spawn_identity_sweeper(state: &AppState, jobs: &crate::jobs::Jobs) {
                     sweep_expired_requests(&mut conn, now).await?;
                     drop(conn);
                     // A relayed call whose session stopped past its ceiling ends as unknown, with
-                    // the node's indeterminate outcome for the app.
-                    auth_relays::expire_stale(&state.pool).await?;
+                    // the node's indeterminate outcome for the app. A failure is left to the next
+                    // sweep (or the request's next claim or outcome), not to the sweeps after it.
+                    if let Err(err) = auth_relays::expire_stale(&state.pool).await {
+                        tracing::warn!(
+                            error = %err,
+                            "auth sweep: could not end stale relay claims; the next sweep retries"
+                        );
+                    }
                     let mut conn = state.pool.acquire().await?;
                     if state.settings.magic_deletion.is_some() {
                         accounts::sweep_attempts(&mut conn).await?;

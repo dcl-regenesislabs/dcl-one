@@ -638,12 +638,6 @@ impl TransactionComponent {
         Ok((sender, verified))
     }
 
-    /// Whether this node verifies a meta-transaction's signature itself (it has a chain to read
-    /// the nonce and domain from), rather than leaving it to an upstream relay.
-    pub fn verifies_signatures(&self) -> bool {
-        self.chain.is_some()
-    }
-
     /// Refuses a meta-transaction whose `userAddress` is one of this node's relayer accounts,
     /// whichever route broadcasts: the direct signer's and every account the OZ relayer's API
     /// key lists ([`Relayer::accounts`]).

@@ -8563,6 +8563,145 @@ async fn a_malformed_relayer_hash_leaves_the_claim_unknown() {
     cleanup_user(&pool, &user).await;
 }
 
+/// A relayer that gave up on a call it broadcast (a terminal `failed`, `canceled` or `expired`
+/// carrying a hash) reports a failure, not a sent call. The claim ends unknown, never `sent`: the
+/// app is told the call's fate is unknown (code 999), never that hash as its result, and another
+/// device's post is told `relay_unknown`, not a deduplicated success. The quota slot keeps the
+/// hash the relayer observed. Nothing is sent again.
+#[tokio::test]
+async fn a_relayer_that_gave_up_on_a_broadcast_call_never_answers_the_app_its_hash() {
+    use std::sync::atomic::Ordering;
+    let _mirror_rows = crate::market::tests::support::MIRROR_STATE_LOCK
+        .lock()
+        .await;
+    let Some(pool) = scratch_pool().await else {
+        return;
+    };
+    seed_collection(&pool, COLLECTION).await;
+    for status in ["failed", "canceled", "expired"] {
+        let hash = format!("0x{:064x}", 0xf0);
+        let (url, submissions) = spawn_oz_scripted(
+            vec![json!({ "success": true, "data": { "id": "oz-tx", "hash": null, "status": "pending" } })],
+            json!({ "success": true, "data": { "id": "oz-tx", "hash": hash, "status": status, "status_reason": "gave up" } }),
+        )
+        .await;
+        let app = oz_app_over(&pool, url).await;
+        let key = PrivateKeySigner::random();
+        let user = format!("{:#x}", key.address());
+        let id = seed_auth_request(
+            &pool,
+            &user,
+            COLLECTION,
+            FS,
+            "pending",
+            chrono::TimeDelta::minutes(5),
+        )
+        .await;
+        let (code, body) = post_for_request(
+            &app,
+            &user,
+            COLLECTION,
+            &signed_split_calldata(&key, FS),
+            &id,
+        )
+        .await;
+        assert_ne!(code, 200, "{status}: {body}");
+        assert!(body.get("not_sent").is_none(), "{status}: {body}");
+        assert_eq!(
+            relay_claim_row(&pool, &id).await,
+            Some(("unknown".into(), None)),
+            "{status}: {body}"
+        );
+        let outcome: String = sqlx::query_scalar(
+            "SELECT outcome::text FROM explore_api.auth_requests WHERE request_id = $1",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let outcome: Value = serde_json::from_str(&outcome).unwrap();
+        assert!(outcome.get("result").is_none(), "{status}: {outcome}");
+        assert_eq!(outcome["error"]["code"], 999, "{status}: {outcome}");
+        assert_eq!(
+            confirmed_hash(&pool, &user).await.as_deref(),
+            Some(hash.as_str()),
+            "{status}: the slot keeps the observed hash"
+        );
+        let (code, body) = post_for_request(
+            &app,
+            &user,
+            COLLECTION,
+            &signed_combined_calldata(&key, FS),
+            &id,
+        )
+        .await;
+        assert_eq!(code, 409, "{status}: {body}");
+        assert_eq!(body["code"], "relay_unknown", "{status}: {body}");
+        assert!(body.get("not_sent").is_none(), "{status}: {body}");
+        assert_eq!(submissions.load(Ordering::SeqCst), 1, "{status}");
+        cleanup_user(&pool, &user).await;
+    }
+}
+
+/// A request deleted (swept, evicted or revoked) takes its claim with it, and a later post
+/// naming it is refused as naming no open request, with `not_sent`: nothing is sent.
+#[tokio::test]
+async fn a_deleted_request_takes_its_claim_and_a_later_post_sends_nothing() {
+    use std::sync::atomic::Ordering;
+    let _mirror_rows = crate::market::tests::support::MIRROR_STATE_LOCK
+        .lock()
+        .await;
+    let Some(pool) = scratch_pool().await else {
+        return;
+    };
+    seed_collection(&pool, COLLECTION).await;
+    let sent = json!({ "success": true, "data": { "id": "oz-sent", "hash": format!("0x{:064x}", 0xf1), "status": "submitted" } });
+    let (url, submissions) = spawn_oz_scripted(vec![sent.clone()], sent).await;
+    let app = oz_app_over(&pool, url).await;
+    let key = PrivateKeySigner::random();
+    let user = format!("{:#x}", key.address());
+    let id = seed_auth_request(
+        &pool,
+        &user,
+        COLLECTION,
+        FS,
+        "pending",
+        chrono::TimeDelta::minutes(5),
+    )
+    .await;
+    let (code, body) = post_for_request(
+        &app,
+        &user,
+        COLLECTION,
+        &signed_split_calldata(&key, FS),
+        &id,
+    )
+    .await;
+    assert_eq!(code, 200, "{body}");
+    sqlx::query("DELETE FROM explore_api.auth_requests WHERE request_id = $1")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        relay_claim_row(&pool, &id).await,
+        None,
+        "the claim went with it"
+    );
+    let (code, body) = post_for_request(
+        &app,
+        &user,
+        COLLECTION,
+        &signed_combined_calldata(&key, FS),
+        &id,
+    )
+    .await;
+    assert_eq!(code, 400, "{body}");
+    assert_eq!(body["not_sent"], true, "{body}");
+    assert_eq!(submissions.load(Ordering::SeqCst), 1, "nothing sent again");
+    cleanup_user(&pool, &user).await;
+}
+
 /// Once the first call is mined its nonce is spent, so the same signed call posted again, or
 /// another device's signature over that nonce, would fail the chain's checks and read as never
 /// sent. Both are answered the first call's hash from the claim, before any check of the chain's

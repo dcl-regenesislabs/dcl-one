@@ -7055,7 +7055,9 @@ identities (100 per network). No production rate is measured.
 - `auth_request_relays`: the one relayed call of a request whose call goes
   through the node's transactions relay, keyed by the request (a foreign key,
   `ON DELETE CASCADE`: it goes with the request, swept or evicted). Only
-  `catalyst_shared::auth_relays` touches it, and it is one state machine on
+  `catalyst_shared::auth_relays` writes it; the auth API also reads a
+  request's claim with the request, in one statement of its own, for
+  `GET /v2/requests/{id}` (`load_request_with_relay`). It is one state machine on
   the request row: the claim, its settlement, a page's outcome and the end of
   a stale claim each run in a READ COMMITTED transaction (set first, whatever
   the database's default), lock the request row (`FOR UPDATE`), then read the
@@ -7219,7 +7221,10 @@ than a day. Each row is deleted once across replicas. The expiry indexes
 (`auth_requests_expiration_idx`, `auth_identities_expiration_idx`,
 `auth_identity_tombstones_created_idx`,
 `magic_deletion_attempts_requested_idx`) serve those deletes. The Magic
-admission's hourly count reads that last index too. Every other read and
+admission's hourly count reads that last index too. The sweep's end of stale
+relay claims (`state = 'in_flight' AND in_flight_until < now`) scans
+`auth_request_relays` without an index: it holds at most one row per open
+request, which the request cap bounds to about 10,000. Every other read and
 write is by primary key. Only `auth_request_relays` references another row
 (its request's, `ON DELETE CASCADE`); nothing else here has a foreign key. The bootstrap defines the tables; an existing
 database gains them from the object pass, so no step exists. A restart of

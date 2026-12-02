@@ -10,21 +10,31 @@
 //! name must be the spec's) and landed in the store, then the store is
 //! evicted back under its budget.
 //!
-//! The queue lives beside the store, so every process that serves the store
-//! feeds it: a miss leaves a marker `bake/wanted/<level>,<x>,<y>` (at most
-//! `queue_depth` of them, a tile once), and the one process holding the
-//! `imposters-bake` lease bakes them oldest first, one at a time, holding
-//! the tile under `bake/inflight/` meanwhile. An API replica stands the
-//! worker down, so its misses reach the baker with no routing rule. A tile
-//! still held when a baker starts died with its baker and counts as a failed
-//! bake; one held when the lease ends goes back to the queue. Failures feed
-//! the bake quarantine (`quarantine`). A bake starts only once the realm
+//! The queue lives under the store root (`BVIMPOSTERS_STORE_ROOT`): a miss
+//! leaves a marker `bake/wanted/<level>,<x>,<y>` (at most `queue_depth` of
+//! them, a tile once), and the worker, while its process holds the
+//! `imposters-bake` lease, takes them oldest first, one at a time, holding
+//! the tile under `bake/inflight/` meanwhile; a marker another holder has
+//! locked is left to it. An API replica stands the worker down. The
+//! supported setup is a root local to each process: only the lease
+//! holder's own misses are baked. A root shared between processes is not
+//! supported: with job leases off every process would bake, and nothing
+//! here refuses that. The marker's lock and record only keep a second
+//! holder of one root from taking or removing a marker in use. A held
+//! marker records its holder (a token drawn per queue) and when the bake
+//! started, and the holder keeps the file locked while it bakes. The worker reclaims a held marker,
+//! counting a failed bake, once no process holds its lock or it is older
+//! than the bake timeout plus a grace; a marker without a record goes by its
+//! age alone. A tile held when the lease ends goes back to the queue, unless
+//! another holder took its marker meanwhile. Failures feed the bake
+//! quarantine (`quarantine`). A bake starts only once the realm
 //! answers `/about` with 200 (a bootstrapping node answers 503, and the
 //! renderer then never loads a scene); until then the tile is dropped
 //! without counting against it, and the next miss asks again. The
 //! renderer's output goes to `impost.log` in the staging directory, and a
 //! failed bake carries its last lines.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -45,6 +55,9 @@ pub const POLL: Duration = Duration::from_secs(5);
 /// a later miss asked for; short, so a redeployed scene's imposter follows soon.
 const BAKE_COOLDOWN: Duration = Duration::from_secs(600);
 const MAX_RECENT_BAKES: usize = 10_000;
+/// How long past the bake timeout a held marker stays its holder's: the realm
+/// check, the harvest and the eviction pass run outside the timeout.
+const HOLD_GRACE: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Debug)]
 pub struct BakeConfig {
@@ -75,6 +88,8 @@ pub struct BakeQueue {
     inflight: PathBuf,
     notify: Notify,
     recent: parking_lot::Mutex<std::collections::HashMap<TileKey, std::time::Instant>>,
+    /// Names this queue as the holder in the markers it takes.
+    token: String,
 }
 
 fn marker_name(tile: &TileKey) -> String {
@@ -90,6 +105,37 @@ fn parse_marker(name: &str) -> Option<TileKey> {
         return None;
     }
     TileKey::new(level, x, y)
+}
+
+/// A held marker's record: its holder's token and when the bake started.
+fn holder_record(token: &str, started: SystemTime) -> String {
+    let secs = started
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    format!("{token} {secs}\n")
+}
+
+fn parse_record(text: &str) -> Option<(&str, SystemTime)> {
+    let (token, secs) = text.trim().split_once(' ')?;
+    let secs = secs.parse().ok()?;
+    Some((token, SystemTime::UNIX_EPOCH + Duration::from_secs(secs)))
+}
+
+/// Whether `path` still names the file `file` has open: a marker removed and
+/// created again, or renamed over, since the open is another file.
+#[cfg(unix)]
+fn same_file(file: &std::fs::File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (file.metadata(), std::fs::metadata(path)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(_file: &std::fs::File, path: &Path) -> bool {
+    path.exists()
 }
 
 /// The markers under `dir`, oldest first; a name that is no tile is dropped.
@@ -117,6 +163,14 @@ fn markers(dir: &Path) -> Vec<(TileKey, PathBuf)> {
         .collect()
 }
 
+/// A marker taken for a bake: its path under `inflight/`, the open file
+/// that keeps it locked, and when it was queued.
+struct Claim {
+    held: PathBuf,
+    lock: std::fs::File,
+    queued: Option<SystemTime>,
+}
+
 impl BakeQueue {
     pub fn new(cfg: BakeConfig, store: Arc<FileCache>, quarantine: Arc<Quarantine>) -> Arc<Self> {
         let wanted = store.root().join("bake/wanted");
@@ -135,7 +189,117 @@ impl BakeQueue {
             inflight,
             notify: Notify::new(),
             recent: parking_lot::Mutex::new(std::collections::HashMap::new()),
+            token: uuid::Uuid::new_v4().simple().to_string(),
         })
+    }
+
+    /// Takes `wanted` for a bake: locks it, writes this holder's record and
+    /// moves it under `inflight/`. The returned file keeps the lock. A marker
+    /// removed and queued again since it was opened is another file, and is
+    /// left for the next pass. The record is best effort (a full disk fails
+    /// it): a marker without one goes by its age.
+    fn claim(&self, tile: &TileKey, wanted: &Path) -> std::io::Result<Claim> {
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(wanted)?;
+        file.try_lock()?;
+        if !same_file(&file, wanted) {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        let queued = file.metadata().and_then(|m| m.modified()).ok();
+        let record = holder_record(&self.token, SystemTime::now());
+        if let Err(e) = file
+            .set_len(0)
+            .and_then(|()| file.write_all(record.as_bytes()))
+        {
+            tracing::warn!(tile = %tile.label(), error = %e, "bake marker record not written");
+        }
+        let held = self.inflight.join(marker_name(tile));
+        std::fs::rename(wanted, &held)?;
+        Ok(Claim {
+            held,
+            lock: file,
+            queued,
+        })
+    }
+
+    /// The oldest wanted marker this queue can take. A marker another holder
+    /// has locked, or has already moved, is left to it; one that cannot be
+    /// taken for any other reason is dropped.
+    fn claim_next(&self) -> Option<(TileKey, PathBuf, Claim)> {
+        for (tile, wanted) in markers(&self.wanted) {
+            match self.claim(&tile, &wanted) {
+                Ok(claim) => return Some((tile, wanted, claim)),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::NotFound
+                    ) => {}
+                Err(e) => {
+                    tracing::warn!(tile = %tile.label(), error = %e, "bake marker unmovable, dropped");
+                    let _ = std::fs::remove_file(&wanted);
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether the marker of `claim` is still this queue's: it names this
+    /// holder, or carries no record (its write failed) and is the file the
+    /// claim locked.
+    fn still_ours(&self, claim: &Claim) -> bool {
+        let text = std::fs::read_to_string(&claim.held).unwrap_or_default();
+        match parse_record(&text) {
+            Some((token, _)) => token == self.token,
+            None => same_file(&claim.lock, &claim.held),
+        }
+    }
+
+    /// Puts a claimed marker back in the queue with the age it was queued
+    /// at, so it keeps its oldest-first place; a marker another holder took
+    /// is left to it. Answers whether it went back.
+    fn requeue(&self, tile: &TileKey, wanted: &Path, claim: &Claim) -> bool {
+        if !self.still_ours(claim) {
+            tracing::warn!(tile = %tile.label(), "bake marker taken by another holder, not requeued");
+            return false;
+        }
+        if let Some(queued) = claim.queued {
+            let _ = claim.lock.set_modified(queued);
+        }
+        if let Err(e) = std::fs::rename(&claim.held, wanted) {
+            tracing::warn!(tile = %tile.label(), error = %e, "bake marker not requeued");
+            return false;
+        }
+        true
+    }
+
+    /// Counts a failed bake for each held marker whose holder is gone (no
+    /// lock on it) or overdue, and removes it. A marker without a record
+    /// goes by its age alone.
+    fn reclaim(&self) {
+        let now = SystemTime::now();
+        for (tile, held) in markers(&self.inflight) {
+            let Ok(file) = std::fs::File::open(&held) else {
+                continue;
+            };
+            let text = std::fs::read_to_string(&held).unwrap_or_default();
+            let record = parse_record(&text);
+            let started = match record {
+                Some((_, started)) => started,
+                None => file.metadata().and_then(|m| m.modified()).unwrap_or(now),
+            };
+            let overdue =
+                now.duration_since(started).unwrap_or_default() > self.cfg.timeout + HOLD_GRACE;
+            let gone = record.is_some() && file.try_lock().is_ok();
+            // A claim may have renamed a new marker over this one since the open.
+            if !(gone || overdue) || !same_file(&file, &held) {
+                continue;
+            }
+            tracing::warn!(tile = %tile.label(), overdue, "bake failed, its baker died during it");
+            self.quarantine.record_failure(&tile);
+            let _ = std::fs::remove_file(held);
+        }
     }
 
     fn recently_baked(&self, tile: &TileKey) -> bool {
@@ -195,13 +359,9 @@ impl BakeQueue {
     }
 
     async fn worker(self: Arc<Self>, cancel: CancellationToken) {
-        for (tile, held) in markers(&self.inflight) {
-            tracing::warn!(tile = %tile.label(), "bake failed, its baker died during it");
-            self.quarantine.record_failure(&tile);
-            let _ = std::fs::remove_file(held);
-        }
         loop {
-            let Some((tile, wanted)) = markers(&self.wanted).into_iter().next() else {
+            self.reclaim();
+            let Some((tile, wanted, claim)) = self.claim_next() else {
                 tokio::select! {
                     _ = self.notify.notified() => {}
                     _ = tokio::time::sleep(self.cfg.poll) => {}
@@ -209,12 +369,6 @@ impl BakeQueue {
                 }
                 continue;
             };
-            let held = self.inflight.join(marker_name(&tile));
-            if let Err(e) = std::fs::rename(&wanted, &held) {
-                tracing::warn!(tile = %tile.label(), error = %e, "bake marker unmovable, dropped");
-                let _ = std::fs::remove_file(&wanted);
-                continue;
-            }
             if self.quarantine.is_quarantined(&tile) {
                 tracing::info!(tile = %tile.label(), "bake suppressed, tile quarantined");
             } else if self.recently_baked(&tile) {
@@ -225,7 +379,7 @@ impl BakeQueue {
                 let outcome = tokio::select! {
                     result = run_bake(&self.cfg, self.store.clone(), tile) => result,
                     _ = cancel.cancelled() => {
-                        let _ = std::fs::rename(&held, &wanted);
+                        self.requeue(&tile, &wanted, &claim);
                         return;
                     }
                 };
@@ -241,7 +395,11 @@ impl BakeQueue {
                     }
                 }
             }
-            let _ = std::fs::remove_file(&held);
+            if self.still_ours(&claim) {
+                let _ = std::fs::remove_file(&claim.held);
+            } else {
+                tracing::warn!(tile = %tile.label(), "bake marker taken by another holder, left to it");
+            }
         }
     }
 }
@@ -696,14 +854,218 @@ mod tests {
         assert!(queue.enqueue(other));
     }
 
+    fn queue(dir: &TempDir, max_failures: u32) -> (Arc<BakeQueue>, Arc<Quarantine>) {
+        let quarantine = Arc::new(Quarantine::load(
+            dir.0.join("quarantine.json"),
+            max_failures,
+            86400,
+        ));
+        let queue = BakeQueue::new(test_cfg("/bin/true"), store(dir), quarantine.clone());
+        (queue, quarantine)
+    }
+
+    impl BakeQueue {
+        /// A wanted marker for a tile that already has a held one, as a miss
+        /// racing the holder's release leaves.
+        fn enqueue_unchecked(&self, tile: &TileKey) -> bool {
+            std::fs::write(self.wanted.join(marker_name(tile)), b"").is_ok()
+        }
+    }
+
+    fn hold(queue: &BakeQueue, tile: &TileKey, record: &str) -> PathBuf {
+        let held = queue.inflight.join(marker_name(tile));
+        std::fs::write(&held, record).unwrap();
+        held
+    }
+
+    #[test]
+    fn a_marker_whose_holder_is_gone_is_reclaimed() {
+        let dir = tempdir("bake-gone");
+        let (queue, quarantine) = queue(&dir, 1);
+        let tile = TileKey::new(0, 1, 2).unwrap();
+        let held = hold(&queue, &tile, &holder_record("other", SystemTime::now()));
+        queue.reclaim();
+        assert!(!held.exists());
+        assert!(quarantine.is_quarantined(&tile));
+    }
+
+    #[test]
+    fn a_marker_a_live_holder_keeps_is_left_until_overdue() {
+        let dir = tempdir("bake-live");
+        let (queue, quarantine) = queue(&dir, 1);
+        let wanted_tile = TileKey::new(0, 3, 4).unwrap();
+        assert!(queue.enqueue(wanted_tile));
+        let other = BakeQueue::new(
+            test_cfg("/bin/true"),
+            queue.store.clone(),
+            quarantine.clone(),
+        );
+        let wanted = queue.wanted.join(marker_name(&wanted_tile));
+        let claim = other.claim(&wanted_tile, &wanted).unwrap();
+        let held = claim.held.clone();
+        queue.reclaim();
+        assert!(held.exists(), "a locked, fresh marker is its holder's");
+        assert!(other.still_ours(&claim) && !queue.still_ours(&claim));
+        assert!(!quarantine.is_quarantined(&wanted_tile));
+
+        let overdue = SystemTime::now() - queue.cfg.timeout - HOLD_GRACE - Duration::from_secs(1);
+        std::fs::write(&held, holder_record(&other.token, overdue)).unwrap();
+        queue.reclaim();
+        assert!(!held.exists(), "an overdue marker is reclaimed");
+        assert!(quarantine.is_quarantined(&wanted_tile));
+        drop(claim);
+    }
+
+    #[test]
+    fn a_wanted_marker_another_holder_locked_is_skipped_not_dropped() {
+        let dir = tempdir("bake-contended");
+        let (queue, _quarantine) = queue(&dir, 1);
+        let busy = TileKey::new(0, 1, 1).unwrap();
+        assert!(queue.enqueue(busy));
+        let busy_marker = queue.wanted.join(marker_name(&busy));
+        let other = std::fs::File::open(&busy_marker).unwrap();
+        other.try_lock().unwrap();
+        assert!(queue.claim_next().is_none());
+        assert!(busy_marker.exists(), "a contended marker is kept");
+
+        let wanted: Vec<TileKey> = (2..4).map(|x| TileKey::new(0, x, 1).unwrap()).collect();
+        for tile in &wanted {
+            std::fs::write(queue.wanted.join(marker_name(tile)), b"").unwrap();
+        }
+        let (tile, _, claim) = queue.claim_next().unwrap();
+        assert_ne!(tile, busy, "the next marker is taken instead");
+        assert!(queue.still_ours(&claim));
+        assert!(busy_marker.exists());
+        drop(other);
+    }
+
+    /// A marker removed and queued again after it was opened is another
+    /// file: a lock on the old one says nothing about the new one.
+    #[test]
+    fn a_marker_queued_again_since_it_was_opened_is_another_file() {
+        let dir = tempdir("bake-requeued-inode");
+        let (queue, _quarantine) = queue(&dir, 1);
+        let tile = TileKey::new(0, 3, 3).unwrap();
+        assert!(queue.enqueue(tile));
+        let marker = queue.wanted.join(marker_name(&tile));
+        let opened = std::fs::File::open(&marker).unwrap();
+        assert!(same_file(&opened, &marker));
+        // Keep the old inode alive so the new marker cannot reuse its number.
+        std::fs::remove_file(&marker).unwrap();
+        assert!(!same_file(&opened, &marker), "a removed marker is gone");
+        assert!(queue.enqueue(tile));
+        assert!(
+            !same_file(&opened, &marker),
+            "the new marker is another file"
+        );
+    }
+
+    /// A claim renamed over a held marker since `reclaim` would have opened
+    /// it: the old holder's unlocked file must not cost the new marker.
+    #[test]
+    fn a_claimed_marker_that_replaced_a_dead_one_is_not_reclaimed() {
+        let dir = tempdir("bake-replaced");
+        let (queue, quarantine) = queue(&dir, 1);
+        let tile = TileKey::new(0, 4, 4).unwrap();
+        let held = hold(&queue, &tile, &holder_record("dead", SystemTime::now()));
+        let stale = std::fs::File::open(&held).unwrap();
+        assert!(queue.enqueue_unchecked(&tile));
+        let claim = queue
+            .claim(&tile, &queue.wanted.join(marker_name(&tile)))
+            .unwrap();
+        assert!(stale.try_lock().is_ok(), "the replaced file is unlocked");
+        assert!(!same_file(&stale, &held), "and is no longer the marker");
+        queue.reclaim();
+        assert!(held.exists(), "the live marker is kept");
+        assert!(!quarantine.is_quarantined(&tile));
+        drop(claim);
+    }
+
+    #[test]
+    fn a_cancelled_bake_goes_back_to_the_queue_at_its_old_age() {
+        let dir = tempdir("bake-requeue");
+        let (queue, _quarantine) = queue(&dir, 1);
+        let tile = TileKey::new(0, 6, 6).unwrap();
+        assert!(queue.enqueue(tile));
+        let wanted = queue.wanted.join(marker_name(&tile));
+        let queued = SystemTime::now() - Duration::from_secs(600);
+        std::fs::File::options()
+            .write(true)
+            .open(&wanted)
+            .unwrap()
+            .set_modified(queued)
+            .unwrap();
+        let queued = std::fs::metadata(&wanted).unwrap().modified().unwrap();
+
+        let claim = queue.claim(&tile, &wanted).unwrap();
+        assert!(queue.requeue(&tile, &wanted, &claim));
+        assert!(!claim.held.exists());
+        assert_eq!(
+            std::fs::metadata(&wanted).unwrap().modified().unwrap(),
+            queued
+        );
+    }
+
+    #[test]
+    fn a_cancelled_bake_whose_marker_another_holder_took_is_not_requeued() {
+        let dir = tempdir("bake-requeue-taken");
+        let (queue, _quarantine) = queue(&dir, 1);
+        let tile = TileKey::new(0, 7, 7).unwrap();
+        assert!(queue.enqueue(tile));
+        let wanted = queue.wanted.join(marker_name(&tile));
+        let claim = queue.claim(&tile, &wanted).unwrap();
+        std::fs::write(&claim.held, holder_record("other", SystemTime::now())).unwrap();
+        assert!(!queue.requeue(&tile, &wanted, &claim));
+        assert!(claim.held.exists() && !wanted.exists());
+    }
+
+    /// A marker whose record could not be written is still its claimer's,
+    /// by the file it locked.
+    #[test]
+    fn a_claim_without_a_record_is_still_its_holders() {
+        let dir = tempdir("bake-no-record");
+        let (queue, _quarantine) = queue(&dir, 1);
+        let tile = TileKey::new(0, 8, 8).unwrap();
+        assert!(queue.enqueue(tile));
+        let claim = queue
+            .claim(&tile, &queue.wanted.join(marker_name(&tile)))
+            .unwrap();
+        claim.lock.set_len(0).unwrap();
+        assert!(queue.still_ours(&claim));
+        std::fs::remove_file(&claim.held).unwrap();
+        std::fs::write(&claim.held, b"").unwrap();
+        assert!(
+            !queue.still_ours(&claim),
+            "another file under the name is not"
+        );
+    }
+
+    #[test]
+    fn a_marker_without_a_record_goes_by_age() {
+        let dir = tempdir("bake-legacy");
+        let (queue, quarantine) = queue(&dir, 1);
+        let tile = TileKey::new(0, 5, 6).unwrap();
+        let held = hold(&queue, &tile, "");
+        queue.reclaim();
+        assert!(held.exists(), "a fresh marker without a record is left");
+        let old = SystemTime::now() - queue.cfg.timeout - HOLD_GRACE - Duration::from_secs(1);
+        std::fs::File::options()
+            .write(true)
+            .open(&held)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        queue.reclaim();
+        assert!(!held.exists());
+        assert!(quarantine.is_quarantined(&tile));
+    }
+
     #[tokio::test]
     async fn a_tile_its_baker_died_holding_counts_as_a_failure() {
         let dir = tempdir("bake-dead");
-        let store = store(&dir);
-        let quarantine = Arc::new(Quarantine::load(dir.0.join("quarantine.json"), 1, 86400));
-        let queue = BakeQueue::new(test_cfg("/bin/true"), store, quarantine.clone());
+        let (queue, quarantine) = queue(&dir, 1);
         let tile = TileKey::new(1, 2, -4).unwrap();
-        std::fs::write(queue.inflight.join(marker_name(&tile)), b"").unwrap();
+        hold(&queue, &tile, &holder_record("dead", SystemTime::now()));
         assert_eq!(queue.snapshot().1, Some(tile));
         let jobs = crate::jobs::Jobs::new();
         queue.spawn_worker(&jobs);

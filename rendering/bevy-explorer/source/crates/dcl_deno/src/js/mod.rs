@@ -382,8 +382,6 @@ fn web_extensions() -> [Extension; 3] {
     [webidl, web, fetch]
 }
 
-pub struct StorageRoot(pub String);
-
 // main scene processing thread - constructs an isolate and runs the scene
 pub(crate) fn scene_thread(
     initial_crdt_store: CrdtStore,

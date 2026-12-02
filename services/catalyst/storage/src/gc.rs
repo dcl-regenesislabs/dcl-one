@@ -19,8 +19,9 @@
 //! ([`store_for_row`]; read-through copies refetch), an empty reference set with
 //! candidates is refused unless asked for, and the dry run reports without
 //! deleting. A writer reclaiming the blobs it staged ([`scan_scenes`], then
-//! [`unlink_orphans_on`]) runs the same reference check under the same lock,
-//! without the age floor.
+//! [`unlink_orphans_on`]) and content's eviction of a refused read-through
+//! copy run the same reference check under the same lock, without the age
+//! floor.
 //!
 //! `catalog_is_complete` (the test below) walks the schema: every column
 //! whose name says hash, cid, entity id, thumbnail or image must be listed
@@ -124,8 +125,22 @@ pub async fn lock_store_exclusive(
     lock_store_exclusive_within(pool, STORE_LOCK_TIMEOUT).await
 }
 
-/// [`lock_store_exclusive`], waiting at most `timeout` ([`GcError::LockTimeout`] after it).
+/// [`lock_store_exclusive`], waiting at most `timeout` ([`GcError::LockTimeout`] after it, counted
+/// in [`LOCK_WRITER_TIMEOUTS`]).
 pub async fn lock_store_exclusive_within(
+    pool: &PgPool,
+    timeout: Duration,
+) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, GcError> {
+    let locked = lock_store_exclusive_uncounted(pool, timeout).await;
+    if matches!(locked, Err(GcError::LockTimeout)) {
+        LOCK_WRITER_TIMEOUTS.handle([]).increment(1);
+    }
+    locked
+}
+
+/// [`lock_store_exclusive_within`] without counting a timeout in [`LOCK_WRITER_TIMEOUTS`], for a
+/// caller that counts its own (content's single-file evictions).
+pub async fn lock_store_exclusive_uncounted(
     pool: &PgPool,
     timeout: Duration,
 ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, GcError> {
@@ -145,7 +160,6 @@ pub async fn lock_store_exclusive_within(
     {
         Ok(_) => Ok(tx),
         Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("55P03") => {
-            LOCK_WRITER_TIMEOUTS.handle([]).increment(1);
             Err(GcError::LockTimeout)
         }
         Err(e) => Err(e.into()),
@@ -313,6 +327,7 @@ pub const NOT_STORE_KEYS: &[(&str, &str)] = &[
     ),
     ("shop.chain_checkpoint.block_hash", "a block hash"),
     ("shop.legacy_order_cursor.through_hash", "a block hash"),
+    ("shop.ethereum_bid_refold.end_hash", "a block hash"),
     ("shop.legacy_order_rebuild.anchor_hash", "a block hash"),
     ("shop.legacy_order_rebuild.upto_hash", "a block hash"),
     ("shop.legacy_order_rebuild.visible_hash", "a block hash"),
@@ -332,6 +347,22 @@ pub const NOT_STORE_KEYS: &[(&str, &str)] = &[
     ("shop.name_purchase.tx_hash", "a transaction hash"),
     ("shop.nft_event.tx_hash", "a transaction hash"),
     ("shop.collection_event_tx.tx_hash", "a transaction hash"),
+    (
+        "shop.curation_attestation.block_hash",
+        "a Polygon block hash: the scan's pin",
+    ),
+    (
+        "shop.curation_attestation_staged.tx_hash",
+        "a transaction hash",
+    ),
+    (
+        "shop.curation_attestation_height.block_hash",
+        "a Polygon block hash the subgraph proved at a height",
+    ),
+    (
+        "shop.curation_attestation_log.tx_hash",
+        "a transaction hash",
+    ),
     (
         "shop.collection_event.content_hash",
         "the content hash a collection's item records on chain; the item's deployment references its blobs",
@@ -363,6 +394,14 @@ pub const NOT_STORE_KEYS: &[(&str, &str)] = &[
         "transaction hashes",
     ),
     ("shop.escrow_actions.tx_hash", "a transaction hash"),
+    (
+        "shop.escrow_actions.released_tx_hashes",
+        "transaction hashes",
+    ),
+    (
+        "shop.name_transfers.released_tx_hashes",
+        "transaction hashes",
+    ),
     ("shop.name_transfers.tx_hash", "a transaction hash"),
     ("shop.rental_event.tx_hash", "a transaction hash"),
     ("shop.executions.tx_hash", "a transaction hash"),

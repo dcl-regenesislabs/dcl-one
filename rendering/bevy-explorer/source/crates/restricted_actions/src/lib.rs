@@ -3,6 +3,7 @@
 pub mod agent_commands;
 pub mod explorer_ui;
 mod home;
+mod hud_streams;
 mod item_purchase;
 mod map_pins;
 pub mod portables;
@@ -28,6 +29,7 @@ use bevy_console::{ConsoleCommand, ConsoleResponder, PrintConsoleLine};
 use bevy_dui::{DuiEntityCommandsExt, DuiProps, DuiRegistry};
 use collectibles::wearables::WearableUrn;
 use common::{
+    feature_flags::{FeatureFlags, FlagsSource},
     profile::SerializedProfile,
     rpc::{
         EntityDefinitionResponse, PortableLocation, RPCSendableMessage, ReadFileResponse, RpcCall,
@@ -37,7 +39,7 @@ use common::{
     structs::{
         server_mode, AvatarDynamicState, CurrentRealm, EngineMovementControl, PermissionType,
         PlayerAddress, PlayerTeleported, PreviewCommand, PreviewMode, PrimaryCamera, PrimaryUser,
-        ReturnedToWorld, SceneMeta, StartupScenes, ZOrder,
+        ReturnedToWorld, SceneMeta, StartupScene, StartupScenes, ZOrder,
     },
     util::{AsH160, TaskCompat, TaskExt, UrlLoopbackExt},
 };
@@ -53,7 +55,7 @@ use comms::{
 use console::DoAddConsoleCommand;
 use copypwasmta::{ClipboardContext, ClipboardProvider};
 use dcl_component::proto_components::kernel::comms::rfc4;
-use explorer_ui::{open_explorer_ui, recent_user_gesture, track_explorer_ui, ExplorerUiState};
+use explorer_ui::recent_user_gesture;
 use http::Uri;
 use ipfs::{
     ipfs_path::{IpfsPath, IpfsType},
@@ -124,17 +126,13 @@ impl Plugin for RestrictedActionsPlugin {
                     handle_sign_request,
                     handle_entity_definition,
                     handle_read_file,
-                    open_explorer_ui,
-                    track_explorer_ui.after(open_explorer_ui),
                 ),
             )
                 .in_set(SceneSets::RestrictedActions),
         );
         app.add_plugins(SceneCreditsPlugin);
         app.init_resource::<PendingPortableCommands>();
-        app.init_resource::<ExplorerUiState>();
-        // headless has no InputManagerPlugin; open_explorer_ui still needs the (empty) streams
-        app.init_resource::<input_manager::SystemActionStreams>();
+        app.add_plugins(explorer_ui::ExplorerUiPlugin);
         app.add_plugins(teleport::diagnostics::TeleportDiagnosticsPlugin);
         app.add_console_command::<SpawnPortableCommand, _>(spawn_portable_command);
         app.add_console_command::<KillPortableCommand, _>(kill_portable_command);
@@ -789,9 +787,11 @@ fn lookup_local_realm(
     let about = std::fs::read(realm_dir.join("about")).map_err(|e| e.to_string())?;
     let about = serde_json::from_slice::<ServerAbout>(&about).map_err(|e| e.to_string())?;
 
-    let urn = about
-        .configurations
-        .and_then(|config| config.scenes_urn.and_then(|scenes| scenes.first().cloned()))
+    let config = about.configurations.unwrap_or_default();
+    let realm_name = config.realm_name;
+    let urn = config
+        .scenes_urn
+        .and_then(|scenes| scenes.first().cloned())
         .ok_or("no scenesUrn in local about")?;
     let hacked_urn = urn.replace('?', "?=&").replace("?=&=&", "?=&");
     let ipfs_path = IpfsPath::new_from_urn::<EntityDefinition>(&hacked_urn)
@@ -813,7 +813,10 @@ fn lookup_local_realm(
 
     Ok((
         hash,
-        PortableSource::new(file_urn, parent_scene, None, super_user),
+        PortableSource {
+            realm_name,
+            ..PortableSource::new(file_urn, parent_scene, None, super_user)
+        },
     ))
 }
 
@@ -842,6 +845,7 @@ pub async fn lookup_portable(
         return Err("No configurations on server/about".to_owned());
     };
 
+    let realm_name = config.realm_name;
     let mut first_scene = config.scenes_urn.and_then(|scenes| scenes.first().cloned());
 
     if first_scene.is_none() {
@@ -873,7 +877,10 @@ pub async fn lookup_portable(
     let (hash, pid) = resolve_portable_urn(&urn, &url)?;
     Ok((
         hash,
-        PortableSource::new(pid, parent_scene, None, super_user),
+        PortableSource {
+            realm_name,
+            ..PortableSource::new(pid, parent_scene, None, super_user)
+        },
     ))
 }
 
@@ -2718,10 +2725,75 @@ fn handle_entity_definition(
     })
 }
 
+/// The flag that lists the global portable experiences (the quests' among them) to run at startup.
+const GLOBAL_PORTABLES_FLAG: &str = "alfa-global-portable-experiences";
+/// The flag's variant whose csv payload lists them: its first row, world names.
+const GLOBAL_PORTABLES_VARIANT: &str = "csv-variant";
+
+/// The worlds the global portables flag lists, when it is on: its csv payload's first row. Only
+/// world names (`name.dcl.eth`, `name.eth`) are kept, so the flag can't point a startup scene at
+/// a url.
+fn flagged_portables(flags: &FeatureFlags) -> Vec<String> {
+    if !flags.is_on(GLOBAL_PORTABLES_FLAG) {
+        return Vec::new();
+    }
+    flags
+        .payload(GLOBAL_PORTABLES_FLAG, GLOBAL_PORTABLES_VARIANT)
+        .filter(|payload| payload.kind == "csv")
+        .map(|payload| portable_names(&payload.value))
+        .unwrap_or_default()
+}
+
+/// The world names in a csv payload's first row; anything else (a url, an empty cell) is dropped.
+fn portable_names(csv: &str) -> Vec<String> {
+    csv.lines()
+        .next()
+        .unwrap_or("")
+        .split(',')
+        .map(|name| name.trim().to_lowercase())
+        .filter(|name| world_access::is_world_name(name))
+        .collect()
+}
+
+/// Once the session's flags settle, adds the worlds the global portables flag lists to the startup
+/// scenes. Only a session that names no portables of its own runs it, outside the editor, a
+/// preview, tests and the autopilot (`src/lib.rs`).
+pub fn add_flagged_portables(
+    flags: Res<FeatureFlags>,
+    mut startup_scenes: ResMut<StartupScenes>,
+    mut done: Local<bool>,
+) {
+    if *done || flags.source() == FlagsSource::Pending {
+        return;
+    }
+    *done = true;
+    for source in flagged_portables(&flags) {
+        if startup_scenes
+            .scenes
+            .iter()
+            .any(|scene| scene.source == source)
+        {
+            continue;
+        }
+        info!("adding the flagged global portable {source}");
+        startup_scenes.scenes.push(StartupScene {
+            source,
+            super_user: false,
+            preview: false,
+            hot_reload: None,
+            hash: None,
+            failed: false,
+            flagged: true,
+        });
+    }
+}
+
 pub fn process_startup_scenes(
     mut startup_scenes: ResMut<StartupScenes>,
     mut tasks: Local<Vec<(usize, Task<Result<(String, PortableSource), String>>)>>,
-    mut done: Local<bool>,
+    // how many of the scenes have been asked for: scenes added later (the flagged global
+    // portables) are asked for once the earlier ones answer
+    mut started: Local<usize>,
     mut portables: ResMut<PortableScenes>,
     ipfas: IpfsAssetServer,
     mut channel: Local<
@@ -2734,7 +2806,7 @@ pub fn process_startup_scenes(
 ) {
     if let Some(command) = channel.as_mut().and_then(|(_, rx)| rx.try_recv().ok()) {
         writer.write(command);
-        *done = false;
+        *started = 0;
         for scene in &mut startup_scenes.scenes {
             scene.hash = None;
             scene.failed = false;
@@ -2742,12 +2814,12 @@ pub fn process_startup_scenes(
         return;
     }
 
-    if *done || startup_scenes.scenes.is_empty() {
+    if *started >= startup_scenes.scenes.len() && tasks.is_empty() {
         return;
     }
 
     if tasks.is_empty() {
-        for (ix, scene) in startup_scenes.scenes.iter().enumerate() {
+        for (ix, scene) in startup_scenes.scenes.iter().enumerate().skip(*started) {
             tasks.push((
                 ix,
                 IoTaskPool::get().spawn_compat(lookup_ens(
@@ -2758,6 +2830,7 @@ pub fn process_startup_scenes(
                 )),
             ));
         }
+        *started = startup_scenes.scenes.len();
     }
 
     tasks.retain_mut(|(ix, t)| match t.complete() {
@@ -2793,10 +2866,6 @@ pub fn process_startup_scenes(
         }
         None => true,
     });
-
-    if tasks.is_empty() {
-        *done = true;
-    }
 }
 
 #[cfg(test)]
@@ -3222,6 +3291,47 @@ mod scene_message_tests {
 mod portable_urn_tests {
     use super::resolve_portable_urn;
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_local_realm_carries_its_name_to_the_portable() {
+        let export = std::env::temp_dir().join(format!(
+            "dcl-local-realm-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let lookup = |realm: &str, configurations: serde_json::Value| {
+            let dir = export.join(realm);
+            std::fs::create_dir_all(&dir).unwrap();
+            let about = serde_json::json!({ "configurations": configurations });
+            std::fs::write(dir.join("about"), about.to_string()).unwrap();
+            let ipfs = ipfs::IpfsIo::new(
+                false,
+                Box::new(bevy::asset::io::memory::MemoryAssetReader {
+                    root: Default::default(),
+                }),
+                None,
+                Default::default(),
+                1,
+                tokio::sync::mpsc::unbounded_channel().0,
+            );
+            super::lookup_local_realm(None, dir.to_str().unwrap(), true, &ipfs).unwrap()
+        };
+        let scenes = ["urn:decentraland:entity:bafkreiexample?=&baseUrl=../"];
+
+        let (hash, named) = lookup(
+            "BevyExplorerUI",
+            serde_json::json!({ "scenesUrn": scenes, "realmName": "BevyExplorerUI" }),
+        );
+        assert_eq!(hash, "bafkreiexample");
+        assert_eq!(named.realm_name.as_deref(), Some("BevyExplorerUI"));
+        assert!(named.super_user);
+
+        let (_, unnamed) = lookup("unnamed", serde_json::json!({ "scenesUrn": scenes }));
+        assert_eq!(unnamed.realm_name, None);
+
+        std::fs::remove_dir_all(&export).unwrap();
+    }
+
     #[test]
     fn relative_content_urls_follow_the_served_realm_at_any_gateway_path() {
         for realm in [
@@ -3488,5 +3598,37 @@ mod signed_fetch_body_tests {
         assert_eq!(signed_fetch_tld("decentraland.zone"), "zone");
         assert_eq!(signed_fetch_tld("decentraland.today"), "today");
         assert_eq!(signed_fetch_tld("custom.example"), "org");
+    }
+}
+
+#[cfg(test)]
+mod flagged_portables_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_world_names_of_the_first_row() {
+        assert_eq!(portable_names("globalpx.dcl.eth"), ["globalpx.dcl.eth"]);
+        assert_eq!(
+            portable_names(" GlobalPX.dcl.eth , other.eth\nnext-row.dcl.eth"),
+            ["globalpx.dcl.eth", "other.eth"]
+        );
+    }
+
+    #[test]
+    fn drops_urls_and_empty_cells() {
+        assert!(portable_names("https://example.com/world.dcl.eth,,  ,x..eth,plain").is_empty());
+    }
+
+    #[test]
+    fn lists_nothing_while_the_flag_is_off() {
+        let mut app = App::new();
+        app.insert_resource(common::structs::AppConfig::default())
+            .add_plugins(common::feature_flags::FeatureFlagsPlugin {
+                overrides: Some("-*".to_owned()),
+            });
+        app.update();
+        let flags = app.world().resource::<FeatureFlags>();
+        assert_ne!(flags.source(), FlagsSource::Pending);
+        assert!(flagged_portables(flags).is_empty());
     }
 }

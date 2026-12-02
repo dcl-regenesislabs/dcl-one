@@ -6,6 +6,7 @@ import {
   type RequestRejection,
   type UnverifiableReason,
   namedSender,
+  isRecord,
 } from "./auth-request-params";
 import { ContractLookupUnavailable, RefusedDecentralandCall, type TransactionRoute } from "./auth-request-route";
 
@@ -22,10 +23,6 @@ export type ReadyRequest = Omit<RecoverResponse, "method" | "params"> & {
   method: AllowedMethod;
   params: unknown[];
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 export function parseRecoverResponse(value: unknown): RecoverResponse | null {
   if (!isRecord(value)) return null;

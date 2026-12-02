@@ -56,6 +56,7 @@ export function installEmbedLinkGuard(win: Window, { scope, open }: EmbedLinkGua
     const el = e.target instanceof Element ? e.target.closest("a[href]") : null;
     if (!(el instanceof HTMLAnchorElement) || el.hasAttribute("download")) return;
     const target = el.getAttribute("target");
+    // A targeted anchor keeps its own handlers: the framed HUD's chat links prompt before opening.
     if (target && target !== "_self" && !open) return;
     const explorerLink = open !== undefined && el.href.startsWith("decentraland:");
     const disposition = explorerLink ? "top" : embedLinkDisposition(el.href, win.location.origin, scope);

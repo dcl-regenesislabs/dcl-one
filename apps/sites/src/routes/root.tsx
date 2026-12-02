@@ -11,12 +11,14 @@ import {
   useMatches,
 } from "react-router";
 
-// The shared tokens, not foundations.css: the Inter faces are the app's own (@ui/atoms/inter.css, through primitives.css).
+// The shared tokens, not foundations.css: the Inter faces are the app's own (@ui/atoms/inter.css, the faces the
+// Shop's text is set in, served from /fonts), and app.css holds the document's base rules.
 import "@dcl/one-ui/foundations/colors/colors.css";
 import "@dcl/one-ui/foundations/spacing/spacing.css";
 import "@dcl/one-ui/foundations/layout/layout.css";
 import "@dcl/one-ui/apps/sites/profile-tokens.css";
-import "@ui/atoms/primitives.css";
+import "@ui/atoms/inter.css";
+import "./app.css";
 import {
   dclLogoUrl as logo,
   StatusPage,

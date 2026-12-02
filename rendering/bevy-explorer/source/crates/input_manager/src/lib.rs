@@ -912,6 +912,11 @@ impl SystemActionStreams {
         self.0.is_empty()
     }
 
+    /// How many consumers are listening.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
     /// Send a press + release edge pair for `action` to every consumer.
     pub fn send_edge(&self, action: SystemAction) {
         for pressed in [true, false] {

@@ -671,11 +671,75 @@ pub fn home_account(address: &Address) -> String {
 }
 
 /// The values the "Live Scene Ring" setting takes, in parcel rings.
-pub const LIVE_SCENE_RINGS: RangeInclusive<u16> = 0..=3;
+pub const LIVE_SCENE_RINGS: RangeInclusive<u16> = 0..=4;
 /// The values the "Near LOD Ring" setting takes, in parcel rings.
 pub const NEAR_LOD_RINGS: RangeInclusive<u16> = 1..=8;
 /// The values the "Far LOD Ring" setting takes, in parcel rings.
-pub const FAR_LOD_RINGS: RangeInclusive<u16> = 5..=40;
+pub const FAR_LOD_RINGS: RangeInclusive<u16> = 5..=30;
+/// The largest imposter tile level (tiles of 2^level parcels a side) a far LOD may sit in. The
+/// imposters split any tile with a stand-in's parcel in it down to single parcels; keeping far
+/// LODs out of larger tiles keeps that split to the small tiles near the player, so the edge
+/// between far LODs and imposters falls on a tile boundary. At the default imposter distances
+/// tiles of level 2 (4 parcels a side) start 200 m away, so far LODs end between about 200 m and
+/// 290 m, depending on how the tiles align. The edge has no hysteresis: holding a far LOD past it
+/// would split a level-2 tile, so a far LOD goes, and its tile is drawn, as soon as the focus
+/// parcel moves its tile out of level 1.
+/// The stand-ins keep to it (`scene_runner::scene_lod`), and the far LOD count follows the edge
+/// it gives ([`AppConfig::far_lods_cap`]).
+pub const FAR_LOD_MAX_TILE_LEVEL: usize = 1;
+
+/// The values the "Imposter Ring" setting takes, in parcel rings. The last one is no limit.
+pub const IMPOSTER_RINGS: RangeInclusive<u16> = 20..=150;
+
+/// The streaming bands, in Chebyshev parcel rings of the player's parcel
+/// (`Partition::parcel_distance`; one ring is 16 m), from the "Live Scene Ring", "Near LOD Ring"
+/// and "Far LOD Ring" settings ([`AppConfig::rings`]). Each keep ring is one past its start ring,
+/// so a player walking along an edge does not start and drop a scene or stand-in every few
+/// steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rings {
+    /// a scene with a parcel within this ring goes live whatever the load distance
+    pub live: u16,
+    /// a live scene is kept until it is past this ring (and past the load distance and margin)
+    pub live_keep: u16,
+    /// a scene that is not live starts a near LOD within this ring; at or inside the live ring
+    /// that leaves near LODs only to live scenes still loading
+    pub near_start: u16,
+    /// a near LOD is kept until its scene is past this ring
+    pub near_keep: u16,
+    /// a far LOD, the pipeline's one mesh for the scene, starts from this ring: past the near
+    /// keep ring, and past the live keep ring when the live ring reaches further
+    pub far_start: u16,
+    /// the far LOD's outer bound; the imposter tiles may end it sooner
+    /// ([`FAR_LOD_MAX_TILE_LEVEL`]). Beyond either only the imposters remain
+    pub far: u16,
+}
+
+impl Rings {
+    /// The ring the stand-ins' parcel scan covers: both LOD bands.
+    pub fn scan(&self) -> u16 {
+        self.far.max(self.near_keep)
+    }
+}
+
+/// A ring within its setting's range, so a hand-edited config cannot reach past it.
+fn ring_within(value: u16, range: RangeInclusive<u16>) -> u16 {
+    value.clamp(*range.start(), *range.end())
+}
+
+/// One of the four scene loading bands, nearest first: each has one ring setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SceneRing {
+    Live,
+    Near,
+    Far,
+    Imposter,
+}
+
+/// The imposter tile distances of Distant Scene Rendering's Normal and Ultra, before the
+/// Imposter Ring ends them.
+pub const IMPOSTER_DISTANCES_NORMAL: [f32; 6] = [100.0, 200.0, 400.0, 800.0, 1600.0, 99999.0];
+pub const IMPOSTER_DISTANCES_ULTRA: [f32; 5] = [200.0, 400.0, 800.0, 1600.0, 99999.0];
 
 // app configuration
 #[derive(Serialize, Deserialize, Resource, Clone)]
@@ -706,15 +770,10 @@ pub struct AppConfig {
     pub audio: AudioSettings,
     pub cache_bytes: u64,
     pub scene_threads: usize,
+    /// Scenes within this many metres go live, with those of the live ring. No setting changes
+    /// it: preview mode, the server and `/scene_distance` set their own.
     pub scene_load_distance: f32,
     pub scene_unload_extra_distance: f32,
-    /// How many loading scenes may draw a near LOD (their own models) at once, in view and
-    /// behind the camera together: the nearest in view start first, and with none free one
-    /// behind the camera makes way for one in view. A near LOD's colliders take no place.
-    pub max_near_lods: usize,
-    /// How many scenes may load or show a far LOD (the asset pipeline's simplified mesh) at once,
-    /// in view and behind the camera together, as `max_near_lods` counts near LODs.
-    pub max_far_lods: usize,
     /// Scenes within this Chebyshev parcel ring of the player's parcel go live whatever the load
     /// distance, and are kept one ring further. Within [`LIVE_SCENE_RINGS`].
     pub live_scene_ring: u16,
@@ -724,6 +783,10 @@ pub struct AppConfig {
     /// The outer bound of far LODs; the imposter tiles may end them sooner. Within
     /// [`FAR_LOD_RINGS`].
     pub far_lod_ring: u16,
+    /// The ring the imposter tiles end at; the last of [`IMPOSTER_RINGS`] is no limit. The
+    /// "Imposter Ring" and "Distant Scene Rendering" settings write `scene_imposter_distances`
+    /// from it ([`Self::set_imposters`]).
+    pub imposter_ring: u16,
     pub scene_imposter_distances: Vec<f32>,
     pub scene_imposter_multisample: bool,
     pub scene_imposter_multisample_amount: f32,
@@ -781,7 +844,7 @@ pub struct AppConfig {
 
 /// bump to run one-time migrations of the preset-managed settings in existing configs
 /// (see [`AppConfig::reset_outdated_settings`])
-pub const SETTINGS_GENERATION: u32 = 6;
+pub const SETTINGS_GENERATION: u32 = 7;
 
 /// bump to run one-time migrations of saved input binding tables
 /// (see [`AppConfig::migrate_inputs`])
@@ -806,12 +869,11 @@ impl Default for AppConfig {
             scene_threads: 4,
             scene_load_distance: 10.0,
             scene_unload_extra_distance: 10.0,
-            max_near_lods: 12,
-            max_far_lods: 200,
             live_scene_ring: 1,
             near_lod_ring: 3,
             far_lod_ring: 20,
-            scene_imposter_distances: vec![100.0, 200.0, 400.0, 800.0, 1600.0, 99999.0],
+            imposter_ring: *IMPOSTER_RINGS.end(),
+            scene_imposter_distances: IMPOSTER_DISTANCES_NORMAL.to_vec(),
             scene_imposter_multisample: false,
             scene_imposter_multisample_amount: 0.0,
             scene_imposter_bake: SceneImposterBake::Off,
@@ -847,6 +909,186 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// True while Distant Scene Rendering is off: no imposter distances, and so no far LODs.
+    pub fn distant_scenes_off(&self) -> bool {
+        self.scene_imposter_distances.is_empty()
+    }
+
+    /// The streaming bands the ring settings give, each ring clamped to its setting's range:
+    /// the one place the keep and start rings are worked out.
+    pub fn rings(&self) -> Rings {
+        let live = ring_within(self.live_scene_ring, LIVE_SCENE_RINGS);
+        let near_start = ring_within(self.near_lod_ring, NEAR_LOD_RINGS);
+        Rings {
+            live,
+            live_keep: live + 1,
+            near_start,
+            near_keep: near_start + 1,
+            far_start: near_start.max(live) + 2,
+            far: ring_within(self.far_lod_ring, FAR_LOD_RINGS),
+        }
+    }
+
+    /// How many loading scenes may draw a near LOD (their own models) at once, in view and
+    /// behind the camera together: the nearest in view start first, and with none free one
+    /// behind the camera makes way for one in view, then one in view at least two rings farther
+    /// than the newcomer, the farthest first. A near LOD's colliders take no place. The
+    /// near ring gives it, so a wider ring draws more: 6, 12 and 20 at rings 2, 3 and 4, and
+    /// never more than 40.
+    pub fn near_lods_cap(&self) -> usize {
+        let ring = usize::from(self.rings().near_start);
+        (ring * (ring + 1)).min(40)
+    }
+
+    /// The ring far LODs end at: the far ring, or nearer where the imposter tiles end them. A
+    /// far LOD keeps to imposter tiles of at most 2 parcels a side, and tiles of 4 start at the
+    /// second imposter distance and are in use within one tile's diagonal past it: about 18
+    /// parcels out on Normal and 30 on Ultra. With no tile that large, the far ring alone ends
+    /// them.
+    fn far_lod_edge(&self) -> u16 {
+        let ring = self.rings().far;
+        // the first tiles too large for a far LOD start at this distance, if the list has any
+        let too_large = FAR_LOD_MAX_TILE_LEVEL + 1;
+        if self.scene_imposter_distances.len() <= too_large {
+            return ring;
+        }
+        let tile = 16.0 * (1 << too_large) as f32;
+        let tiles_end = (self.scene_imposter_distances[FAR_LOD_MAX_TILE_LEVEL]
+            + tile * std::f32::consts::SQRT_2)
+            / 16.0;
+        ring.min(tiles_end as u16)
+    }
+
+    /// How many scenes may load or show a far LOD (the asset pipeline's simplified mesh) at once,
+    /// in view and behind the camera together, as [`Self::near_lods_cap`] counts near LODs: none
+    /// while Distant Scene Rendering is off. Where far LODs end (`far_lod_edge`) gives
+    /// it, not the far ring alone, so a ring past the edge adds none: 100, 200 and 400 at 12,
+    /// 18 and 30 parcels, linear between.
+    pub fn far_lods_cap(&self) -> usize {
+        if self.distant_scenes_off() {
+            return 0;
+        }
+        let edge = self.far_lod_edge() as usize;
+        if edge <= 18 {
+            ((50 * edge).saturating_sub(300) / 3).max(12)
+        } else {
+            200 + 50 * (edge - 18) / 3
+        }
+    }
+
+    /// Set one band's ring, within its range, and move the others along where they would cross
+    /// it, so the bands stay in order: near LODs reach past the live ring, far LODs at least two
+    /// rings past the near ring, and imposters at least as far as far LODs. A ring further out
+    /// than the one set is pushed out, one further in is pulled in.
+    pub fn set_scene_ring(&mut self, ring: SceneRing, value: u16) {
+        let imposter_was = self.imposter_ring;
+        // a list given by hand or by `--impost`, not one a setting wrote, is left as it is
+        let from_settings = self.imposters_from_settings();
+        match ring {
+            SceneRing::Live => self.live_scene_ring = value,
+            SceneRing::Near => self.near_lod_ring = value,
+            SceneRing::Far => self.far_lod_ring = value,
+            SceneRing::Imposter => self.imposter_ring = value,
+        }
+        self.live_scene_ring = ring_within(self.live_scene_ring, LIVE_SCENE_RINGS);
+        self.near_lod_ring = ring_within(self.near_lod_ring, NEAR_LOD_RINGS);
+        self.far_lod_ring = ring_within(self.far_lod_ring, FAR_LOD_RINGS);
+        self.imposter_ring = ring_within(self.imposter_ring, IMPOSTER_RINGS);
+
+        // inwards from the ring set: every range reaches low enough for the one outside it
+        if ring >= SceneRing::Imposter {
+            self.far_lod_ring = self.far_lod_ring.min(self.imposter_ring);
+        }
+        if ring >= SceneRing::Far {
+            self.near_lod_ring = self.near_lod_ring.min(self.far_lod_ring - 2);
+        }
+        if ring >= SceneRing::Near {
+            self.live_scene_ring = self.live_scene_ring.min(self.near_lod_ring - 1);
+        }
+        // outwards: every range reaches high enough for the one inside it
+        if ring <= SceneRing::Live {
+            self.near_lod_ring = self.near_lod_ring.max(self.live_scene_ring + 1);
+        }
+        if ring <= SceneRing::Near {
+            self.far_lod_ring = self.far_lod_ring.max(self.near_lod_ring + 2);
+        }
+        if ring <= SceneRing::Far {
+            self.imposter_ring = self.imposter_ring.max(self.far_lod_ring);
+        }
+
+        if self.imposter_ring != imposter_was && from_settings {
+            self.set_imposters(self.imposter_level());
+        }
+    }
+
+    /// Whether the imposter distances are the ones the settings write: the level's list ended at
+    /// the imposter ring. A list given by hand, `--impost` or `/impost` is not, and the
+    /// imposter ring leaves it alone until Distant Scene Rendering is set again.
+    pub fn imposters_from_settings(&self) -> bool {
+        self.scene_imposter_distances
+            == Self::imposters_within(self.imposter_level(), self.imposter_ring)
+    }
+
+    /// The imposter distances of Distant Scene Rendering's level, or none while it is off.
+    pub fn imposter_level(&self) -> &'static [f32] {
+        match self.scene_imposter_distances.first() {
+            None => &[],
+            Some(200.0) => &IMPOSTER_DISTANCES_ULTRA,
+            _ => &IMPOSTER_DISTANCES_NORMAL,
+        }
+    }
+
+    /// Write the imposter tile distances: `base` (one of the Distant Scene Rendering levels, or
+    /// none for off), ended at the imposter ring. The first distance is kept whatever the ring,
+    /// since it tells Normal from Ultra.
+    pub fn set_imposters(&mut self, base: &[f32]) {
+        self.scene_imposter_distances = Self::imposters_within(base, self.imposter_ring);
+    }
+
+    /// `base` ended at the imposter ring `ring`.
+    fn imposters_within(base: &[f32], ring: u16) -> Vec<f32> {
+        let ring = ring_within(ring, IMPOSTER_RINGS);
+        if ring == *IMPOSTER_RINGS.end() {
+            return base.to_vec();
+        }
+        let edge = f32::from(ring) * 16.0;
+        let mut distances: Vec<f32> = base
+            .iter()
+            .enumerate()
+            .filter(|(ix, distance)| *ix == 0 || **distance < edge)
+            .map(|(_, distance)| *distance)
+            .collect();
+        if distances.last().is_some_and(|last| *last < edge) {
+            distances.push(edge);
+        }
+        distances
+    }
+
+    /// How far the rings need scenes resolved, in metres: to the far corner of the outermost
+    /// parcel of the widest ring in use. That is the live keep ring and, in an app with
+    /// stand-ins, the near keep ring and the far ring while there are far LODs.
+    pub fn ring_range(&self, stand_ins: bool) -> f32 {
+        let rings = self.rings();
+        let mut ring = rings.live_keep;
+        if stand_ins {
+            ring = ring.max(if self.far_lods_cap() > 0 {
+                rings.scan()
+            } else {
+                rings.near_keep
+            });
+        }
+        (f32::from(ring) + 1.0) * 16.0 * std::f32::consts::SQRT_2
+    }
+
+    /// How far imposters are needed, in metres: the last tile distance and the diagonal of the
+    /// largest tile, or 0 with no imposters.
+    pub fn imposter_range(&self) -> f32 {
+        self.scene_imposter_distances.last().map_or(0.0, |last| {
+            let tile = (1 << (self.scene_imposter_distances.len() - 1)) as f32 * 16.0;
+            last + (2.0 * tile * tile).sqrt()
+        })
+    }
+
     pub fn terms_accepted(&self) -> bool {
         self.accepted_terms.is_some_and(|v| v >= TERMS_VERSION)
     }
@@ -939,6 +1181,9 @@ impl AppConfig {
     /// nearest step.
     /// gen 6: new defaults for the player speeds and jump heights, which now measure a jump
     /// released at once. A value still on its old default moves to the new default.
+    /// gen 7: the load and unload distance settings are gone; a raised load distance becomes
+    /// the widest live ring whose reach along the axes fits inside it, at most 3, and both
+    /// distances go back to their defaults.
     pub fn reset_outdated_settings(&mut self) {
         if self.settings_generation >= SETTINGS_GENERATION {
             return;
@@ -971,6 +1216,25 @@ impl AppConfig {
                 }
             }
         }
+        if self.settings_generation < 7 {
+            // the load distance settings are gone: a raised one becomes the widest live ring
+            // whose reach along the axes fits inside the distance
+            let covering = (self.scene_load_distance / 16.0).floor() as u16;
+            let mut ring = self.live_scene_ring;
+            // only a value the removed slider could hold (10 to 150 m), and no further than
+            // ring 3: an older build also saved `--distance`, so the value may be a launch flag's,
+            // and the widest ring is left to an explicit choice
+            if self.scene_load_distance > default.scene_load_distance
+                && self.scene_load_distance <= 150.0
+            {
+                ring = ring.max(covering.min(3));
+            }
+            // set even when unchanged: a saved config with its rings out of order is put in
+            // order here, the rings past the live ring pushed out
+            self.set_scene_ring(SceneRing::Live, ring);
+            self.scene_load_distance = default.scene_load_distance;
+            self.scene_unload_extra_distance = default.scene_unload_extra_distance;
+        }
         self.settings_generation = SETTINGS_GENERATION;
     }
 
@@ -991,8 +1255,6 @@ impl AppConfig {
         self.graphics.spring_bones = default.graphics.spring_bones;
         self.scene_load_distance = default.scene_load_distance;
         self.scene_unload_extra_distance = default.scene_unload_extra_distance;
-        self.max_near_lods = default.max_near_lods;
-        self.max_far_lods = default.max_far_lods;
         self.scene_imposter_distances = default.scene_imposter_distances.clone();
         self.scene_imposter_multisample = default.scene_imposter_multisample;
         self.scene_imposter_multisample_amount = default.scene_imposter_multisample_amount;
@@ -1616,9 +1878,35 @@ pub enum AudioDecoderError {
 
 #[derive(Resource)]
 pub struct SceneLoadDistance {
+    /// Negative in an app that loads nothing by player position.
     pub load: f32,
     pub unload: f32, // additional
     pub load_imposter: f32,
+    /// How far the rings need scenes resolved ([`AppConfig::ring_range`]); 0 in an app that
+    /// loads nothing by ring.
+    pub ring: f32,
+    /// Whether this app runs the stand-ins, whose rings the radius then covers too: set once
+    /// where the app is built.
+    pub stand_ins: bool,
+}
+
+impl SceneLoadDistance {
+    /// Write the two distances the scene loading settings give: every ring setting and
+    /// Distant Scene Rendering call it when they change.
+    pub fn set_setting_ranges(&mut self, config: &AppConfig) {
+        self.load_imposter = config.imposter_range();
+        self.set_ring(config);
+    }
+
+    /// Write the ring radius: what the rings of this app need, or 0 while a negative load
+    /// distance (`--distance -1`, `/scene_distance -1`) turns loading by position off.
+    pub fn set_ring(&mut self, config: &AppConfig) {
+        self.ring = if self.load < 0.0 {
+            0.0
+        } else {
+            config.ring_range(self.stand_ins)
+        };
+    }
 }
 
 /// The landscape distance in metres: how far the hills are displaced and the cliffs and the sea
@@ -2200,6 +2488,14 @@ pub struct OutOfWorld {
     pub spawn_point: Option<String>,
 }
 
+/// How many times the player has come into the world (its `OutOfWorld` removed). Every realm
+/// change and parcel teleport takes it out of world first, so a driver reads this before one and
+/// waits for it to grow: `inWorld` alone is still true for a frame or two after the request. It
+/// also catches a period out of world that began and ended between two samples, which leaves no
+/// trace in a query. Counted in `PreUpdate` by `scene_runner`'s `ArrivalsPlugin`.
+#[derive(Resource, Default, Debug)]
+pub struct Arrivals(pub u64);
+
 /// The primary camera is the camera reel's free photo camera: the player camera systems leave its
 /// transform and projection alone until it is removed.
 #[derive(Component)]
@@ -2230,6 +2526,9 @@ pub struct StartupScene {
     pub hash: Option<String>,
     /// the source didn't resolve: the scene is never coming
     pub failed: bool,
+    /// the global portables flag added it: it is left out of the page's `portables`, so a reload
+    /// follows the flag again
+    pub flagged: bool,
 }
 
 #[derive(Resource)]
@@ -2835,6 +3134,9 @@ pub struct DmPrivacyOf {
 #[derive(Asset, Debug, Clone, TypePath)]
 pub struct SceneJsFile(pub Arc<String>);
 
+/// Starts the `localStorage` root of a system scene (`scene_runner::initialize_scene::storage_root`).
+pub const SYSTEM_SCENE_STORAGE_PREFIX: &str = "system-scene.";
+
 /// A world password the HUD must ask for (see `ipfs::world_access`); answered with the password,
 /// or `None` when the player gives up. Dropped unanswered when the realm change no longer needs it.
 pub struct WorldPasswordPrompt {
@@ -3331,6 +3633,233 @@ mod tests {
     }
 
     #[test]
+    fn distant_scene_rendering_off_turns_far_lods_off() {
+        let mut config = AppConfig::default();
+        assert_eq!(config.far_lods_cap(), 200);
+        config.scene_imposter_distances.clear();
+        assert_eq!(config.far_lods_cap(), 0);
+    }
+
+    #[test]
+    fn the_rings_give_the_lod_counts() {
+        let caps = |near_lod_ring, far_lod_ring, ultra: bool| {
+            let mut config = AppConfig {
+                near_lod_ring,
+                far_lod_ring,
+                ..Default::default()
+            };
+            if ultra {
+                config.set_imposters(&IMPOSTER_DISTANCES_ULTRA);
+            }
+            (config.near_lods_cap(), config.far_lods_cap())
+        };
+        // the Low, Medium and High presets
+        assert_eq!(caps(2, 12, false), (6, 100));
+        assert_eq!(caps(3, 20, false), (12, 200));
+        assert_eq!(caps(4, 30, true), (20, 400));
+        // the ends of both ranges, and values past them
+        assert_eq!(caps(1, 5, false), (2, 12));
+        assert_eq!(caps(8, 30, true), (40, 400));
+        assert_eq!(caps(0, 0, false), (2, 12));
+        assert_eq!(caps(u16::MAX, u16::MAX, true), (40, 400));
+        // a wider ring never draws fewer
+        for ring in 1..30 {
+            for ultra in [false, true] {
+                let ((near, far), (wider_near, wider_far)) =
+                    (caps(ring, ring, ultra), caps(ring + 1, ring + 1, ultra));
+                assert!(wider_near >= near && wider_far >= far);
+            }
+        }
+    }
+
+    #[test]
+    fn the_ring_range_covers_the_widest_ring_in_use() {
+        let range = |ring: f32| (ring + 1.0) * 16.0 * std::f32::consts::SQRT_2;
+        let mut config = AppConfig::default();
+        // the far ring; without stand-ins the live keep ring alone
+        assert_eq!(config.ring_range(true), range(20.0));
+        assert_eq!(config.ring_range(false), range(2.0));
+        // Distant Scene Rendering off: the near keep ring
+        config.set_imposters(&[]);
+        assert_eq!(config.ring_range(true), range(4.0));
+        config.set_scene_ring(SceneRing::Live, 4);
+        assert_eq!(config.ring_range(true), range(6.0));
+        assert_eq!(config.ring_range(false), range(5.0));
+    }
+
+    #[test]
+    fn far_lods_end_at_the_imposter_tiles_or_the_far_ring() {
+        let edge = |far_lod_ring, imposter_ring, base: &[f32]| {
+            let mut config = AppConfig {
+                far_lod_ring,
+                imposter_ring,
+                ..Default::default()
+            };
+            config.set_imposters(base);
+            (config.far_lod_edge(), config.far_lods_cap())
+        };
+        // Normal: tiles of 4 parcels are in use by 18 parcels out, so a wider ring adds nothing
+        assert_eq!(edge(12, 150, &IMPOSTER_DISTANCES_NORMAL), (12, 100));
+        assert_eq!(edge(20, 150, &IMPOSTER_DISTANCES_NORMAL), (18, 200));
+        assert_eq!(edge(30, 150, &IMPOSTER_DISTANCES_NORMAL), (18, 200));
+        // Ultra: by 30
+        assert_eq!(edge(20, 150, &IMPOSTER_DISTANCES_ULTRA), (20, 233));
+        assert_eq!(edge(30, 150, &IMPOSTER_DISTANCES_ULTRA), (30, 400));
+        // an imposter ring that leaves Ultra no tile of 4 parcels: the far ring alone
+        assert_eq!(edge(20, 20, &IMPOSTER_DISTANCES_ULTRA), (20, 233));
+        // Normal still has them from 200 m to that ring, so the tiles end far LODs
+        assert_eq!(edge(20, 20, &IMPOSTER_DISTANCES_NORMAL), (18, 200));
+        // off: the ring is kept, and no far LOD shows
+        assert_eq!(edge(20, 150, &[]), (20, 0));
+    }
+
+    #[test]
+    fn the_imposter_ring_ends_the_tile_distances() {
+        let mut config = AppConfig::default();
+        config.set_imposters(&IMPOSTER_DISTANCES_NORMAL);
+        assert_eq!(config.scene_imposter_distances, IMPOSTER_DISTANCES_NORMAL);
+
+        config.imposter_ring = 50;
+        config.set_imposters(&IMPOSTER_DISTANCES_NORMAL);
+        assert_eq!(
+            config.scene_imposter_distances,
+            [100.0, 200.0, 400.0, 800.0]
+        );
+        config.set_imposters(&IMPOSTER_DISTANCES_ULTRA);
+        assert_eq!(config.scene_imposter_distances, [200.0, 400.0, 800.0]);
+
+        // the narrowest ring, and one below it: the first distance stays
+        config.imposter_ring = 0;
+        config.set_imposters(&IMPOSTER_DISTANCES_ULTRA);
+        assert_eq!(config.scene_imposter_distances, [200.0, 320.0]);
+        config.set_imposters(&IMPOSTER_DISTANCES_NORMAL);
+        assert_eq!(config.scene_imposter_distances, [100.0, 200.0, 320.0]);
+
+        config.set_imposters(&[]);
+        assert!(config.distant_scenes_off());
+        assert_eq!(config.imposter_range(), 0.0);
+
+        // a list no setting wrote is kept when a ring moves the imposter ring
+        let mut config = AppConfig {
+            scene_imposter_distances: vec![150.0, 300.0, 5000.0],
+            ..Default::default()
+        };
+        assert!(!config.imposters_from_settings());
+        config.set_scene_ring(SceneRing::Imposter, 40);
+        assert_eq!(config.imposter_ring, 40);
+        assert_eq!(config.scene_imposter_distances, [150.0, 300.0, 5000.0]);
+        // setting the level again puts the settings back in charge
+        config.set_imposters(&IMPOSTER_DISTANCES_NORMAL);
+        assert!(config.imposters_from_settings());
+    }
+
+    #[test]
+    fn a_ring_moves_the_others_along_to_keep_the_bands_in_order() {
+        let rings = |config: &AppConfig| {
+            (
+                config.live_scene_ring,
+                config.near_lod_ring,
+                config.far_lod_ring,
+                config.imposter_ring,
+            )
+        };
+        let mut config = AppConfig::default();
+        assert_eq!(rings(&config), (1, 3, 20, 150));
+
+        // nothing crosses: only the ring set moves
+        config.set_scene_ring(SceneRing::Far, 12);
+        assert_eq!(rings(&config), (1, 3, 12, 150));
+        assert_eq!(config.scene_imposter_distances, IMPOSTER_DISTANCES_NORMAL);
+
+        // pulled in: imposters drag the far ring, the far ring drags near and live
+        config.set_scene_ring(SceneRing::Imposter, 20);
+        config.set_scene_ring(SceneRing::Far, 30);
+        assert_eq!(rings(&config), (1, 3, 30, 30));
+        assert_eq!(config.scene_imposter_distances.last(), Some(&480.0));
+        config.set_scene_ring(SceneRing::Imposter, 25);
+        assert_eq!(rings(&config), (1, 3, 25, 25));
+        config.set_scene_ring(SceneRing::Near, 8);
+        config.set_scene_ring(SceneRing::Live, 4);
+        config.set_scene_ring(SceneRing::Far, 5);
+        assert_eq!(rings(&config), (2, 3, 5, 25));
+        config.set_scene_ring(SceneRing::Near, 1);
+        assert_eq!(rings(&config), (0, 1, 5, 25));
+
+        // pushed out: live drags near, near drags far, far drags imposters
+        config.set_scene_ring(SceneRing::Live, 4);
+        assert_eq!(rings(&config), (4, 5, 7, 25));
+        config.set_scene_ring(SceneRing::Near, 8);
+        assert_eq!(rings(&config), (4, 8, 10, 25));
+        config.set_scene_ring(SceneRing::Far, 30);
+        assert_eq!(rings(&config), (4, 8, 30, 30));
+
+        // values past a range are clamped first, and while Distant Scene Rendering is off the
+        // imposter ring moves without bringing tiles back
+        config.set_imposters(&[]);
+        config.set_scene_ring(SceneRing::Far, u16::MAX);
+        assert_eq!(rings(&config), (4, 8, 30, 30));
+        config.set_scene_ring(SceneRing::Imposter, 20);
+        assert_eq!(rings(&config), (4, 8, 20, 20));
+        assert!(config.distant_scenes_off());
+
+        // every preset is in order, so applying one ring at a time lands on it
+        for preset in [(1, 2, 12, 50), (1, 3, 20, 150), (2, 4, 30, 150)] {
+            config.set_scene_ring(SceneRing::Live, preset.0);
+            config.set_scene_ring(SceneRing::Near, preset.1);
+            config.set_scene_ring(SceneRing::Far, preset.2);
+            config.set_scene_ring(SceneRing::Imposter, preset.3);
+            assert_eq!(rings(&config), preset);
+        }
+    }
+
+    #[test]
+    fn generation_7_turns_a_raised_load_distance_into_the_live_ring() {
+        let migrated = |scene_load_distance: f32, live_scene_ring: u16| {
+            let mut config = AppConfig {
+                settings_generation: 6,
+                scene_load_distance,
+                scene_unload_extra_distance: 40.0,
+                live_scene_ring,
+                ..Default::default()
+            };
+            config.reset_outdated_settings();
+            assert_eq!(config.settings_generation, SETTINGS_GENERATION);
+            assert_eq!(config.scene_unload_extra_distance, 10.0);
+            (config.scene_load_distance, config.live_scene_ring)
+        };
+        // the default distance, and one below it, keep the ring
+        assert_eq!(migrated(10.0, 1), (10.0, 1));
+        assert_eq!(migrated(0.0, 0), (10.0, 0));
+        // 48 m is 3 parcels; 150 m stops at ring 3; 17 m and 47 m round down; 300 m is
+        // more than the slider allowed, so it was no setting
+        assert_eq!(migrated(300.0, 1), (10.0, 1));
+        assert_eq!(migrated(48.0, 1), (10.0, 3));
+        assert_eq!(migrated(17.0, 1), (10.0, 1));
+        assert_eq!(migrated(47.0, 1), (10.0, 2));
+        assert_eq!(migrated(150.0, 1), (10.0, 3));
+        // a ring already wider stays
+        assert_eq!(migrated(20.0, 3), (10.0, 3));
+
+        // rings saved out of order are put in order, pushed out from the live ring
+        let mut config = AppConfig {
+            settings_generation: 6,
+            live_scene_ring: 3,
+            near_lod_ring: 2,
+            far_lod_ring: 5,
+            ..Default::default()
+        };
+        config.reset_outdated_settings();
+        assert_eq!(
+            (
+                config.live_scene_ring,
+                config.near_lod_ring,
+                config.far_lod_ring
+            ),
+            (3, 4, 6)
+        );
+    }
+
+    #[test]
     fn generation_4_lands_on_medium_and_keeps_the_rest() {
         let mut config = AppConfig {
             settings_generation: 3,
@@ -3352,9 +3881,14 @@ mod tests {
             serde_json::to_value(&config.graphics).unwrap(),
             serde_json::to_value(&medium).unwrap()
         );
+        // generation 7 takes the load distance into the live ring
         assert_eq!(
-            (config.scene_load_distance, config.max_avatars),
-            (100.0, 50)
+            (
+                config.scene_load_distance,
+                config.live_scene_ring,
+                config.max_avatars
+            ),
+            (10.0, 3, 50)
         );
         assert_eq!(config.settings_generation, SETTINGS_GENERATION);
     }

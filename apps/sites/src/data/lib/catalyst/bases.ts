@@ -104,16 +104,24 @@ export function blogCmsUrl(env: BaseEnv = processEnv()): string | undefined {
 }
 
 /**
- * A path of this site as a link: under PUBLIC_CATALYST_URL (server) or
- * window.__CATALYST_BASE__ (browser) when the public origin is configured,
- * else relative to the page origin. Both sides agree, so SSR and hydration
- * render the same href.
+ * The base of every URL a browser follows to this site: PUBLIC_CATALYST_URL
+ * (server) or window.__CATALYST_BASE__ (browser) when the public origin is
+ * configured, else empty, so the URL is relative to the page origin. Never
+ * CATALYST_URL, which may be an address only the server reaches.
+ */
+export function siteBase(env: BaseEnv = processEnv()): string {
+  if (typeof window === "undefined") return browserCatalystBase(env);
+  const w = window as Window & { __CATALYST_BASE__?: string };
+  return trimSlash(w.__CATALYST_BASE__ ?? "");
+}
+
+/**
+ * A path of this site as a link, under `siteBase`. Both sides agree, so SSR
+ * and hydration render the same href.
  */
 export function siteUrl(path: string, env: BaseEnv = processEnv()): string {
   const p = path.startsWith("/") ? path : `/${path}`;
-  if (typeof window === "undefined") return `${browserCatalystBase(env)}${p}`;
-  const w = window as Window & { __CATALYST_BASE__?: string };
-  return `${trimSlash(w.__CATALYST_BASE__ ?? "")}${p}`;
+  return `${siteBase(env)}${p}`;
 }
 
 /**

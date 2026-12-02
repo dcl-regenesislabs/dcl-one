@@ -19,6 +19,7 @@ import {
   SignedByAnotherAccount,
   UNSUPPORTED_METHOD,
   type SessionFacts,
+  walletConnectApprovalChain,
   walletConnectChainFor,
   walletConnectRequestProvider,
   walletConnectVerifiable,
@@ -757,5 +758,31 @@ describe("walletConnectChainFor", () => {
     expect(walletConnectChainFor("eth_signTypedData_v4", [OTHER, typed({ chainId: "1e3" })])).toBeNull();
     expect(walletConnectChainFor("eth_signTypedData_v4", [OTHER, "{"])).toBeNull();
     expect(walletConnectChainFor("eth_signTypedData_v4", [OTHER])).toBeNull();
+  });
+});
+
+describe("walletConnectApprovalChain", () => {
+  const typed = (domain: Record<string, unknown>) => JSON.stringify({ types: {}, domain, primaryType: "Mail", message: {} });
+  const none = { relayedChainId: null, purchaseChainId: null };
+
+  it("asks a relayed call's MetaTransaction on the relay's chain, whatever the request says", () => {
+    const transaction = { method: "eth_sendTransaction", params: [{ to: OTHER }] };
+    expect(walletConnectApprovalChain({ ...transaction, relayedChainId: 80002, purchaseChainId: null })).toBe(80002);
+    expect(walletConnectApprovalChain({ ...transaction, relayedChainId: 137, purchaseChainId: 80002 })).toBe(137);
+  });
+
+  it("asks a credits purchase on the chain it was validated for, not the one its domain names", () => {
+    const params = [OTHER, typed({ name: "Decentraland Credits" })];
+    expect(walletConnectApprovalChain({ method: "eth_signTypedData_v4", params, relayedChainId: null, purchaseChainId: 137 })).toBe(137);
+  });
+
+  it("reads any other signature's chain as walletConnectChainFor does", () => {
+    expect(walletConnectApprovalChain({ method: "personal_sign", params: ["0x6869", OTHER], ...none })).toBe(1);
+    expect(walletConnectApprovalChain({ method: "eth_signTypedData_v4", params: [OTHER, typed({ chainId: "0x89" })], ...none })).toBe(137);
+    expect(walletConnectApprovalChain({ method: "eth_signTypedData_v3", params: [OTHER, typed({ chainId: 56 })], ...none })).toBeNull();
+  });
+
+  it("has no chain for a plain transaction a phone wallet can't send from here", () => {
+    expect(walletConnectApprovalChain({ method: "eth_sendTransaction", params: [{ to: OTHER }], ...none })).toBeNull();
   });
 });

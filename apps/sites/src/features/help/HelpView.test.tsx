@@ -409,6 +409,25 @@ describe("HelpView chat banner", () => {
     });
   });
 
+  describe("when the messenger disappears after reporting readiness", () => {
+    beforeEach(async () => {
+      renderView({ intercomAppId: "app-test" });
+      Object.assign(window, { Intercom: intercom });
+      document.querySelector("script[data-intercom]")!.dispatchEvent(new Event("load"));
+      await waitFor(() => expect(intercom).toHaveBeenCalledWith("boot", expect.anything()));
+      act(() => (intercom.mock.calls.find(([command]) => command === "ready")![1] as () => void)());
+      delete (window as Window & { Intercom?: unknown }).Intercom;
+    });
+
+    it("should replace the failed chat action and move keyboard focus to email support", async () => {
+      chatButton().focus();
+      await user.keyboard("{Enter}");
+      expect(screen.queryByRole("button", { name: "CHAT NOW" })).toBeNull();
+      expect(contactLink()?.getAttribute("href")).toBe("mailto:support@decentraland.org");
+      expect(document.activeElement).toBe(contactLink());
+    });
+  });
+
   describe("when the wallet session changes before the first one is ready", () => {
     beforeEach(() => {
       auth.address = "0x" + "ab".repeat(20);

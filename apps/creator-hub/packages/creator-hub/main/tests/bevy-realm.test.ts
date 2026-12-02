@@ -1,3 +1,5 @@
+import nodePath from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BEVY_REALM_SUPERVISION_EVENT } from '/shared/types/ipc';
@@ -10,8 +12,47 @@ const mocks = vi.hoisted(() => ({
   send: vi.fn(),
   spawnsMultiplayerServer: vi.fn(async () => false),
   previewRunsServer: vi.fn(() => false),
+  watchers: [] as FakeWatcher[],
+  files: new Map<string, string>(),
 }));
 
+type FakeWatcher = {
+  root: string;
+  ignored: (file: string) => boolean;
+  handlers: Map<string, (file: string) => void>;
+  close: ReturnType<typeof vi.fn>;
+  emit: (event: string, file: string) => void;
+};
+
+vi.mock('chokidar', () => ({
+  watch: vi.fn((root: string, options: { ignored: (file: string) => boolean }) => {
+    const handlers = new Map<string, (file: string) => void>();
+    const fake: FakeWatcher = {
+      root,
+      ignored: options.ignored,
+      handlers,
+      close: vi.fn(async () => undefined),
+      emit: (event, file) => handlers.get(event)?.(file),
+    };
+    const watcher = {
+      on: (event: string, handler: (file: string) => void) => {
+        handlers.set(event, handler);
+        return watcher;
+      },
+      close: fake.close,
+    };
+    mocks.watchers.push(fake);
+    return watcher;
+  }),
+}));
+
+vi.mock('node:fs/promises', () => ({
+  readFile: vi.fn(async (file: string) => {
+    const content = mocks.files.get(file);
+    if (content === undefined) throw new Error(`ENOENT: ${file}`);
+    return content;
+  }),
+}));
 vi.mock('electron-log/main', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('../src/modules/bin', () => ({ run: vi.fn(() => mocks.child) }));
 vi.mock('../src/modules/port', () => ({ getAvailablePort: vi.fn(async () => 8004) }));
@@ -30,9 +71,11 @@ vi.mock('../src/modules/realm-server-logs', async importOriginal => ({
 }));
 
 import {
+  DEPENDENCY_SETTLE_MS,
   MAX_RESTARTS,
   RESTART_WINDOW_MS,
   ensure,
+  ignoresAllButDependencies,
   kill,
   killAllRealms,
   planRestart,
@@ -815,6 +858,313 @@ describe('bevy-realm restarts', () => {
     it('should reuse it without restart events', () => {
       expect(run).toHaveBeenCalledTimes(1);
       expect(supervisionEvents()).toEqual([]);
+    });
+  });
+});
+
+describe('ignoresAllButDependencies', () => {
+  // chokidar hands `ignored` forward-slash paths, the watched root included, on every platform.
+  describe('on Windows, with the root given with backslashes', () => {
+    const ignored = ignoresAllButDependencies('C:\\scenes\\deps', nodePath.win32);
+
+    it('should keep the scene folder itself', () => {
+      expect(ignored('C:/scenes/deps')).toBe(false);
+    });
+
+    it('should keep its dependency files', () => {
+      expect([
+        ignored('C:/scenes/deps/package.json'),
+        ignored('C:/scenes/deps/package-lock.json'),
+      ]).toEqual([false, false]);
+    });
+
+    it('should skip anything else', () => {
+      expect([ignored('C:/scenes/deps/src'), ignored('C:/scenes/deps/scene.json')]).toEqual([
+        true,
+        true,
+      ]);
+    });
+  });
+
+  describe('on macOS and Linux', () => {
+    const ignored = ignoresAllButDependencies('/scenes/deps', nodePath.posix);
+
+    it('should keep the scene folder and its dependency files, and skip anything else', () => {
+      expect([
+        ignored('/scenes/deps'),
+        ignored('/scenes/deps/package-lock.json'),
+        ignored('/scenes/deps/node_modules'),
+      ]).toEqual([false, false, true]);
+    });
+  });
+});
+
+describe('bevy-realm dependency changes', () => {
+  const path = '/scenes/deps';
+  let fake: FakeChild;
+  let next: FakeChild;
+
+  const watcher = () => mocks.watchers[mocks.watchers.length - 1];
+  let installs = 0;
+  const rewrite = (name: string, content = JSON.stringify({ install: ++installs })) => {
+    mocks.files.set(`${path}/${name}`, content);
+    watcher().emit('change', `${path}/${name}`);
+  };
+  const install = async () => {
+    rewrite('package-lock.json');
+    await vi.advanceTimersByTimeAsync(DEPENDENCY_SETTLE_MS);
+  };
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    mocks.watchers.length = 0;
+    mocks.files.clear();
+    mocks.files.set(
+      `${path}/package.json`,
+      '{\n  "devDependencies": { "@dcl/sdk": "7.35.0" }\n}\n',
+    );
+    fake = createFakeChild();
+    mocks.child = fake.child;
+    await start(path);
+    next = createFakeChild();
+    mocks.child = next.child;
+    vi.mocked(getAvailablePort).mockResolvedValueOnce(8005);
+  });
+
+  afterEach(async () => {
+    await killAllRealms();
+    vi.useRealTimers();
+    mocks.send.mockClear();
+    vi.mocked(run).mockClear();
+  });
+
+  it('should watch the scene folder from its first start', () => {
+    expect(watcher().root).toBe(path);
+  });
+
+  it('should hand the watcher a filter that keeps the scene folder itself', () => {
+    expect(watcher().ignored(path)).toBe(false);
+  });
+
+  describe('when an install rewrites package-lock.json', () => {
+    beforeEach(async () => {
+      rewrite('package-lock.json');
+      await flush();
+    });
+
+    it('should not restart before the changes settle', async () => {
+      await vi.advanceTimersByTimeAsync(DEPENDENCY_SETTLE_MS - 1);
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    describe('and the changes settle', () => {
+      beforeEach(async () => {
+        await vi.advanceTimersByTimeAsync(DEPENDENCY_SETTLE_MS);
+      });
+
+      it('should replace the realm with a new one', () => {
+        expect({
+          killed: vi.mocked(fake.child.kill).mock.calls.length,
+          spawned: vi.mocked(run).mock.calls.length,
+        }).toEqual({
+          killed: 1,
+          spawned: 2,
+        });
+      });
+
+      it('should tell the editor to reload on the new realm', () => {
+        expect(supervisionEvents()).toEqual([
+          { kind: 'restarting', path },
+          {
+            kind: 'restarted',
+            path,
+            url: 'http://localhost:8005',
+            wsUrl: 'ws://localhost:8005/data-layer',
+          },
+        ]);
+      });
+
+      it('should keep the one watcher of the scene across the restart', () => {
+        expect({
+          watchers: mocks.watchers.length,
+          closed: watcher().close.mock.calls.length,
+        }).toEqual({
+          watchers: 1,
+          closed: 0,
+        });
+      });
+    });
+  });
+
+  describe('when package.json and package-lock.json change a moment apart', () => {
+    beforeEach(async () => {
+      rewrite('package.json');
+      await vi.advanceTimersByTimeAsync(DEPENDENCY_SETTLE_MS / 2);
+      rewrite('package-lock.json');
+      await vi.advanceTimersByTimeAsync(DEPENDENCY_SETTLE_MS);
+    });
+
+    it('should restart the realm once', () => {
+      expect(run).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('when the realm rewrites package.json with the same dependencies', () => {
+    beforeEach(async () => {
+      rewrite('package.json', '{"devDependencies":{"@dcl/sdk":"7.35.0"}}');
+      await vi.advanceTimersByTimeAsync(DEPENDENCY_SETTLE_MS);
+    });
+
+    it('should not restart the realm', () => {
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('when the realm rewrites package.json and a change is read half written', () => {
+    beforeEach(async () => {
+      rewrite('package.json', '');
+      await flush();
+      rewrite('package.json', '{"devDependencies":{"@dcl/sdk":"7.35.0"}}');
+      await vi.advanceTimersByTimeAsync(DEPENDENCY_SETTLE_MS);
+    });
+
+    it('should not restart the realm', () => {
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('when an install sends one event read half written and none after it', () => {
+    beforeEach(async () => {
+      rewrite('package.json', '');
+      await flush();
+      mocks.files.set(`${path}/package.json`, '{"devDependencies":{"@dcl/sdk":"7.35.1"}}');
+      await vi.advanceTimersByTimeAsync(DEPENDENCY_SETTLE_MS);
+    });
+
+    it('should restart the realm on the settled files', () => {
+      expect(run).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('when a dependency file is deleted', () => {
+    beforeEach(async () => {
+      mocks.files.delete(`${path}/package.json`);
+      watcher().emit('unlink', `${path}/package.json`);
+      await vi.advanceTimersByTimeAsync(DEPENDENCY_SETTLE_MS);
+    });
+
+    it('should restart the realm', () => {
+      expect(run).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('when another file of the scene changes', () => {
+    beforeEach(async () => {
+      watcher().emit('change', `${path}/scene.json`);
+      await vi.advanceTimersByTimeAsync(DEPENDENCY_SETTLE_MS);
+    });
+
+    it('should not restart the realm', () => {
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('when an install lands while a restart after a crash is still booting', () => {
+    let booting: FakeChild;
+    let last: FakeChild;
+
+    beforeEach(async () => {
+      booting = createFakeChild({ holdReady: true });
+      mocks.child = booting.child;
+      fake.exit();
+      await vi.advanceTimersByTimeAsync(planRestart([], 0)!.delayMs);
+      last = createFakeChild();
+      mocks.child = last.child;
+      await install();
+      booting.release();
+      await flush();
+      await flush();
+    });
+
+    it('should replace the restarted realm once it serves, as it read the old files', () => {
+      expect({
+        spawned: vi.mocked(run).mock.calls.length,
+        bootingKilled: vi.mocked(booting.child.kill).mock.calls.length,
+      }).toEqual({ spawned: 3, bootingKilled: 1 });
+    });
+
+    it('should end on a restarted event', () => {
+      expect(supervisionEvents().at(-1)?.kind).toBe('restarted');
+    });
+  });
+
+  describe('when an install lands while a restart waits for its backoff', () => {
+    beforeEach(async () => {
+      fake.exit();
+      await flush();
+      rewrite('package-lock.json');
+      await vi.advanceTimersByTimeAsync(DEPENDENCY_SETTLE_MS);
+    });
+
+    it('should leave it to that restart, which reads the new files', () => {
+      expect(run).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe(`when the realm gave up after exiting ${MAX_RESTARTS + 1} times`, () => {
+    beforeEach(async () => {
+      let current = fake;
+      for (let i = 0; i < MAX_RESTARTS; i++) {
+        const following = createFakeChild();
+        mocks.child = following.child;
+        current.exit();
+        await vi.advanceTimersByTimeAsync(10_000);
+        current = following;
+      }
+      current.exit();
+      await flush();
+      mocks.send.mockClear();
+      mocks.child = createFakeChild().child;
+    });
+
+    it('should have spawned no realm after giving up', () => {
+      expect(run).toHaveBeenCalledTimes(MAX_RESTARTS + 1);
+    });
+
+    describe('and an install lands', () => {
+      beforeEach(async () => {
+        await install();
+      });
+
+      it('should start a realm on the new files and tell the editor', () => {
+        expect(supervisionEvents().map(event => event.kind)).toEqual(['restarting', 'restarted']);
+      });
+    });
+
+    describe('and the app quits', () => {
+      beforeEach(async () => {
+        await killAllRealms();
+      });
+
+      it('should stop watching', () => {
+        expect(watcher().close).toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('when the editor leaves the scene before the changes settle', () => {
+    beforeEach(async () => {
+      rewrite('package-lock.json');
+      await kill(path);
+      await vi.advanceTimersByTimeAsync(DEPENDENCY_SETTLE_MS);
+    });
+
+    it('should not start a realm', () => {
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    it('should stop watching', () => {
+      expect(watcher().close).toHaveBeenCalled();
     });
   });
 });

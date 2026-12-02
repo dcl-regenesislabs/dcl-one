@@ -185,6 +185,13 @@ importers:
       '@dcl/sdk':
         specifier: 7.27.1-33247605236.commit-732120a
         version: 7.27.1-33247605236.commit-732120a
+    devDependencies:
+      '@types/node':
+        specifier: 26.4.0
+        version: 26.4.0
+      esbuild:
+        specifier: 0.18.20
+        version: 0.18.20
 
 packages:
 

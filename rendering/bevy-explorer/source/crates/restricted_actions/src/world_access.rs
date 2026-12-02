@@ -21,13 +21,16 @@ impl Plugin for WorldAccessPlugin {
     }
 }
 
-/// A world name is one path segment of the worlds server's routes.
-fn is_world_name(world: &str) -> bool {
-    !world.is_empty()
-        && !world.starts_with('.')
-        && world
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+/// A world name (`name.dcl.eth`, `name.eth`, in any case) is one path segment of the worlds
+/// server's routes: non-empty labels of letters, digits and `-`, ending in `.eth`.
+pub(crate) fn is_world_name(world: &str) -> bool {
+    world.to_ascii_lowercase().ends_with(".eth")
+        && world.split('.').all(|label| {
+            !label.is_empty()
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 fn verdict(entry: Result<WorldEntry, String>) -> WorldAccessVerdict {
@@ -76,10 +79,22 @@ mod tests {
 
     #[test]
     fn only_a_single_path_segment_is_a_world_name() {
-        for world in ["boedo.dcl.eth", "name.eth", "a-b.dcl.eth"] {
+        for world in ["boedo.dcl.eth", "name.eth", "a-b.dcl.eth", "Boedo.DCL.ETH"] {
             assert!(is_world_name(world), "{world}");
         }
-        for world in ["", "..", ".hidden", "a/b", "a?b", "a#b", "a%2fb", "a b"] {
+        for world in [
+            "",
+            "..",
+            ".hidden",
+            ".eth",
+            "a..eth",
+            "boedo",
+            "a/b.eth",
+            "a?b.eth",
+            "a#b.eth",
+            "a%2fb.eth",
+            "a b.eth",
+        ] {
             assert!(!is_world_name(world), "{world}");
         }
     }

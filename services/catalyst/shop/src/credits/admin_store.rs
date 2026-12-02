@@ -1007,7 +1007,13 @@ impl Credits {
     }
 
     pub async fn mark_usage_grant_released(&self, escrow_ref: &str) -> Result<u64, ApiError> {
-        let res = sqlx::query("UPDATE shop.usage_grants SET status = 'released' WHERE escrow_ref = $1 AND status = 'active'")
+        // Fenced on the admin release (`admin:release:{escrow_ref}`) still
+        // standing, as the release worker's mark is.
+        let res = sqlx::query(
+            "UPDATE shop.usage_grants SET status = 'released' WHERE escrow_ref = $1 AND status = 'active' \
+             AND EXISTS (SELECT 1 FROM shop.escrow_actions \
+                         WHERE idempotency_key = 'admin:release:' || $1 AND status IN ('sent', 'confirmed'))",
+        )
             .bind(escrow_ref)
             .execute(&self.pool)
             .await?;

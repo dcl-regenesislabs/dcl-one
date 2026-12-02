@@ -61,6 +61,20 @@ describe("creditsReview", () => {
     expect(d.isCollection).toHaveBeenCalledWith(COLLECTION, POLYGON);
   });
 
+  it("asks whether the item's contract is a collection once, with the other counterparties", async () => {
+    const d = deps();
+    await review(creditsTypedData(), d);
+    expect(d.isCollection).toHaveBeenCalledTimes(1);
+    expect(d.isCollection).toHaveBeenCalledWith(COLLECTION, POLYGON);
+  });
+
+  it("still asks about an item contract without code, which the counterparty check lets through", async () => {
+    const withoutCode = vi.fn(async (address: string) => [BUYER, SELLER, COLLECTION].includes(address));
+    const d = deps({ isWithoutCode: withoutCode, isCollection: vi.fn(async () => false) });
+    expect(await review(creditsTypedData(), d)).toEqual({ kind: "generic", expiresAt: DEADLINE, chainId: POLYGON });
+    expect(d.isCollection).toHaveBeenCalledWith(COLLECTION, POLYGON);
+  });
+
   it("states a MANA price's charge, checked at the live rate", async () => {
     // 10 MANA at $0.25: 25 credits, and a charge anywhere in [25, 26] credits is this item quoted a moment earlier.
     const mana = trade({ received: [{ assetType: 1n, contractAddress: POLYGON_MANA, value: 10n ** 19n, beneficiary: SELLER, extra: "0x" }] });

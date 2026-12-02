@@ -2276,6 +2276,71 @@ mod tests {
             .unwrap();
     }
 
+    #[tokio::test]
+    async fn sale_accounting_records_the_step_when_the_bid_fee_check_already_exists() {
+        use crate::scratch::{OwnedDatabase, Schema};
+
+        let Some(db) = OwnedDatabase::new("sale_step", Schema::Full, 2).await else {
+            return;
+        };
+        let pool = &db.pool;
+        let step = "0064_shop_sale_accounting";
+        let migration = parse_steps(crate::MIGRATIONS_SQL)
+            .into_iter()
+            .find(|migration| migration.name == step)
+            .unwrap();
+        // Start the fee column from its pre-0064 state, then apply the real step
+        // outside the ledger so its NOT VALID check exists when migrate runs.
+        sqlx::query("ALTER TABLE shop.sale_event DROP COLUMN bid_fee")
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM meta.schema_steps WHERE step=$1")
+            .bind(step)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(migration.sql.as_str()))
+            .execute(pool)
+            .await
+            .unwrap();
+        let constraint = || {
+            sqlx::query_as::<_, (i64, bool)>(
+                "SELECT oid::bigint, convalidated FROM pg_constraint
+                 WHERE conrelid='shop.sale_event'::regclass AND conname='sale_event_bid_fee_check'",
+            )
+            .fetch_one(pool)
+        };
+        let before = constraint().await.unwrap();
+        assert!(!before.1, "0064 leaves validation to the operator");
+
+        let applied = migrate(pool, crate::SCHEMA_SQL, crate::MIGRATIONS_SQL)
+            .await
+            .unwrap();
+        assert_eq!(applied.steps, [step]);
+        assert_eq!(constraint().await.unwrap(), before);
+        let receipt = || {
+            sqlx::query_as::<_, (String, bool, chrono::NaiveDateTime)>(
+                "SELECT sha256, created_fresh, applied_at FROM meta.schema_steps WHERE step=$1",
+            )
+            .bind(step)
+            .fetch_one(pool)
+        };
+        let recorded = receipt().await.unwrap();
+        assert_eq!(recorded.0, migration.sha256);
+        assert!(!recorded.1, "the runner records the step as migrated");
+
+        assert!(
+            migrate(pool, crate::SCHEMA_SQL, crate::MIGRATIONS_SQL)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(receipt().await.unwrap(), recorded);
+        assert_eq!(constraint().await.unwrap(), before);
+        db.drop().await;
+    }
+
     /// A column a release added to an existing table arrives through a step:
     /// applied once, recorded with its digest, skipped on the next run, the
     /// constraint it adds skipped where schema.sql already declared it; a

@@ -114,6 +114,11 @@ impl<'a> Rpc<'a> {
         }
     }
 
+    /// The endpoint's address.
+    pub fn url(&self) -> &'a str {
+        self.url
+    }
+
     /// Preserve HTTP errors for callers that do not need range hints from their bodies.
     pub fn with_strict_status(mut self) -> Self {
         self.strict_status = true;

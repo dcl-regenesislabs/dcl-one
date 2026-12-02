@@ -910,8 +910,8 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   prompt, which shows what is being done (the URL to open, the realm to change to). So
   `requiredPermissions` is ignored, and nothing is asked before the scene starts. On native,
   `fetch` and WebSocket are asked per use like the rest (`dcl_deno`); on web they are not
-  permission-gated for any scene (scene code can reach the page's raw `fetch`), so a
-  declared-permission check on them would be bypassable.
+  permission-gated for any scene. WebSocket handshakes use the browser's WebSocket transport.
+  The sandbox's Content Security Policy blocks module loads.
 - **`portableExperiences: disabled` pauses every listed portable.** unity-explorer unloads smart
   wearables while the player stands in a scene that disables portable experiences and loads them
   again on leaving. Here every portable the player can see (not startup ones, not the HUD's scene)
@@ -1072,9 +1072,16 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   make the HUD request a host of its choosing. unity-explorer loads the scene's own icon only
   under `alfa-map-pins-custom-icons`, and otherwise always shows its default pin. The title is cut
   to 100 characters. The pin doesn't pulse.
-  This explorer loads no global portable experience at startup: unity-explorer loads the quests'
-  one (`globalpx.dcl.eth`) from `alfa-global-portable-experiences`; here it is loaded with the
-  launch option (`--portables` or `?portables=`, e.g. `movecontroller.dcl.eth;globalpx.dcl.eth`).
+  The global portable experiences run as unity-explorer's do: once the session's flags are read,
+  the worlds `alfa-global-portable-experiences` lists (its `csv-variant` payload's first row; today
+  the quests' `globalpx.dcl.eth`) join the startup portables beside the movement controller. Only
+  world names are taken from the payload, never a url. They join a session that names no portables
+  of its own (`--portables` / `?portables=` keep to their list), and not the scene editor or a
+  preview, so no quest runs or pins the map while building a scene, nor tests or the autopilot.
+  Unlike the other startup portables they load beside the world rather than ahead of it, as
+  unity-explorer starts them without waiting, and they are left out of the page's `?portables=`,
+  so a reload follows the flag again. A flag that is off or unreadable runs none;
+  `?ff=-alfa-global-portable-experiences` turns them off for one session.
 - **Arrival is checked on every position report.** unity-explorer checks the route only after
   the player's squared distance from the map's origin has changed by 300 map units, which can
   skip the arrival spot when the player stops on it or reaches it sideways, so the route never
@@ -1293,16 +1300,19 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   reads the depth buffer and, where the view has depth of field's transparent focus texture, the
   transparent coverage in it. A view without that texture (every MSAA view) is hidden only by
   opaque geometry, not by imposters. The flare is off while a scene hides the sun and moon discs.
-- **Graphics presets set fewer settings than Unity's, and four differently.** Low, Medium and High
+- **Graphics presets set fewer settings than Unity's, and some differently.** Low, Medium and High
   carry Unity's values for the frame rate, VSync, render scale, avatar outline, jiggle bones, sun
   shadow quality, the Low and High shadow distances and scene lights; Medium is the default and
   the one every saved config migrates to, except jiggle bones, which stay off by default (see the
-  spring bones ADR). Anti-aliasing and depth of field differ (next entry). Every preset keeps
+  spring bones ADR), and the scene loading rings, which generation 7 keeps and may raise: an old
+  load distance becomes the widest live ring whose reach along the axes fits inside it, at most
+  3, so that config reads as Custom. Anti-aliasing and depth of field differ (next entry). Every preset keeps
   bloom on, as Unity's Medium and High do; Unity turns bloom off on
   Low. Medium's sun shadow distance is 20 m, not 60 m: Medium
   has one cascade (above), which stops at 40 m, and at 20 m its texels are half as large as at
-  40 m. The presets leave out Unity's scene distance (in parcels, where far scenes load as
-  LODs; here imposters draw them and the load distance stays the player's), the landscape
+  40 m. Each preset also sets the four scene loading rings and Distant Scene Rendering (the
+  scene streaming ADR has the table) in place of Unity's single scene distance. The presets
+  leave out the landscape
   distance (read only at startup; its default is Medium's 1000 m), current-scene streams and
   HDR (always on). The preset is not stored: the HUD reads it off the settings, and any
   difference shows as Custom.
@@ -1437,6 +1447,63 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   and clips playing together mix by their normalised weights. Unity's player for legacy clips
   passes `speed` and `weight` through, starts every clip on its first frame, leaves a dropped
   clip as it was and gives each clip a layer of its own. Do not copy those.
+- **The local player's animation states (#2576).** The movement scene's animator table
+  (`movement-scene/src/character-animator.ts`) carries the base layer of Unity's avatar animator
+  with its values. Kept differences:
+  - Locomotion plays one clip instead of blending the Movement tree. The glide loop likewise
+    plays one of its poses, picked by horizontal speed. The trees still time the transitions.
+    Weighted blending needs the engine (#2698).
+    - The clip is the tree's dominant child at the movement blend, the same pick that gives the
+      jump states their tier, at the rate the tree plays. A gait change or a stop switches
+      between the clips (a stop from jog passes through walk to idle) where Unity fades their
+      weights.
+    - An avatar moving under its keys plays at least the walk: below a blend of 0.5, where Idle
+      has the largest weight, a slow walk (a scene's walk speed of 0.6 m/s settles at 0.4) and
+      the first 0.1 s of every start play Walk at the tree's rate, where Unity mixes up to half
+      walk into Idle.
+    - A switch between Walk, Jog and Run starts the new clip at the normalized time the engine
+      reports for the clip it replaces, as the tree's children share one normalized time: the
+      three clips put each foot down at nearly the same normalized time (the right at 0.03 to
+      0.10, the left at 0.53 to 0.60), so no clip has an offset. A switch from or to Idle starts
+      the clip at its first frame.
+    - Every switch between Idle, Walk, Jog and Run cross-fades over 0.1 s. The clip switches at
+      the blend's midpoint between two gaits, where Unity has already moved half the weight, so
+      a 0.2 s fade showed each gait about 0.1 s late: full Jog 0.52 s into a start, full Run
+      0.28 s after Shift, full Idle 0.38 s after a stop from jog and 0.50 s from run (Unity 0.38
+      to 0.40, 0.18 to 0.20, 0.33 to 0.35 and 0.42 s). With 0.1 s: 0.42, 0.18, 0.32 and 0.40 s.
+      A start switches from Idle to Walk on its first tick, so Walk is full at 0.12 s, where
+      Unity reaches it at 0.18 to 0.20 s as the blend rises to 1.
+    - Above a gait's default speed, where the blend stays at the gait's index, the clip plays
+      faster by the ground speed over that default: a scene's walk of 7.5 m/s plays Walk 5 times
+      as fast. Unity keeps the tree's rate there, so its feet slide.
+    - A rate that keeps the feet planted at every speed, the ground speed over the clip's foot
+      speed, was tried and looked worse: the default jog would cycle 2.14 times as fast, so the
+      rate only grows above the gait's default speed.
+  - No jump or double jump starts while the glider is open, opening included: the glider is
+    part of the glide clips, and a jump clip would hide it.
+  - When the glide's end and its loop are both due on one update, the end plays; in Unity the
+    end interrupts the loop's cross-fade on the next update, so the loop only flashes.
+  - A landing with the glider open plays the tier's landing clip with the glider closing in it
+    (`Gliding_*_Jump_EndRig`). Unity closes its glider prop apart from the animator; here the
+    glider exists only in the clips.
+  - Up keeps the jump's start clip instead of the rise loops, which never lead in Unity either:
+    the next state interrupts the cross-fade into Up on the next update.
+  - No slide while falling (the movement model has no slope sliding), and the double jump
+    clips do not loop: the air jump leaves at 0.778 of its clip.
+  - A requested emote also waits while a jump state is being blended into; Unity reads only the
+    state blended from.
+
+  Jog_Stop is left out, as in Unity, where its transition is muted.
+- **The local player turns toward its heading at the same pace at every frame rate.** The
+  movement scene's facing takes 1/6 of the rotation left to its heading every 1/60 s
+  (`movement-scene/src/turn.ts`): a frame runs its whole steps, then the part of a step left
+  over as exactly that part of a step's turn. It turns as unity-explorer's does at 60 fps and
+  faces the same way after the same time at any frame rate, from 10 to 240 fps and on uneven
+  frames. unity-explorer lerps by 10 × the frame time each frame: an about-turn opens 53° in one
+  30 fps frame against 44° over two 60 fps frames, and at 10 fps or below it snaps to the
+  heading in one frame. Don't copy the per-frame share, and don't give a part of a step a share
+  compounded from 1/6: the lerp's share does not add up over a wide gap, and an about-turn at
+  144 fps runs 2° behind 60 fps after 0.1 s.
 
 ## Deliberate choices that look like mistakes
 

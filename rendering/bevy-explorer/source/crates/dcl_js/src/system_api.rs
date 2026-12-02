@@ -23,8 +23,9 @@ use system_bridge::{
     PermanentPermissionItem, PermissionRequestEvent, PhotoModeState, PlatformBanNotice,
     PortableInfo, ProfileChangedEvent, ProximityEvent, ReactionData, SatelliteView, SceneLoadingUi,
     SetAvatarData, SetAvatarResult, SetItemPurchaseState, SetPermanentPermission,
-    SetSinglePermission, SystemApi, TextureOptimizationStatus, VoiceChatAction, VoiceChatState,
-    VoiceMessage, WelcomeState, WorldAccessEvent, WorldAccessVerdict,
+    SetShopRequestRefused, SetSinglePermission, ShopRefusal, ShopRequest, SystemApi,
+    TextureOptimizationStatus, VoiceChatAction, VoiceChatState, VoiceMessage, WelcomeState,
+    WorldAccessEvent, WorldAccessVerdict,
 };
 use tokio::sync::Notify;
 
@@ -980,6 +981,37 @@ pub fn op_set_item_purchase_state(
         .send(SystemApi::SetItemPurchaseState(SetItemPurchaseState {
             id,
             state: purchase_state,
+        }))
+        .unwrap();
+}
+
+pub async fn op_get_shop_request_stream(state: Rc<RefCell<impl State>>) -> u32 {
+    let (sx, rx) = RpcStreamSender::channel();
+    let rid = open_stream(&mut *state.borrow_mut(), rx);
+
+    state
+        .borrow_mut()
+        .borrow_mut::<SuperUserScene>()
+        .send(SystemApi::GetShopRequestStream(sx))
+        .unwrap();
+
+    rid
+}
+
+pub async fn op_read_shop_request_stream(
+    state: Rc<RefCell<impl State>>,
+    rid: u32,
+) -> Result<Option<ShopRequest>, anyhow::Error> {
+    Ok(read_stream(state, rid).await)
+}
+
+pub fn op_set_shop_request_refused(state: Rc<RefCell<impl State>>, id: u32, reason: ShopRefusal) {
+    state
+        .borrow_mut()
+        .borrow_mut::<SuperUserScene>()
+        .send(SystemApi::SetShopRequestRefused(SetShopRequestRefused {
+            id,
+            reason,
         }))
         .unwrap();
 }

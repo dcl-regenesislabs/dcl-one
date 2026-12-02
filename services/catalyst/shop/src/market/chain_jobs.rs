@@ -1541,6 +1541,23 @@ fn visit_projections(
         );
     }
     if settings.collections_enabled && net == ChainNet::Matic && mainnet {
+        // Nothing repairs pre-upgrade curations without the subgraph: say
+        // so loudly while any remain (#2806).
+        if super::curation_attestation::source_warning_due(
+            settings.collections_owned.contains(&ChainNet::Matic),
+            state.settings.matic_collections_subgraph_url.as_deref(),
+        ) {
+            // Once a process: this is reached for the scheduler and for the
+            // metrics' expected cursors alike.
+            static WARNED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !WARNED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                let pool = state.pool.clone();
+                tokio::spawn(async move {
+                    super::curation_attestation::warn_without_source(&pool).await
+                });
+            }
+        }
         let url = state.chain_rpc_url(net);
         // The factories' lists (the walk's filter) and the collections'
         // creation state, read before each attempt.
@@ -1550,7 +1567,17 @@ fn visit_projections(
                 let (state, url) = (state.clone(), url.clone());
                 async move {
                     let rpc = crate::chain_index::rpc::Rpc::at(&state.http, &url);
-                    super::collections_index::gate(&state.pool, &rpc).await
+                    // The repair of pre-upgrade curations reads the
+                    // collections subgraph, where one is configured.
+                    let graph = state
+                        .settings
+                        .matic_collections_subgraph_url
+                        .as_deref()
+                        .map(|url| super::curation_attestation::Graph {
+                            index: &state.index,
+                            url,
+                        });
+                    super::collections_index::gate(&state.pool, &rpc, graph).await
                 }
                 .boxed()
             })

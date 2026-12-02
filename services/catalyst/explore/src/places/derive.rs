@@ -1047,7 +1047,10 @@ mod tests {
         };
         let deployer = "0x00000000000000000000000000000000000d0001";
         let author = "0x00000000000000000000000000000000000C0001";
-        let mirrored = "0x00000000000000000000000000000000000b0001";
+        // A mirrored place whose legacy owner and creator differ: the mirror
+        // stores the owner in the column (mirror.rs `MirrorRow`).
+        let owner = "0x00000000000000000000000000000000000b0001";
+        let legacy_creator = "0x00000000000000000000000000000000000B0002";
         let stranger = "0x00000000000000000000000000000000000e0001";
         let mut meta = wrapped();
         meta["v"]["scene"]["base"] = json!("-149,77");
@@ -1056,15 +1059,20 @@ mod tests {
         apply_scene_file(&mut derived, &json!({ "creator": author }), &meta);
         let derived_id = derived.id.clone();
         upsert_page(&pool, vec![derived]).await.unwrap();
-        // A mirrored row carries no `metadata_creator`; its column alone matches.
+        // A mirrored row carries no `metadata_creator`; its column (the owner)
+        // and its document's `creator_address` match.
         let mirrored_id = uuid::Uuid::new_v4().to_string();
         sqlx::query(
             "INSERT INTO explore.place (id, base_position, title, creator_address, raw) \
              VALUES ($1, '-149,78', 'Mirrored', $2, $3)",
         )
         .bind(&mirrored_id)
-        .bind(mirrored)
-        .bind(json!({ "creator_address": mirrored, "positions": ["-149,78"] }))
+        .bind(owner)
+        .bind(json!({
+            "owner": owner,
+            "creator_address": legacy_creator,
+            "positions": ["-149,78"],
+        }))
         .execute(&pool)
         .await
         .unwrap();
@@ -1091,9 +1099,19 @@ mod tests {
                     Value::Object(rows) => rows.values().cloned().collect(),
                     other => panic!("{uri}: {other}"),
                 };
-                let mut ids: Vec<String> = rows
+                // Each row with the `creator_address` it serves (where a tip
+                // goes), which the filter never widens.
+                let mut ids: Vec<(String, String)> = rows
                     .iter()
-                    .filter_map(|r| r["id"].as_str().map(str::to_string))
+                    .map(|r| {
+                        (
+                            r["id"].as_str().unwrap_or_default().to_string(),
+                            r["creator_address"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_string(),
+                        )
+                    })
                     .collect();
                 ids.sort();
                 ids
@@ -1107,17 +1125,19 @@ mod tests {
             ] {
                 assert_eq!(
                     listed(path, creator.clone()).await,
-                    vec![derived_id.clone()],
+                    vec![(derived_id.clone(), deployer.to_string())],
                     "{path} {creator}"
                 );
             }
             for creator in [
-                mirrored.to_string(),
-                mirrored.to_uppercase().replace("0X", "0x"),
+                owner.to_string(),
+                owner.to_uppercase().replace("0X", "0x"),
+                legacy_creator.to_string(),
+                legacy_creator.to_lowercase(),
             ] {
                 assert_eq!(
                     listed(path, creator.clone()).await,
-                    vec![mirrored_id.clone()],
+                    vec![(mirrored_id.clone(), owner.to_string())],
                     "{path} {creator}"
                 );
             }

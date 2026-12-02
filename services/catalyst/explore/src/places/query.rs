@@ -254,6 +254,27 @@ pub(super) fn own_rows_sql() -> impl Iterator<Item = &'static str> {
     crate::copies::origin::place_rows_sql().into_iter()
 }
 
+/// The reads a `creator_address` filter matches, each served by an index of
+/// its own (schemas/10_explore.sql; a test pins them): the row's column (a
+/// derived place's deployer, a mirrored place's owner, else its creator), the
+/// creator a derived place's scene.json names, and a mirrored place's own
+/// `creator_address` (a derived document repeats its deployer there).
+pub(super) const CREATOR_FILTER_EXPRS: [&str; 3] = [
+    "LOWER(creator_address)",
+    "LOWER(raw->>'metadata_creator')",
+    "LOWER(raw->>'creator_address')",
+];
+
+/// `CREATOR_FILTER_EXPRS` against the lowercased bind `$idx`, a BitmapOr over
+/// their indexes.
+fn creator_filter_sql(idx: usize) -> String {
+    let legs: Vec<String> = CREATOR_FILTER_EXPRS
+        .iter()
+        .map(|expr| format!("{expr} = ${idx}"))
+        .collect();
+    format!("({})", legs.join(" OR "))
+}
+
 #[cfg(test)]
 pub(super) fn build_where(f: &PlaceListFilters, road_positions: bool) -> (String, Vec<Bind>) {
     build_where_from(f, road_positions, 1, false)
@@ -411,14 +432,8 @@ pub(super) fn build_where_from(
         binds.push(Bind::TextArray(f.categories.clone()));
         idx += 1;
     }
-    // The row's creator, or on a place derived from content the creator its
-    // scene.json names (`metadata_creator`, absent on mirrored rows): a
-    // derived place keeps its deployer as `creator_address`. A BitmapOr over
-    // `place_creator_idx` and `place_metadata_creator_idx` serves it.
     if let Some(addr) = &f.creator_address {
-        clauses.push(format!(
-            "(LOWER(creator_address) = ${idx} OR LOWER(raw->>'metadata_creator') = ${idx})"
-        ));
+        clauses.push(creator_filter_sql(idx));
         binds.push(Bind::Text(addr.to_lowercase()));
         idx += 1;
     }
@@ -640,6 +655,17 @@ mod tests {
             4,
             "schemas/10_explore.sql must generate place and place_world_local with {expr}"
         );
+    }
+
+    /// Every read a creator filter matches has an index on the mirrored leg
+    /// of the same expression, so the filter stays a BitmapOr of index scans.
+    #[test]
+    fn every_creator_filter_read_has_an_index() {
+        let schema = squeezed(SCHEMA);
+        for expr in CREATOR_FILTER_EXPRS {
+            let index = format!("ON explore.place ({expr});");
+            assert_eq!(schema.matches(index.as_str()).count(), 1, "{index}");
+        }
     }
 
     /// Both catalogue legs generate every typed column from the expression
@@ -1217,8 +1243,10 @@ mod tests {
         };
         let (where_clause, binds) = build_where(&f, false);
         assert!(
-            where_clause
-                .contains("(LOWER(creator_address) = $1 OR LOWER(raw->>'metadata_creator') = $1)"),
+            where_clause.contains(
+                "(LOWER(creator_address) = $1 OR LOWER(raw->>'metadata_creator') = $1 \
+                 OR LOWER(raw->>'creator_address') = $1)"
+            ),
             "{where_clause}"
         );
         match binds.last().unwrap() {

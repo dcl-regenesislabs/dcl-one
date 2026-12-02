@@ -63,7 +63,10 @@ async fn fixture() -> (Arc<CommsState>, Arc<Source>, tokio::task::JoinHandle<()>
                 }
                 let call = source.enumerate.fetch_add(1, Ordering::SeqCst);
                 let values = if source.empty.load(Ordering::SeqCst) { vec![] } else {
-                    source.rooms.lock().iter().map(|(name,sid,_)| json!({"name":name,"sid":if source.sid_changed.load(Ordering::SeqCst) && call%2 == 1 { "RM_recreated" } else { sid }})).collect::<Vec<_>>()
+                    source.rooms.lock().iter()
+                        .filter(|(name,_,_)| body.get("names").and_then(Value::as_array)
+                            .is_none_or(|names| names.iter().any(|value| value.as_str() == Some(name.as_str()))))
+                        .map(|(name,sid,_)| json!({"name":name,"sid":if source.sid_changed.load(Ordering::SeqCst) && call%2 == 1 { "RM_recreated" } else { sid }})).collect::<Vec<_>>()
                 };
                 Json(json!({"rooms":values})).into_response()
             } else {
@@ -615,8 +618,30 @@ impl crate::interfaces::SceneIdentity for Catalogue {
         &self,
         request: crate::rooms::RoomRequest<'_>,
     ) -> Result<crate::rooms::ResolvedRoom, crate::rooms::ResolveError> {
-        let crate::rooms::RoomRequest::NamedWorldScene { room } = request else {
-            panic!("named fixture only")
+        let room = match request {
+            crate::rooms::RoomRequest::NamedWorldScene { room } => room,
+            crate::rooms::RoomRequest::Adapter { realm, scene } => {
+                let name = format!("scene:main:{}", scene.as_str());
+                if matches!(realm, crate::world_identity::RealmId::Shared(name) if name == "main")
+                    && matches!(
+                        scene.as_str(),
+                        "GenesisScene" | "EmptyScene" | "MissingScene"
+                    )
+                {
+                    return Ok(crate::rooms::ResolvedRoom {
+                        realm: realm.clone(),
+                        scene_id: Some(scene.clone()),
+                        deployment: None,
+                        room: name,
+                    });
+                }
+                return Err(crate::rooms::ResolveError::UnresolvedRoom(name));
+            }
+            _ => {
+                return Err(crate::rooms::ResolveError::UnresolvedRoom(
+                    "fixture request".into(),
+                ));
+            }
         };
         let scene = match room {
             "scene-foo.dcl.eth-scenea" => "SceneA",
@@ -1504,7 +1529,16 @@ async fn webhook(app: &Router, id: &str, kind: &str, sid: &str) {
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{id}: {}",
+        String::from_utf8_lossy(&body)
+    );
 }
 
 async fn advance_until_pass(jobs: &[crate::jobs::Jobs], pass: u64) {

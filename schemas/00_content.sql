@@ -56,6 +56,30 @@ CREATE TABLE meta.schema_steps (
 
 -- ── content: entities, pointers, files ─────────────────────────────────────
 
+-- Operator intent survives process restarts. Only table creation seeds defaults.
+CREATE TABLE content.sync_control (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    paused boolean NOT NULL DEFAULT false,
+    revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0),
+    force_generation bigint NOT NULL DEFAULT 0 CHECK (force_generation >= 0),
+    updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', clock_timestamp())
+);
+INSERT INTO content.sync_control (singleton) VALUES (true);
+
+CREATE TABLE content.snapshot_control (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    requested_generation bigint NOT NULL DEFAULT 0 CHECK (requested_generation >= 0),
+    completed_generation bigint NOT NULL DEFAULT 0 CHECK (completed_generation >= 0 AND completed_generation <= requested_generation),
+    updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', clock_timestamp())
+);
+INSERT INTO content.snapshot_control (singleton) VALUES (true);
+
+CREATE TABLE content.deployment_cache_control (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    epoch bigint NOT NULL DEFAULT 0 CHECK (epoch >= 0)
+);
+INSERT INTO content.deployment_cache_control (singleton) VALUES (true);
+
 CREATE SEQUENCE content.deployments_id_seq
     AS integer START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;
 
@@ -141,6 +165,49 @@ CREATE TABLE content.server_sync_cursors (
     cursor_ms bigint NOT NULL,
     updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
     CONSTRAINT server_sync_cursors_pkey PRIMARY KEY (server_url)
+);
+
+CREATE TABLE content.item_history_replay (
+    id boolean NOT NULL DEFAULT true,
+    algorithm integer,
+    source_set text[],
+    entity_types text[],
+    history_floor_ms bigint,
+    pass_started_at timestamp without time zone,
+    stopped boolean NOT NULL DEFAULT false,
+    updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    CONSTRAINT item_history_replay_pkey PRIMARY KEY (id),
+    CONSTRAINT item_history_replay_id_check CHECK (id)
+);
+
+CREATE TABLE content.item_history_replay_peers (
+    peer text NOT NULL,
+    pass_started_at timestamp without time zone NOT NULL,
+    from_ms bigint NOT NULL,
+    last_id text,
+    done boolean NOT NULL DEFAULT false,
+    debt bigint NOT NULL DEFAULT 0,
+    observed_frontier_ms bigint NOT NULL DEFAULT 0,
+    updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    CONSTRAINT item_history_replay_peers_pkey PRIMARY KEY (peer),
+    CONSTRAINT item_history_replay_peers_debt_check CHECK (debt >= 0)
+);
+
+CREATE TABLE content.item_history_coverage (
+    id boolean NOT NULL DEFAULT true,
+    algorithm integer NOT NULL,
+    source_set text[] NOT NULL,
+    entity_types text[] NOT NULL,
+    history_floor_ms bigint NOT NULL,
+    pass_started_at timestamp without time zone NOT NULL,
+    pass_completed_at timestamp without time zone NOT NULL,
+    observed_frontier_ms bigint NOT NULL,
+    debt bigint NOT NULL,
+    lease_namespace text NOT NULL,
+    lease_pid integer NOT NULL,
+    lease_backend_start timestamp without time zone NOT NULL,
+    CONSTRAINT item_history_coverage_pkey PRIMARY KEY (id),
+    CONSTRAINT item_history_coverage_id_check CHECK (id)
 );
 
 -- ── content: local authority and audit ─────────────────────────────────────

@@ -4540,6 +4540,8 @@ async fn account_inventory_pages_indexed_participants_and_excludes_sender_only_w
     const FORMER_MEMBER: &str = "0xdddddddddddddddddddddddddddddddddddddddd";
     const FUTURE_HOLDER: &str = "0xffffffffffffffffffffffffffffffffffffffff";
     const MINT_RECIPIENT: &str = "0x1234567890123456789012345678901234567890";
+    const ISSUE_RECIPIENT: &str = "0xaaaaaaaa00000000000000000000000000000001";
+    const NAME_RECIPIENT: &str = "0xbbbbbbbb00000000000000000000000000000002";
     let graph = FakeGraph::new();
     let url = serve_graph(graph.clone()).await;
     let Some((mut state, own)) = state_over_own(&url, false).await else {
@@ -4652,8 +4654,12 @@ async fn account_inventory_pages_indexed_participants_and_excludes_sender_only_w
         "INSERT INTO shop.nft_event(network,block_number,log_index,block_time,kind,emitter,contract_address,
                                     token_id,from_address,to_address)
          VALUES('matic',$1,1,100,'transfer',$2,$2,3,$3,$4),
-               ('matic',$1+1,1,101,'transfer',$2,$2,3,$4,$5)",
-    ).bind(height).bind(CREATOR).bind(WALLET_A).bind(WALLET_B).bind(FUTURE_HOLDER).execute(pool).await.unwrap();
+               ('matic',$1+1,1,101,'transfer',$2,$2,3,$4,$5),
+               ('matic',$1,21,100,'issue_v1',$2,$2,4,$6,$7),
+               ('matic',$1,22,100,'name_registered',$2,$2,5,NULL,$8),
+               ('matic',$1,23,100,'transfer',$2,$2,6,'0x0000000000000000000000000000000000000000',$4)",
+    ).bind(height).bind(CREATOR).bind(WALLET_A).bind(WALLET_B).bind(FUTURE_HOLDER)
+     .bind(RELAY_ONLY).bind(ISSUE_RECIPIENT).bind(NAME_RECIPIENT).execute(pool).await.unwrap();
     sqlx::query(
         "INSERT INTO shop.sale_event(network,block_number,log_index,block_time,kind,emitter,contract_address,
                                      token_id,item_id,buyer,tx_hash)
@@ -4724,12 +4730,39 @@ async fn account_inventory_pages_indexed_participants_and_excludes_sender_only_w
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{list}");
-    assert_eq!(list["total"], 709);
+    assert_eq!(list["total"], 711);
     assert_eq!(
         list["data"][0],
         json!({"id":CREATOR,"address":CREATOR,"sales":0,"purchases":0,
         "spent":"0","earned":"0","royalties":"0","collections":1})
     );
+    // Compare the wallet probes to the original unfiltered inventory. These
+    // wallets all have zero earnings, after the 700 positive-earning accounts.
+    let (status, tail) = get(
+        app.clone(),
+        "/v1/accounts?network=MATIC&sortBy=most_earned&skip=700",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tail}");
+    let wanted = [WALLET_A, WALLET_B, ISSUE_RECIPIENT, NAME_RECIPIENT];
+    let expected: Vec<_> = tail["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| wanted.contains(&row["address"].as_str().unwrap()))
+        .collect();
+    assert_eq!(expected.len(), wanted.len());
+    let wallets = format!(
+        "address={WALLET_A}&address={WALLET_B}&address={ISSUE_RECIPIENT}&address={NAME_RECIPIENT}&address={RELAY_ONLY}&address={FUTURE_HOLDER}&address=0x0000000000000000000000000000000000000000"
+    );
+    let (status, filtered) = get(
+        app.clone(),
+        &format!("/v1/accounts?network=MATIC&sortBy=most_earned&{wallets}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{filtered}");
+    assert_eq!(filtered, json!({"total":expected.len(),"data":expected}));
+
     for wallet in [
         WALLET_A,
         WALLET_B,
@@ -4795,9 +4828,9 @@ async fn account_inventory_pages_indexed_participants_and_excludes_sender_only_w
     .await;
     assert_eq!(status, StatusCode::OK, "{future}");
     assert_eq!(future, json!({"data":[],"total":0}));
-    let (status, empty) = get(app.clone(), "/v1/accounts?first=2&skip=1409").await;
+    let (status, empty) = get(app.clone(), "/v1/accounts?first=2&skip=1411").await;
     assert_eq!(status, StatusCode::OK, "{empty}");
-    assert_eq!(empty, json!({"data":[],"total":1409}));
+    assert_eq!(empty, json!({"data":[],"total":1411}));
     assert!(graph.requests.lock().unwrap().is_empty());
 
     sqlx::query(
@@ -11240,7 +11273,7 @@ async fn polygon_bids_come_from_the_bid_book_and_never_without_their_seller() {
         .await
         .unwrap();
     assert!(
-        super::chain_walk::mark_folded(&pool, &ix, &owner, 210, chrono::Utc::now())
+        super::chain_walk::mark_folded(&pool, &ix, &owner, 210)
             .await
             .unwrap()
     );
@@ -11366,7 +11399,7 @@ async fn polygon_bids_come_from_the_bid_book_and_never_without_their_seller() {
         .await
         .unwrap();
     assert!(
-        super::chain_walk::mark_folded(&pool, &ix, &legacy_owner, 220, chrono::Utc::now())
+        super::chain_walk::mark_folded(&pool, &ix, &legacy_owner, 220)
             .await
             .unwrap()
     );
@@ -11402,7 +11435,7 @@ async fn polygon_bids_come_from_the_bid_book_and_never_without_their_seller() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(body["source"], "sales-index", "{body}");
     assert!(
-        super::chain_walk::mark_folded(&pool, &ix, &legacy_owner, 220, chrono::Utc::now())
+        super::chain_walk::mark_folded(&pool, &ix, &legacy_owner, 220)
             .await
             .unwrap()
     );

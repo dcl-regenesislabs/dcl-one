@@ -3478,6 +3478,10 @@
           "kind": "directory"
         },
         {
+          "name": "performance",
+          "kind": "directory"
+        },
+        {
           "name": "permissions",
           "kind": "directory"
         },
@@ -4572,6 +4576,19 @@
       ]
     },
     {
+      "path": "library/ui/apps/hud/features/performance",
+      "entries": [
+        {
+          "name": "performanceIssueToast.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "performanceIssueToast.tsx",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
       "path": "library/ui/apps/hud/features/permissions",
       "entries": [
         {
@@ -5297,6 +5314,10 @@
         },
         {
           "name": "menu.clicks.test.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "performanceIssueToast.test.tsx",
           "kind": "regular"
         },
         {
@@ -10278,7 +10299,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/bevy-api.ts",
-      "sha256": "ae0f62e05ec1a18e26b26dabbb59e118f97903b7ae806e92058a581dc5ccd024"
+      "sha256": "4de8d7970ebd6388e8415a629019aeb9d196463e669ea8d89429921358f8fede"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/bridge.ts",
@@ -10393,6 +10414,10 @@
       "sha256": "577a447e3eb46e3fcf4db5a116cd7b5d51c0e55a377628668729c4d0c5167e7f"
     },
     {
+      "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/performanceIssue.ts",
+      "sha256": "02af6dcc1aaa37ab8b06a6382458be9ba3861f5925460c2cc2ce6ff31d974a93"
+    },
+    {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/permissions.ts",
       "sha256": "e4c0cf2808521329cc12dbe1a43532b6d4e160ec0e7b488d014fe5d03a38e0e1"
     },
@@ -10502,7 +10527,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/scripts/shared-inputs.mjs",
-      "sha256": "98b4d655034170d1d752102201efd0e02b8a6b20e91d164c0fec2428015bc9aa"
+      "sha256": "ab7c63ef469961e25b728b01e17033071ad936fad829f3090cb52bf2b459b9b3"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/App.tsx",
@@ -10687,6 +10712,10 @@
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bridgePassportPreview.test.ts",
       "sha256": "f4b1110fc3410692d16ff24a07dcee79da395e3be121c6c5021c1f7110242edf"
+    },
+    {
+      "path": "rendering/bevy-explorer/source/react-web/src/test/bridgePerformanceIssue.test.ts",
+      "sha256": "ec3c2327a06ff005c51e6317021e727136af1cf5382c2905962abca6f185784b"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bridgePermissionsInForce.test.ts",
@@ -10898,7 +10927,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/tsconfig.json",
-      "sha256": "c27388d388e75cdafd4ca8a50814ffa38df71e98e35b8557f5101321c0328031"
+      "sha256": "be5f5a9393842d111e19cbb32b47bf9c5843c705c0e9ade20ffa9a54af6d4f26"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/vite.config.ts",
@@ -10962,6 +10991,7 @@
     "rendering/bevy-explorer/source/react-web/src/test/bridgeNotifications.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgeOutfits.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgePassportPreview.test.ts",
+    "rendering/bevy-explorer/source/react-web/src/test/bridgePerformanceIssue.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgePermissionsInForce.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgePlaces.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgePreviewView.test.ts",
@@ -11114,7 +11144,7 @@
     },
     {
       "path": "library/explorer-core/engine/protocol.ts",
-      "sha256": "690d3fa00d7575f39e0ddbf78c8b052a3a88d959f1b166c0e1ae0eca685e1efc"
+      "sha256": "ab153b75706220d6c57c86ed85f3e305b0368f664d583a36a532ef1ea0f44a12"
     },
     {
       "path": "library/explorer-core/engine/requestIds.ts",
@@ -11510,7 +11540,7 @@
     },
     {
       "path": "library/explorer-core/lib/prefs.ts",
-      "sha256": "99a0d74d5f633124edbb7aa5a939fdbcd5cca20ac94430e941653d0979c6cbc6"
+      "sha256": "e1334854e9c77c35694fa52e9d7918ab079005dcac3507d3dfd9cfce69617835"
     },
     {
       "path": "library/explorer-core/lib/realmCheck.ts",
@@ -14357,6 +14387,14 @@
       "sha256": "38e16b9c682e86156495e05c3f31ec369ae262850a7417a46ad8e57932060fa8"
     },
     {
+      "path": "library/ui/apps/hud/features/performance/performanceIssueToast.module.css",
+      "sha256": "b1ea4c245d39e4e08716b8a076f0eb58714dd01aaf694661b43e3f0cb52009e0"
+    },
+    {
+      "path": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "sha256": "5583a93b00243371038c18e0f794e37110ce1917ba872f48bfabeb44dbe4b5b0"
+    },
+    {
       "path": "library/ui/apps/hud/features/permissions/PermissionDialog.module.css",
       "sha256": "6c52260ebed08142aa95464e704ff023efbcc435a53e76fb127b845f67c20bee"
     },
@@ -14546,7 +14584,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/session/useEngineSession.ts",
-      "sha256": "834871035ff8355f23829e5839673a163d3fedbd7edeb1f2ce5b313f501f8298"
+      "sha256": "ec06468c0a2d9cbf4a2778403bf09c691d3789f0698775c9e1e61346a32b2bdd"
     },
     {
       "path": "library/ui/apps/hud/features/settings/KeyBindingsTab.module.css",
@@ -15471,6 +15509,10 @@
     {
       "path": "library/ui/apps/hud/test/menu.clicks.test.tsx",
       "sha256": "08d593d3686cd7e9da76821284db320f32e5cfa4632be60a132f126e9840a131"
+    },
+    {
+      "path": "library/ui/apps/hud/test/performanceIssueToast.test.tsx",
+      "sha256": "33bca48781cbc48ba2e0b79d489841f1e94f5098d2f5fd466ecd81709f623f58"
     },
     {
       "path": "library/ui/apps/hud/test/photoDetail.test.tsx",
@@ -38468,6 +38510,66 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "to": "library/explorer-core/lib/prefs.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "to": "library/explorer-core/lib/prefs.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "to": "library/explorer-core/lib/prefs.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "to": "library/ui/apps/hud/features/performance/performanceIssueToast.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "to": "library/ui/apps/hud/features/performance/performanceIssueToast.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "to": "library/ui/apps/hud/features/performance/performanceIssueToast.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "to": "library/ui/index.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "to": "library/ui/index.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "to": "library/ui/index.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/hud/features/permissions/PermissionDialog.tsx",
       "to": "library/ui/apps/hud/design/index.ts",
       "kind": "native:runtime"
@@ -41889,6 +41991,21 @@
     },
     {
       "from": "library/ui/apps/hud/features/session/useEngineSession.ts",
+      "to": "library/explorer-core/lib/bugReport.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/session/useEngineSession.ts",
+      "to": "library/explorer-core/lib/bugReport.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/session/useEngineSession.ts",
+      "to": "library/explorer-core/lib/bugReport.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/session/useEngineSession.ts",
       "to": "library/explorer-core/lib/cancelLayers.ts",
       "kind": "native:runtime"
     },
@@ -42170,6 +42287,21 @@
     {
       "from": "library/ui/apps/hud/features/session/useEngineSession.ts",
       "to": "library/ui/apps/hud/features/notifications/NotificationToast.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/session/useEngineSession.ts",
+      "to": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/session/useEngineSession.ts",
+      "to": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/session/useEngineSession.ts",
+      "to": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
       "kind": "test:runtime"
     },
     {
@@ -54065,6 +54197,51 @@
     {
       "from": "library/ui/apps/hud/test/menu.clicks.test.tsx",
       "to": "library/ui/apps/hud/features/menu/ProfileChip.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/performanceIssueToast.test.tsx",
+      "to": "library/explorer-core/lib/prefs.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/performanceIssueToast.test.tsx",
+      "to": "library/explorer-core/lib/prefs.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/performanceIssueToast.test.tsx",
+      "to": "library/explorer-core/lib/prefs.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/performanceIssueToast.test.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/performanceIssueToast.test.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/performanceIssueToast.test.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/performanceIssueToast.test.tsx",
+      "to": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/performanceIssueToast.test.tsx",
+      "to": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/performanceIssueToast.test.tsx",
+      "to": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
       "kind": "test:runtime"
     },
     {
@@ -72069,6 +72246,11 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/features/permissions/PermissionDialog.tsx",
       "kind": "type"
     },
@@ -73260,6 +73442,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/test/menu.clicks.test.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/test/performanceIssueToast.test.tsx",
       "kind": "type"
     },
     {

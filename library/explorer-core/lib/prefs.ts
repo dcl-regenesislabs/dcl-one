@@ -34,6 +34,7 @@ export const PREF = {
   voiceUsed: 'nearbyVoiceUsed',
   launchCount: 'launchCount',
   gpuGuideSeen: 'hud.gpuGuideSeen',
+  performanceIssuePromptDismissed: 'hud.performanceIssuePromptDismissed',
   loginMusicMuted: 'hud.loginMusicMuted',
   askBeforeLeaving: 'hud.askBeforeLeaving'
 } as const

@@ -1086,3 +1086,19 @@ module.exports.getTextureOptimizationStream = async function() {
 
   return streamGenerator();
 }
+
+// each freeze or sustained low frame rate the engine detects while the player is in world
+// type PerformanceIssue = { type: 'freeze', seconds: number } | { type: 'lowFrameRate', fps: number }
+module.exports.getPerformanceIssueStream = async function() {
+  const rid = await Deno.core.ops.op_get_performance_issue_stream();
+
+  async function* streamGenerator() {
+    while (true) {
+      const next = await Deno.core.ops.op_read_performance_issue_stream(rid);
+      if (next === null) break;
+      yield next;
+    }
+  }
+
+  return streamGenerator();
+}

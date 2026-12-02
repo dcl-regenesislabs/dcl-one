@@ -348,7 +348,8 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   room and media connections, and exercise supported controls. Availability depends
   on the build, platform and preview mode. `/performance_state` reports the effective
   frame-rate target and session override, the sampling status, the latest 15 s performance
-  snapshot and the frame-time breakdown independently of the panel; `/debug_memory`, and in a
+  snapshot and the frame-time breakdown independently of the panel; `/simulate_freeze` feeds the
+  performance issue detector a 2.5 s frame, so the HUD offers its freeze report; `/debug_memory`, and in a
   `performance-profiler` build `/render_state` and `/profile_top`, the rest
   ([profiling](../docs/guidelines/profiling.md)). On the web, `/scene_loop_state` reports the
   scene loop's scheduling (mode, the last loop's deadline source and budget, the frame tail's

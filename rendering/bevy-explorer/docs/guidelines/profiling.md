@@ -151,6 +151,13 @@ While sampling, a frame of a second or more, or a completed sample whose mean fr
 bottleneck. One per sample. A warning is not a benchmark exception; an e2e run greps its log for
 `[perf]` to catch a regression.
 
+The HUD offers the player to report the same two issues, measured over a shorter window: one
+sampled frame of a second or more, or 10 s of sampled frames whose mean frame
+rate is under 15 FPS (`src/perf/performance_issue_prompt.rs`). Frames outside sampling discard the
+window. The offer is a toast with **Report** and "Don't show this again"; it is not shown while a
+popup is open or on an unattended run. **Simulate a freeze** in the Performance section
+(`/simulate_freeze`) feeds the detector a 2.5 s frame.
+
 ## Tracy
 
 For a timeline of every span, run a build with the `tracy` feature, which adds Tracy's wire layer

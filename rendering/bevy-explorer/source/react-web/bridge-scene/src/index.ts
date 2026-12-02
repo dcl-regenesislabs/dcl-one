@@ -17,6 +17,7 @@ import { registerConnectivity } from './domains/connectivity'
 import { registerSkyTime } from './domains/skyTime'
 import { registerAnalytics } from './domains/analytics'
 import { registerTextureOptimization } from './domains/textureOptimization'
+import { registerPerformanceIssue } from './domains/performanceIssue'
 import { registerProfile } from './domains/profile'
 import { registerFriends } from './domains/friends'
 import { registerChat } from './domains/chat'
@@ -70,6 +71,7 @@ export function main(): void {
     registerSkyTime(ctx)
     registerAnalytics(ctx)
     registerTextureOptimization(ctx)
+    registerPerformanceIssue(ctx)
     registerProfile(ctx)
     registerFriends(ctx)
     registerChat(ctx, avatarModifiers)

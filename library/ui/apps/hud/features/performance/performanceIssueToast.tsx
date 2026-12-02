@@ -1,0 +1,42 @@
+// The offer to report a freeze or a sustained low frame rate the engine detected
+// (src/perf/performance_issue_prompt.rs). A toast, not a popup: it takes no focus and never stands
+// between the player and the world. A later issue replaces the one shown. "Don't show this again"
+// is stored as it is ticked, so every way the toast goes away keeps the choice.
+
+import type { PerformanceIssue } from '@explorer-core/engine/generated'
+import { getPref, PREF, setPref } from '@explorer-core/lib/prefs'
+import { CheckboxLabel } from '@dcl/one-ui'
+import { showToast } from '../../design'
+import styles from './performanceIssueToast.module.css'
+
+export const PERFORMANCE_ISSUE_TOAST_KEY = 'performance-issue'
+
+/** What the engine measured, in the player's words. */
+export function describePerformanceIssue(issue: PerformanceIssue): string {
+  return issue.type === 'freeze'
+    ? `The client froze for ${issue.seconds.toFixed(1)} seconds.`
+    : `The frame rate averaged ${issue.fps.toFixed(0)} FPS.`
+}
+
+/** Offers the report unless the player opted out or a popup holds the screen. */
+export function offerPerformanceIssueReport(issue: PerformanceIssue, options: { popupOpen: boolean; report: () => void }): void {
+  if (options.popupOpen || getPref(PREF.performanceIssuePromptDismissed) === '1') return
+  showToast(
+    <div className={styles.content}>
+      <strong>Performance issue detected</strong>
+      <span>We noticed a drop in performance while you were exploring. Would you like to send us a report to help improve the experience?</span>
+      <span className={styles.detail}>{describePerformanceIssue(issue)}</span>
+      <CheckboxLabel
+        appearance="hud"
+        label="Don't show this again"
+        onCheckedChange={(checked) => setPref(PREF.performanceIssuePromptDismissed, checked ? '1' : '0')}
+      />
+    </div>,
+    {
+      key: PERFORMANCE_ISSUE_TOAST_KEY,
+      duration: null,
+      dismissible: true,
+      action: { label: 'Report', ariaLabel: 'Report the performance issue', onClick: options.report }
+    }
+  )
+}

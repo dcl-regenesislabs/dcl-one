@@ -16,6 +16,7 @@ import type {
   OutfitData,
   OutfitSlotData,
   OutfitsData,
+  PerformanceIssue,
   PlatformBanNotice,
   PortableInfo,
   ReactionData,
@@ -375,6 +376,13 @@ export interface SceneLoadingMessage {
  *  socket (re)connected (library/ui/apps/hud/features/preview/textureOptimizationToast.ts). */
 export interface TextureOptimizationMessage extends TextureOptimizationStatus {
   kind: 'textureOptimization'
+}
+
+/** A freeze or sustained low frame rate the engine detected while the player was in world; the
+ *  HUD offers to report it (library/ui/apps/hud/features/performance/performanceIssueToast.tsx). */
+export interface PerformanceIssueMessage {
+  kind: 'performanceIssue'
+  issue: PerformanceIssue
 }
 
 /** Mirrors SystemApi ChatMessageDefinition (sender_address → sender). */
@@ -2820,6 +2828,7 @@ export type SceneToPage =
   | LoginCodeMessage
   | SceneLoadingMessage
   | TextureOptimizationMessage
+  | PerformanceIssueMessage
   | ChatRelayMessage
   | ChatReactionMessage
   | ReactionMessage

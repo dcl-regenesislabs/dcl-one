@@ -111,6 +111,11 @@ scenario('the debug panel shows live plugin data and can play an avatar emote', 
     await explorer.hud.click(button('Use configured FPS'))
     await explorer.hud.wait(button('Limit to 30 FPS'))
     assert.equal((await explorer.json<{ overrideFps: number | null }>('/performance_state')).overrideFps, null)
+    // the freeze report offer, fed by the engine's detector (/simulate_freeze)
+    await explorer.hud.click(button('Simulate a freeze'))
+    await explorer.hud.wait(button('Report the performance issue'), { timeoutMs: 10_000 })
+    await explorer.hud.click(button('Dismiss'))
+    await explorer.hud.wait(button('Report the performance issue'), { state: 'hidden' })
     if (profilerBuild) {
       await expand('Profiler')
       await explorer.hud.click(button('Enable profiler'))

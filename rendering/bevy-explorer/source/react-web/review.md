@@ -643,6 +643,26 @@ preview socket; the engine relays it (`textureOptimization`, from `getTextureOpt
   through the session),
   `src/test/bridgeTextureOptimization.test.ts` (the relay).
 
+## Performance issue report offer
+
+The engine detects a freeze (one sampled frame of 1 s or more) or a low frame rate (10 s of sampled
+frames under 15 FPS) and relays it (`performanceIssue`, from `getPerformanceIssueStream`,
+`bridge-scene/src/domains/performanceIssue.ts`); the shared HUD's
+`library/ui/apps/hud/features/performance/performanceIssueToast.tsx` offers to report it. Expectations:
+
+- One persistent toast under its own key: title, the request to report, what was measured ("The
+  client froze for 2.5 seconds.", "The frame rate averaged 9 FPS."), "Don't show this again", Dismiss
+  and **Report** (accessible name "Report the performance issue"). A later issue replaces it.
+- **Report** opens the bug report entry: the help page on the web, the engine's `support` action on
+  the native HUD.
+- Nothing while a popup is open, on an unattended run, or once "Don't show this again" is ticked
+  (`hud.performanceIssuePromptDismissed`).
+- **Simulate a freeze** in the debug panel's Performance section (`/simulate_freeze`) shows it in a
+  running client.
+- Tests: `library/ui/apps/hud/test/performanceIssueToast.test.tsx` (copy, Report, replacement, the
+  popup and opt-out gates), `src/test/bridgePerformanceIssue.test.ts` (the relay), the detector's
+  unit tests in `src/perf/performance_issue_prompt.rs` and the debug-panel e2e scenario.
+
 ## Rewards
 
 A reward's two notifications, on every host. Expectations:

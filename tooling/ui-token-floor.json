@@ -423,6 +423,10 @@
     "primitives": 0,
     "tokens": 14
   },
+  "apps/sites/src/features/shop/detail/components/legacyorderbuy.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
   "apps/sites/src/features/shop/detail/itemdetail.css": {
     "primitives": 0,
     "tokens": 5
@@ -434,6 +438,10 @@
   "apps/sites/src/features/shop/discovery/components/rail.css": {
     "primitives": 0,
     "tokens": 3
+  },
+  "apps/sites/src/features/shop/discovery/pages/items.css": {
+    "primitives": 0,
+    "tokens": 1
   },
   "apps/sites/src/features/shop/discovery/pages/overview.css": {
     "primitives": 0,
@@ -462,6 +470,10 @@
   "apps/sites/src/features/shop/market/market.css": {
     "primitives": 0,
     "tokens": 36
+  },
+  "apps/sites/src/features/shop/names/namecard.css": {
+    "primitives": 1,
+    "tokens": 0
   },
   "apps/sites/src/features/shop/names/names.css": {
     "primitives": 0,

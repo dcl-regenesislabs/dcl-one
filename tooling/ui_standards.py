@@ -390,9 +390,9 @@ SHARED_IMPORT_KEPT = frozenset(
     (f'apps/sites/src/features/shop/discovery/components/{name}', LAZY_ANIMATED_BACKGROUND)
     for name in ('LivePromo.tsx', 'LivePromo.test.tsx')
 ) | {
-    ('apps/ui3/src/shop/detail/components/ItemPreview.tsx', SHOP_PREVIEW_ENTRY),
-    ('apps/ui3/src/shop/detail/components/AvatarStage.tsx', SHOP_PREVIEW_ENTRY),
-    ('apps/ui3/src/shop/detail/components/AvatarStage.test.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/sites/src/features/shop/detail/components/ItemPreview.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/sites/src/features/shop/detail/components/AvatarStage.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/sites/src/features/shop/detail/components/AvatarStage.test.tsx', SHOP_PREVIEW_ENTRY),
     ('apps/sites/src/features/shop/discovery/components/LivePromo.tsx', SHOP_PREVIEW_ENTRY),
     ('apps/creator-hub/packages/inspector/src/components/ui/Tooltip.ts',
      '@dcl/one-ui/components/Tooltip/Tooltip'),

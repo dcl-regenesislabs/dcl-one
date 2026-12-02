@@ -18438,8 +18438,11 @@ CREATE TABLE shop.trade_listing_legs (
 CREATE INDEX trade_listing_legs_kind_created ON shop.trade_listing_legs (network_key, type, created_at DESC);
 -- One token's listings (v1/nfts) and the drain's NFT-key mapping.
 CREATE INDEX trade_listing_legs_token ON shop.trade_listing_legs (network_key, contract_address_sent, token_num);
--- One item's listings.
-CREATE INDEX trade_listing_legs_item ON shop.trade_listing_legs (network_key, contract_address_sent, item_id);
+-- The readers' per-row lookups, as they spell them (`lower(u.network)`): one
+-- token's listings (v1/nfts' lateral, the orders' candidate legs) and one
+-- item's (the items lateral). The network_key indexes don't serve them.
+CREATE INDEX trade_listing_legs_read_token ON shop.trade_listing_legs (lower(network), contract_address_sent, token_id);
+CREATE INDEX trade_listing_legs_read_item ON shop.trade_listing_legs (lower(network), contract_address_sent, item_id);
 -- A journaled asset's earlier legs (the drain's and the readers' mapping).
 CREATE INDEX trade_listing_legs_sent_asset ON shop.trade_listing_legs (network_key, sent_asset_id);
 CREATE INDEX trade_listing_legs_received_asset ON shop.trade_listing_legs (network_key, received_asset_id);

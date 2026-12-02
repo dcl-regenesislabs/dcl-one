@@ -193,8 +193,10 @@ pub struct NodeConfig {
 
     /// Hold a Postgres session advisory lock per fleet-wide job, so several
     /// processes on one database run each of them in one process at a time
-    /// (`jobs::Leases`). Off, they run unconditionally: a node that never
-    /// runs a second process.
+    /// (`jobs::Leases`). The locks belong to one backend: `DATABASE_URL` must
+    /// be a direct connection or a pooler in session mode, never transaction
+    /// mode. Off, they run unconditionally: a node that never runs a second
+    /// process.
     #[arg(long, env = "JOB_LEASES_ENABLED", default_value_t = true, action = clap::ArgAction::Set)]
     pub job_leases_enabled: bool,
 
@@ -202,6 +204,20 @@ pub struct NodeConfig {
     /// cluster must not share it.
     #[arg(long, env = "JOB_LEASE_NAMESPACE", default_value = "catalyst")]
     pub job_lease_namespace: String,
+
+    /// How often the lease session is checked, in milliseconds (at least
+    /// 3000). A check that fails or takes longer loses every lease of this
+    /// process, so this bounds how long a process that lost its session keeps
+    /// believing it holds a lease. `catalyst pulse` reads the same variable
+    /// for its generation lease.
+    #[arg(long, env = "JOB_LEASE_KEEPALIVE_MS", default_value_t = 5000)]
+    pub job_lease_keepalive_ms: u64,
+
+    /// How often a standby job asks for its lease again, in milliseconds (at
+    /// least `JOB_LEASE_KEEPALIVE_MS`), plus up to a quarter of jitter: the
+    /// longest a fleet-wide job waits for a new runner after its holder ends.
+    #[arg(long, env = "JOB_LEASE_POLL_MS", default_value_t = 15000)]
+    pub job_lease_poll_ms: u64,
 
     /// Run every periodic job's first pass at startup, without jitter or a
     /// first interval. For tests that must see each job's first pass (and
@@ -344,6 +360,9 @@ mod tests {
                 "PG_POOL_SIZE={pg} SYNC_PG_POOL_SIZE={sync}"
             );
         }
+        assert_eq!(cli.node.job_lease_namespace, "catalyst");
+        assert_eq!(cli.node.job_lease_keepalive_ms, 5000);
+        assert_eq!(cli.node.job_lease_poll_ms, 15000);
         assert_eq!(cli.node.eth_network, "mainnet");
         assert_eq!(cli.node.request_timeout_secs, 60);
         assert!(cli.node.public_url.is_none());

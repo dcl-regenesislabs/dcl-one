@@ -120,7 +120,12 @@ the repository structure checks. Comms links no Explore code: it reads Explore's
 ## Deployment generation ownership
 
 The root `pulse_generation` module owns one existing `jobs::Leases` PostgreSQL
-session lease per deployment audience. On that exact held session it allocates from
+session lease per deployment audience. The lease is taken in `JOB_LEASE_NAMESPACE`
+(default `catalyst`), which `catalyst pulse` reads from its environment with
+`JOB_LEASE_KEEPALIVE_MS` and `JOB_LEASE_POLL_MS`. Two Pulse processes exclude
+each other only under the same namespace: changing it stops every Pulse process
+of the deployment before one starts under the new value, and the epoch row alone
+orders two that overlap. On that exact held session it allocates from
 `social.archipelago_v4_connection_epoch` and commits a fresh UUID/epoch binding in
 `social.pulse_authority_generation` before starting Pulse. The row contains only
 `deployment_audience`, `epoch`, `source_incarnation` and a naive UTC `updated_at`;

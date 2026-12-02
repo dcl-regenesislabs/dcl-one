@@ -243,7 +243,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     if !config.node.fleet_jobs_enabled {
         tracing::info!("FLEET_JOBS_ENABLED=false: fleet jobs stand down in this process");
     }
-    let jobs = Arc::new(crate::settings::jobs_from_config(&config, &pool));
+    let jobs = Arc::new(crate::settings::jobs_from_config(&config, &pool)?);
     ops::admin::fleet_jobs::spawn(&jobs, pool.clone());
     content::operator_control::spawn_cache_refresh(&jobs, content.clone());
     // Every process mirrors the sync leader's state from the database into its
@@ -1583,6 +1583,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             snapshot_gen,
         },
     );
+    jobs.verify_lease_names().await?;
     run_http(addr, app, connector_lifecycle, &jobs).await
 }
 

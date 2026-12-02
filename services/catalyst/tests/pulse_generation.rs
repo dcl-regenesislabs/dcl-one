@@ -914,3 +914,72 @@ async fn current_view_retains_exact_predecessor_until_reseed_and_reclaims_absent
     drop((first, current, fence));
     db.teardown().await;
 }
+
+/// Two deployments on one database with the same audience hold different
+/// locks, as their fleet jobs do; within one namespace the lease is exclusive.
+#[tokio::test]
+async fn generation_lease_is_taken_in_the_deployment_lease_namespace() {
+    gate::required_database_in_ci();
+    let Some(db) = db::scratch_database().await else {
+        return;
+    };
+    let settings = |namespace: &str| catalyst::jobs::LeaseSettings {
+        namespace: namespace.into(),
+        ..Default::default()
+    };
+    let acquire = |namespace: &'static str| {
+        catalyst::pulse_generation::HeldPulseGeneration::acquire_with(
+            db.pool.clone(),
+            "namespace-test".into(),
+            settings(namespace),
+        )
+    };
+    let blue = acquire("blue").await.unwrap();
+    assert!(acquire("blue").await.is_err(), "one holder in a namespace");
+    let green = acquire("green").await.unwrap();
+    assert!(
+        green.binding().epoch > blue.binding().epoch,
+        "the row's epoch still orders the two"
+    );
+    blue.close().await;
+    green.close().await;
+}
+
+#[test]
+fn pulse_reads_the_lease_settings_of_the_deployment_from_its_environment() {
+    use catalyst::pulse_generation::lease_settings;
+    let env = |pairs: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        }
+    };
+    let defaults = lease_settings(env(&[])).unwrap();
+    assert_eq!(defaults.namespace, "catalyst");
+    assert_eq!(defaults.keepalive, std::time::Duration::from_secs(5));
+    assert_eq!(defaults.poll, std::time::Duration::from_secs(15));
+    let blank = lease_settings(env(&[
+        ("JOB_LEASE_NAMESPACE", " "),
+        ("JOB_LEASE_POLL_MS", ""),
+    ]));
+    assert_eq!(blank.unwrap().namespace, "catalyst");
+    let set = lease_settings(env(&[
+        ("JOB_LEASE_NAMESPACE", "blue"),
+        ("JOB_LEASE_KEEPALIVE_MS", "3000"),
+        ("JOB_LEASE_POLL_MS", "6000"),
+    ]))
+    .unwrap();
+    assert_eq!(set.namespace, "blue");
+    assert_eq!(set.keepalive, std::time::Duration::from_secs(3));
+    assert_eq!(set.poll, std::time::Duration::from_secs(6));
+    for refused in [
+        &[("JOB_LEASE_KEEPALIVE_MS", "500")][..],
+        &[("JOB_LEASE_KEEPALIVE_MS", "fast")][..],
+        &[("JOB_LEASE_POLL_MS", "1000")][..],
+    ] {
+        let refused: &'static [(&str, &str)] = refused;
+        assert!(lease_settings(env(refused)).is_err(), "{refused:?}");
+    }
+}

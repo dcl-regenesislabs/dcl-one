@@ -11,6 +11,12 @@ const LEASES: GaugeFamily<0> = GaugeFamily::new(
     None,
     &[],
 );
+const SESSION_FAULTS: CounterFamily<1> = CounterFamily::new(
+    "dcl_job_lease_session_faults_total",
+    "Times the lease session was found on another backend or without a lock it took.",
+    None,
+    &["reason"],
+);
 const RUNS: CounterFamily<2> = CounterFamily::new(
     "dcl_job_runs_total",
     "Periodic job passes by outcome.",
@@ -39,11 +45,17 @@ const SUCCESS: GaugeFamily<1> = GaugeFamily::new(
 
 pub const FAMILIES: &[Descriptor] = &[
     LEASES.descriptor,
+    SESSION_FAULTS.descriptor,
     RUNS.descriptor,
     DURATION.descriptor,
     ACTIVE.descriptor,
     SUCCESS.descriptor,
 ];
+
+/// `reason`: `backend_changed` or `lock_missing`.
+pub(super) fn session_fault(reason: &'static str) {
+    SESSION_FAULTS.handle([reason]).increment(1);
+}
 
 /// Stored with the acquisition so release, session loss and shutdown all update the gauge.
 pub(super) struct HeldLease(Gauge);

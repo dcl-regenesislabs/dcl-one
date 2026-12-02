@@ -1,0 +1,276 @@
+//! The log level of each category, composed over the startup filter into one `EnvFilter`
+//! directive string.
+
+use std::collections::BTreeMap;
+
+use tracing::level_filters::LevelFilter;
+
+/// A category's name, its debug panel label and the target prefixes it covers. Filter
+/// directives match a target by string prefix, and the longest matching prefix wins.
+pub(super) const CATEGORIES: &[(&str, &str, &[&str])] = &[
+    ("engine", "Engine", &["bevy", "wgpu", "naga"]),
+    ("explorer", "Explorer", &["webgpu_build", "decentra_bevy"]),
+    (
+        "scene",
+        "Scenes",
+        &["scene_runner", "dcl", "restricted_actions"],
+    ),
+    ("assets", "Assets", &["ipfs", "scene_material", "imposters"]),
+    ("avatar", "Avatars", &["avatar", "collectibles"]),
+    ("comms", "Comms", &["comms", "livekit", "social"]),
+    (
+        "media",
+        "Media",
+        &["av", "media", "symphonia", "kira", "bevy_kira_audio"],
+    ),
+    (
+        "ui",
+        "UI",
+        &["system_ui", "ui_core", "system_bridge", "world_ui"],
+    ),
+    ("input", "Input", &["input_manager", "user_input"]),
+    ("wallet", "Wallet", &["wallet"]),
+];
+
+/// The level of targets no directive names.
+pub(super) const DEFAULT_CATEGORY: &str = "default";
+
+/// The level a filter without a bare level gives unnamed targets (`EnvFilter`'s).
+const UNNAMED_TARGET_LEVEL: LevelFilter = LevelFilter::ERROR;
+
+/// The startup filter, split into its bare level and its target directives in order.
+/// Anything that is not `target=level` (a span or field directive) is kept verbatim.
+#[derive(Debug, Clone)]
+pub(super) struct Directives {
+    default: Option<String>,
+    targets: Vec<(String, String)>,
+}
+
+impl Directives {
+    pub(super) fn parse(filter: &str) -> Self {
+        let mut directives = Self {
+            default: None,
+            targets: Vec::new(),
+        };
+        for directive in filter.split(',').map(str::trim).filter(|d| !d.is_empty()) {
+            match directive.rsplit_once('=') {
+                Some((target, level)) if !target.contains(['[', '{']) => {
+                    directives.insert(target, level)
+                }
+                Some(_) => directives.insert(directive, ""),
+                None if directive.parse::<LevelFilter>().is_ok() => {
+                    directives.default = Some(directive.to_owned())
+                }
+                None => directives.insert(directive, ""),
+            }
+        }
+        directives
+    }
+
+    /// A later directive for the same target replaces the earlier one.
+    fn insert(&mut self, target: &str, level: &str) {
+        self.targets.retain(|(t, _)| t != target);
+        self.targets.push((target.to_owned(), level.to_owned()));
+    }
+
+    /// The level the filter gives `target`: its longest matching directive's, or the bare
+    /// level's.
+    fn level_of(&self, target: &str) -> String {
+        self.targets
+            .iter()
+            .filter(|(t, level)| !level.is_empty() && target.starts_with(t.as_str()))
+            .max_by_key(|(t, _)| t.len())
+            .map(|(_, level)| level.clone())
+            .or_else(|| self.default.clone())
+            .unwrap_or_else(|| UNNAMED_TARGET_LEVEL.to_string())
+    }
+
+    fn compose(&self) -> String {
+        self.default
+            .iter()
+            .cloned()
+            .chain(self.targets.iter().map(|(target, level)| {
+                if level.is_empty() {
+                    target.clone()
+                } else {
+                    format!("{target}={level}")
+                }
+            }))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
+/// The startup filter and the categories set since. An unset category keeps what the startup
+/// filter gives its targets.
+#[derive(Debug)]
+pub(super) struct LevelMatrix {
+    startup: Directives,
+    default: Option<LevelFilter>,
+    categories: BTreeMap<&'static str, LevelFilter>,
+}
+
+impl LevelMatrix {
+    pub(super) fn new(startup_filter: &str) -> Self {
+        Self {
+            startup: Directives::parse(startup_filter),
+            default: None,
+            categories: BTreeMap::new(),
+        }
+    }
+
+    /// Sets a category's level, or with `None` returns it to the startup filter's. Refuses an
+    /// unknown category.
+    pub(super) fn set(&mut self, category: &str, level: Option<LevelFilter>) -> Result<(), String> {
+        if category == DEFAULT_CATEGORY {
+            self.default = level;
+            return Ok(());
+        }
+        let Some((name, _, _)) = CATEGORIES.iter().find(|(name, _, _)| *name == category) else {
+            return Err(format!(
+                "unknown category `{category}`: use {DEFAULT_CATEGORY} or {}",
+                CATEGORIES
+                    .iter()
+                    .map(|(name, _, _)| *name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        };
+        match level {
+            Some(level) => self.categories.insert(*name, level),
+            None => self.categories.remove(*name),
+        };
+        Ok(())
+    }
+
+    /// The category's level, `None` while it follows the startup filter.
+    pub(super) fn level(&self, category: &str) -> Option<LevelFilter> {
+        if category == DEFAULT_CATEGORY {
+            self.default
+        } else {
+            self.categories.get(category).copied()
+        }
+    }
+
+    /// The `EnvFilter` directives: the startup filter, without its directives inside a set
+    /// category, then each set category's prefixes at its level.
+    pub(super) fn filter(&self) -> String {
+        let set: Vec<(&str, LevelFilter)> = CATEGORIES
+            .iter()
+            .filter_map(|(name, _, prefixes)| {
+                let level = self.categories.get(name)?;
+                Some(prefixes.iter().map(move |prefix| (*prefix, *level)))
+            })
+            .flatten()
+            .collect();
+        // the category prefix a target falls under, the longest one
+        let owner = |target: &str| {
+            CATEGORIES
+                .iter()
+                .flat_map(|(_, _, prefixes)| prefixes.iter())
+                .filter(|prefix| target.starts_with(**prefix))
+                .max_by_key(|prefix| prefix.len())
+                .copied()
+        };
+        let is_set = |prefix: &str| set.iter().any(|(p, _)| *p == prefix);
+
+        let mut directives = self.startup.clone();
+        if let Some(level) = self.default {
+            directives.default = Some(level.to_string());
+        }
+        directives
+            .targets
+            .retain(|(target, _)| !owner(target).is_some_and(is_set));
+        // an unset category's prefix that extends a set one (`avatar` under `av`) keeps the
+        // startup level rather than the shorter prefix's
+        for (_, _, prefixes) in CATEGORIES {
+            for prefix in prefixes.iter().filter(|prefix| !is_set(prefix)) {
+                let shadowed = set
+                    .iter()
+                    .any(|(p, _)| prefix.len() > p.len() && prefix.starts_with(p));
+                if shadowed
+                    && !directives
+                        .targets
+                        .iter()
+                        .any(|(t, _)| t.as_str() == *prefix)
+                {
+                    let level = self.startup.level_of(prefix);
+                    directives.insert(prefix, &level);
+                }
+            }
+        }
+        for (prefix, level) in set {
+            directives.insert(prefix, &level.to_string());
+        }
+        directives.compose()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unset_matrix_is_the_startup_filter() {
+        let matrix = LevelMatrix::new("info,wgpu=error,naga=error");
+        assert_eq!(matrix.filter(), "info,wgpu=error,naga=error");
+    }
+
+    #[test]
+    fn a_set_category_replaces_the_startup_directives_under_it() {
+        let mut matrix = LevelMatrix::new("info,wgpu=error,bevy_animation=error,matrix=error");
+        matrix.set("engine", Some(LevelFilter::DEBUG)).unwrap();
+        assert_eq!(
+            matrix.filter(),
+            "info,matrix=error,bevy_kira_audio=info,bevy=debug,wgpu=debug,naga=debug"
+        );
+    }
+
+    #[test]
+    fn resetting_a_category_restores_the_startup_filter() {
+        let mut matrix = LevelMatrix::new("info,wgpu=error");
+        matrix.set("engine", Some(LevelFilter::TRACE)).unwrap();
+        matrix.set("engine", None).unwrap();
+        assert_eq!(matrix.filter(), "info,wgpu=error");
+        assert_eq!(matrix.level("engine"), None);
+    }
+
+    #[test]
+    fn the_default_category_sets_the_bare_level() {
+        let mut matrix = LevelMatrix::new("info,symphonia=warn");
+        matrix
+            .set(DEFAULT_CATEGORY, Some(LevelFilter::WARN))
+            .unwrap();
+        assert_eq!(matrix.filter(), "warn,symphonia=warn");
+        assert_eq!(matrix.level(DEFAULT_CATEGORY), Some(LevelFilter::WARN));
+    }
+
+    #[test]
+    fn a_longer_prefix_of_an_unset_category_keeps_its_startup_level() {
+        let mut matrix = LevelMatrix::new("info");
+        matrix.set("media", Some(LevelFilter::TRACE)).unwrap();
+        let filter = matrix.filter();
+        assert!(filter.contains("avatar=info"), "{filter}");
+        assert!(filter.contains("av=trace"), "{filter}");
+    }
+
+    #[test]
+    fn a_filter_without_a_bare_level_leaves_unnamed_targets_at_error() {
+        let mut matrix = LevelMatrix::new("scene_runner=debug");
+        matrix.set("media", Some(LevelFilter::INFO)).unwrap();
+        assert!(matrix.filter().contains("avatar=error"));
+    }
+
+    #[test]
+    fn span_directives_are_kept_verbatim() {
+        let matrix = LevelMatrix::new("info,comms[connect{realm=x}]=debug");
+        assert_eq!(matrix.filter(), "info,comms[connect{realm=x}]=debug");
+    }
+
+    #[test]
+    fn an_unknown_category_is_refused() {
+        let mut matrix = LevelMatrix::new("info");
+        assert!(matrix.set("nope", Some(LevelFilter::INFO)).is_err());
+        assert_eq!(matrix.filter(), "info");
+    }
+}

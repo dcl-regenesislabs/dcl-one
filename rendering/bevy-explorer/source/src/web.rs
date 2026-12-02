@@ -1,6 +1,6 @@
 use bevy::{
     asset::WasmLoaderHandle,
-    log::{BoxedLayer, Level, LogPlugin},
+    log::BoxedLayer,
     prelude::*,
     render::{render_resource::PipelineCompilationHandler, renderer::RenderDevice},
     tasks::BoxedFuture,
@@ -586,7 +586,7 @@ pub fn engine_run(options: JsValue) -> Result<(), JsValue> {
         .map_err(|e| JsValue::from_str(&format!("engine_run: {e}")))?;
     init_runtime();
 
-    let default_filter = "symphonia=warn";
+    let default_filter = "info,symphonia=warn";
     let filter = match std::option_env!("RUST_LOG") {
         Some(env) if !env.is_empty() => format!("{default_filter},{env}"),
         _ => default_filter.to_string(),
@@ -602,10 +602,9 @@ pub fn engine_run(options: JsValue) -> Result<(), JsValue> {
             console_hook(info);
         }));
     }
-    let decentraland_app = DecentralandApp::new(LogPlugin {
-        level: Level::INFO,
+    let decentraland_app = DecentralandApp::new(crate::logging::Logging {
         filter,
-        custom_layer: |_| {
+        record_layer: |_| {
             // the benchmark log when the page streams it
             let benchmark_log = perf_output::stream::log_sink().map(PerfLogLayer::new);
             // and in a `performance-profiler` build the scope profiler's layer

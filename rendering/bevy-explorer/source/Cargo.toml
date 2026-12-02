@@ -44,8 +44,8 @@ gen-tests = []
 # diagnostics. They cost every frame even while the profiler records nothing, so release builds
 # leave the feature out: `--features performance-profiler` natively, `build-web.py
 # --performance-profiler` or `WASM_FEATURES=livekit,social,performance-profiler just wasm` on the web.
-performance-profiler = ["bevy/trace"]
-tracy = ["performance-profiler", "bevy/trace_tracy"]
+performance-profiler = ["bevy/trace", "dep:tracing-error"]
+tracy = ["performance-profiler", "bevy/trace_tracy", "dep:tracing-tracy"]
 inspect = ["dcl_deno/inspect", "system_ui/inspect"]
 hot_reload = ["bevy/file_watcher", "bevy/embedded_watcher", "ipfs/hot_reload"]
 livekit = ["comms/livekit", "system_ui/livekit", "ban_block/livekit"]
@@ -491,6 +491,9 @@ chrono = { workspace = true }
 # tracing = { version = "0.1", features = ["release_max_level_info"] }
 tracing = { version = "0.1" }
 tracing-appender = "0.2.3"
+tracing-log = "0.2.0"
+tracing-error = { version = "0.2.0", optional = true }
+tracing-tracy = { version = "0.11.4", optional = true }
 log-panics = { workspace = true }
 libc = { workspace = true }
 
@@ -535,6 +538,7 @@ uuid = { workspace = true, features = ["js"] }
 dcl_wasm = { workspace = true }
 console_error_panic_hook = "0.1.7"
 log = "0.4"
+tracing-wasm = "0.2.1"
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true }

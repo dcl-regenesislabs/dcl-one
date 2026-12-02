@@ -733,7 +733,12 @@ of the contract.
   first, tick "preserve log" on Console and Network and "show timestamps", then type the URL.
   Attached late, the console holds only the last ~1500 lines. The Chrome extension sees only
   the top frame, never the engine.
-- **The log level is compiled in on wasm.** `RUST_LOG="ipfs=debug,scene_runner=info"
+- **Change log levels while the client runs.** `/log_level <category> <level>` sets one
+  category (`/log_levels` lists them, with the effective filter) and `startup` returns it to
+  the startup filter; the debug panel's Log levels section binds the same commands. The console
+  and session log hide a message they showed in the last 5 s (`/log_debounce <seconds>`, 0 shows
+  every repeat); the benchmark log keeps every line.
+- **The startup filter is compiled in on wasm.** `RUST_LOG="ipfs=debug,scene_runner=info"
   wasm-pack build ...`. Natively `RUST_LOG` replaces the whole filter, so prefix `info,` or
   the scene runner's info lines vanish.
 - **Regression hunts start with the dependency bumps.** Diff `package.json`, both lockfiles

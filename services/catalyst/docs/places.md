@@ -2,6 +2,10 @@
 
 The places routes answer the old places service (`decentraland/places@e660fbc2`) for the Explorer and its website; `tests/fixtures/explore_parity/README.md` describes the fixtures that pin them. This page covers what a node operator configures or runs for them.
 
+## Places derived from scene deployments
+
+A Genesis City place this node derives from scene deployments differs from the old places service in two fields, an accepted difference: the old service takes `creator_address` from the creator the scene's `scene.json` names (else the entity metadata's `creator`) and `owner` from `metadata.owner`, while a derived place serves the signed deployer as both, so scene-authored metadata never claims another wallet's identity for curation. The derived document keeps those scene-authored values as `metadata_creator` and `metadata_owner`. The `creator_address` filter of `/api/places`, `/api/map/places` and `/api/destinations` matches the row's `creator_address` or its `metadata_creator`, case-insensitively, so a derived place answers to its deployer and to the creator its `scene.json` names. A mirrored place has no `metadata_creator`, so the filter matches its `creator_address` alone. Two indexes, `place_creator_idx` and `place_metadata_creator_idx`, serve the filter.
+
 ## Like rates
 
 A place or world carries `likes`, `dislikes`, `like_rate` and `like_score` (the Wilson lower bound over the voters whose activity reaches 100). The mirror brings the old places service's aggregates, not its voters. A vote on this node is a fact in `explore.user_likes` with the wallet's voting power at vote time (asked of the Snapshot score API `SNAPSHOT_SCORE_URL` names; unset, every vote carries 0 and none qualifies), and the served rate is computed over the old service's qualified votes reconstructed from the mirrored aggregates plus this node's; it is stored on `explore.place_interaction_counts` once a local vote qualifies. In that reconstruction a wallet that voted there and here counts twice.

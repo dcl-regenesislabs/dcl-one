@@ -411,8 +411,14 @@ pub(super) fn build_where_from(
         binds.push(Bind::TextArray(f.categories.clone()));
         idx += 1;
     }
+    // The row's creator, or on a place derived from content the creator its
+    // scene.json names (`metadata_creator`, absent on mirrored rows): a
+    // derived place keeps its deployer as `creator_address`. A BitmapOr over
+    // `place_creator_idx` and `place_metadata_creator_idx` serves it.
     if let Some(addr) = &f.creator_address {
-        clauses.push(format!("LOWER(creator_address) = ${idx}"));
+        clauses.push(format!(
+            "(LOWER(creator_address) = ${idx} OR LOWER(raw->>'metadata_creator') = ${idx})"
+        ));
         binds.push(Bind::Text(addr.to_lowercase()));
         idx += 1;
     }
@@ -1210,7 +1216,11 @@ mod tests {
             ..Default::default()
         };
         let (where_clause, binds) = build_where(&f, false);
-        assert!(where_clause.contains("LOWER(creator_address) ="));
+        assert!(
+            where_clause
+                .contains("(LOWER(creator_address) = $1 OR LOWER(raw->>'metadata_creator') = $1)"),
+            "{where_clause}"
+        );
         match binds.last().unwrap() {
             Bind::Text(s) => assert_eq!(s, "0xabc"),
             _ => panic!("expected creator text bind"),

@@ -1030,6 +1030,102 @@ mod tests {
         apply_scene_file(&mut place, &json!({}), &metadata);
         assert_eq!(place.creator_address.as_deref(), Some("0xdeployer"));
         assert_eq!(place.raw["sdk"], "6");
+        assert_eq!(place.raw["metadata_creator"], Value::Null);
+        // A scene.json without a creator falls back to the entity metadata's.
+        metadata["v"]["creator"] = json!("0xMETA");
+        apply_scene_file(&mut place, &json!({ "creator": "" }), &metadata);
+        assert_eq!(place.raw["metadata_creator"], "0xMETA");
+        assert_eq!(place.creator_address.as_deref(), Some("0xdeployer"));
+    }
+
+    #[tokio::test]
+    async fn creator_filters_match_the_deployer_or_the_scene_json_creator() {
+        use axum::body::{Body, to_bytes};
+        use tower::ServiceExt;
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            return;
+        };
+        let deployer = "0x00000000000000000000000000000000000d0001";
+        let author = "0x00000000000000000000000000000000000C0001";
+        let mirrored = "0x00000000000000000000000000000000000b0001";
+        let stranger = "0x00000000000000000000000000000000000e0001";
+        let mut meta = wrapped();
+        meta["v"]["scene"]["base"] = json!("-149,77");
+        meta["v"]["scene"]["parcels"] = json!(["-149,77"]);
+        let mut derived = derive(deployer, &[], None, &meta, None, "/content", false).unwrap();
+        apply_scene_file(&mut derived, &json!({ "creator": author }), &meta);
+        let derived_id = derived.id.clone();
+        upsert_page(&pool, vec![derived]).await.unwrap();
+        // A mirrored row carries no `metadata_creator`; its column alone matches.
+        let mirrored_id = uuid::Uuid::new_v4().to_string();
+        sqlx::query(
+            "INSERT INTO explore.place (id, base_position, title, creator_address, raw) \
+             VALUES ($1, '-149,78', 'Mirrored', $2, $3)",
+        )
+        .bind(&mirrored_id)
+        .bind(mirrored)
+        .bind(json!({ "creator_address": mirrored, "positions": ["-149,78"] }))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let state = Arc::new(crate::ExploreState::new(
+            pool.clone(),
+            crate::Settings::for_tests(),
+            None,
+        ));
+        let listed = |path: &'static str, creator: String| {
+            let state = state.clone();
+            async move {
+                let uri = format!("{path}?creator_address={creator}");
+                let response = crate::router(state)
+                    .oneshot(axum::http::Request::get(&uri).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), axum::http::StatusCode::OK, "{uri}");
+                let body: Value = serde_json::from_slice(
+                    &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+                )
+                .unwrap();
+                let rows = match &body["data"] {
+                    Value::Array(rows) => rows.clone(),
+                    Value::Object(rows) => rows.values().cloned().collect(),
+                    other => panic!("{uri}: {other}"),
+                };
+                let mut ids: Vec<String> = rows
+                    .iter()
+                    .filter_map(|r| r["id"].as_str().map(str::to_string))
+                    .collect();
+                ids.sort();
+                ids
+            }
+        };
+        for path in ["/api/places", "/api/map/places", "/api/destinations"] {
+            for creator in [
+                deployer.to_uppercase().replace("0X", "0x"),
+                author.to_string(),
+                author.to_lowercase(),
+            ] {
+                assert_eq!(
+                    listed(path, creator.clone()).await,
+                    vec![derived_id.clone()],
+                    "{path} {creator}"
+                );
+            }
+            for creator in [
+                mirrored.to_string(),
+                mirrored.to_uppercase().replace("0X", "0x"),
+            ] {
+                assert_eq!(
+                    listed(path, creator.clone()).await,
+                    vec![mirrored_id.clone()],
+                    "{path} {creator}"
+                );
+            }
+            assert!(
+                listed(path, stranger.to_string()).await.is_empty(),
+                "{path}"
+            );
+        }
     }
 
     #[tokio::test]

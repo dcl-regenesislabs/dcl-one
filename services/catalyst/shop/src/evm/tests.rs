@@ -6092,9 +6092,9 @@ async fn a_dead_look_contradicted_by_a_later_receipt_releases_nothing() {
     delete_key(&pool, "broker_purchases", &key).await;
 }
 
-/// A claim older than the release window may have lost its receipt to a
-/// pruned lookup index, so a dead look there is never released: it is left
-/// `sent` for manual reconciliation.
+/// A transaction recorded before the release window may have lost its
+/// receipt to a pruned lookup index, so a dead look there is never
+/// released: it is left `sent` for manual reconciliation.
 #[tokio::test]
 async fn an_old_claim_that_looks_dead_is_left_for_reconciliation() {
     let Some(pool) = scratch_pool().await else {
@@ -6317,6 +6317,10 @@ async fn an_old_claim_replaces_a_freshly_recorded_dead_forward() {
     let row = recorded_purchase(&pool, &key).await;
     assert_eq!(row.status, "confirmed");
     assert_eq!(row.forward_tx_hash.as_deref(), Some(forward.as_str()));
+    assert!(
+        has_recorded_at(&pool, &key).await,
+        "the release cleared it and the new forward's record set it again"
+    );
     assert_eq!(chain.accepted_hashes(), vec![buy, forward]);
     delete_key(&pool, "broker_purchases", &key).await;
     clear_items_pass(&pool).await;

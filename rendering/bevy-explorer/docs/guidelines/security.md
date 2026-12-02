@@ -75,8 +75,9 @@ applied, and the pool gives a host no scene before it has accepted that report: 
 required mode is ended (a per-scene host's scene is reported lost with reason `sandbox`; a server
 whose shared host is refused does not start). Anything the host must
 open after that point has to be on the sandbox's list (`crates/scene_host_sandbox/src/linux.rs`);
-add it there, with its reason, rather than opening it before the sandbox. A sandboxed host runs no
-inspector and has no `localStorage`. `crates/dcl_deno_ipc/tests/sandboxed_scene.rs` runs fetch and
+add it there with its reason. A sandboxed host disables the inspector. With Landlock enforced, a
+scene's file-backed `localStorage` is unavailable. `crates/dcl_deno_ipc/tests/sandboxed_scene.rs`
+runs fetch and
 WebSocket from a scene on a sandboxed host, and `dcl_deno_ipc --sandbox-self-test --require` checks
 a deployment.
 

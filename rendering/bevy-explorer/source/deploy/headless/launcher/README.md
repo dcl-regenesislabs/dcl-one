@@ -49,9 +49,10 @@ before the `scene-broken` line of each of those scenes, and keeps running; a lat
 the scene starts it in a new host. `reason` is `exit` when the process ended or closed its
 connection, `protocol` when the engine ended it over a message or because it read nothing the
 engine sent for 10 seconds, `memory` when it went over `--scene-host-memory-mb`, `spawn` when it
-could not be started, and `sandbox` when it did not apply the sandbox `--scene-host-sandbox
-require` asks for. The engine exits with status 1 only after three host starts in a row fail
-while no other host is running (`78` when they failed the sandbox). A removed scene's host process
+could not be started, and `sandbox` when sandbox setup failed or the host's report fell short of
+the configured mode. After three consecutive failed starts with no other host running, the engine
+exits with status `78` if the latest failure was `sandbox`, and `1` otherwise. A removed scene's
+host process
 is ended once the scene's 5-second kill grace period is over, and reported to nobody. A per-scene
 host starts with an environment holding the variables it reads (logging, the scene log budget,
 temporary files, TLS roots, HTTP proxies, time zone and locale). Unsandboxed hosts also receive
@@ -85,24 +86,27 @@ shared host exits with status `78` and prints that report on stderr; with `per-s
 host ends its scene with `reason: "sandbox"`, and three in a row, with no host running, exit the
 engine with `78`. A host that ends before its report for another reason (V8 failed to start, it
 was killed), or that does not report within 30 seconds of connecting, is a failed start
-(`reason: "spawn"`; a shared host that fails this way exits the engine with status `1`).
+(`reason: "spawn"`; a shared host that fails this way exits the engine with status `1`). If the
+host starts sending a frame and takes more than 10 seconds to finish it, the reason is `protocol`.
 `--scene-host-sandbox off` runs hosts unsandboxed. `on` applies what the kernel offers, but it
 fails closed too: a host whose kernel or container refuses the sandbox calls themselves exits
-`78` like a refused `require`. The kernel needs Landlock (5.13 or later, enabled in the LSM list)
-and seccomp, and a container runtime whose seccomp profile allows `landlock_*` and `seccomp` (the
-default profiles of Docker 28.0 and 29.8 do). macOS and Windows hosts are not sandboxed:
+`78` like a refused `require`. Required mode needs Landlock ABI 3 (Linux 6.2 or later) enabled in
+the LSM list. Mode `on` can apply older Landlock versions, first available in Linux 5.13. On Linux,
+both modes need seccomp and a container profile that permits `landlock_*` and `seccomp` (the default
+profiles of Docker 28.0 and 29.8 do). macOS and Windows hosts are not sandboxed:
 `require` refuses to start there.
 
 The `starting` event carries the mode, and the first host's report follows once (not with `off`):
 
 ```
 @bevy-ctl {"type":"starting","realm":"...","sceneHosts":"shared","sceneHostSandbox":{"mode":"require"}}
-@bevy-ctl {"type":"scene-host-sandbox","mode":"require","landlock":"fullyEnforced"|"partiallyEnforced"|"notEnforced"|"unsupported","seccomp":true,"noNewPrivs":true}
+@bevy-ctl {"type":"scene-host-sandbox","mode":"require","landlock":"fullyEnforced"|"partiallyEnforced"|"belowRequiredAbi"|"notEnforced"|"unsupported","seccomp":true,"noNewPrivs":true}
 ```
 
 `partiallyEnforced` means the kernel enforces an older Landlock version than the host asks for.
-On a sandboxed host a scene's `localStorage` is unavailable (it is a file, and the host has no
-`HOME`) and the scene inspector is off.
+`belowRequiredAbi` means the kernel enforces a ruleset without file truncation controls, so
+`require` refuses it. Sandboxed hosts disable the scene inspector. With Landlock enforced, a
+scene's file-backed `localStorage` is unavailable.
 
 Check a machine or image before deploying, with the sidecar next to the engine:
 

@@ -42,7 +42,8 @@ it is lost, so that its orchestrator restarts the engine and re-adds every scene
   starts run concurrently, so the run alone says nothing about the hosts that work. A removed
   scene's host is ended after the scene's kill grace period.
 - **A per-scene host gets only what it needs.** It starts with an environment filtered to the
-  variables it reads, including scene storage paths. On Linux it dies with the engine. The pool keeps
+  variables it reads, including scene storage paths when unsandboxed. On Linux it dies with the engine.
+  The pool keeps
   warm spares as a best-effort way to reduce process startup waits, and it can end a host whose resident
   memory goes over a cap (`--scene-host-memory-mb`), outside the per-isolate V8 heap limit.
 - **On Linux a scene host sandboxes itself, and the orchestrated server requires it.** The host

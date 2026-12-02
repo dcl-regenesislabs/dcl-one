@@ -3893,7 +3893,23 @@ transaction.
 
 A page can request up to 50 wallets across the configured networks. Each wallet qualifies through its published economic activity, through either side of a non-mint transfer, as the recipient of a mint transfer, or as the recipient of a v1 Issue or NAME registration. The event lookup uses the requested network and address and stops at the published block. The receipt index contains only the two receipt kinds. Transfers use the existing sender and recipient indexes.
 
-Building `nft_event_receipt_to_idx` on 5,503,872 rows of `shop.nft_event` (10,000 receipts) took 6.79 s on the fixture. The index occupied 872 KiB. PostgreSQL held a table `ShareLock`, and a concurrent request for the writer's `RowExclusiveLock` waited 6.62 s. The schema migration retains its locks until commit. Schedule a writer pause for the object pass, or prebuild the same named index concurrently outside the migration transaction and check its definition and validity before activation. See [the wallet read and write measurements](METRICS.md#marketplace-account-inventory-by-wallet).
+Building `nft_event_receipt_to_idx` on 5,503,872 rows of `shop.nft_event` (10,000 receipts) took 6.79 s on the fixture. The index occupied 872 KiB. PostgreSQL held a table `ShareLock`, and a concurrent request for the writer's `RowExclusiveLock` waited 6.62 s. The schema migration retains its locks until commit. See [the wallet read and write measurements](METRICS.md#marketplace-account-inventory-by-wallet).
+
+On a large or busy table, run this statement in autocommit before deploying.
+
+```sql
+CREATE INDEX CONCURRENTLY nft_event_receipt_to_idx
+    ON shop.nft_event (network, to_address, block_number)
+    WHERE kind IN ('issue_v1', 'name_registered');
+```
+
+Before deploying, confirm that the following query returns one row with `indisvalid` true and the keys and predicate shown above. The object pass checks the schema-qualified index name, so it skips the prebuilt index. An interrupted concurrent build can leave an invalid index with that name.
+
+```sql
+SELECT indisvalid, pg_get_indexdef(indexrelid)
+FROM pg_index
+WHERE indexrelid = to_regclass('shop.nft_event_receipt_to_idx');
+```
 
 ## Shop open-trades reads that name a contract
 

@@ -5,6 +5,7 @@
 // of their own collection. Gasless through the relay; a pending relay is never re-sent directly (it may
 // still mint, and a second call would mint twice).
 
+import type { ReviewToken } from "@shop/model/review";
 import { encodeFunctionData } from "viem";
 
 import type { Eip1193Provider } from "../../../data/auth/wallet";
@@ -55,6 +56,8 @@ export function buildIssueArgs(entries: IssueEntry[], itemId: string): { benefic
 /** Upstream `issueTokens`: one batch, gasless first; resolves with the confirmed hash. */
 export async function issueTokens(opts: {
   provider: Eip1193Provider;
+  /** The confirmation this is for (`@shop/model/review`): read right before each wallet or relay action. */
+  review: ReviewToken;
   contractAddress: string;
   chainId: ChainId;
   entries: IssueEntry[];
@@ -69,6 +72,7 @@ export async function issueTokens(opts: {
     try {
       const hash = await sendMetaTransaction({
         provider: opts.provider,
+        review: opts.review,
         contract: collectionV2(opts.chainId, opts.contractAddress),
         kind: "collection",
         functionData: encodeFunctionData({ abi: COLLECTION_V2_ABI, functionName: "issueTokens", args }),
@@ -78,6 +82,6 @@ export async function issueTokens(opts: {
       if (declined(e) || isTxPending(e) || !(e instanceof MetaTransactionError)) throw e;
     }
   }
-  const hash = await sendCall(opts.provider, { chainId: opts.chainId, to: opts.contractAddress, abi: COLLECTION_V2_ABI, functionName: "issueTokens", args });
+  const hash = await sendCall(opts.provider, { review: opts.review, chainId: opts.chainId, to: opts.contractAddress, abi: COLLECTION_V2_ABI, functionName: "issueTokens", args });
   return waitForReceipt(opts.chainId, hash, "The mint", opts.wait);
 }

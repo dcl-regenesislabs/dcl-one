@@ -1,7 +1,7 @@
 // The in-world Shop's own UI: presentational components and their styles, with no data (queries,
 // fetchers) and nothing of the HUD's runtime (session, engine, menu). The page (../InWorldShop) reads the
 // data and wires them to the HUD (docs/ui-standards.md, App-specific UI). What it may import is checked by
-// apps/ui3/src/play/test/shopUiBoundary.test.ts, with the tests of /play, its host.
+// apps/bevy-explorer/src/play/test/shopUiBoundary.test.ts, with the tests of /play, its host.
 
 export { EmoteControls } from './EmoteControls'
 export { buyableInWorld, PriceTag } from './PriceTag'

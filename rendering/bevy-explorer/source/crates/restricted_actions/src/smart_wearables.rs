@@ -290,6 +290,7 @@ impl Model {
                         file: scene_file(entry.shape),
                     },
                 },
+                realm_name: None,
             },
         ))
     }

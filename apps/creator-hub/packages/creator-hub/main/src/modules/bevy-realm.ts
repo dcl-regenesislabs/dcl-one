@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import nodePath from 'node:path';
 
 import { watch, type FSWatcher } from 'chokidar';
@@ -148,6 +149,8 @@ const realms: Map<string, Realm> = new Map();
 // restarts or after its restarts gave up. See watchDependencies.
 type DependencyWatch = {
   watcher: FSWatcher;
+  /** The dependency files as the last spawned realm found them. */
+  snapshot: Promise<string>;
   timer?: ReturnType<typeof setTimeout>;
   /** When the last dependency file changed. */
   changedAt: number;
@@ -344,14 +347,19 @@ function relayBuildEvents(path: string, child: Child): void {
  * One watcher per scene, whatever realm currently serves it; opening it again does nothing.
  */
 function watchDependencies(path: string): void {
-  if (dependencyWatches.has(path)) return;
+  const snapshot = readDependencies(path);
+  const existing = dependencyWatches.get(path);
+  if (existing) {
+    existing.snapshot = snapshot;
+    return;
+  }
   const watcher = watch(path, {
     depth: 0,
     ignoreInitial: true,
     // Only the project folder itself and its dependency files; nothing below it is walked.
     ignored: ignoresAllButDependencies(path),
   });
-  const dependencies: DependencyWatch = { watcher, changedAt: 0 };
+  const dependencies: DependencyWatch = { watcher, snapshot, changedAt: 0 };
   dependencyWatches.set(path, dependencies);
   const onChange = (file: string) => {
     if (!DEPENDENCY_FILES.includes(nodePath.basename(file))) return;
@@ -374,6 +382,19 @@ function watchDependencies(path: string): void {
     .on('error', err => log.warn(`[BevyRealm] Watching the dependencies of ${path}:`, err));
 }
 
+async function readDependencies(path: string): Promise<string> {
+  const files = DEPENDENCY_FILES.map(name => readDependencyFile(nodePath.join(path, name)));
+  return JSON.stringify(await Promise.all(files));
+}
+
+async function readDependencyFile(file: string): Promise<string | null> {
+  try {
+    return JSON.stringify(JSON.parse(await readFile(file, 'utf8')));
+  } catch {
+    return null;
+  }
+}
+
 function unwatchDependencies(path: string): void {
   const dependencies = dependencyWatches.get(path);
   if (!dependencies) return;
@@ -385,6 +406,8 @@ function unwatchDependencies(path: string): void {
 async function restartForDependencies(path: string, dependencies: DependencyWatch): Promise<void> {
   // A start in flight may have read the files before they changed: wait for it, then look.
   await starting.get(path)?.catch(() => {});
+  const [spawnedOn, settled] = await Promise.all([dependencies.snapshot, readDependencies(path)]);
+  if (spawnedOn === settled) return;
   if (shuttingDown || dependencyWatches.get(path) !== dependencies) return;
   // A realm spawned after the last change, or a restart still waiting for its backoff, reads
   // the files as they are now.

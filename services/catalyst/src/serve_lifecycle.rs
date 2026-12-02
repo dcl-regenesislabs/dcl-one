@@ -49,7 +49,6 @@ pub(super) fn install_metrics(raw: &str) -> anyhow::Result<()> {
 
 fn registry() -> anyhow::Result<dcl_metrics::Registry> {
     dcl_metrics::Registry::new(&[
-        crate::builder::handlers::collections::FAMILIES,
         jobs::FAMILIES,
         crate::storage::FAMILIES,
         crate::worlds::core::metrics::FAMILIES,
@@ -71,6 +70,7 @@ fn registry() -> anyhow::Result<dcl_metrics::Registry> {
         crate::shop::market::notice_cursor::FAMILIES,
         crate::shop::credits::metrics::FAMILIES,
         crate::shop::market::bids::FAMILIES,
+        crate::shop::market::activity::FAMILIES,
         crate::shop::market::orders::FAMILIES,
         crate::shop::market::nft_reads::FAMILIES,
         crate::chain_index::graph::FAMILIES,

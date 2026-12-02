@@ -65,6 +65,13 @@ export function wholeCreditsFloor(cents: UsdCents): UsdCents {
   return (creditsFloor(cents) * CENTS_PER_CREDIT) as UsdCents;
 }
 
+/** The whole-credit part in cents when the balance can pay part of the quoted price. */
+export function splitLeg(balance: UsdCents | null | undefined, priceCents: UsdCents): UsdCents | null {
+  if (balance == null || balance <= 0) return null;
+  const leg = wholeCreditsFloor(balance);
+  return leg > 0 && leg < priceCents ? leg : null;
+}
+
 export function addCents(a: UsdCents, b: UsdCents): UsdCents | null {
   return safeCents(a + b);
 }

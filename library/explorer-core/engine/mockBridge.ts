@@ -1178,7 +1178,16 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     await wait(o.latency)
 
     if (msg.kind === 'getConnectivity' || msg.kind === 'retryConnectivity') {
-      reply({ kind: 'connectivity', state: { connectionLost: false, probing: false, everConnected: playerSpawned, suppressed: !playerSpawned, rooms: [] } })
+      // ?mockconnectivity=session-ended: Session Ended. =not-connected: avatars (Pulse) and the realm
+      // room still not connected after their grace, in the Multiplayer status
+      const mock = new URLSearchParams(location.search).get('mockconnectivity')
+      reply({ kind: 'connectivity', state: {
+        connectionLost: false, probing: false, everConnected: playerSpawned, suppressed: !playerSpawned,
+        sessionEnded: mock === 'session-ended',
+        rooms: mock === 'not-connected'
+          ? [{ scope: 'pulse', state: 'not_connected', retryAt: null }, { scope: 'realm', state: 'not_connected', retryAt: null }]
+          : []
+      } })
       if (msg.kind === 'retryConnectivity') reply({ kind: 'connectivityRetry', requestId: msg.requestId })
       return
     }
@@ -1510,7 +1519,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     }
     if (msg.kind === 'previewFocus') return
     // No engine in mock mode — the Shop's stage, emote try-on, turning and zoom have no avatar to show on.
-    if (msg.kind === 'previewStage' || msg.kind === 'previewEmote' || msg.kind === 'previewRotate' || msg.kind === 'previewZoom') return
+    if (msg.kind === 'previewStage' || msg.kind === 'previewEmote' || msg.kind === 'previewRotate' || msg.kind === 'previewZoom' || msg.kind === 'previewScroll' || msg.kind === 'previewPan') return
     if (msg.kind === 'previewAvatar') {
       // No engine in mock mode — avatar preview has nothing to render.
       return

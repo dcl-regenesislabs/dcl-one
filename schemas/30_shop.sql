@@ -221,6 +221,7 @@ CREATE TABLE shop.items (
     minters text[] NOT NULL DEFAULT '{}',
     minter_allowances numeric(78,0)[] NOT NULL DEFAULT '{}',
     testnet_verified boolean NOT NULL DEFAULT false,
+    content_hash text,
     PRIMARY KEY (network, contract_address, item_id),
     CONSTRAINT items_urn_key UNIQUE (urn),
     CONSTRAINT items_network_known CHECK (network IN ('ethereum', 'matic')),
@@ -576,6 +577,24 @@ CREATE TABLE shop.chain_checkpoint (
     CONSTRAINT chain_checkpoint_hash_shape CHECK (block_hash ~ '^0x[0-9a-f]{64}$')
 );
 
+-- Unacknowledged sales-accounting input changes, one row per projection.
+CREATE TABLE shop.sale_input_change (
+    network text NOT NULL,
+    indexer text NOT NULL,
+    base_epoch uuid NOT NULL,
+    base_revision bigint NOT NULL,
+    end_epoch uuid NOT NULL,
+    end_revision bigint NOT NULL,
+    through_block bigint NOT NULL,
+    -- NULL records two conflicting observations of the same predecessor.
+    through_hash text,
+    CONSTRAINT sale_input_change_hash_shape CHECK (through_hash ~ '^0x[0-9a-f]{64}$'),
+    CONSTRAINT sale_input_change_indexer CHECK (indexer IN ('nft','sales','trade_events')),
+    CONSTRAINT sale_input_change_height CHECK (through_block >= 0),
+    PRIMARY KEY (network, indexer),
+    FOREIGN KEY (indexer, network) REFERENCES shop.chain_cursor (indexer, network) ON DELETE CASCADE
+);
+
 -- A pre-CreateEstate writer can rebuild the NFT projection to the same
 -- block and hash. Invalidate its archive proof when any writer resets it.
 CREATE FUNCTION shop.reset_estate_creation_repair() RETURNS trigger
@@ -660,6 +679,8 @@ CREATE INDEX nft_event_successful_order ON shop.nft_event(network,block_number) 
 -- (then position; a legacy row can carry time 0) to its cap.
 CREATE INDEX nft_event_transfer_from_idx ON shop.nft_event (network, from_address, block_time DESC, block_number DESC, log_index DESC) WHERE kind = 'transfer';
 CREATE INDEX nft_event_transfer_to_idx ON shop.nft_event (network, to_address, block_time DESC, block_number DESC, log_index DESC) WHERE kind = 'transfer';
+-- Wallet-filtered accounts also include issuance and NAME registration recipients.
+CREATE INDEX nft_event_receipt_to_idx ON shop.nft_event (network, to_address, block_number) WHERE kind IN ('issue_v1', 'name_registered');
 
 -- The ownership fold of the collections' and names' transfers: owner is the
 -- latest Transfer's `to` (NULL once burned), the mint the first; item_id and
@@ -17342,8 +17363,7 @@ CREATE INDEX mana_transfer_recipient ON shop.mana_transfer (network, recipient, 
 -- the Polygon Committee contracts' MemberSet logs, appended with the cursor
 -- advance and deleted past a reorg rewind. Workload: tens of rows in all.
 -- A wallet is a member when its latest row (chain order, across both
--- contracts) has is_member; builder reads that set by shared SQL up to the
--- cursor's published block (DATABASE.md "Curation committee").
+-- contracts) has is_member.
 CREATE TABLE shop.committee_event (
     network text NOT NULL CHECK (network = 'matic'),
     block_number bigint NOT NULL CHECK (block_number >= 0),
@@ -17450,6 +17470,18 @@ CREATE TABLE shop.sale_payment (
        REFERENCES shop.sale_execution ON DELETE CASCADE
 );
 CREATE INDEX sale_payment_read_beneficiary ON shop.sale_payment (network,beneficiary,block_number) WHERE consideration;
+-- A trade bid pays the first consideration beneficiary in the asset's currency.
+-- Keep the signer as evidence on sale_asset. The public seller can be unknown.
+CREATE FUNCTION shop.sale_seller(venue_kind text, asset_kind text, raw_seller text,
+    sale_network text, sale_block bigint, sale_log integer, sale_currency text)
+RETURNS TABLE (address text) LANGUAGE sql STABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN venue_kind='trade' AND asset_kind='bid' THEN (
+        SELECT p.beneficiary FROM shop.sale_payment p
+        WHERE (p.network,p.block_number,p.log_index,p.currency)=(sale_network,sale_block,sale_log,sale_currency)
+          AND p.consideration ORDER BY p.ordinal LIMIT 1
+    ) ELSE raw_seller END
+$$;
+
 CREATE TABLE shop.sale_payout (
     network text NOT NULL,
     block_number bigint NOT NULL,
@@ -17534,6 +17566,14 @@ CREATE TABLE shop.sale_publication (
     -- rebuilt.
     last_sale_through bigint,
     last_sale_generation uuid
+);
+
+-- Coverage of the exclusion counts in shop.sale_analytics_day. Older
+-- writers can advance or correct the public ledger without updating this row.
+CREATE TABLE shop.sale_exclusion_coverage (
+    network text PRIMARY KEY REFERENCES shop.sale_publication(network) ON DELETE CASCADE,
+    block_number bigint NOT NULL,
+    generation uuid NOT NULL
 );
 
 -- The latest public sale of each token (`sale_reads/public_sales.sql`: a
@@ -17904,6 +17944,28 @@ CREATE TABLE shop.worker_progress (
     CHECK (cardinality(key_position) <= 2 AND cardinality(key_ceiling) <= 2)
 );
 
+-- The verified last archive window is durable while the public bid-history
+-- marker stays below its ceiling. A page and its resume key commit together.
+CREATE TABLE shop.ethereum_bid_refold (
+    worker text PRIMARY KEY CHECK (worker = 'ethereum_bid_history'),
+    scope bigint NOT NULL DEFAULT 1 CHECK (scope = 1),
+    FOREIGN KEY (worker, scope) REFERENCES shop.worker_progress(worker, scope) ON DELETE CASCADE,
+    run_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    archive_position bigint NOT NULL,
+    archive_ceiling bigint NOT NULL,
+    end_hash text NOT NULL,
+    rewinds integer NOT NULL,
+    rebuilds integer NOT NULL,
+    upper_contract varchar(42) NOT NULL,
+    upper_token numeric(78,0) NOT NULL,
+    upper_bidder varchar(42) NOT NULL,
+    last_contract varchar(42) NOT NULL DEFAULT '',
+    last_token numeric(78,0) NOT NULL DEFAULT 0,
+    last_bidder varchar(42) NOT NULL DEFAULT '',
+    pages bigint NOT NULL DEFAULT 0,
+    page_size integer NOT NULL DEFAULT 256 CHECK (page_size BETWEEN 1 AND 256)
+);
+
 -- Provider state after each Polygon registry event. Keep previous versions
 -- for readers on the published cursor and for rewind.
 CREATE TABLE shop.third_party_registry_event (
@@ -18260,6 +18322,34 @@ CREATE TABLE shop.curation_disagreement (
     PRIMARY KEY (network, block_number, log_index),
     CONSTRAINT curation_disagreement_event FOREIGN KEY (network, block_number, log_index)
         REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
+);
+
+-- The curation repair's status, as `/v1/indexes` serves it: one row per
+-- network, written by the collections gate (at most every 30 seconds, after
+-- its curation stage) from one snapshot of everything it counts, with the
+-- walk it counted (`walk_owner`, `walk_epoch`) and when (`computed_at`), so
+-- the public route reads one row instead of the candidates' whole history.
+-- A row older than five minutes, or of another walk, reads as unknown; a
+-- node with no row reads the history itself, within two seconds. `through`
+-- is the collections cursor counted to (NULL with no cursor, when every
+-- count is NULL too); `reasons` and `recheck` are the gate's check of
+-- curations resolved before the strict rule, and `scan` the repair's scan.
+CREATE TABLE shop.curation_status (
+    network text PRIMARY KEY,
+    walk_owner bigint NOT NULL,
+    walk_epoch bigint NOT NULL,
+    computed_at timestamp without time zone NOT NULL,
+    through bigint,
+    rowless bigint,
+    unresolved bigint,
+    unchecked bigint,
+    unknown_collections bigint,
+    disagreed bigint,
+    deferred bigint,
+    reasons jsonb,
+    recheck jsonb,
+    scan jsonb,
+    CONSTRAINT curation_status_network CHECK (network = 'matic')
 );
 
 -- The collections each factory lists (`collections(i)` at index `idx`), read

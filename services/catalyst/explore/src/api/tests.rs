@@ -35,6 +35,9 @@ struct Mock {
     /// The `events` application's document (`events.json`), the one
     /// `events::foundation` reads: answered only to the decentraland.org Referer.
     events_flags: Mutex<Value>,
+    /// The `builder` application's document (`builder.json`); `None`
+    /// answers 404.
+    builder_flags: Mutex<Option<Value>>,
     /// The status `events.json` answers with.
     events_status: Mutex<StatusCode>,
     /// The Referer and `X-Address-Hash` of the last `events.json` request.
@@ -86,6 +89,10 @@ fn mock() -> Arc<Mock> {
                 "payload": {"type": "json", "value": "[\"0xF0000000000000000000000000000000000000F0\"]"}
             }}
         })),
+        builder_flags: Mutex::new(Some(json!({
+            "flags": {"builder-auto-curation": true},
+            "variants": {}
+        }))),
         events_status: Mutex::new(StatusCode::OK),
         events_headers: Mutex::new((None, None)),
         entities: Mutex::new(vec![
@@ -157,6 +164,13 @@ async fn serve_mock(mock: Arc<Mock>) -> SocketAddr {
             return Json(json!({"flags": {}, "variants": {}})).into_response();
         }
         Json(m.events_flags.lock().clone()).into_response()
+    }
+    async fn builder_flags(AxState(m): AxState<Arc<Mock>>) -> Response {
+        m.hit("builder-flags");
+        match m.builder_flags.lock().clone() {
+            Some(doc) => (StatusCode::OK, Json(doc)).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        }
     }
     async fn entities(
         AxState(m): AxState<Arc<Mock>>,
@@ -268,6 +282,7 @@ async fn serve_mock(mock: Arc<Mock>) -> SocketAddr {
         .route("/denylist.json", get(denylist))
         .route("/explorer.json", get(flags))
         .route("/events.json", get(events_flags))
+        .route("/builder.json", get(builder_flags))
         .route("/entities/active", post(entities))
         .route("/entities/versions", post(versions))
         .route("/profiles", post(profiles))
@@ -1717,6 +1732,39 @@ async fn feature_flags_mirror_sends_the_referer_applies_overrides_and_uses_the_e
     db.teardown().await;
 }
 
+/// The pass also stores the `builder` document beside the explorer one,
+/// which the builder reads its automated review's flag from; a flags
+/// service without it fails nothing and leaves the stored one as it was.
+#[tokio::test]
+async fn feature_flags_mirror_stores_the_builder_document_and_survives_its_absence() {
+    let Some(db) = scratch_database().await else {
+        return;
+    };
+    let mock = mock();
+    let addr = serve_mock(mock.clone()).await;
+    let node = node_with_db(Settings::for_tests(sources_at(addr)), db.pool.clone()).await;
+    let (_jobs, ctx) = job_ctx().await;
+    let stored = || async {
+        sqlx::query_scalar::<_, Value>(
+            "SELECT document FROM explore_api.feature_flags WHERE app = 'builder'",
+        )
+        .fetch_optional(&db.pool)
+        .await
+        .unwrap()
+    };
+    feature_flags::run_pass(&node.state, &ctx).await.unwrap();
+    let kept = mock.builder_flags.lock().clone();
+    assert_eq!(stored().await, kept);
+    *mock.builder_flags.lock() = None;
+    feature_flags::run_pass(&node.state, &ctx).await.unwrap();
+    assert_eq!(mock.hits("builder-flags"), 2);
+    assert_eq!(
+        stored().await,
+        kept,
+        "an absent document keeps the stored one"
+    );
+}
+
 /// The Foundation names follow `EVENTS_FEATURE_FLAGS_URL` with the explorer
 /// mirrors off, asked with the decentraland.org Referer.
 #[tokio::test]
@@ -1956,6 +2004,17 @@ impl map::LandMarket for FixedLandMarket {
             })
         })
     }
+
+    fn parcel_data<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _chain_id: i64,
+        _land: &'a str,
+        _token_id: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<Option<map::ParcelData>, map::LandMarketError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// A Shop side that, once called on the build's snapshot, commits a rewind
@@ -2007,6 +2066,17 @@ impl map::LandMarket for RewindingLandMarket {
                 marks: "fixture".into(),
             })
         })
+    }
+
+    fn parcel_data<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _chain_id: i64,
+        _land: &'a str,
+        _token_id: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<Option<map::ParcelData>, map::LandMarketError>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -2109,6 +2179,17 @@ impl map::LandMarket for ScriptedLandMarket {
             result
         })
     }
+
+    fn parcel_data<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _chain_id: i64,
+        _land: &'a str,
+        _token_id: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<Option<map::ParcelData>, map::LandMarketError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 struct GatedLandMarket {
@@ -2150,6 +2231,95 @@ impl map::LandMarket for GatedLandMarket {
                 marks: "fixture".into(),
             })
         })
+    }
+
+    fn parcel_data<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _chain_id: i64,
+        _land: &'a str,
+        _token_id: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<Option<map::ParcelData>, map::LandMarketError>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// What [`ParcelDataStub`] answers.
+pub(crate) enum ParcelAnswers {
+    /// Each LAND token's data document.
+    Docs(HashMap<String, map::ParcelData>),
+    /// The nft index not published.
+    Unready,
+    /// A database error.
+    Failed,
+}
+
+/// Shop's side of the parcel metadata documents, counting its reads; the
+/// grid reads are unused.
+pub(crate) struct ParcelDataStub {
+    pub(crate) answers: ParcelAnswers,
+    pub(crate) reads: std::sync::atomic::AtomicUsize,
+}
+
+impl ParcelDataStub {
+    pub(crate) fn new(answers: ParcelAnswers) -> Arc<Self> {
+        Arc::new(Self {
+            answers,
+            reads: Default::default(),
+        })
+    }
+
+    pub(crate) fn reads(&self) -> usize {
+        self.reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl map::LandMarket for ParcelDataStub {
+    fn snapshot<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _chain_id: i64,
+        _land: &'a str,
+        _estate: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<map::LandMarketSnapshot, map::LandMarketError>> {
+        unreachable!("the parcel documents never build a grid")
+    }
+
+    fn marks<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _chain_id: i64,
+        _land: &'a str,
+        _estate: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<map::build::Marks, map::LandMarketError>> {
+        unreachable!("the parcel documents never read the marks")
+    }
+
+    fn parcel_data<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        chain_id: i64,
+        _land: &'a str,
+        token_id: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<Option<map::ParcelData>, map::LandMarketError>> {
+        assert_eq!(chain_id, 1, "the test LAND index is mainnet's");
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let answer = match &self.answers {
+            ParcelAnswers::Docs(docs) => Ok(docs.get(token_id).cloned()),
+            ParcelAnswers::Unready => Err(map::LandMarketError::Unready(
+                crate::chain_index::source::Source::NftIndex,
+                "fixture not published".into(),
+            )),
+            ParcelAnswers::Failed => Err(map::LandMarketError::Failed(anyhow::anyhow!(
+                "fixture failed"
+            ))),
+        };
+        Box::pin(async move { answer })
     }
 }
 

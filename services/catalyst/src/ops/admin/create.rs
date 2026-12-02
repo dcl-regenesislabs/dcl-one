@@ -1,9 +1,8 @@
-//! `/admin/api/{camera-reel,builder,create}/*`.
+//! `/admin/api/{camera-reel,create}/*`.
 //!
-//! The camera reel's image delete and review and the builder's curation
-//! status are the modules' own handlers with the bearer the node configured
-//! (`CATALYRST_CAMERA_REEL_ADMIN_TOKEN`, `CATALYRST_BUILDER_ADMIN_TOKEN`),
-//! behind `CREATE_WRITES_ENABLED` through each module's gate predicate.
+//! The camera reel's image delete and review are the module's own handlers
+//! with the bearer the node configured (`CATALYRST_CAMERA_REEL_ADMIN_TOKEN`),
+//! behind `CREATE_WRITES_ENABLED` through the module's gate predicate.
 //!
 //! The asset-bundle registry's controls (`registry-reingest`,
 //! `flush-ab-cache`, `queues-*`, `denylist-*`) belong to abgen, a prebuilt
@@ -20,8 +19,8 @@
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::{OriginalUri, Path, State};
-use axum::http::{Method, StatusCode, Uri, header};
+use axum::extract::{Path, State};
+use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
@@ -166,10 +165,6 @@ async fn builder_for(
     Ok((bs.clone(), service_headers(Some(token), session.address())))
 }
 
-fn uri(path: &str) -> Uri {
-    path.parse().unwrap_or_else(|_| Uri::from_static("/"))
-}
-
 /// `POST /admin/api/builder/item-status` `{collection_id, item_id, status}`.
 pub async fn builder_item_status(
     session: AdminSession,
@@ -187,25 +182,40 @@ pub async fn builder_item_status(
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let status = json!({ "status": str_field(&body, "status").unwrap_or_default() });
+    let mut status = json!({ "status": str_field(&body, "status").unwrap_or_default() });
+    if let Some(hash) = str_field(&body, "content_hash").or_else(|| str_field(&body, "contentHash"))
+    {
+        status["contentHash"] = json!(hash);
+    }
     let typed = match body_as::<crate::builder::handlers::curation::ItemStatusBody>(status.clone())
     {
         Ok(b) => b,
         Err(resp) => return resp,
     };
-    let path = uri(&format!(
-        "/v1/collections/{collection_id}/items/{item_id}/status"
-    ));
-    let answer = crate::builder::handlers::curation::patch_item_status(
-        State(bs),
-        Path((collection_id, item_id.clone())),
-        OriginalUri(path.clone()),
-        path,
-        headers,
-        Json(typed),
+    let path = format!("/v1/collections/{collection_id}/items/{item_id}/status");
+    let mut answer = match crate::builder::auth::Admin::check(
+        &bs,
+        &headers,
+        "patch",
+        &crate::builder::auth::SignedPath::local(path),
     )
     .await
-    .into_response();
+    {
+        Ok(admin) => crate::builder::handlers::curation::patch_item_status(
+            State(bs),
+            admin,
+            Path((collection_id, item_id.clone())),
+            Json(typed),
+        )
+        .await
+        .into_response(),
+        Err(refusal) => refusal.into_response(),
+    };
+    crate::builder::http::log_failure(
+        "PATCH",
+        "/v1/collections/{id}/items/{item}/status",
+        &mut answer,
+    );
     finish(
         &state,
         Call::new(&session, "create", "builder.item.status")
@@ -216,8 +226,10 @@ pub async fn builder_item_status(
     .await
 }
 
-/// `POST /admin/api/builder/items-status` `{collection_id, status, itemIds}`
-/// (`itemIds` an array, or `item_ids` a comma-separated string).
+/// `POST /admin/api/builder/items-status` `{collection_id, status, itemIds,
+/// contentHashes?}` (`itemIds` an array, or `item_ids` a comma-separated
+/// string; `contentHashes` an object, or a JSON string of one from a console
+/// textarea).
 pub async fn builder_items_status(
     session: AdminSession,
     State(state): State<SharedState>,
@@ -245,24 +257,48 @@ pub async fn builder_items_status(
             .collect(),
         _ => Vec::new(),
     };
-    let request =
+    let mut request =
         json!({ "status": str_field(&body, "status").unwrap_or_default(), "itemIds": item_ids });
+    let named = body
+        .get("contentHashes")
+        .or_else(|| body.get("content_hashes"));
+    let hashes = match named.and_then(Value::as_str) {
+        Some(raw) => match serde_json::from_str::<Value>(raw) {
+            Ok(parsed) => Some(parsed),
+            Err(e) => {
+                return super::console::bad_body(format!("contentHashes is not JSON: {e}"));
+            }
+        },
+        None => named.cloned(),
+    };
+    if let Some(hashes) = hashes.filter(Value::is_object) {
+        request["contentHashes"] = hashes;
+    }
     let typed =
         match body_as::<crate::builder::handlers::curation::BulkItemStatusBody>(request.clone()) {
             Ok(b) => b,
             Err(resp) => return resp,
         };
-    let path = uri(&format!("/v1/collections/{collection_id}/items/status"));
-    let answer = crate::builder::handlers::curation::patch_items_status_bulk(
-        State(bs),
-        Path(collection_id.clone()),
-        OriginalUri(path.clone()),
-        path,
-        headers,
-        Json(typed),
+    let path = format!("/v1/collections/{collection_id}/items/status");
+    let mut answer = match crate::builder::auth::Admin::check(
+        &bs,
+        &headers,
+        "patch",
+        &crate::builder::auth::SignedPath::local(path),
     )
     .await
-    .into_response();
+    {
+        Ok(admin) => crate::builder::handlers::curation::patch_items_status_bulk(
+            State(bs),
+            admin,
+            Path(collection_id.clone()),
+            Json(typed),
+        )
+        .await
+        .into_response(),
+        Err(refusal) => refusal.into_response(),
+    };
+    crate::builder::http::log_failure("PATCH", "/v1/collections/{id}/items/status", &mut answer);
     finish(
         &state,
         Call::new(&session, "create", "builder.items.status")

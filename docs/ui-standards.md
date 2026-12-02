@@ -40,7 +40,7 @@ The current contributor guides reflect the standards in production. This documen
 - Applies to every current and future web app under `apps/` and to
   `rendering/bevy-explorer/source/react-web`. The Explorer HUD keeps its own
   design primitives and tokens, which both of its hosts (`react-web` and the
-  Sites adaptation `apps/ui3/src/play`) import from `library/ui/apps/hud`;
+  Sites adaptation `apps/bevy-explorer/src/play`) import from `library/ui/apps/hud`;
   see [Explorer HUD transition](#explorer-hud-transition).
 - Required for all new component styles and for existing styles when they are
   migrated. Existing global stylesheets do not have to be migrated all at once.
@@ -147,8 +147,8 @@ values to pass arbitrary colours or palette values from props.
 - A component one app uses is [app-specific UI](#app-specific-ui), which says where it lives; it needs no request.
 - `apps/ui3` receives no new shared UI, apart from the atoms Creator Hub and the inspector need (below). Do not add a component file to either kit that may only shrink, `apps/ui3/src/components` and `library/ui/apps/sites/shared` (the `--kit-ceiling` kits). In the paths that follow the library-first rule (below), added code does not import an `apps/ui3` atom or component, through the `@ui/…` alias or through a relative path into `apps/ui3/src/atoms` or `apps/ui3/src/components`; code that already imports one keeps it until that component migrates.
 - Which rule a path follows. A file that fits two groups follows the later one:
-  - **Library first** (every rule of this section): `apps/sites`, `library/ui/components`, `library/ui/apps/sites`, the web Shop (`apps/ui3/src/shop` and `library/ui/apps/shop` outside the in-world Shop's files), and the rest of `apps/ui3/src` but for `play`, `atoms`, `components` and the files Creator Hub compiles.
-  - **Explorer HUD kit, for now**: `library/ui/apps/hud`, `rendering/bevy-explorer/source/react-web`, its `/play` host `apps/ui3/src/play`, and the in-world Shop (`library/ui/apps/shop/ui`, `InWorldShop.tsx`, `ShopItems.tsx` and the modules only they and `/play` import). They build from `library/ui/apps/hud/design` and the HUD's tokens, under `rendering/bevy-explorer/source/react-web/AGENTS.md` and its `review.md`. The Explorer's own build cannot resolve the `@dcl/one-ui` entry yet; the `/play` host can, and the same HUD code runs in both.
+  - **Library first** (every rule of this section): `apps/sites`, `library/ui/components`, `library/ui/apps/sites`, the web Shop (`apps/ui3/src/shop` and `library/ui/apps/shop` outside the in-world Shop's files), and the rest of `apps/ui3/src` but for `atoms`, `components` and the files Creator Hub compiles.
+  - **Explorer HUD kit, for now**: `library/ui/apps/hud`, `rendering/bevy-explorer/source/react-web`, its `/play` host `apps/bevy-explorer/src/play`, and the in-world Shop (`library/ui/apps/shop/ui`, `InWorldShop.tsx`, `ShopItems.tsx` and the modules only they and `/play` import). They build from `library/ui/apps/hud/design` and the HUD's tokens, under `rendering/bevy-explorer/source/react-web/AGENTS.md` and its `review.md`. The Explorer's own build cannot resolve the `@dcl/one-ui` entry yet; the `/play` host can, and the same HUD code runs in both.
   - **`apps/ui3` atoms, for now**: Creator Hub and the inspector (`apps/creator-hub`), and the `apps/ui3/src` files Creator Hub compiles (those `apps/creator-hub/packages/creator-hub/renderer/tsconfig.ui3.json` includes, such as `apps/ui3/src/shop/land`). They run React 18, which the `@dcl/one-ui` entry does not support, and build from the `apps/ui3` atoms and the inspector's own `components/ui`, which keep receiving the components those two need. Their `@dcl/one-ui` imports reach `Tooltip` alone, through an alias, so they do not make them library-first paths.
   - The [single-source ADR](adr/2026-11-24-library-ui-single-source.md) records what keeps the last two groups on their kits, and each joins the first group in the change that makes the entry importable there. Until then, a component added to one of those kits for a need a shared component already covers says why in its PR.
 - Put components shared by multiple apps or the Bevy HUD in `library/ui/components`; the HUD imports them once the Explorer's build resolves the entry.
@@ -286,7 +286,7 @@ The Figma MCP integration is Node-only tooling and is never imported by browser
 code; the shared runtime is foundations and components, with React as a peer
 dependency. "Bevy HUD" here means the Explorer's React DOM HUD: its source in
 `rendering/bevy-explorer/source/react-web` and its Sites adaptation in
-`apps/ui3/src/play` (see [Explorer HUD transition](#explorer-hud-transition)).
+`apps/bevy-explorer/src/play` (see [Explorer HUD transition](#explorer-hud-transition)).
 Sharing components with it does not extend to Rust Bevy widgets or SDK scene
 UI.
 
@@ -367,8 +367,10 @@ The Explorer HUD has two hosts:
 
 - `rendering/bevy-explorer/source/react-web` is the host the Explorer
   workflows build for the CDN and the native CEF app;
-- `apps/ui3/src/play` is the host for Sites, served under `/play`, with its
-  own compiler profile (`apps/ui3/tsconfig.play.json`).
+- `apps/bevy-explorer/src/play` is the host for Sites, served under `/play`:
+  a package of its own with `react-web`'s compiler profile (its `tsconfig.json`)
+  and test harness, which Sites compiles
+  ([ADR](adr/2026-11-30-play-web-host-in-bevy-explorer.md)).
 
 What both hosts share lives once, in two layers
 ([ADR](adr/2026-11-10-shared-explorer-hud-ui.md)), both keeping the hosts'
@@ -402,7 +404,7 @@ Each host keeps only what is its own:
   `--hud-logo`;
 - what only one host has: react-web's benchmark autopilot
   (`engine/autopilot.ts`, `shell/localGuest.ts`) and Shop query client, and
-  `/play`'s in-world Shop and Creator Hub editor embed.
+  `/play`'s in-world Shop.
 
 Where the two copies had drifted, the shared copy kept the fix or feature
 either host had, for both.
@@ -410,15 +412,15 @@ either host had, for both.
 Shared HUD code imports nothing from a host. Where the hosts behave
 differently, it imports the behavior from `@hud-host`, which each host maps
 to its own module implementing `library/explorer-core/hostContract.ts`
-(`react-web/src/host.ts`, `apps/ui3/src/play/host.ts`). The mapping is a
+(`react-web/src/host.ts`, `apps/bevy-explorer/src/play/host.ts`). The mapping is a
 build-time alias, so code one host leaves out stays out of its bundle.
 
 Both layers keep the conventions of `react-web`, under
 `rendering/bevy-explorer/source/react-web/AGENTS.md`: `react-web` type-checks
 them, tests included, under its compiler profile, and `library/ui`'s lint and
 formatting skip `apps/hud`. Their tests live beside them: `react-web`'s Vitest
-runs all of them against its host, `apps/ui3`'s `play-shared` project runs them
-again against `/play`'s host (`apps/ui3/src/play/host.ts`), and `library/ui`'s `hud` project runs the UI tests that need
+runs all of them against its host, the `/play` host's `play-shared` project runs them
+again against that host (`apps/bevy-explorer/src/play/host.ts`), and `library/ui`'s `hud` project runs the UI tests that need
 no package only the hosts install (all but `apps/hud/test/hosted/`) against a
 web host (`apps/hud/test/host.ts`). Tests of a host's own files stay in that host. The Sites root (`apps/sites/src/routes/root.tsx`) loads the shared foundations' colours, spacing and layout, so `/play` and its app document resolve the `--dcl-*` tokens shared components read; it does not load `foundations.css` itself, because the Inter faces are the app's own.
 
@@ -454,8 +456,8 @@ include the shared sources so that changes invalidate the affected artifacts.
 
 The Sites host maps `@hud`, `@explorer-core` and `@hud-host` the same way,
 and also `@shop-host`, the in-world Shop's host (`library/ui/apps/shop/hostContract.ts`,
-implemented by `apps/ui3/src/play/shopHost.ts`), with React and TanStack Query
+implemented by `apps/bevy-explorer/src/play/shopHost.ts`), with React and TanStack Query
 deduplicated and both folders allowed to its dev servers:
-`apps/ui3/tsconfig.json` and `apps/ui3/vitest.config.ts` for the `/play`
+`apps/bevy-explorer/src/play/tsconfig.json` and `vitest.config.ts` there for the `/play`
 type check and tests, `apps/sites/tsconfig.json` and
-`apps/sites/vite.config.ts` for the Sites build.
+`apps/sites/vite.config.ts` for the Sites build, which reaches the host as `@play/*`.

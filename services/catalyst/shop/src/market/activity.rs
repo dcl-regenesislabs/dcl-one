@@ -12,7 +12,7 @@
 //! leg that cannot be read contributes nothing and the answer stays a 200
 //! with the legs that answered; the `x-activity-unavailable-sources` header
 //! ([`UNAVAILABLE_SOURCES_HEADER`]) names sources reported by incomplete
-//! transfer, bid, order and trade reads. Bid and order failures without a
+//! transfer, sale, bid, order and trade reads. Bid and order failures without a
 //! source use the leg's name, as does a failed direct trade read.
 
 use std::collections::{BTreeSet, HashSet};
@@ -37,6 +37,14 @@ use crate::shared::signed_fetch::{
     self, AUTH_CHAIN_HEADER_PREFIX, AUTH_TIMESTAMP_HEADER, PayloadPolicy, SignedFetchError,
 };
 use crate::types::{ASSET_TYPE_ERC20, ASSET_TYPE_USD_PEGGED_MANA};
+
+const PARTIAL_SALES: dcl_metrics::CounterFamily<1> = dcl_metrics::CounterFamily::new(
+    "catalyst_shop_activity_partial_sales_total",
+    "Activity responses with incomplete sales, by reason.",
+    Some(dcl_metrics::Unit::Count),
+    &["reason"],
+);
+pub const FAMILIES: &[dcl_metrics::Descriptor] = &[PARTIAL_SALES.descriptor];
 
 const INTERNAL_FETCH_CAP: i64 = 500;
 
@@ -148,15 +156,7 @@ pub async fn user_activity(
         .min(MAX_PAGE_SIZE);
     let offset = offset.filter(|v| *v > 0).unwrap_or(0);
     let lower = address.to_lowercase();
-    let (
-        (sales_buyer, sales_seller),
-        bids_bidder,
-        bids_seller,
-        orders_owner,
-        orders_buyer,
-        trades,
-        transfers,
-    ) = tokio::join!(
+    let (sales, bids_bidder, bids_seller, orders_owner, orders_buyer, trades, transfers) = tokio::join!(
         super::sale_reads::activity_sales(state, &lower, INTERNAL_FETCH_CAP),
         pages("bids", |skip| {
             let f = BidFilters {
@@ -210,6 +210,11 @@ pub async fn user_activity(
     if !transfers.unavailable.is_empty() {
         tracing::debug!(sources = ?transfers.unavailable, "activity omitted the transfers of a network whose indexes are not published");
     }
+    if let Some(reason) = sales.partial {
+        PARTIAL_SALES.handle([reason]).increment(1);
+        tracing::debug!(reason, "activity served a partial sales history");
+        unavailable.insert(super::Source::SalesIndex.name().to_owned());
+    }
     let bids_bidder = leg_rows(bids_bidder, &mut unavailable);
     let bids_seller = leg_rows(bids_seller, &mut unavailable);
     let orders_owner = leg_rows(orders_owner, &mut unavailable);
@@ -220,8 +225,8 @@ pub async fn user_activity(
         Vec::new()
     });
     let mut events: Vec<ActivityEvent> = Vec::new();
-    events.extend(sales_buyer.iter().map(|s| sale_to_event(s, "sale_buyer")));
-    events.extend(sales_seller.iter().map(|s| sale_to_event(s, "sale_seller")));
+    events.extend(sales.bought.iter().map(|s| sale_to_event(s, "sale_buyer")));
+    events.extend(sales.sold.iter().map(|s| sale_to_event(s, "sale_seller")));
     events.extend(bids_bidder.iter().map(|b| bid_to_event(b, "bid_placed")));
     events.extend(
         bids_seller

@@ -294,8 +294,8 @@ def message_router_bin(config):
 def message_router_identity_prefix(config):
     # The Explorer trusts `message-router-prd-0` when its base domain is decentraland.org, else `-dev-0`
     # (bevy-explorer crates/comms/src/community_chat.rs). /play passes the engine a base domain only when the
-    # page host is a bare dotted name (apps/ui3/src/play/lib/baseDomain.ts); a loopback page names a port, so
-    # the engine keeps decentraland.org.
+    # page host is a bare dotted name (apps/bevy-explorer/src/play/lib/baseDomain.ts); a loopback page names a
+    # port, so the engine keeps decentraland.org.
     origin = public(config)
     if origin is None:
         return 'message-router-prd'
@@ -453,7 +453,7 @@ def valkey_ready(config):
 
 def pulse_ports(config):
     # WebTransport (UDP) on the Sites port, the host:port the /play HUD hands the engine as its Pulse
-    # server (apps/ui3/src/play/lib/baseDomain.ts); ENet (UDP) and /metrics (TCP) share base+7.
+    # server (apps/bevy-explorer/src/play/lib/baseDomain.ts); ENet (UDP) and /metrics (TCP) share base+7.
     # Behind a public origin the page's port is the origin's (the TLS front holds it over TCP only, so
     # UDP is free there), or the engine's default when the origin names none. ENet is then where native clients
     # dial pulse-server.<base domain>: UDP 7777 (`pulse_enet_port`, for a second stack on the machine).
@@ -705,10 +705,6 @@ def runtime_env(config, refuse_exposed_relayer=True):
             'MARKETPLACE_INDEX_INTERVAL_SECS': '30',
             # The tag names development stacks in rpc.decentraland.org's request logs.
             'ETH_RPC_URL': 'https://rpc.decentraland.org/mainnet?project=dcl-one-dev',
-            'BUILDER_CONTENT_BUCKET_URL': 'https://builder-items.decentraland.org',
-            # Scene-template models (Qm... CIDs) live in the asset-packs bucket, which this
-            # route redirects to; the builder pulls from it when the item bucket misses.
-            'BUILDER_ASSET_PACKS_BUCKET_URL': 'https://builder-api.decentraland.org/v1/storage',
             # Credit prices need a MANA spot.
             'PRICE_POLL_ENABLED': 'true', 'COINGECKO_URL': 'https://api.coingecko.com/api/v3',
             'PRICE_FALLBACK_SOURCES': 'coinbase=https://api.coinbase.com,binance=https://api.binance.com,'
@@ -881,8 +877,8 @@ def name_simulation_env():
     """The in-world Shop's NAME purchase rehearsal, off unless FOUNDATION_DEV_NAME_SIMULATION=1 asks for it.
 
     It turns on VITE_SHOP_NAME_SIMULATION for the Sites build, whose /play shell then rehearses BUY NAME on
-    Amoy with the real price, balance and availability, and buys nothing (apps/ui3/src/play/shell/shop/
-    namePurchase.ts). Only this profile sets it, with VITE_SHOP_CHAIN_ID=80002, which the shell needs too."""
+    Amoy with the real price, balance and availability, and buys nothing
+    (apps/bevy-explorer/src/play/shell/shop/namePurchase.ts). Only this profile sets it, with VITE_SHOP_CHAIN_ID=80002, which the shell needs too."""
     return {'VITE_SHOP_NAME_SIMULATION': 'true'} if os.environ.get('FOUNDATION_DEV_NAME_SIMULATION') == '1' else {}
 
 
@@ -1141,19 +1137,6 @@ def seed_dev_flags(config):
                 "VALUES ('dapps', 'dapps-shop-marketplace-features', true) ON CONFLICT (app, name) DO NOTHING")
 
 
-# Creator Hub's asset catalogue, from the @dcl/asset-packs package Sites installs; the files it
-# names are pulled from BUILDER_CONTENT_BUCKET_URL (then BUILDER_ASSET_PACKS_BUCKET_URL) on first read.
-ASSET_PACKS_CATALOG = ROOT / 'apps/sites/node_modules/@dcl/asset-packs/catalog.json'
-
-
-def import_asset_catalog(config, binary):
-    if not ASSET_PACKS_CATALOG.exists():
-        return
-    if sql(config, 'SELECT count(*) FROM builder.asset_catalog') != '0':
-        return
-    run([binary, 'builder', 'catalog', ASSET_PACKS_CATALOG], env=runtime_env(config))
-
-
 # Long-running tasks and the signal that stops each one cleanly.
 SERVICES = {'postgres': signal.SIGINT, 'api': signal.SIGTERM, 'sites': signal.SIGTERM, 'index': signal.SIGTERM,
             'valkey': signal.SIGTERM, 'livekit': signal.SIGTERM, 'ingress': signal.SIGTERM,
@@ -1211,8 +1194,9 @@ def task(name):
     elif name == 'database-ready':
         sql(config, 'SELECT 1', 'postgres')
     elif name == 'web-install':
-        for app in ('ui3', 'sites'):
-            run(['pnpm', '--dir', ROOT / 'apps' / app, 'install', '--frozen-lockfile'])
+        # The /play web host's package resolves the apps/ui3 modules it imports from apps/ui3's packages.
+        for package in ('apps/ui3', 'apps/bevy-explorer/src/play', 'apps/sites'):
+            run(['pnpm', '--dir', ROOT / package, 'install', '--frozen-lockfile'])
         # Our built Explorer, verified against the source/toolchain/packaging inputs.
         run([sys.executable, ROOT / 'tooling/fetch-play.py'])
     elif name == 'sites':
@@ -1278,9 +1262,6 @@ def task(name):
             seed_trades(config)
             seed_dev_flags(config)
             return
-        print(f"foundation-dev task: {name} catalog begin", file=sys.stderr, flush=True)
-        import_asset_catalog(config, binary)
-        print(f"foundation-dev task: {name} catalog complete", file=sys.stderr, flush=True)
         print(f"foundation-dev task: {name} serve exec", file=sys.stderr, flush=True)
         os.execve(binary, [str(binary), 'serve'], {**runtime_env(config), **pulse_about_env(config)})
 

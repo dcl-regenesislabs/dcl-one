@@ -1212,10 +1212,32 @@ async fn opensea_answers_land_estates_and_items_from_this_node_first() {
         1,
         now(),
     ));
+    let land_id = map::meta::encode_land_token_id(-3, 7);
+    // A LAND is named by its own data document, read through Shop's reader.
+    assert!(
+        node.attach_land_authz(Arc::new(crate::land_authz::LandAuthzState::new(
+            db.pool.clone(),
+            crate::http::Outbound::for_tests(),
+            crate::land_authz::Settings::for_tests(),
+        )))
+    );
+    assert!(
+        node.attach_land_market(crate::api::tests::ParcelDataStub::new(
+            crate::api::tests::ParcelAnswers::Docs(
+                [(
+                    land_id.clone(),
+                    map::ParcelData {
+                        name: Some("Own corner".into()),
+                        description: Some("By the plaza".into()),
+                    },
+                )]
+                .into(),
+            )
+        ))
+    );
     let app = router(node.clone());
     let land = node.settings.land_contract_address.clone();
     let estate = node.settings.estate_contract_address.clone();
-    let land_id = map::meta::encode_land_token_id(-3, 7);
 
     let (status, _, body) = call(
         &app,
@@ -1225,7 +1247,11 @@ async fn opensea_answers_land_estates_and_items_from_this_node_first() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let v: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(v["nft"]["name"], "Corner");
+    assert_eq!(
+        v["nft"]["name"], "Own corner",
+        "the LAND's own data document"
+    );
+    assert_eq!(v["nft"]["description"], "By the plaza");
     assert!(
         v["nft"]["image_url"]
             .as_str()
@@ -1289,5 +1315,75 @@ async fn opensea_answers_land_estates_and_items_from_this_node_first() {
             .unwrap();
     assert_eq!(sources, vec!["local".to_string()]);
 
+    db.teardown().await;
+}
+
+/// A LAND whose data document cannot be read (the nft index not published)
+/// is answered from the tile's name but never stored: the next request
+/// resolves again, and a stored answer, even stale, is preferred to it.
+#[tokio::test]
+async fn opensea_serves_an_unread_land_document_without_storing_it() {
+    let Some(db) = scratch_database().await else {
+        return;
+    };
+    let stub = Arc::new(Stub::default());
+    let addr = serve_stub(stub.clone()).await;
+    let dir = tmp_dir();
+    let node = node_at(settings_at(addr), db.pool.clone(), &dir.0).await;
+    let tile: map::tiles::Tile = serde_json::from_value(json!({
+        "id": "-3,7", "x": -3, "y": 7, "type": "owned", "top": false, "left": false,
+        "topLeft": false, "updatedAt": 1, "name": "Corner"
+    }))
+    .unwrap();
+    node.map.set(map::Grid::from_tiles(
+        [("-3,7".to_string(), tile)].into_iter().collect(),
+        1,
+        now(),
+    ));
+    assert!(
+        node.attach_land_authz(Arc::new(crate::land_authz::LandAuthzState::new(
+            db.pool.clone(),
+            crate::http::Outbound::for_tests(),
+            crate::land_authz::Settings::for_tests(),
+        )))
+    );
+    assert!(
+        node.attach_land_market(crate::api::tests::ParcelDataStub::new(
+            crate::api::tests::ParcelAnswers::Unready
+        ))
+    );
+    let app = router(node.clone());
+    let land = node.settings.land_contract_address.clone();
+    let land_id = map::meta::encode_land_token_id(-3, 7);
+    let path = format!("/opensea/api/v2/chain/ethereum/contract/{land}/nfts/{land_id}");
+    let stored = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM explore.opensea_nft")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap()
+    };
+
+    let (status, _, body) = call(&app, &path, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["nft"]["name"], "Corner", "the tile's name");
+    assert_eq!(stored().await, 0, "nothing stored");
+    assert_eq!(stub.hits("/rpc"), 0, "no other leg asked");
+
+    // A stored answer is served instead of the unread one.
+    sqlx::query(
+        "INSERT INTO explore.opensea_nft (chain, contract_address, token_id, document, source, resolved_at) \
+         VALUES ('ethereum', $1, $2, '{\"nft\":{\"name\":\"Stored\"}}', 'local', \
+                 timezone('UTC', now()) - interval '60 days')",
+    )
+    .bind(&land)
+    .bind(&land_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let (status, _, body) = call(&app, &path, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["nft"]["name"], "Stored");
     db.teardown().await;
 }

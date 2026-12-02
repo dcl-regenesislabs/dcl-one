@@ -39,6 +39,7 @@ catalyst-test:
 
 sites-install:
 	pnpm --dir apps/ui3 install --frozen-lockfile
+	pnpm --dir apps/bevy-explorer/src/play install --frozen-lockfile
 	pnpm --dir apps/sites install --frozen-lockfile
 
 sites-build:

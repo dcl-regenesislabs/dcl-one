@@ -1,7 +1,21 @@
-import { Button, CopyFeedback, Modal, ProfilePic, SearchBar, Spinner } from '../../../index'
+import {
+  Button,
+  CopyFeedback,
+  Modal,
+  ProfilePic,
+  SearchBar,
+  Spinner,
+  textClasses
+} from '../../../index'
 import { GeneralPlayers, GeneralSearch, MenusShare } from '../../../foundations/icons'
 
-import { useState, type ComponentType, type MouseEvent, type ReactNode } from 'react'
+import {
+  useState,
+  type ComponentType,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject
+} from 'react'
 import styles from './ProfileOwnerActions.module.css'
 
 type Friend = { key: string; href: string; name: string; addressLabel: string; picture?: string }
@@ -24,6 +38,8 @@ export function ProfileFriendsDialog({
   close,
   onRetry,
   onMore,
+  returnFocusRef,
+  returnFocusFallbackRef,
   linkComponent: Link
 }: {
   mutual?: boolean
@@ -37,6 +53,8 @@ export function ProfileFriendsDialog({
   close: () => void
   onRetry: () => void
   onMore: () => void
+  returnFocusRef?: RefObject<HTMLElement | null>
+  returnFocusFallbackRef?: RefObject<HTMLElement | null>
   linkComponent: FriendLink
 }) {
   const [search, setSearch] = useState('')
@@ -47,12 +65,19 @@ export function ProfileFriendsDialog({
       key.toLowerCase().includes(needle) ||
       addressLabel.toLowerCase().includes(needle)
   )
+  const matches = visible?.length ?? 0
+  const noMatch = Boolean(needle && friends?.length && matches === 0)
+  const noMatchMessage = showMore
+    ? 'No matches in the loaded friends.'
+    : 'No friends match your search.'
   const title = `${mutual ? 'Mutual friends' : 'Friends'} (${total})`
 
   return (
     <Modal
-      className={styles.friendDialog}
-      title={<span className={styles.friendTitle}>{title}</span>}
+      layout="list"
+      title={title}
+      returnFocusRef={returnFocusRef}
+      returnFocusFallbackRef={returnFocusFallbackRef}
       onClose={close}
     >
       <div className={styles.search}>
@@ -63,7 +88,7 @@ export function ProfileFriendsDialog({
           onValueChange={setSearch}
           onClear={() => setSearch('')}
           leading={<GeneralSearch size={18} />}
-          inputClassName={styles.searchInput}
+          appearance="pill"
         />
       </div>
       {pending ? <Spinner label={mutual ? 'Loading mutual friends' : 'Loading friends'} /> : null}
@@ -84,11 +109,13 @@ export function ProfileFriendsDialog({
           {mutual ? 'You have no mutual friends.' : "You don't have any friends yet."}
         </p>
       ) : null}
-      {(friends?.length ?? 0) > 0 && visible?.length === 0 ? (
-        <p className={styles.empty} role="status">
-          {showMore ? 'No matches in the loaded friends.' : 'No friends match your search.'}
-        </p>
-      ) : null}
+      <p className={noMatch ? styles.empty : styles.srOnly} role="status">
+        {noMatch
+          ? noMatchMessage
+          : needle && matches > 0
+            ? `${matches} ${matches === 1 ? 'friend matches' : 'friends match'} your search.`
+            : null}
+      </p>
       {visible?.length ? (
         <ul className={styles.friends}>
           {visible.map((friend) => (
@@ -96,7 +123,9 @@ export function ProfileFriendsDialog({
               <Link to={friend.href} className={styles.friend} onClick={close}>
                 <ProfilePic name={friend.name} src={friend.picture} size={40} alt="" />
                 <span className={styles.friendInfo}>
-                  <span className={styles.friendName}>{friend.name}</span>
+                  <span className={`${styles.friendName} ${textClasses.bodySmStrong}`}>
+                    {friend.name}
+                  </span>
                   {friend.addressLabel !== friend.name ? (
                     <span className={styles.friendAddress}>{friend.addressLabel}</span>
                   ) : null}
@@ -121,18 +150,22 @@ export function ProfileFriendsDialog({
 export function ProfileFriendsButton({
   count,
   mutual = false,
-  onOpen
+  onOpen,
+  triggerRef
 }: {
   count: number
   mutual?: boolean
   onOpen: () => void
+  triggerRef?: RefObject<HTMLButtonElement | null>
 }) {
   const label = mutual ? `${count} Mutual` : `${count} ${count === 1 ? 'Friend' : 'Friends'}`
   return (
     <Button
+      ref={triggerRef}
       variant={mutual ? 'text' : 'outline'}
       size="md"
       aria-haspopup="dialog"
+      aria-label={mutual ? `${label} ${count === 1 ? 'friend' : 'friends'}` : undefined}
       leadingIcon={<GeneralPlayers size={18} aria-hidden="true" />}
       onClick={onOpen}
     >

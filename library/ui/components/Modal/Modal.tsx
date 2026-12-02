@@ -25,9 +25,11 @@ export type ModalProps = Omit<
    * children follow without padding; on a phone it is a full-height sheet below the 64px site
    * header. `scene` is the same card on the purple scene gradient with 24px corners and a glow,
    * 680px to 880px wide with the viewport (decentraland.org's place card). `gallery`, `detail` and
-   * `scene` keep the title out of view, so the content draws its own visible heading.
+   * `scene` keep the title out of view, so the content draws its own visible heading. `list` is
+   * a start-aligned card on the Sites gradient that fills the screen on a phone. Its column
+   * lets an overflowing child list shrink and scroll while the heading and other controls stay in view.
    */
-  layout?: 'message' | 'gallery' | 'drawer' | 'detail' | 'scene'
+  layout?: 'message' | 'gallery' | 'drawer' | 'detail' | 'scene' | 'list'
   /**
    * `scene` only: the dialog is the page's main content, such as a place's own page. It is
    * server-rendered shown, so it paints before the page hydrates, its title is the page's `h1`, and
@@ -65,6 +67,8 @@ export type ModalProps = Omit<
   closeLabel?: string
   /** Where focus goes when the dialog closes. Defaults to the element that had focus when it opened. */
   returnFocusRef?: RefObject<HTMLElement | null>
+  /** Where focus goes if the opener or designated return element was removed while open. */
+  returnFocusFallbackRef?: RefObject<HTMLElement | null>
   /** The element that takes focus when the dialog opens. Defaults to the first control inside. */
   initialFocusRef?: RefObject<HTMLElement | null>
 }
@@ -121,6 +125,7 @@ export function Modal({
   closeButton = true,
   closeLabel = 'Close',
   returnFocusRef,
+  returnFocusFallbackRef,
   initialFocusRef,
   className,
   onKeyDown,
@@ -188,9 +193,10 @@ export function Modal({
       phone?.removeEventListener('change', place)
       hide(dialog)
       unlock()
-      if (returnTo?.isConnected) returnTo.focus()
+      const target = returnTo?.isConnected ? returnTo : returnFocusFallbackRef?.current
+      if (target?.isConnected) target.focus()
     }
-  }, [returnFocusRef, initialFocusRef, inPage])
+  }, [returnFocusRef, returnFocusFallbackRef, initialFocusRef, inPage])
 
   const describedByIds = [description != null ? descriptionId : undefined, describedBy]
     .filter(Boolean)

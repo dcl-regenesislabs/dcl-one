@@ -517,15 +517,102 @@ pub async fn get_legacy_tiles(
     serve_tiles(&state, &headers, &first_values(q), true).await
 }
 
-/// `/v2/tiles/info`: the grid's content stamp, and when the build last
-/// found it current against its sources (`checkedAt`, ms; absent before any
-/// check), what the map's age label reads.
-/// `/v2/tiles/info`'s body. `serverNow` is this process's clock when it
-/// answers (ms), so a client measures `checkedAt`'s age on the server's
-/// clock without reading the `Date` header, which a cross-origin client may
-/// not be allowed to.
-fn info_body(last_updated_at: i64, checked_at: i64, server_now: i64) -> Value {
-    let mut body = json!({ "lastUpdatedAt": last_updated_at, "serverNow": server_now });
+/// The atlas's tile type name, as `/v2/tiles` serves it.
+fn type_name(t: TileType) -> &'static str {
+    match t {
+        TileType::Owned => "owned",
+        TileType::Unowned => "unowned",
+        TileType::Plaza => "plaza",
+        TileType::Road => "road",
+        TileType::District => "district",
+    }
+}
+
+/// The first 16 hex digits of the SHA-1 of the parts joined by `;`, fed to
+/// the hasher one part at a time rather than joined into one string.
+fn short_sha1<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
+    use sha1::{Digest as _, Sha1};
+    let mut hasher = Sha1::new();
+    for (i, part) in parts.into_iter().enumerate() {
+        if i > 0 {
+            hasher.update(b";");
+        }
+        hasher.update(part.as_bytes());
+    }
+    hex::encode(&hasher.finalize()[..8])
+}
+
+/// `/v2/tiles/info`'s `landVersion`, the atlas's `getLandVersion`: a hash of
+/// what draws the land (each tile's type, `top`/`left`/`topLeft` joins and
+/// estate), over the ids sorted as strings, as
+/// `id|type|{top}{left}{topLeft}|estateId` parts. It moves only when the
+/// land does, not when a price or rental listing does.
+///
+/// The atlas hashes its tiles before trades price them; this hashes the
+/// built grid, after [`super::build`]'s trades. The two inputs agree because
+/// applying a trade sets only a tile's `price`, `expiresAt` and `updatedAt`,
+/// never its type, joins or estate.
+pub fn land_version(tiles: &HashMap<String, Tile>) -> String {
+    let mut ids: Vec<&String> = tiles.keys().collect();
+    ids.sort_unstable();
+    let parts: Vec<String> = ids
+        .into_iter()
+        .map(|id| {
+            let t = &tiles[id];
+            format!(
+                "{id}|{}|{}{}{}|{}",
+                type_name(t.tile_type),
+                u8::from(t.top),
+                u8::from(t.left),
+                u8::from(t.top_left),
+                t.estate_id.as_deref().unwrap_or("")
+            )
+        })
+        .collect();
+    short_sha1(parts.iter().map(String::as_str))
+}
+
+/// `/v2/tiles/info`'s `overlayVersion`, the atlas's `getOverlayVersion`: a
+/// hash of `land_version` and, for each tile with a price or a rental
+/// listing, `id|price|expiresAt|rentalListing.expiration` (absent values
+/// empty), the parts sorted as strings. It moves when the land or a
+/// listing does. A price prints as Rust's shortest `f64` form, which is
+/// JavaScript's for the whole-MANA prices the build sets below 1e21 (where
+/// JavaScript turns to exponent form).
+pub fn overlay_version(land_version: &str, tiles: &HashMap<String, Tile>) -> String {
+    let opt = |v: Option<i64>| v.map(|v| v.to_string()).unwrap_or_default();
+    let mut parts: Vec<String> = tiles
+        .iter()
+        .filter(|(_, t)| t.price.is_some() || t.rental_listing.is_some())
+        .map(|(id, t)| {
+            format!(
+                "{id}|{}|{}|{}",
+                t.price.map(|p| p.to_string()).unwrap_or_default(),
+                opt(t.expires_at),
+                opt(t.rental_listing.as_ref().map(|r| r.expiration)),
+            )
+        })
+        .collect();
+    parts.sort_unstable();
+    // `${landVersion};${parts}`: the separator stays when no tile is listed.
+    short_sha1([format!("{land_version};{}", parts.join(";")).as_str()])
+}
+
+/// `/v2/tiles/info`'s body: the grid's content stamp (`lastUpdatedAt`), its
+/// land and overlay versions (computed once per installed revision, see
+/// [`land_version`] and [`overlay_version`]), and when the build last found
+/// it current against its sources (`checkedAt`, ms; absent before any
+/// check), what the map's age label reads. `serverNow` is this process's
+/// clock when it answers (ms), so a client measures `checkedAt`'s age on the
+/// server's clock without reading the `Date` header, which a cross-origin
+/// client may not be allowed to.
+fn info_body(grid: &super::Grid, checked_at: i64, server_now: i64) -> Value {
+    let mut body = json!({
+        "lastUpdatedAt": grid.last_updated_at,
+        "landVersion": grid.land_version,
+        "overlayVersion": grid.overlay_version,
+        "serverNow": server_now,
+    });
     if checked_at > 0 {
         body["checkedAt"] = json!(checked_at);
     }
@@ -533,14 +620,14 @@ fn info_body(last_updated_at: i64, checked_at: i64, server_now: i64) -> Value {
 }
 
 pub async fn tiles_info(State(state): State<Shared>) -> Response {
-    if !state.map.is_ready() {
+    let Some(grid) = state.map.snapshot() else {
         return state.map.unavailable();
-    }
+    };
     (
         StatusCode::OK,
         [("cache-control", "no-cache")],
         Json(info_body(
-            state.map.last_updated_at(),
+            &grid,
             state.map.checked_at(),
             chrono::Utc::now().timestamp_millis(),
         )),
@@ -1029,5 +1116,173 @@ mod tests {
                     && line.ends_with(" 3")),
             "{scrape}"
         );
+    }
+
+    /// Two tiles whose ids sort differently as strings and as numbers.
+    fn versioned_tiles() -> HashMap<String, Tile> {
+        let mut priced = owned_tile();
+        (priced.id, priced.x, priced.y) = ("10,2".into(), 10, 2);
+        (priced.price, priced.expires_at, priced.rental_listing) =
+            (Some(1200.0), Some(1_800_000_000), None);
+        let mut road = owned_tile();
+        (road.id, road.x, road.y, road.tile_type) = ("2,3".into(), 2, 3, TileType::Road);
+        (road.top, road.left, road.top_left, road.estate_id) = (false, true, true, None);
+        (road.price, road.expires_at) = (None, None);
+        road.rental_listing.as_mut().unwrap().expiration = 5;
+        [("10,2".to_string(), priced), ("2,3".to_string(), road)].into()
+    }
+
+    #[test]
+    fn the_versions_follow_the_atlas_recipe() {
+        let tiles = versioned_tiles();
+        let land = land_version(&tiles);
+        // sha1("10,2|owned|100|77;2,3|road|011|")[..16] and
+        // sha1(land + ";10,2|1200|1800000000|;2,3|||5")[..16].
+        assert_eq!(land, "262061902f026652");
+        assert_eq!(overlay_version(&land, &tiles), "c14791edaf210220");
+    }
+
+    #[test]
+    fn an_unlisted_grid_hashes_the_land_version_and_its_separator() {
+        let mut tiles = versioned_tiles();
+        for t in tiles.values_mut() {
+            (t.price, t.rental_listing) = (None, None);
+        }
+        let land = land_version(&tiles);
+        assert_eq!(land, "262061902f026652", "listings are no land input");
+        // sha1("262061902f026652;")[..16]
+        assert_eq!(overlay_version(&land, &tiles), "a01a6bba570ad86e");
+    }
+
+    #[test]
+    fn the_versions_are_deterministic_across_loads() {
+        let tiles = versioned_tiles();
+        let at = chrono::Utc::now().naive_utc();
+        let built = super::super::Grid::from_tiles(tiles.clone(), 1, at);
+        let loaded = super::super::Grid::from_json(
+            &super::super::build::canonical_body(&tiles),
+            1,
+            at,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (&built.land_version, &built.overlay_version),
+            (&loaded.land_version, &loaded.overlay_version),
+            "a replica loading the stored row answers the builder's versions"
+        );
+        assert_eq!(built.land_version.len(), 16);
+        assert_eq!(built.overlay_version.len(), 16);
+    }
+
+    #[test]
+    fn a_listing_moves_only_the_overlay_version() {
+        let tiles = versioned_tiles();
+        let land = land_version(&tiles);
+        let overlay = overlay_version(&land, &tiles);
+        let changes: [fn(&mut Tile); 5] = [
+            |t| t.price = Some(1300.0),
+            |t| t.price = None,
+            |t| t.expires_at = Some(1_900_000_000),
+            |t| {
+                t.rental_listing = owned_tile().rental_listing;
+            },
+            |t| t.updated_at += 1,
+        ];
+        for (i, change) in changes.into_iter().enumerate() {
+            let mut moved = tiles.clone();
+            change(moved.get_mut("10,2").unwrap());
+            assert_eq!(land_version(&moved), land, "change {i} keeps the land");
+            let moved_overlay = overlay_version(&land, &moved);
+            if i == 4 {
+                assert_eq!(moved_overlay, overlay, "updatedAt is no overlay input");
+            } else {
+                assert_ne!(moved_overlay, overlay, "change {i} moves the overlay");
+            }
+        }
+    }
+
+    #[test]
+    fn a_land_change_moves_both_versions() {
+        let tiles = versioned_tiles();
+        let land = land_version(&tiles);
+        let overlay = overlay_version(&land, &tiles);
+        let changes: [fn(&mut Tile); 6] = [
+            |t| t.tile_type = TileType::Unowned,
+            |t| t.estate_id = Some("78".into()),
+            |t| t.estate_id = None,
+            |t| t.top = !t.top,
+            |t| t.left = !t.left,
+            |t| t.top_left = !t.top_left,
+        ];
+        for (i, change) in changes.into_iter().enumerate() {
+            let mut moved = tiles.clone();
+            change(moved.get_mut("10,2").unwrap());
+            let moved_land = land_version(&moved);
+            assert_ne!(moved_land, land, "change {i} moves the land");
+            assert_ne!(
+                overlay_version(&moved_land, &moved),
+                overlay,
+                "change {i} moves the overlay with the land"
+            );
+        }
+        let mut owner = tiles.clone();
+        owner.get_mut("10,2").unwrap().owner = Some("0xdef".into());
+        assert_eq!(land_version(&owner), land, "an owner is no land input");
+    }
+
+    #[test]
+    fn the_info_body_carries_both_versions() {
+        let grid =
+            super::super::Grid::from_tiles(versioned_tiles(), 42, chrono::Utc::now().naive_utc());
+        assert_eq!(
+            info_body(&grid, 0, 7),
+            json!({
+                "lastUpdatedAt": 42,
+                "landVersion": "262061902f026652",
+                "overlayVersion": "c14791edaf210220",
+                "serverNow": 7,
+            }),
+            "no check yet: no checkedAt"
+        );
+        assert_eq!(info_body(&grid, 9, 7)["checkedAt"], json!(9));
+    }
+
+    #[test]
+    fn type_names_are_the_served_ones() {
+        for t in [
+            TileType::Owned,
+            TileType::Unowned,
+            TileType::Plaza,
+            TileType::Road,
+            TileType::District,
+        ] {
+            assert_eq!(
+                json!(type_name(t)),
+                serde_json::to_value(t).unwrap(),
+                "{t:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_estate_id_hashes_as_no_estate() {
+        // The atlas prints `estateId ?? ''`, so an empty id and none agree.
+        let tiles = versioned_tiles();
+        let mut empty = tiles.clone();
+        empty.get_mut("10,2").unwrap().estate_id = Some(String::new());
+        let mut none = tiles;
+        none.get_mut("10,2").unwrap().estate_id = None;
+        assert_eq!(land_version(&empty), land_version(&none));
+    }
+
+    #[test]
+    fn prices_print_in_shortest_form_even_past_javascripts_cutoff() {
+        // JavaScript prints 1e21 and above in exponent form; this prints every
+        // digit. The build sets whole-MANA prices, so only a listing of
+        // 1e21 MANA or more would hash differently from the atlas.
+        assert_eq!(1200.0_f64.to_string(), "1200");
+        assert_eq!(1e20_f64.to_string(), "100000000000000000000");
+        assert_eq!(1e21_f64.to_string(), "1000000000000000000000");
     }
 }

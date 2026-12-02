@@ -10278,7 +10278,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/avatarPreview.tsx",
-      "sha256": "8e79530809e92d16a6fd68191c510e39849c39abd9d1ae6ffcba3eecc8e82919"
+      "sha256": "d622e09cb75ce6a1d5b582479aeec14fb79783ad8616a6d322eed058d1520297"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/bindings.ts",
@@ -10646,7 +10646,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bridgeLobbyStage.test.ts",
-      "sha256": "c8313c0c65bd862b8885f2c30d2d19a51daca7ad0dc3444f3d2b21e3a6ca6905"
+      "sha256": "6aed189df29f032b7038f8d60d396828f6b8026f9a7b3051597dfe036d62892d"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bridgeMinimap.test.ts",

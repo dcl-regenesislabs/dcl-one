@@ -89,10 +89,9 @@ async function openLobby(offer: (() => Promise<string[]>) | undefined) {
   } as unknown as Ctx
   registerAvatarPreview(ctx)
   const report = (stagePreset?: string): void => handlers.get('engineViewport')!({ kind: 'engineViewport', region: 'lobby', rect: LOBBY, dpr: 1, stagePreset } as PageToScene)
-  const reportRect = (rect: { x: number; y: number; width: number; height: number }): void => handlers.get('engineViewport')!({ kind: 'engineViewport', region: 'lobby', rect, dpr: 1 } as PageToScene)
   const shown = (): unknown[] => setLobbyStage.mock.calls.map(([stage]) => (stage as { preset: string } | null)?.preset ?? null)
   const told = (): string[][] => sent.filter((m) => m.kind === 'lobbyStagePresets').map((m) => (m as { ids: string[] }).ids)
-  return { report, reportRect, shown, told }
+  return { report, shown, told }
 }
 
 const settled = async (): Promise<void> => {
@@ -156,40 +155,3 @@ describe('the lobby stage and the looks on offer', () => {
     expect(unknown.shown()).toEqual(['holidays-2026'])
   })
 })
-
-describe("the lobby camera's field of view", () => {
-  const camera = (): { mode: { perspective: { fieldOfView: number } } } => [...ecs.stores.get('TextureCamera')!.values()][0] as never
-  const report = async () => {
-    const h = await openLobby(async () => ['game-world'])
-    await settled()
-    const { lobbyFov, lobbyPitch } = await import('../../bridge-scene/src/domains/avatarPreview')
-    return { h, lobbyFov, lobbyPitch }
-  }
-
-  it('is the same up to the widest frame shown whole, and keeps the width of view past it', async () => {
-    const { lobbyFov, lobbyPitch } = await report()
-    const full = (26.2 * Math.PI) / 180
-    expect(lobbyFov(1)).toBe(full)
-    expect(lobbyFov(1.89)).toBe(full)
-    // twice as wide a frame: half the height of view, the same width
-    const wide = lobbyFov(3.78)
-    expect(Math.tan(wide / 2) * 3.78).toBeCloseTo(Math.tan(full / 2) * 1.89, 10)
-    expect(wide).toBeLessThan(full)
-    expect(lobbyFov(NaN)).toBe(full)
-    // the target stays 55% down the frame: the pitch eases as the view narrows
-    const below = (fov: number): number => Math.tan(Math.atan2(1, 6) - lobbyPitch(fov)) / Math.tan(fov / 2)
-    expect(below(full)).toBeCloseTo(0.1, 10)
-    expect(below(wide)).toBeCloseTo(0.1, 10)
-  })
-
-  it('follows the region as it is reported and resized', async () => {
-    const { h, lobbyFov } = await report()
-    h.reportRect({ x: 0, y: 0, width: 2200, height: 1000 })
-    expect(camera().mode.perspective.fieldOfView).toBeCloseTo(lobbyFov(2.2), 10)
-    h.reportRect({ x: 0, y: 0, width: 1600, height: 1000 })
-    expect(camera().mode.perspective.fieldOfView).toBeCloseTo(lobbyFov(1.6), 10)
-    h.reportRect({ x: 0, y: 0, width: 2500, height: 1000 })
-    expect(camera().mode.perspective.fieldOfView).toBeCloseTo(lobbyFov(2.5), 10)
-  })
-})
-

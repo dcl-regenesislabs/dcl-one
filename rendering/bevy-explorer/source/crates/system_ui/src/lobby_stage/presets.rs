@@ -106,6 +106,9 @@ pub struct StagePreset {
     pub snow: Option<Snow>,
     /// The share of the view's ambient light the props take, 0..1. The avatar takes all of it.
     pub prop_ambient: f32,
+    /// Whether the props are placed again for a frame wider than the look is composed for
+    /// (`seat`), so they keep their places over the backdrop's picture.
+    pub seat_props: bool,
     pub props: &'static [StageProp],
 }
 
@@ -369,6 +372,7 @@ pub const PRESETS: &[StagePreset] = &[
         vignette: VIGNETTE,
         snow: None,
         prop_ambient: 1.0,
+        seat_props: false,
         props: &[
             prop("rock01", 2.6, -0.02, -1.53, euler(0.0, 223.59, 0.0), 0.4),
             prop("rock02", -1.96, -0.1, -1.48, euler(-65.16, 566.5, 0.0), 0.6),
@@ -395,6 +399,7 @@ pub const PRESETS: &[StagePreset] = &[
         vignette: VIGNETTE,
         snow: None,
         prop_ambient: 1.0,
+        seat_props: false,
         props: &[
             prop("candle03", -1.63, 0.0, -1.1, euler(0.0, 1.11, 0.0), 0.6),
             prop("pumpkin4", -0.82, 0.0, -1.31, euler(0.0, 5.01, 0.0), 0.4),
@@ -437,6 +442,7 @@ pub const PRESETS: &[StagePreset] = &[
         // under all of the view's flat ambient the tree's shaded boughs and the fireplace's
         // bricks lose their depth and colour
         prop_ambient: 0.3,
+        seat_props: true,
         props: &[
             StageProp {
                 scale: Vec3::new(1.3, 1.06, 1.5),

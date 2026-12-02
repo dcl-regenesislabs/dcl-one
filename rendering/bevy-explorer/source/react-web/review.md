@@ -248,9 +248,10 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
       a first start shows the stand-in without a backdrop picture until then. Holidays 2026: snow
       falls only in the painted window, the hearth and the six candles burn, and their light on the
       props and the avatar flickers.
-      On a window wider than about 1.89:1 (a maximised browser) the props keep their places over
-      the backdrop: the fireplace stays clear of the left curtain, and the props stand as far
-      below the top of the window, and as large, as in a taller window of the same width.
+      On a window wider than about 1.89:1 (a maximised browser) the Holidays props keep their
+      places over the backdrop: the fireplace stays clear of the left curtain, and the props stand
+      as far below the top of the window, and as large, as in a taller window of the same width.
+      The other looks' props and the camera do not change with the window's shape.
       Customize opens the Backpack modal: the lobby around it keeps the stage's last frame, the
       preview stays the Backpack's purple until the engine reports `avatarPreviewReady`, then shows
       the avatar on its podium, with nothing of the lobby stage or the world in between and nothing

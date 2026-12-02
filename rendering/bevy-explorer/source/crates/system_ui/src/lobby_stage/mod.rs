@@ -828,46 +828,59 @@ fn moss_rocks(
     }
 }
 
-/// How far above the horizon the frame's top edge looks, in radians, when the camera shows its
-/// whole height: a 26.2 degree field of view pitched to stand a target 0.8 m up and 6 m away 55%
-/// down the frame (the system scene's lobby camera).
-pub fn whole_frame_top() -> f32 {
-    let half_fov = 26.2f32.to_radians() * 0.5;
-    half_fov - ((1.0f32 / 6.0).atan() - (0.1 * half_fov.tan()).atan())
-}
+/// The widest frame a look's props and backdrop are composed for.
+pub const COMPOSED_ASPECT: f32 = 1.89;
+/// Metres behind the avatar a prop placed again stops: past the podium's back edge.
+const SEAT_BEHIND_AVATAR: f32 = 0.8;
 
-/// Where a prop stands and how large, for a camera that shows less height than the whole frame.
+/// Where a prop stands and how large in a frame `wider` times wider, for its height, than the one
+/// its look is composed for.
 ///
-/// On a wide frame the camera narrows its height of view around the avatar, which lifts
-/// everything else up the frame. Each prop is brought towards the camera along the floor and
-/// shrunk by the same share, so it looks the size it was and stands as far below the frame's top
-/// edge as it does in the whole frame. `camera` and `flat_forward` are in the stage's frame;
-/// `top` is how far above the horizon the frame's top edge looks now.
+/// The backdrop is as wide as the frame while the props keep their size in the frame's height, so
+/// a wider frame slides the props over the backdrop's picture. The prop moves along the floor and
+/// is resized to stand as far from the frame's centre line and below its top edge, and look as
+/// large, as in a composed frame of the same width. It stops [`SEAT_BEHIND_AVATAR`] short of the
+/// avatar: there it keeps its place across the frame and the size it would have had nearer, so it
+/// stands a little higher and looks a little smaller.
+///
+/// `camera` and `flat_forward` are in the stage's frame, whose origin the avatar stands over;
+/// `pitch` is how far the camera looks below the horizon.
 pub fn seat(
     position: Vec3,
     scale: Vec3,
     camera: Vec3,
     flat_forward: Vec3,
-    top: f32,
+    pitch: f32,
+    half_fov: f32,
+    wider: f32,
 ) -> (Vec3, Vec3) {
-    let lifted = whole_frame_top() - top;
     let height = camera.y - FLOOR_Y;
     let to_prop = (position - camera) * Vec3::new(1.0, 0.0, 1.0);
     let depth = to_prop.dot(flat_forward);
-    if lifted <= 1e-4 || height <= 0.0 || depth <= 0.0 {
+    if wider <= 1.0 + 1e-4 || height <= 0.0 || depth <= 0.0 {
         return (position, scale);
     }
-    let below = (height / depth).atan() + lifted;
-    if below >= PI * 0.5 {
+    // the prop's foot below the frame's top edge, as a share of the view's half height
+    let top = half_fov.tan();
+    let foot = (pitch - (height / depth).atan()).tan();
+    let seated_foot = top - wider * (top - foot);
+    let below = pitch - seated_foot.atan();
+    if below <= 0.0 || below >= PI * 0.5 {
         return (position, scale);
     }
-    let share = height / (depth * below.tan());
+    let avatar_depth = (-camera * Vec3::new(1.0, 0.0, 1.0)).dot(flat_forward);
+    let nearest = avatar_depth + SEAT_BEHIND_AVATAR;
+    let wanted = height / below.tan();
+    let nearer = wanted.max(nearest) / depth;
+    let resized = wanted / depth * wider;
+    let across = to_prop - flat_forward * depth;
+    let ground = camera + flat_forward * (depth * nearer) + across * (nearer * wider);
     let seated = Vec3::new(
-        camera.x + to_prop.x * share,
-        FLOOR_Y + (position.y - FLOOR_Y) * share,
-        camera.z + to_prop.z * share,
+        ground.x,
+        FLOOR_Y + (position.y - FLOOR_Y) * resized,
+        ground.z,
     );
-    (seated, scale * share)
+    (seated, scale * resized)
 }
 
 fn seat_props(
@@ -876,6 +889,9 @@ fn seat_props(
     mut props: Query<(&PropSeat, &mut Transform)>,
 ) {
     for (stage, stage_transform, children) in &stages {
+        if !stage.preset.seat_props {
+            continue;
+        }
         let Some((camera, Projection::Perspective(projection))) =
             stage.camera.and_then(|c| cameras.get(c).ok())
         else {
@@ -886,12 +902,20 @@ fn seat_props(
         let forward = to_stage.transform_vector3(camera.forward().as_vec3());
         let flat_forward = (forward * Vec3::new(1.0, 0.0, 1.0)).normalize_or_zero();
         let pitch = (-forward.normalize_or_zero().y).asin();
-        let top = projection.fov * 0.5 - pitch;
+        let wider = projection.aspect_ratio / COMPOSED_ASPECT;
         for child in children.iter() {
             let Ok((prop, mut transform)) = props.get_mut(child) else {
                 continue;
             };
-            let (translation, scale) = seat(prop.position, prop.scale, position, flat_forward, top);
+            let (translation, scale) = seat(
+                prop.position,
+                prop.scale,
+                position,
+                flat_forward,
+                pitch,
+                projection.fov * 0.5,
+                wider,
+            );
             if transform.translation != translation || transform.scale != scale {
                 transform.translation = translation;
                 transform.scale = scale;
@@ -1203,51 +1227,118 @@ mod tests {
         }
     }
 
-    /// The system scene's lobby camera for a field of view, in the stage's frame.
-    fn lobby_camera(fov: f32) -> (Vec3, f32) {
-        let pitch = (1.0f32 / 6.0).atan() - (0.1 * (fov * 0.5).tan()).atan();
-        (Vec3::new(0.0, 0.8, 6.0), fov * 0.5 - pitch)
+    const LOBBY_HALF_FOV: f32 = 0.228_638;
+
+    /// The system scene's lobby camera in the stage's frame, and its pitch.
+    fn lobby_camera() -> (Vec3, f32) {
+        let pitch = (1.0f32 / 6.0).atan() - (0.1 * LOBBY_HALF_FOV.tan()).atan();
+        (Vec3::new(0.0, 0.8, 6.0), pitch)
     }
 
     #[test]
-    fn props_keep_their_seats_in_the_whole_frame() {
-        let (camera, top) = lobby_camera(26.2f32.to_radians());
-        assert!((top - whole_frame_top()).abs() < 1e-6);
+    fn props_keep_their_seats_in_a_composed_frame() {
+        let (camera, pitch) = lobby_camera();
         let position = Vec3::new(-2.66, FLOOR_Y, -2.55);
-        let (seated, scale) = seat(position, Vec3::splat(1.1), camera, Vec3::NEG_Z, top);
-        assert_eq!(seated, position);
-        assert_eq!(scale, Vec3::splat(1.1));
+        for wider in [1.0, 0.8] {
+            let (seated, scale) = seat(
+                position,
+                Vec3::splat(1.1),
+                camera,
+                Vec3::NEG_Z,
+                pitch,
+                LOBBY_HALF_FOV,
+                wider,
+            );
+            assert_eq!(seated, position);
+            assert_eq!(scale, Vec3::splat(1.1));
+        }
     }
 
-    /// A camera showing less height: the prop looks the size it was, stays at its place across
-    /// the frame, on the floor, and as far below the frame's top edge as in the whole frame.
+    /// A prop the rule would bring up to the podium stops behind the avatar, with its place across
+    /// the frame as the rule gives it and no larger than it would have been nearer.
     #[test]
-    fn props_keep_their_size_and_their_drop_from_the_top_in_a_shorter_frame() {
-        let (camera, whole_top) = lobby_camera(26.2f32.to_radians());
-        let (_, top) = lobby_camera(22.6f32.to_radians());
-        assert!(top < whole_top);
-        // angle below the horizon of a point, and its bearing across the frame
-        let below = |p: Vec3| ((camera.y - p.y) / (camera.z - p.z)).atan();
-        let across = |p: Vec3| (p.x - camera.x) / (camera.z - p.z);
+    fn a_seated_prop_stays_behind_the_avatar() {
+        let (camera, pitch) = lobby_camera();
+        let wider = 1.164;
+        let position = Vec3::new(1.05, FLOOR_Y, -1.2);
+        let (seated, scale) = seat(
+            position,
+            Vec3::ONE,
+            camera,
+            Vec3::NEG_Z,
+            pitch,
+            LOBBY_HALF_FOV,
+            wider,
+        );
+        assert!((seated.z + SEAT_BEHIND_AVATAR).abs() < 1e-5, "{seated}");
+        let depth = |p: Vec3| camera.z - p.z;
+        let across = |p: Vec3| (p.x - camera.x) / depth(p);
+        assert!((across(seated) - wider * across(position)).abs() < 1e-4);
+        assert!(scale.x / depth(seated) < wider / depth(position));
+        assert!(scale.x < wider);
+        // a prop the rule leaves farther than that is not held
+        let far = Vec3::new(-2.66, FLOOR_Y, -2.55);
+        let (seated, _) = seat(
+            far,
+            Vec3::ONE,
+            camera,
+            Vec3::NEG_Z,
+            pitch,
+            LOBBY_HALF_FOV,
+            wider,
+        );
+        assert!(
+            seated.z < -SEAT_BEHIND_AVATAR - 1e-3 && seated.z > far.z,
+            "{seated}"
+        );
+    }
+
+    /// In a frame 1.15 times wider for its height, a pixel is 1/1.15 of what it is in a composed
+    /// frame of that width: the prop's place across the frame, its drop from the top edge and
+    /// its size, measured in the view's half height, all grow by 1.15.
+    #[test]
+    fn props_keep_their_place_and_size_in_a_wider_frame() {
+        let (camera, pitch) = lobby_camera();
+        let wider = 1.15;
+        let top = LOBBY_HALF_FOV.tan();
+        let depth = |p: Vec3| camera.z - p.z;
+        let across = |p: Vec3| (p.x - camera.x) / depth(p);
+        let foot = |p: Vec3| (pitch - ((camera.y - FLOOR_Y) / depth(p)).atan()).tan();
         for position in [
             Vec3::new(-2.66, FLOOR_Y, -2.55),
-            Vec3::new(1.62, FLOOR_Y, -0.5),
+            Vec3::new(-1.2, FLOOR_Y, -2.4),
             Vec3::new(2.06, FLOOR_Y, -2.63),
         ] {
-            let (seated, scale) = seat(position, Vec3::ONE, camera, Vec3::NEG_Z, top);
+            let (seated, scale) = seat(
+                position,
+                Vec3::ONE,
+                camera,
+                Vec3::NEG_Z,
+                pitch,
+                LOBBY_HALF_FOV,
+                wider,
+            );
             assert!((seated.y - FLOOR_Y).abs() < 1e-6);
-            assert!((across(seated) - across(position)).abs() < 1e-5);
-            // from the top edge down to the prop's foot: the same angle in both frames
-            let drop_whole = whole_top + below(position);
-            let drop_now = top + below(seated);
-            assert!((drop_now - drop_whole).abs() < 1e-5, "{position}");
-            // nearer by the share it shrank
-            let share = (camera.z - seated.z) / (camera.z - position.z);
-            assert!((scale.x - share).abs() < 1e-5 && share < 1.0);
+            // level ground: the bearing's tangent is the place across the frame near enough
+            assert!(
+                (across(seated) - wider * across(position)).abs() < 1e-4,
+                "{position}"
+            );
+            assert!(((top - foot(seated)) - wider * (top - foot(position))).abs() < 1e-4);
+            let apparent = scale.x / depth(seated);
+            assert!((apparent - wider / depth(position)).abs() < 1e-5);
         }
         // a prop sunk in the floor stays sunk by its share
         let sunk = Vec3::new(1.34, FLOOR_Y - 0.21, -1.25);
-        let (seated, scale) = seat(sunk, Vec3::ONE, camera, Vec3::NEG_Z, top);
+        let (seated, scale) = seat(
+            sunk,
+            Vec3::ONE,
+            camera,
+            Vec3::NEG_Z,
+            pitch,
+            LOBBY_HALF_FOV,
+            wider,
+        );
         assert!((seated.y - (FLOOR_Y - 0.21 * scale.x)).abs() < 1e-6);
     }
 

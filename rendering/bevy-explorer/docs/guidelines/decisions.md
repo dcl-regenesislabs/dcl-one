@@ -1483,18 +1483,17 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   stage until the engine has answered which looks are on offer (a 5 second read at most), and
   the HUD's stand-in shows the look remembered from the session before, or no backdrop picture
   on a first start.
-- **On a wide frame the lobby camera shows less height, not more width.** The stage's backdrop is
-  fitted to the frame's width while its props keep their size in the frame's height, so on a frame
-  wider than about 1.89:1 the props slide over the backdrop's picture: on a maximised browser
-  window the Holidays fireplace stood on the painted curtains. Unity fits the same way and has no
-  limit. Here, past 1.89:1 (`LOBBY_WIDEST_ASPECT` in the bridge scene's `avatarPreview.tsx`) the
-  camera keeps its width of view and narrows its height around the avatar, so the props and the
-  picture keep the places across the frame they have at that shape. Narrowing lifts everything
-  but the avatar up the frame, so the stage then brings each prop towards the camera along the
-  floor and shrinks it by the same share (`lobby_stage::seat`): it looks the size it was and
-  stands as far below the frame's top edge as in the whole frame. A window as wide as a taller
-  one shows the props where the taller one does; the avatar and its podium stand higher, since
-  the frame has less height for them. Narrower frames are as Unity's.
+- **The Holidays props are placed again on a wide frame.** The stage's backdrop is fitted to the
+  frame's width while its props keep their size in the frame's height, so on a frame wider than
+  about 1.89:1 the props slide over the backdrop's picture: on a maximised browser window the
+  Holidays fireplace stood on the painted curtains. Unity fits the same way and has no limit.
+  A look with `seat_props` (`lobby_stage::presets`; Holidays alone) has each prop moved along
+  the floor and resized past that shape (`lobby_stage::seat`), so it stands as far from the
+  frame's centre line and below its top edge, and looks as large, as in a 1.89:1 frame of the
+  same width. A prop is not brought nearer than 0.8 m behind the avatar, past the podium's back
+  edge: the presents stop there at the size they would have had nearer, a little higher and
+  smaller than in that frame. The camera, the avatar and the podium are untouched, and the other
+  looks keep their props where they are.
 - **The Holidays props take 30% of the lobby view's ambient light.** The lobby camera's flat
   ambient is set for the avatar. Under all of it the Christmas tree's shaded boughs and the
   fireplace's bricks came out pale next to Unity's, whose stage shows little ambient on them. The

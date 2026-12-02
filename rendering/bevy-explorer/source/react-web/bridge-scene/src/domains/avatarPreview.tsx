@@ -96,29 +96,9 @@ const LOBBY_TARGET_Y = 0.8
 const LOBBY_CAMERA_RISE = 1
 const LOBBY_CAMERA_DISTANCE = 6
 const LOBBY_FOV = (26.2 * Math.PI) / 180
-// The widest frame the lobby camera shows whole. The stage's backdrop is as wide as the frame
-// while its props keep their size in the frame's height, so a wider frame would slide the props
-// over the backdrop's picture (the fireplace onto the curtains). Past this shape the camera
-// keeps its width of view and shows less height, so the props stay where the picture has room
-// for them.
-const LOBBY_WIDEST_ASPECT = 1.89
 // How far down the frame the camera's target stands: the pitch puts it there.
 const LOBBY_TARGET_SCREEN_Y = 0.55
-
-/** The lobby camera's vertical field of view, in radians, for a frame of this shape. */
-export function lobbyFov(aspect: number): number {
-  if (!(aspect > LOBBY_WIDEST_ASPECT)) return LOBBY_FOV
-  return 2 * Math.atan((Math.tan(LOBBY_FOV / 2) * LOBBY_WIDEST_ASPECT) / aspect)
-}
-
-/** The pitch, in radians, that stands the camera's target at its place in the frame. */
-export function lobbyPitch(fov: number): number {
-  return Math.atan2(LOBBY_CAMERA_RISE, LOBBY_CAMERA_DISTANCE) - Math.atan((2 * LOBBY_TARGET_SCREEN_Y - 1) * Math.tan(fov / 2))
-}
-
-function rectAspect(r: Rect | null): number {
-  return r != null && r.height > 0 ? r.width / r.height : LOBBY_WIDEST_ASPECT
-}
+const LOBBY_CAMERA_PITCH = Math.atan2(LOBBY_CAMERA_RISE, LOBBY_CAMERA_DISTANCE) - Math.atan((2 * LOBBY_TARGET_SCREEN_Y - 1) * Math.tan(LOBBY_FOV / 2))
 // The avatar's feet in this scene's coordinates, where the engine builds the stage around it.
 const LOBBY_FEET = { x: 8, y: 0, z: 8 }
 // The Shop's stage (library/ui/apps/shop/assets/stage.jpg, the same file): drawn behind the avatar where the page
@@ -357,7 +337,7 @@ function createPreview(): void {
     layer,
     clearColor: Color4.create(0, 0, 0, 0),
     mode: lobby
-      ? { $case: 'perspective', perspective: { fieldOfView: lobbyFov(rectAspect(rect)) } }
+      ? { $case: 'perspective', perspective: { fieldOfView: LOBBY_FOV } }
       : { $case: 'orthographic', orthographic: { verticalRange: framing.range } },
     volume: 1
   })
@@ -366,7 +346,7 @@ function createPreview(): void {
     lobby
       ? {
           position: Vector3.create(8, LOBBY_TARGET_Y + LOBBY_CAMERA_RISE, 8 - LOBBY_CAMERA_DISTANCE),
-          rotation: Quaternion.fromEulerDegrees((lobbyPitch(lobbyFov(rectAspect(rect))) * 180) / Math.PI, 0, 0)
+          rotation: Quaternion.fromEulerDegrees((LOBBY_CAMERA_PITCH * 180) / Math.PI, 0, 0)
         }
       : {
           position: Vector3.create(8, framing.centerY + PITCH_DROP, 8 - CAMERA_DISTANCE),
@@ -604,14 +584,6 @@ function fitCamera(): void {
   if (cam != null && (cam.width !== res.width || cam.height !== res.height)) {
     cam.width = res.width
     cam.height = res.height
-  }
-  if (cam?.mode?.$case === 'perspective') {
-    const fov = lobbyFov(rectAspect(rect))
-    if (cam.mode.perspective.fieldOfView !== fov) {
-      cam.mode = { $case: 'perspective', perspective: { fieldOfView: fov } }
-      const transform = Transform.getMutableOrNull(cameraEntity)
-      if (transform != null) transform.rotation = Quaternion.fromEulerDegrees((lobbyPitch(fov) * 180) / Math.PI, 0, 0)
-    }
   }
 }
 

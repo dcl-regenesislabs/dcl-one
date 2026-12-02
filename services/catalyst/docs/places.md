@@ -17,11 +17,16 @@ Each row becomes a fact marked as imported in its `source` column, with its voti
 
 ## Visits
 
-A Genesis place's `user_visits` is the number of distinct wallets this node's presence archive saw in it over the last 30 days. The `place-visits` job computes it every hour from `presence.scene_occupancy` into `explore.place_visits`. Each occupancy pointer counts for the enabled place whose base position it is, or else for one whose positions hold it. A place the archive never saw answers the mirrored figure, or 0 without one.
+A place's `user_visits` is the mirrored, network-wide figure when the place carries one. A place without one, such as a Genesis place derived from this node's content, answers the number of distinct wallets this node's presence archive saw in it over the last 30 days, or 0 when the archive never saw it. The `user_visits` order sorts on the same value. The `place-visits` job computes the local count every hour from `presence.scene_occupancy` into `explore.place_visits`. Each occupancy pointer counts for one enabled place: the place whose base position it is, or else one whose positions hold it. Ties go to the newest deployment, then to the smallest id.
 
-The count covers only the population this node observes, not the whole network. That population is the scene rooms of this node's comms in the realm `PRESENCE_GENESIS_REALM` (`main`), for the 100 busiest scenes of each collector pass, sampled every 300 s. A short visit between two passes is missed. Worlds keep the mirrored figure, which is 0 upstream.
+The local count covers only the population this node observes, not the whole network. That population is the scene rooms of this node's comms in the realm `PRESENCE_GENESIS_REALM` (`main`), for the 100 busiest scenes of each collector pass. A pass runs every `PRESENCE_SNAPSHOT_INTERVAL_SECS`, 300 s by default, so a visit shorter than the interval can fall between two passes. Worlds keep the mirrored figure, which is 0 upstream.
 
-The archive is written only while the presence collector runs: `DATA_WRITES_ENABLED`, or `PRESENCE_COLLECTOR_ENABLED` when set. No posture turns it on for a mirror or an island, so by default every place answers the mirrored figure. On a mirror, a place this node has seen would show the node's count in place of the network's, so leave the collector off there unless that is what you want. Keep `PRESENCE_RETENTION_DAYS` unset or at 30 or more; a shorter retention shortens the window.
+The archive is written only while the presence collector runs: `DATA_WRITES_ENABLED`, or `PRESENCE_COLLECTOR_ENABLED` when set. No posture turns it on for a mirror or an island, so by default a derived place answers 0. A mirror can run the collector without changing the figure of any mirrored place. Keep `PRESENCE_RETENTION_DAYS` unset or at 30 or more; a shorter retention shortens the window.
+
+The old places service computed `user_visits` differently:
+
+- It took a single scene-statistics entry per place: the entry for the base position, else the first of the place's positions that had one. This node merges the wallets of every pointer that maps to the place, so a wallet seen at two parcels of a place counts once.
+- It answered 0 for a place without a statistics entry. This node answers the mirrored figure when the place carries one.
 
 Live counts (`user_count`, `most_active`) read the latest collector pass in the same way and describe the same population.
 

@@ -18,11 +18,14 @@ use crate::sanitize::{
     ContentOrigin, sanitize_image_url, sanitize_place_description, strip_all_markup_opt,
 };
 
-/// The 30-day visitors a row answers: this node's count from the presence
-/// archive (`explore.place_visits`, `places::visits`) when it saw the place,
-/// else the mirrored figure, else 0. A PK probe per row; the
-/// `user_visits` order sorts on the same expression.
-pub(super) const USER_VISITS_SQL: &str = "COALESCE((SELECT pv.visits_30d FROM explore.place_visits pv WHERE pv.place_id = place_indexed.id), user_visits_num, 0)";
+/// The 30-day visitors a row answers: the mirrored, network-wide figure when
+/// the row carries one, else this node's count from the presence archive
+/// (`explore.place_visits`, `places::visits`), else 0. A derived row has no
+/// mirrored figure, so the local count fills it, and a mirrored place never
+/// trades the network's count for this node's smaller sample. A PK probe per
+/// row without a mirrored figure; the `user_visits` order sorts on the same
+/// expression.
+pub(super) const USER_VISITS_SQL: &str = "COALESCE(user_visits_num, (SELECT pv.visits_30d FROM explore.place_visits pv WHERE pv.place_id = place_indexed.id), 0)";
 
 /// The lookup is outside the candidate/page sort and uses the world name primary key.
 pub(super) const WORLD_THUMBNAIL_JOIN: &str = "LEFT JOIN (SELECT name AS thumbnail_world_name, \
@@ -413,7 +416,7 @@ impl PlaceOrderBy {
     /// The stored read of the raw key (schemas/10_explore.sql, both legs):
     /// the `most_active` filter and the order of every value but the like
     /// score, which `order_expr` renders. `user_visits` is the served value
-    /// (`USER_VISITS_SQL`), this node's count before the mirrored one.
+    /// (`USER_VISITS_SQL`), the mirrored figure before this node's count.
     pub(super) fn column(self) -> &'static str {
         match self {
             Self::LikeScore => "like_score_num",

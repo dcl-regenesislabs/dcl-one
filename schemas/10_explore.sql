@@ -384,9 +384,10 @@ CREATE TABLE explore.place_interaction_counts (
 -- (src/explore/places/visits.rs) recomputes the whole table hourly in one
 -- statement, so a place no longer seen, deleted or disabled drops out on the
 -- next pass. A row exists only for a place with at least one visitor. The read
--- column `user_visits` (src/explore/places/rows.rs place_columns: one PK probe
--- per row) answers this count, else the mirrored `user_visits`. No FK to
--- explore.place: the mirror's sweep deletes places without touching this table.
+-- column `user_visits` (src/explore/places/rows.rs place_columns) answers the
+-- mirrored `user_visits`, else this count (one PK probe per row without a
+-- mirrored figure), else 0. No FK to explore.place: the mirror's sweep deletes
+-- places without touching this table.
 CREATE TABLE explore.place_visits (
     place_id    text PRIMARY KEY,
     visits_30d  integer NOT NULL,

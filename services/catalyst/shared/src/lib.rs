@@ -20,6 +20,7 @@ pub mod drain;
 pub mod eip1654_budget;
 pub mod errors;
 pub mod feature_flags;
+pub mod fleet_limit;
 pub mod health;
 pub mod http_util;
 pub mod identity;

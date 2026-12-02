@@ -284,6 +284,43 @@ Drain older serving binaries before relying on durable fleet controls. The
 [fleet operator decision](docs/adr/2026-12-01-fleet-operator-controls.md) states the
 authorization/completion boundary and rollout constraints.
 
+## Shared rate limit buckets
+
+`shared::fleet_limit` keeps the token buckets every process of the node shares in
+`ops.rate_limit_buckets`, primary key (`scope`, `key`). `scope` is the limit's fixed
+name (at most 64 characters); `key` is the identity the limit's owner names (a
+wallet, a client address bucket, a pair), lowercased, at most 512 bytes. `full_at`
+is when the bucket is back to full. A row whose `full_at` has passed and no row
+are the same bucket. The
+[fleet-wide limits decision](docs/adr/2026-12-02-fleet-wide-rate-limits.md) states
+the two tiers and the failure rule.
+
+Workload. One statement per spend the process's own bucket admitted: a
+conditional upsert by primary key that moves `full_at` only when the spend fits,
+decided on the row version it locked, plus one keyed read of the same row for the
+wait a refusal names. A refused spend writes nothing, and a request the process's
+own bucket refuses reaches no statement, so one identity can cause at most its
+budget of writes per refill window per process. A refund is one keyed update.
+Rows live from a key's first spend until its bucket refills: one window at most,
+between a minute and a day by limit. The row count is the number of identities
+that spent within their limit's window. Production rates and latency are
+unmeasured; no caller uses the table yet.
+
+Each spend runs under a 250 ms client deadline that includes the pool wait. On
+an error or a missed deadline the process's own bucket decides and
+`fleet_rate_limit_store_unavailable_total{scope}` counts the spend.
+`fleet_rate_limit_shared_denials_total{scope}` counts spends only the shared
+bucket refused.
+
+The leased `fleet-rate-limit-sweep` job, run by `serve` every 5 seconds, deletes
+at most 1,000 full buckets a pass in `full_at` order through
+`rate_limit_buckets_full_at_idx`, skipping rows a spend holds locked. The database
+clock supplies every time the statements compare, so processes need no
+synchronized clocks. There is no foreign key: a key need not name a stored
+account. The rows are disposable; a restore or failover that loses them re-opens
+each budget once. The table arrives through the additive object pass, and the TS
+importer does not read or write it.
+
 ## Worlds, persistent storage and scene hosting
 
 One worlds subsystem owns deployment/permission lookup, world/player storage

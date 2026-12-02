@@ -63,6 +63,24 @@ CREATE TABLE ops.job_lease_fence (
     CONSTRAINT job_lease_fence_one_name_per_lock_key UNIQUE (namespace, name_hash)
 );
 
+-- Rate limit buckets every process of the node shares
+-- (`shared::fleet_limit`): one row per (limit, key) that has spent tokens.
+-- `full_at` is when the bucket is back to full, so a row whose `full_at` has
+-- passed and no row are the same bucket; the sweep deletes those. One
+-- conditional upsert per admitted spend, by primary key; the index orders
+-- the sweep. Rows are disposable: losing them re-opens the budgets once. The
+-- database clock supplies the time, so processes share it. No FK: a key is
+-- a wallet, a client address or a pair the limit's owner names.
+CREATE TABLE ops.rate_limit_buckets (
+    scope text NOT NULL,
+    key text NOT NULL,
+    full_at timestamp without time zone NOT NULL,
+    CONSTRAINT rate_limit_buckets_pkey PRIMARY KEY (scope, key),
+    CONSTRAINT rate_limit_buckets_scope_check CHECK (length(scope) BETWEEN 1 AND 64),
+    CONSTRAINT rate_limit_buckets_key_check CHECK (octet_length(key) <= 512)
+);
+CREATE INDEX rate_limit_buckets_full_at_idx ON ops.rate_limit_buckets (full_at);
+
 -- ══════════════════════════════════════════════════════════════════════════
 -- credits
 -- ══════════════════════════════════════════════════════════════════════════

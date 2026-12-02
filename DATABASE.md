@@ -2254,22 +2254,28 @@ section's worst case, and touches only the wallet's `shop.relayer_nonces` row
 
 `shop.relayer_nonces` holds one row per chain and lowercase relayer address
 (primary key `(chain_id, address)`, checked lowercase): `last_nonce`, the
-highest nonce a send was attempted with; `max_pending`, the highest `pending`
-count read; and `pending_rose_at`, the database clock (`clock_timestamp()`)
-when that count last rose or a send was last signed at it. Under the lock the signer
-reads the `pending` count `p` and runs one statement that raises
-`max_pending`/`pending_rose_at` when `p > max_pending` and returns the row. The
-nonce is `p` with no row or when `p > last_nonce`. Otherwise it is
-`last_nonce + 1` while `pending_rose_at` is within `NONCE_GAP_SECS` (120 s) of
-the database clock, and `p` after that, which fills a gap left by a send that
-reached no node and is logged. After `eth_sendRawTransaction` was attempted,
-one upsert sets `last_nonce` to `GREATEST(last_nonce, nonce)` and, when the
-nonce was the `pending` count (a gap fill included), `pending_rose_at` to the
-clock. A definite not-sent answer (an error
-before the send, a lock session that ended, a node refusal answered as not
-sent) does not advance it. `rebroadcast` writes nothing. Both statements run on
-the lock's transaction, so they commit when the lock is released, and a session
-that ends early loses them with it. See the
+highest nonce a send was attempted with; `last_tx_hash`, the transaction sent
+at it; `max_pending`, the highest `pending` count read; and `pending_rose_at`,
+the database clock (`clock_timestamp()`) when that count last rose or a send
+was last signed at it. Under the lock the signer reads the `pending` count `p`
+and runs one statement that raises `max_pending`/`pending_rose_at` when
+`p > max_pending` and returns the row. The nonce is `p` with no row or when
+`p > last_nonce`. Otherwise it is `last_nonce + 1` while `pending_rose_at` is
+within `NONCE_GAP_SECS` (120 s) of the database clock. After that, when
+`p = last_nonce` and the node finds `last_tx_hash`, it is still
+`last_nonce + 1`, because that nonce is held. In every other case it is `p`,
+which fills a gap left by a send that reached no node and is logged. An explicit
+null or a failed lookup does not veto the fill, since a lagging backend answers
+null too. After `eth_sendRawTransaction` was attempted, one upsert sets
+`last_nonce` to `GREATEST(last_nonce, nonce)`, with `last_tx_hash` only when
+the nonce is not below it. When the nonce was the `pending` count (a gap fill
+included), it also sets `pending_rose_at` to the clock. A definite not-sent
+answer (an error before the send, a lock session that ended, a node refusal
+answered as not sent) does not advance it. `rebroadcast` writes nothing. Both
+statements run on the lock's transaction, so they commit when the lock is
+released, and a session that ends early loses them with it. The send, the
+upsert and the commit run in a task of their own, so a dropped caller cannot
+roll back a nonce already sent. See the
 [stored nonce ADR](docs/adr/2026-12-02-relayer-stored-nonce.md).
 
 The re-send of a recorded transaction (`rebroadcast`) takes the same lock
@@ -2278,15 +2284,16 @@ around its send. Under the lock it does not send the recorded bytes when the
 
 Workload: one lock transaction per relayed, signed or re-sent transaction, with
 one primary-key read-and-update and one upsert of `shop.relayer_nonces` per
-signed send; the table holds one row per relayer wallet and chain. Each
+signed send (and, for a fill past the window, one hash lookup of two RPCs); the table holds one row per relayer wallet and chain. Each
 signer has at most one transaction open or waiting per process, because the
 signer's process mutex is taken first. Invariant: processes that share a key and
 read one consistent RPC endpoint never sign two transactions with one nonce on
 one chain, and never re-send a recorded transaction beside another one at its
 nonce. With a load-balanced endpoint whose backends lag one another, the stored
-nonce keeps that invariant while the lag stays under `NONCE_GAP_SECS`. It can
-still fail when a backend lags longer, or when a process crashes (or its send
-is cancelled) after a send and before the lock transaction commits. The
+nonce keeps that invariant while the lag stays under `NONCE_GAP_SECS`, or longer
+when the node finds the stored transaction. It can still fail when a backend
+lags longer and does not find it, or when a process crashes after a send and
+before the lock transaction commits. The
 bootstrap defines `shop.relayer_nonces`; an existing database gains it from
 the object pass, so no step exists. No importer reads or writes it. The
 `record` step of any `send_direct_call_recorded` caller runs under the lock and

@@ -44,11 +44,14 @@ INSERT INTO shop.relayer_control (singleton) VALUES (true);
 -- transaction count read for the wallet and `pending_rose_at` the database
 -- clock when it last rose or a send was last signed at it: a `pending` count
 -- at or below `last_nonce` is taken as a lagging node while that is recent.
+-- `last_tx_hash` is the transaction sent at `last_nonce`: once that window
+-- passes, a node that still finds it keeps its nonce from being filled.
 -- One row per wallet and chain, one primary-key upsert per send.
 CREATE TABLE shop.relayer_nonces (
     chain_id bigint NOT NULL,
     address varchar(42) NOT NULL,
     last_nonce bigint NOT NULL CHECK (last_nonce >= 0),
+    last_tx_hash varchar(66) NOT NULL,
     max_pending bigint NOT NULL CHECK (max_pending >= 0),
     pending_rose_at timestamp without time zone NOT NULL,
     updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),

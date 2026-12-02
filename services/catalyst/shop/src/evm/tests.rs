@@ -4382,8 +4382,10 @@ async fn two_signers_on_one_key_take_distinct_contiguous_nonces_under_the_nonce_
     assert_eq!(recorded.lock().unwrap().len(), 4);
 }
 
-/// A send dropped while it holds the nonce lock (a cancelled request) does not keep the lock: the
-/// lock's transaction ends with it, and the other signer sends at once.
+/// A send dropped while it holds the nonce lock and is still signing (a cancelled request) does
+/// not keep the lock: the lock's transaction ends with it, and the other signer sends at once. (A
+/// send dropped once its transaction is going out finishes in its own task instead;
+/// `stored_nonce_tests` covers that.)
 #[tokio::test]
 async fn a_dropped_send_frees_the_nonce_lock() {
     use std::sync::atomic::Ordering::SeqCst;
@@ -4398,17 +4400,17 @@ async fn a_dropped_send_frees_the_nonce_lock() {
     let [a, b] = twin_signers(&url, &key, [Some(pool_a), Some(pool_b)]);
     let a = Arc::new(a);
     let to = Address::repeat_byte(0x11);
-    chain.stall.store(true, SeqCst);
+    chain.hold_fees.store(true, SeqCst);
     let stuck = tokio::spawn({
         let a = a.clone();
         async move { a.send_direct_call(to, Bytes::new()).await }
     });
-    while chain.stalled.load(SeqCst) == 0 {
+    while chain.held.load(SeqCst) == 0 {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     stuck.abort();
     let _ = stuck.await;
-    chain.stall.store(false, SeqCst);
+    chain.hold_fees.store(false, SeqCst);
     tokio::time::timeout(Duration::from_secs(5), b.send_direct_call(to, Bytes::new()))
         .await
         .expect("the other signer takes the lock once the dropped send's lock ends")

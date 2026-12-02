@@ -1,6 +1,6 @@
 # ADR: Relayer nonces are allocated under a PostgreSQL advisory lock
 
-Status: Accepted; amended by [The relayer stores its last nonce](2026-12-02-relayer-stored-nonce.md)
+Status: Accepted; amended by [The relayer stores its last nonce and fills gaps after a window](2026-12-02-relayer-stored-nonce.md)
 
 ## Context
 

@@ -147,7 +147,8 @@ pub struct DirectSigner {
     receipt_timeout: Duration,
     /// Serializes this signer's sends inside the process. Taken before the
     /// nonce lock, so a process parks at most one pool connection per signer.
-    send_lock: tokio::sync::Mutex<()>,
+    /// Shared so a send's own task ([`Wallet`]) keeps holding it.
+    send_lock: Arc<tokio::sync::Mutex<()>>,
     /// The pool whose advisory lock serializes every process that signs with
     /// this key on this chain ([`Self::with_nonce_lock`]); `None` serializes
     /// this process alone.
@@ -186,7 +187,7 @@ impl DirectSigner {
             max_fee_per_gas: None,
             receipt_poll_interval: receipt_poll_interval.max(Duration::from_millis(1)),
             receipt_timeout,
-            send_lock: tokio::sync::Mutex::new(()),
+            send_lock: Arc::new(tokio::sync::Mutex::new(())),
             nonce_lock: None,
         })
     }
@@ -328,39 +329,16 @@ impl DirectSigner {
         &self,
         hash: TxHash,
     ) -> Result<Option<(ReceiptOutcome, Vec<ReceiptLog>, Option<u64>)>, RpcError> {
-        // Only an explicit `"result": null` means "no receipt": a reply
-        // without a result is an error, never evidence that nothing mined.
-        let value = self
-            .chain
-            .rpc()
-            .call_result("eth_getTransactionReceipt", json!([format!("{hash:#x}")]))
-            .await?
-            .ok_or_else(|| {
-                RpcError::Transport("eth_getTransactionReceipt returned no result".into())
-            })?;
-        if value.is_null() {
-            return Ok(None);
+        self.wallet().receipt(hash).await
+    }
+
+    /// What a send needs from here on, owned, for the task it finishes in.
+    fn wallet(&self) -> Wallet {
+        Wallet {
+            chain: self.chain.clone(),
+            chain_id: self.chain_id,
+            relayer_address: self.relayer_address,
         }
-        let receipt: WireReceipt = serde_json::from_value(value)
-            .map_err(|e| RpcError::Transport(format!("malformed receipt: {e}")))?;
-        let status = match receipt.status.as_deref() {
-            Some(s) => Some(parse_quantity_u64(s)? == 1),
-            None => None,
-        };
-        let logs = receipt
-            .logs
-            .into_iter()
-            .map(|l| ReceiptLog {
-                address: l.address,
-                topics: l.topics,
-                data: l.data,
-            })
-            .collect();
-        let block_number = match receipt.block_number.as_deref() {
-            Some(n) => Some(parse_quantity_u64(n)?),
-            None => None,
-        };
-        Ok(Some((classify_receipt(status), logs, block_number)))
     }
 
     pub async fn send_meta_transaction(&self, tx: &TransactionData) -> Result<String, ApiError> {
@@ -383,9 +361,10 @@ impl DirectSigner {
         data: Bytes,
         log_msg: &'static str,
     ) -> Result<String, ApiError> {
-        let _guard = self.send_lock.lock().await;
+        let guard = self.send_lock.clone().lock_owned().await;
         let mut lock = self.lock_nonce().await?;
-        let sent = async {
+        let wallet = self.wallet();
+        let prepared = async {
             let (signed, allocation) = self.sign_call(to, data, &mut lock).await?;
             if !self.still_holds(&mut lock).await {
                 return Err(ApiError::RelayerFailed(format!(
@@ -393,19 +372,34 @@ impl DirectSigner {
                     signed.hash
                 )));
             }
-            let sent = self.send_signed(&signed).await;
+            Ok((signed, allocation))
+        }
+        .await;
+        let (signed, allocation) = match prepared {
+            Ok(prepared) => prepared,
+            Err(e) => {
+                wallet.release_nonce(lock).await;
+                return Err(e);
+            }
+        };
+        let tx_hash = signed.hash.clone();
+        let sent = finish_in_task(&tx_hash, async move {
+            let _guard = guard;
+            let mut lock = lock;
+            let sent = wallet.send_signed(&signed).await;
             // `send_signed` answers `RelayerFailed` only when the node refused the transaction
             // and holds no copy of it: the one attempted send that took no nonce.
             if !matches!(sent, Err(ApiError::RelayerFailed(_))) {
-                self.advance_nonce(&mut lock, allocation).await;
+                wallet
+                    .advance_nonce(&mut lock, allocation, &signed.hash)
+                    .await;
             }
+            wallet.release_nonce(lock).await;
             sent
-        }
-        .await;
-        self.release_nonce(lock).await;
-        let tx_hash = sent?;
-        tracing::info!(tx_hash = %tx_hash, relayer = %self.relayer_address, "{log_msg}");
-        Ok(tx_hash)
+        })
+        .await?;
+        tracing::info!(tx_hash = %sent, relayer = %self.relayer_address, "{log_msg}");
+        Ok(sent)
     }
 
     /// Signs a contract call and hands it to `record` before anything is
@@ -430,9 +424,10 @@ impl DirectSigner {
         F: FnOnce(SignedTx) -> Fut,
         Fut: std::future::Future<Output = Result<(), ApiError>>,
     {
-        let _guard = self.send_lock.lock().await;
+        let guard = self.send_lock.clone().lock_owned().await;
         let mut lock = self.lock_nonce().await?;
-        let sent = async {
+        let wallet = self.wallet();
+        let prepared = async {
             let (signed, allocation) = self.sign_call(to, data, &mut lock).await?;
             let tx_hash = signed.hash.clone();
             let raw = signed.raw.clone();
@@ -445,9 +440,25 @@ impl DirectSigner {
                      with the same key to send it"
                 )));
             }
-            let sent = self.send_raw(&raw).await;
+            Ok((tx_hash, raw, allocation))
+        }
+        .await;
+        let (tx_hash, raw, allocation) = match prepared {
+            Ok(prepared) => prepared,
+            Err(e) => {
+                wallet.release_nonce(lock).await;
+                return Err(e);
+            }
+        };
+        let task_hash = tx_hash.clone();
+        finish_in_task(&tx_hash, async move {
+            let _guard = guard;
+            let mut lock = lock;
+            let tx_hash = task_hash;
+            let sent = wallet.send_raw(&raw).await;
             // Recorded bytes keep their nonce whatever the send answered: a resume re-sends them.
-            self.advance_nonce(&mut lock, allocation).await;
+            wallet.advance_nonce(&mut lock, allocation, &tx_hash).await;
+            wallet.release_nonce(lock).await;
             if let Err(e) = sent {
                 log_an_unfunded_send(&tx_hash, &e);
                 tracing::warn!(tx_hash = %tx_hash, error = %e, "recorded transaction's broadcast failed; a resume re-sends it");
@@ -456,11 +467,9 @@ impl DirectSigner {
                      same key to re-send it"
                 )));
             }
-            Ok(tx_hash)
-        }
-        .await;
-        self.release_nonce(lock).await;
-        let tx_hash = sent?;
+            Ok(())
+        })
+        .await?;
         tracing::info!(tx_hash = %tx_hash, relayer = %self.relayer_address, "broadcast recorded contract call via JSON-RPC");
         Ok(tx_hash)
     }
@@ -531,7 +540,7 @@ impl DirectSigner {
         let sent = self
             .resend_locked(tx_hash, raw_hex, signed_nonce(&raw), &mut lock)
             .await;
-        self.release_nonce(lock).await;
+        self.wallet().release_nonce(lock).await;
         sent
     }
 
@@ -608,7 +617,7 @@ impl DirectSigner {
 
     /// Takes this wallet's nonce lock on this chain: a transaction of its own
     /// on one pool connection that holds `pg_advisory_xact_lock` until
-    /// [`Self::release_nonce`] (or, if the future is dropped, until the
+    /// [`Wallet::release_nonce`] (or, if the future is dropped, until the
     /// connection rolls it back). The wait is bounded by the pool's acquire
     /// and statement timeouts; failing to take the lock sends nothing.
     /// `None` when no pool was given. Callers hold `send_lock`.
@@ -651,20 +660,10 @@ impl DirectSigner {
         }
     }
 
-    /// Ends the nonce lock's transaction. A failure here comes after the send
-    /// and changes no answer: the server releases the lock with the session.
-    async fn release_nonce(&self, lock: Option<Transaction<'static, Postgres>>) {
-        if let Some(tx) = lock
-            && let Err(e) = tx.commit().await
-        {
-            tracing::warn!(relayer = %self.relayer_address, chain_id = self.chain_id, error = %e, "relayer nonce lock release failed; the server drops it with the session");
-        }
-    }
-
     /// Estimates, picks the nonce ([`Self::choose_nonce`]), reads the fees and
     /// signs. Callers hold `send_lock` and the nonce lock `lock`, when
     /// configured, and pass the returned [`Allocation`] to
-    /// [`Self::advance_nonce`] once the transaction was handed to the node.
+    /// [`Wallet::advance_nonce`] once the transaction was handed to the node.
     async fn sign_call(
         &self,
         to: Address,
@@ -728,9 +727,19 @@ impl DirectSigner {
     /// - otherwise, while the `pending` count rose, or a send was signed at
     ///   it, within [`NONCE_GAP_SECS`] of the database clock, the node is taken as
     ///   lagging behind a send it has not seen yet: `last_nonce + 1`;
+    /// - otherwise, when `pending` is `last_nonce` itself and the node finds
+    ///   the stored transaction (`last_tx_hash`, [`Lookup::Found`]): it holds
+    ///   that nonce (slow to mine, or the count read went to another backend),
+    ///   so `last_nonce + 1`;
     /// - otherwise `pending`: no count rose for the whole window, so the
     ///   stored nonce is taken as a send that reached no node, and its gap is
     ///   filled instead of stalling the wallet behind it.
+    ///
+    /// The lookup can only veto a fill, never hasten one: a lagging backend
+    /// answers an explicit null for a transaction it has not seen, just as for
+    /// a lost one. A lookup that finds the stored transaction while `pending`
+    /// is below `last_nonce` does not veto either: that transaction waits
+    /// behind the gap, and refusing would stall the wallet.
     ///
     /// A failed statement (the lock's session ended) sends nothing.
     async fn choose_nonce(
@@ -745,17 +754,18 @@ impl DirectSigner {
         let Some(tx) = lock.as_mut() else {
             return Ok(at_pending);
         };
-        let (chain_id, address, seen) = self.nonce_row_key(pending)?;
-        let row: Option<(i64, bool)> = sqlx::query_as(
+        let (chain_id, address, seen) =
+            nonce_row_key(self.chain_id, self.relayer_address, pending)?;
+        let row: Option<(i64, String, bool)> = sqlx::query_as(
             "WITH rose AS ( \
                UPDATE shop.relayer_nonces \
                   SET max_pending = $3, pending_rose_at = timezone('UTC', clock_timestamp()), \
                       updated_at = timezone('UTC', clock_timestamp()) \
                 WHERE chain_id = $1 AND address = $2 AND max_pending < $3 \
-               RETURNING last_nonce) \
-             SELECT last_nonce, true FROM rose \
+               RETURNING last_nonce, last_tx_hash) \
+             SELECT last_nonce, last_tx_hash, true FROM rose \
              UNION ALL \
-             SELECT last_nonce, \
+             SELECT last_nonce, last_tx_hash, \
                     pending_rose_at > timezone('UTC', clock_timestamp()) - make_interval(secs => $4) \
                FROM shop.relayer_nonces \
               WHERE chain_id = $1 AND address = $2 AND NOT EXISTS (SELECT 1 FROM rose)",
@@ -771,18 +781,29 @@ impl DirectSigner {
                 "the stored relayer nonce could not be read ({e}); nothing was sent"
             ))
         })?;
-        let Some((last, rose_recently)) = row else {
+        let Some((last, last_hash, rose_recently)) = row else {
             return Ok(at_pending);
         };
         let last = u64::try_from(last).unwrap_or_default();
         if pending > last {
             return Ok(at_pending);
         }
+        let past_last = Allocation {
+            nonce: last.saturating_add(1),
+            pending,
+        };
         if rose_recently {
-            return Ok(Allocation {
-                nonce: last.saturating_add(1),
-                pending,
-            });
+            return Ok(past_last);
+        }
+        if pending == last && self.look_up(&last_hash).await == Lookup::Found {
+            tracing::info!(
+                relayer = %self.relayer_address,
+                chain_id = self.chain_id,
+                last_nonce = last,
+                tx_hash = %last_hash,
+                "the node holds the stored relayer nonce's transaction; signing past it"
+            );
+            return Ok(past_last);
         }
         tracing::warn!(
             relayer = %self.relayer_address,
@@ -796,114 +817,14 @@ impl DirectSigner {
         Ok(at_pending)
     }
 
-    /// Stores `allocation` as sent, in the nonce lock's transaction: called
-    /// once `eth_sendRawTransaction` was attempted, unless the node
-    /// definitely did not take the transaction. `last_nonce` never goes
-    /// back. A send signed at the `pending` count (a gap fill included)
-    /// restarts the window, so the window always runs from the last such
-    /// send: a lagging count read right after it cannot be taken as a gap,
-    /// and a wallet fills at most one gap per window. A send at
-    /// `last_nonce + 1` leaves the window running, so a gap behind a busy
-    /// wallet is still filled. A failure changes no answer: the transaction
-    /// is already out, and the row stays as it was.
-    async fn advance_nonce(
-        &self,
-        lock: &mut Option<Transaction<'static, Postgres>>,
-        allocation: Allocation,
-    ) {
-        let Some(tx) = lock.as_mut() else {
-            return;
-        };
-        let (Ok((chain_id, address, pending)), Ok(nonce)) = (
-            self.nonce_row_key(allocation.pending),
-            i64::try_from(allocation.nonce),
-        ) else {
-            return;
-        };
-        let stored = sqlx::query(
-            "INSERT INTO shop.relayer_nonces AS n \
-               (chain_id, address, last_nonce, max_pending, pending_rose_at, updated_at) \
-             VALUES ($1, $2, $3, $4, timezone('UTC', clock_timestamp()), \
-                     timezone('UTC', clock_timestamp())) \
-             ON CONFLICT (chain_id, address) DO UPDATE SET \
-               last_nonce = GREATEST(n.last_nonce, EXCLUDED.last_nonce), \
-               max_pending = GREATEST(n.max_pending, EXCLUDED.max_pending), \
-               pending_rose_at = CASE WHEN $5 THEN EXCLUDED.pending_rose_at \
-                                      ELSE n.pending_rose_at END, \
-               updated_at = EXCLUDED.updated_at",
-        )
-        .bind(chain_id)
-        .bind(&address)
-        .bind(nonce)
-        .bind(pending)
-        .bind(allocation.nonce == allocation.pending)
-        .execute(&mut **tx)
-        .await;
-        if let Err(e) = stored {
-            tracing::warn!(relayer = %self.relayer_address, chain_id = self.chain_id, nonce = allocation.nonce, error = %e, "the relayer nonce sent could not be stored; the next send reads the pending count alone");
-        }
-    }
-
-    /// This wallet's `shop.relayer_nonces` key (the address lowercased) and
-    /// `pending`, as the database stores them.
-    fn nonce_row_key(&self, pending: u64) -> Result<(i64, String, i64), ApiError> {
-        let out_of_range = || ApiError::RelayerFailed("relayer nonce out of range".into());
-        Ok((
-            i64::try_from(self.chain_id).map_err(|_| out_of_range())?,
-            format!("{:#x}", self.relayer_address),
-            i64::try_from(pending).map_err(|_| out_of_range())?,
-        ))
-    }
-
     /// `eth_sendRawTransaction`; the answer is our own hash or an error.
     async fn send_raw(&self, raw_hex: &str) -> Result<String, RpcError> {
-        let hash = self
-            .chain
-            .rpc()
-            .call_hex("eth_sendRawTransaction", json!([raw_hex]))
-            .await?;
-        let tx_hash = parse_tx_hash(&hash)
-            .map_err(|_| RpcError::Transport(format!("node answered a non-hash {hash:?}")))?;
-        Ok(format!("{tx_hash:#x}"))
+        self.wallet().send_raw(raw_hex).await
     }
 
-    /// Sends a just-signed, unrecorded transaction; a failure is read by [`send_failure`]. When
-    /// the node refused it in a way that could still be about a copy of it the node took first,
-    /// the hash is looked up before the refusal is believed.
-    async fn send_signed(&self, signed: &SignedTx) -> Result<String, ApiError> {
-        let e = match self.send_raw(&signed.raw).await {
-            Ok(hash) => return Ok(hash),
-            Err(e) => e,
-        };
-        let lookup = match read_send_error(&e) {
-            SendAnswer::Refused => Some(self.look_up(&signed.hash).await),
-            SendAnswer::Held | SendAnswer::Unclear => None,
-        };
-        send_failure(&signed.hash, e, lookup)
-    }
-
-    /// Whether the node knows `tx_hash`, pending or mined. [`Lookup::Absent`] needs an explicit
-    /// `"result": null` from both `eth_getTransactionByHash` and `eth_getTransactionReceipt`; an
-    /// error or a reply without a result is [`Lookup::Unclear`].
+    /// Whether the node knows `tx_hash` ([`Wallet::look_up`]).
     async fn look_up(&self, tx_hash: &str) -> Lookup {
-        match self
-            .chain
-            .rpc()
-            .call_result("eth_getTransactionByHash", json!([tx_hash]))
-            .await
-        {
-            Ok(Some(serde_json::Value::Null)) => {}
-            Ok(Some(_)) => return Lookup::Found,
-            Ok(None) | Err(_) => return Lookup::Unclear,
-        }
-        let Ok(hash) = parse_tx_hash(tx_hash) else {
-            return Lookup::Unclear;
-        };
-        match self.receipt(hash).await {
-            Ok(None) => Lookup::Absent,
-            Ok(Some(_)) => Lookup::Found,
-            Err(_) => Lookup::Unclear,
-        }
+        self.wallet().look_up(tx_hash).await
     }
 
     fn sign(
@@ -987,9 +908,210 @@ impl DirectSigner {
     }
 }
 
+/// A signer's chain and wallet, owned, so the part of a send that starts at
+/// `eth_sendRawTransaction` runs in a task of its own ([`finish_in_task`]).
+#[derive(Clone)]
+struct Wallet {
+    chain: Arc<ChainComponent>,
+    chain_id: u64,
+    relayer_address: Address,
+}
+
+impl Wallet {
+    async fn receipt(
+        &self,
+        hash: TxHash,
+    ) -> Result<Option<(ReceiptOutcome, Vec<ReceiptLog>, Option<u64>)>, RpcError> {
+        // Only an explicit `"result": null` means "no receipt": a reply
+        // without a result is an error, never evidence that nothing mined.
+        let value = self
+            .chain
+            .rpc()
+            .call_result("eth_getTransactionReceipt", json!([format!("{hash:#x}")]))
+            .await?
+            .ok_or_else(|| {
+                RpcError::Transport("eth_getTransactionReceipt returned no result".into())
+            })?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        let receipt: WireReceipt = serde_json::from_value(value)
+            .map_err(|e| RpcError::Transport(format!("malformed receipt: {e}")))?;
+        let status = match receipt.status.as_deref() {
+            Some(s) => Some(parse_quantity_u64(s)? == 1),
+            None => None,
+        };
+        let logs = receipt
+            .logs
+            .into_iter()
+            .map(|l| ReceiptLog {
+                address: l.address,
+                topics: l.topics,
+                data: l.data,
+            })
+            .collect();
+        let block_number = match receipt.block_number.as_deref() {
+            Some(n) => Some(parse_quantity_u64(n)?),
+            None => None,
+        };
+        Ok(Some((classify_receipt(status), logs, block_number)))
+    }
+
+    /// `eth_sendRawTransaction`; the answer is our own hash or an error.
+    async fn send_raw(&self, raw_hex: &str) -> Result<String, RpcError> {
+        let hash = self
+            .chain
+            .rpc()
+            .call_hex("eth_sendRawTransaction", json!([raw_hex]))
+            .await?;
+        let tx_hash = parse_tx_hash(&hash)
+            .map_err(|_| RpcError::Transport(format!("node answered a non-hash {hash:?}")))?;
+        Ok(format!("{tx_hash:#x}"))
+    }
+
+    /// Sends a just-signed, unrecorded transaction; a failure is read by [`send_failure`]. When
+    /// the node refused it in a way that could still be about a copy of it the node took first,
+    /// the hash is looked up before the refusal is believed.
+    async fn send_signed(&self, signed: &SignedTx) -> Result<String, ApiError> {
+        let e = match self.send_raw(&signed.raw).await {
+            Ok(hash) => return Ok(hash),
+            Err(e) => e,
+        };
+        let lookup = match read_send_error(&e) {
+            SendAnswer::Refused => Some(self.look_up(&signed.hash).await),
+            SendAnswer::Held | SendAnswer::Unclear => None,
+        };
+        send_failure(&signed.hash, e, lookup)
+    }
+
+    /// Whether the node knows `tx_hash`, pending or mined. [`Lookup::Absent`] needs an explicit
+    /// `"result": null` from both `eth_getTransactionByHash` and `eth_getTransactionReceipt`; an
+    /// error or a reply without a result is [`Lookup::Unclear`].
+    async fn look_up(&self, tx_hash: &str) -> Lookup {
+        match self
+            .chain
+            .rpc()
+            .call_result("eth_getTransactionByHash", json!([tx_hash]))
+            .await
+        {
+            Ok(Some(serde_json::Value::Null)) => {}
+            Ok(Some(_)) => return Lookup::Found,
+            Ok(None) | Err(_) => return Lookup::Unclear,
+        }
+        let Ok(hash) = parse_tx_hash(tx_hash) else {
+            return Lookup::Unclear;
+        };
+        match self.receipt(hash).await {
+            Ok(None) => Lookup::Absent,
+            Ok(Some(_)) => Lookup::Found,
+            Err(_) => Lookup::Unclear,
+        }
+    }
+
+    /// Stores `allocation`, signed as `tx_hash`, as sent, in the nonce lock's
+    /// transaction: called once `eth_sendRawTransaction` was attempted, unless
+    /// the node definitely did not take the transaction. `last_nonce` never
+    /// goes back, and `last_tx_hash` is the transaction at `last_nonce` (a gap
+    /// fill below it keeps the hash). A send signed at the `pending` count (a
+    /// gap fill included) restarts the window, so the window always runs from
+    /// the last such send: a lagging count read right after it cannot be taken
+    /// as a gap, and a wallet fills at most one gap per window. A send at
+    /// `last_nonce + 1` leaves the window running, so a gap behind a busy
+    /// wallet is still filled. A failure changes no answer: the transaction is
+    /// already out, and the row stays as it was.
+    async fn advance_nonce(
+        &self,
+        lock: &mut Option<Transaction<'static, Postgres>>,
+        allocation: Allocation,
+        tx_hash: &str,
+    ) {
+        let Some(tx) = lock.as_mut() else {
+            return;
+        };
+        let (Ok((chain_id, address, pending)), Ok(nonce)) = (
+            nonce_row_key(self.chain_id, self.relayer_address, allocation.pending),
+            i64::try_from(allocation.nonce),
+        ) else {
+            return;
+        };
+        let stored = sqlx::query(
+            "INSERT INTO shop.relayer_nonces AS n \
+               (chain_id, address, last_nonce, last_tx_hash, max_pending, pending_rose_at, \
+                updated_at) \
+             VALUES ($1, $2, $3, $6, $4, timezone('UTC', clock_timestamp()), \
+                     timezone('UTC', clock_timestamp())) \
+             ON CONFLICT (chain_id, address) DO UPDATE SET \
+               last_nonce = GREATEST(n.last_nonce, EXCLUDED.last_nonce), \
+               last_tx_hash = CASE WHEN EXCLUDED.last_nonce >= n.last_nonce \
+                                   THEN EXCLUDED.last_tx_hash ELSE n.last_tx_hash END, \
+               max_pending = GREATEST(n.max_pending, EXCLUDED.max_pending), \
+               pending_rose_at = CASE WHEN $5 THEN EXCLUDED.pending_rose_at \
+                                      ELSE n.pending_rose_at END, \
+               updated_at = EXCLUDED.updated_at",
+        )
+        .bind(chain_id)
+        .bind(&address)
+        .bind(nonce)
+        .bind(pending)
+        .bind(allocation.nonce == allocation.pending)
+        .bind(tx_hash.to_ascii_lowercase())
+        .execute(&mut **tx)
+        .await;
+        if let Err(e) = stored {
+            tracing::warn!(relayer = %self.relayer_address, chain_id = self.chain_id, nonce = allocation.nonce, error = %e, "the relayer nonce sent could not be stored; the next send reads the pending count alone");
+        }
+    }
+
+    /// Ends the nonce lock's transaction. A failure here comes after the send
+    /// and changes no answer: the server releases the lock with the session.
+    async fn release_nonce(&self, lock: Option<Transaction<'static, Postgres>>) {
+        if let Some(tx) = lock
+            && let Err(e) = tx.commit().await
+        {
+            tracing::warn!(relayer = %self.relayer_address, chain_id = self.chain_id, error = %e, "relayer nonce lock release failed; the server drops it with the session");
+        }
+    }
+}
+
+/// Runs the part of a send that starts at `eth_sendRawTransaction` (the send,
+/// storing its nonce and committing the nonce lock) in a task of its own and
+/// waits for it. A caller dropped mid-send (a client that went away) then
+/// cannot roll back the stored nonce of a transaction that is already out.
+/// The task owns the send lock's guard, the nonce lock's transaction and the
+/// signed bytes. Signing and a recorded send's `record` step stay in the
+/// caller: they borrow the caller's state, and dropping them sends nothing. A
+/// task that did not finish (a panic) may have sent: `RelayerTimeout`.
+async fn finish_in_task<T, F>(tx_hash: &str, send: F) -> Result<T, ApiError>
+where
+    T: Send + 'static,
+    F: std::future::Future<Output = Result<T, ApiError>> + Send + 'static,
+{
+    tokio::spawn(send).await.unwrap_or_else(|e| {
+        Err(ApiError::RelayerTimeout(format!(
+            "transaction {tx_hash} may have been broadcast: its send did not finish ({e})"
+        )))
+    })
+}
+
+/// A wallet's `shop.relayer_nonces` key (the address lowercased) and
+/// `pending`, as the database stores them.
+fn nonce_row_key(
+    chain_id: u64,
+    relayer: Address,
+    pending: u64,
+) -> Result<(i64, String, i64), ApiError> {
+    let out_of_range = || ApiError::RelayerFailed("relayer nonce out of range".into());
+    Ok((
+        i64::try_from(chain_id).map_err(|_| out_of_range())?,
+        format!("{relayer:#x}"),
+        i64::try_from(pending).map_err(|_| out_of_range())?,
+    ))
+}
+
 /// The nonce lock's own idle-in-transaction bound, above the worst critical
-/// section (about six RPCs at the 10 s RPC timeout plus `record` under the
-/// 60 s statement timeout); a hung process still frees the wallet within it.
+/// section (about eight RPCs, two of them the stored transaction's lookup, at
+/// the 10 s RPC timeout, plus `record` under the 60 s statement timeout); a
+/// hung process still frees the wallet within it.
 const NONCE_LOCK_IDLE_TIMEOUT: &str = "SET LOCAL idle_in_transaction_session_timeout = '5min'";
 
 const NONCE_LOCK_LOST: &str = "the relayer nonce lock's session ended before the send";

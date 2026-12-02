@@ -403,6 +403,10 @@ pub const NOT_STORE_KEYS: &[(&str, &str)] = &[
         "transaction hashes",
     ),
     ("shop.name_transfers.tx_hash", "a transaction hash"),
+    (
+        "shop.relayer_nonces.last_tx_hash",
+        "the transaction hash a relayer last sent",
+    ),
     ("shop.rental_event.tx_hash", "a transaction hash"),
     ("shop.executions.tx_hash", "a transaction hash"),
     (

@@ -22,6 +22,8 @@ fn branch_base(
             } else {
                 ""
             };
+            // Keep the decoded item id inside the per-trade primary-key lookup.
+            // OFFSET 0 prevents flattening that can join every item of a collection.
             format!(
                 "SELECT '{source}'::text AS source, 'trade'::text AS acquisition, u.id::text AS trade_id, u.type AS trade_type, u.signer, \
                         i.contract_address, i.item_id::text AS item_id, u.token_id::text AS token_id, i.name, i.image, i.rarity, i.item_type, \
@@ -32,7 +34,7 @@ fn branch_base(
                         CASE WHEN u.type = 'public_nft_order' THEN u.signer END AS seller, \
                         CASE WHEN u.token_id IS NOT NULL THEN mod(u.token_id::numeric, {shift}::numeric)::text END AS issued_id \
                  FROM unified_trades u \
-                 JOIN shop.items i ON i.contract_address = u.contract_address_sent AND i.item_id = u.item_id AND i.network = lower(u.network) \
+                 JOIN LATERAL (SELECT i.* FROM shop.items i WHERE i.contract_address = u.contract_address_sent AND i.item_id = u.item_id AND i.network = lower(u.network) OFFSET 0) i ON TRUE \
                  WHERE u.received_asset_type = {asset_type} AND (u.type <> 'public_item_order' OR i.available > 0){primary}",
                 source = source.as_str(),
                 shift = ITEM_ID_SHIFT,
@@ -586,7 +588,7 @@ pub fn build_importable_listings_sql(seller: &str, clock: FeedClock) -> Builder 
     );
     let seller_p = b.bind_string(seller.to_lowercase());
     let limit_p = b.bind_i64(SHOP_MAX_PAGE_SIZE);
-    b.push(&format!("SELECT sub.* FROM ({inner}) sub WHERE lower(sub.signer) = {seller_p} ORDER BY sub.created_at DESC, sub.trade_id LIMIT {limit_p}"));
+    b.push(&format!("SELECT sub.* FROM ({inner}) sub WHERE sub.signer = {seller_p} ORDER BY sub.created_at DESC, sub.trade_id LIMIT {limit_p}"));
     b
 }
 

@@ -2650,7 +2650,7 @@ mod tests {
         );
         let importable = build_importable_listings_sql("0xABC", FeedClock::unbounded());
         assert!(
-            importable.sql.contains("lower(sub.signer) =")
+            importable.sql.contains("WHERE sub.signer =")
                 && !importable.sql.contains(" AND u.type = 'public_item_order'"),
             "{}",
             importable.sql

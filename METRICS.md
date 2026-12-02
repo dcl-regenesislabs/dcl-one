@@ -499,6 +499,12 @@ These single-execution SQL timings reflect the local cache state.
 Primary, secondary, and mixed rails returned byte-identical pairs of
 15 rows in both plan modes, including listing counts and prices.
 
+## Seller and item lookups in v3 listings
+
+A single-client PostgreSQL 17.6 fixture replay compared the v3 listing reads with the catalogue's per-route trade verification predicates in place. Lowercasing the stored signer scanned 1,296,035 shared hits and read 14,798 blocks for an absent seller (1.52 s). Using the normalized seller parameter directly returned the same empty page in 3 ms with 3 reads. For a seller with three listings, the plans took 2.42 s and 2.71 ms respectively. The table enforces lowercase signers.
+
+Binding the full item key inside the item lookup reduced the 24-listing legacy page from 1.94 s to 0.38 s (shared hits 1,363,952 to 683,156) and the shop page from 9.16 s to 6.76 s (2,990,664 to 2,676,442). The related page already probed the item primary key in the baseline plan and both runs took about 10 s. All four feeds returned identical ordered rows, including published totals. Omitting the decoded item ID produced 18 rows for the three-listing seller.
+
 ## Legacy catalogue listing sorts
 
 The reconstructed two-network fixture held 12,432 items, 5.50M NFTs,

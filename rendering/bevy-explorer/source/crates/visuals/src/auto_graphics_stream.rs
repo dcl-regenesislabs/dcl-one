@@ -79,3 +79,47 @@ impl Plugin for AutoGraphicsStreamPlugin {
             );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lowered() -> AutoGraphics {
+        AutoGraphics {
+            shadows: Some(ShadowSetting::Off),
+            render_scale: Some(0.7),
+            bloom: None,
+        }
+    }
+
+    #[test]
+    fn an_open_stream_gets_each_notice_and_only_controller_notices_are_counted() {
+        let mut app = App::new();
+        app.add_event::<SystemApi>()
+            .add_plugins(AutoGraphicsStreamPlugin);
+        let (sender, mut receiver) = RpcStreamSender::channel();
+        app.world_mut()
+            .send_event(SystemApi::GetAutoGraphicsStream(sender));
+        app.world_mut().send_event(AutoGraphicsRaised {
+            adjusted: lowered(),
+            sample: false,
+        });
+        app.update();
+        let expected = AutoGraphicsNotice {
+            shadows_off: true,
+            render_scale_percent: Some(70),
+            bloom_off: false,
+        };
+        assert_eq!(receiver.try_recv().unwrap(), expected);
+        assert_eq!(app.world().resource::<AutoGraphicsStreams>().raised, 1);
+
+        // a sample notice is delivered, not counted
+        app.world_mut().send_event(AutoGraphicsRaised {
+            adjusted: lowered(),
+            sample: true,
+        });
+        app.update();
+        assert_eq!(receiver.try_recv().unwrap(), expected);
+        assert_eq!(app.world().resource::<AutoGraphicsStreams>().raised, 1);
+    }
+}

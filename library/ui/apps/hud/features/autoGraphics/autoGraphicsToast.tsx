@@ -1,7 +1,7 @@
 // The Auto Graphics message: each time the engine settles on lower graphics for the session, one
 // toast says what changed and that the saved settings did not. It is shown only while the player
 // is in the world with the HUD's chrome up; a notice arriving at any other time (a menu page, photo
-// mode, the editor, the lobby, a hidden HUD) is dropped, not held for later, since the picture it
+// mode, the editor, the lobby, a hidden HUD, a popup over the HUD) is dropped, not held for later, since the picture it
 // describes has changed again by then. A later notice replaces the toast in place.
 
 import { useEffect } from 'react'

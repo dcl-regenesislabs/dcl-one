@@ -642,8 +642,8 @@ HUD's `library/ui/apps/hud/features/autoGraphics/autoGraphicsToast.tsx` shows it
   Bloom off": only the parts that apply) and that the saved settings did not change. It has a Dismiss and a
   **Settings** button (accessible name "Open graphics settings") and goes after 15 s; a later message
   replaces it in place.
-- It shows only while the session is in the world and the HUD's chrome is up (no menu page, editor, photo mode
-  or hidden HUD, and not the embedded mode). A message arriving at any other time is dropped, not held, and the
+- It shows only while the session is in the world and the HUD's chrome is up (no menu page, editor, photo mode,
+  hidden HUD or popup over the HUD, and not the embedded mode). A message arriving at any other time is dropped, not held, and the
   toast goes when the chrome goes.
 - **Settings** opens the Settings page on the Performance tab, where Auto Graphics lives, not on the tab last
   used. Sign-out clears the pending message.

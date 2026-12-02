@@ -133,6 +133,9 @@ struct Controller {
     trial_spread: f32,
     /// A rung of the descent in progress shortened the frame at least once.
     descent_helped: bool,
+    /// The highest rung reached by climbs kept only because lowering was blocked, which say
+    /// nothing about whether the rung is affordable; cleared by a climb kept on its own merit.
+    provisional_top: Option<i32>,
     /// The target and the medians of the last completed reading; 0 before the first.
     last_target_ms: f32,
     last_frame_ms: f32,
@@ -156,6 +159,7 @@ impl Controller {
             display_ms: 0.0,
             trial_spread: 0.0,
             descent_helped: false,
+            provisional_top: None,
             last_target_ms: 0.0,
             last_frame_ms: 0.0,
             last_cpu_ms: 0.0,
@@ -261,12 +265,21 @@ impl Controller {
                 if helped(from_ms, frame_ms) || at_target {
                     self.phase = Phase::Steady;
                     self.lower_hold_seconds = FIRST_HOLD_SECONDS;
-                    let hold = if frame_ms <= limits.target_ms * HEADROOM {
-                        self.higher_hold_seconds.min(CLIMB_SECONDS)
+                    if self.provisional_top.is_some_and(|top| self.steps < top) {
+                        // lowering worked below a rung a blocked climb had kept: that climb is
+                        // undone
+                        self.provisional_top = None;
+                        self.higher_hold_until = now + self.higher_hold_seconds;
+                        self.higher_hold_seconds =
+                            (self.higher_hold_seconds * 2.0).min(LONGEST_HOLD_SECONDS);
                     } else {
-                        self.higher_hold_seconds
-                    };
-                    self.higher_hold_until = now + hold;
+                        let hold = if frame_ms <= limits.target_ms * HEADROOM {
+                            self.higher_hold_seconds.min(CLIMB_SECONDS)
+                        } else {
+                            self.higher_hold_seconds
+                        };
+                        self.higher_hold_until = now + hold;
+                    }
                 } else {
                     // Confirming follows a rung that helped, so this descent cannot show the
                     // display's rate
@@ -283,12 +296,17 @@ impl Controller {
                 // Where lowering was blocked the frame is long for a reason the rungs do not
                 // change, so a small loss is enough; else the session would stay lowered.
                 let loss_small = frame_ms - from_ms <= MAX_LOSS_MS.max(from_ms * MAX_LOSS_SHARE);
-                let kept = at_target
-                    || (loss_small
-                        && (lowering_blocked || frame_ms <= limits.target_ms * OVER_TARGET));
-                if kept {
+                let kept_on_merit =
+                    at_target || (loss_small && frame_ms <= limits.target_ms * OVER_TARGET);
+                if kept_on_merit {
                     self.higher_hold_seconds = FIRST_HOLD_SECONDS;
                     self.higher_hold_until = now + CLIMB_SECONDS;
+                    self.provisional_top = None;
+                } else if loss_small && lowering_blocked {
+                    // Kept for now: the hold is not reset, and a later descent that ends below
+                    // this rung undoes the climb.
+                    self.higher_hold_until = now + CLIMB_SECONDS;
+                    self.provisional_top = Some(self.provisional_top.unwrap_or(0).max(self.steps));
                 } else {
                     self.set_steps(self.steps - 1, now);
                     self.higher_hold_until = now + self.higher_hold_seconds;
@@ -481,11 +499,12 @@ fn target_frame_ms(
     config: &AppConfig,
     refresh_hz: Option<usize>,
 ) -> f32 {
-    let paced = SessionGraphics::paced_fps(Some(session), config, refresh_hz);
-    let fps = if paced == 0 || paced >= UNCAPPED_FPS {
-        refresh_hz.unwrap_or(60)
+    let shown = SessionGraphics::shown_fps(Some(session), config, refresh_hz);
+    let fps = if shown == 0 || shown >= UNCAPPED_FPS {
+        // `refresh_hz` is the monitor's rate rounded up past it
+        refresh_hz.map_or(60, |hz| hz.saturating_sub(1))
     } else {
-        paced
+        shown
     };
     1000.0 / fps.max(1) as f32
 }
@@ -756,6 +775,30 @@ mod tests {
             (controller.steps(), controller.phase()),
             (10, Phase::Steady)
         );
+    }
+
+    #[test]
+    fn a_frame_that_is_cpu_bound_only_on_the_lowest_rungs_does_not_cycle() {
+        // 17 ms of CPU and 19 ms plus half a millisecond a rung: the lowest rungs are CPU-bound,
+        // so the climbs from them are kept on a small loss, and the descent that follows from
+        // the first rung that is not CPU-bound undoes them with a doubling hold
+        let cost = |steps: i32| (19.0 + 0.5 * steps as f32, 17.0);
+        let mut controller = Controller::new(10);
+        let mut now = 0.0;
+        let mut changes = 0;
+        let mut previous = controller.steps();
+        while now < 1200.0 {
+            let (frame_ms, cpu_ms) = cost(controller.steps());
+            now += f64::from(frame_ms) / 1000.0;
+            let steps = controller.frame(now, frame_ms, cpu_ms, LIMITS);
+            if steps != previous {
+                changes += 1;
+                previous = steps;
+            }
+        }
+        // the first descent about a dozen changes, then a cycle of about six at holds of 30, 60,
+        // 120, 240 and 480 s; without the doubling there is a cycle every minute or so
+        assert!(changes <= 80, "{changes} changes of rung");
     }
 
     #[test]
@@ -1104,6 +1147,17 @@ mod tests {
         let state = app.world().resource::<AutoGraphicsState>();
         assert_eq!(state.rung(), Some((rungs - 1, rungs)));
         assert!(!app.world().resource::<SessionGraphics>().auto.is_adjusted());
+        // the frames are still slow, but the restart leaves them out of the first reading: the
+        // controller is at the top, steady, and has taken none
+        for _ in 0..(SETTLE_SECONDS / 0.04) as usize - 2 {
+            app.update();
+        }
+        let state = app.world().resource::<AutoGraphicsState>();
+        assert_eq!(state.rung(), Some((rungs - 1, rungs)));
+        assert_eq!(state.phase(), Some(Phase::Steady));
+        let running = state.running.as_ref().unwrap();
+        assert!(running.controller.frame_ms.is_empty());
+        assert!(running.controller.window_started.is_none());
     }
 
     #[test]

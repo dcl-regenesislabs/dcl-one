@@ -3,7 +3,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import type { PhotoModeSnapshot } from '@explorer-core/engine/protocol'
 import type { AutoGraphicsNotice } from '@explorer-core/engine/generated'
 import { HudApp } from '../../App'
-import { dismissToast, resetPopups } from '../../design'
+import { dismissToast, openPopup, resetPopups } from '../../design'
 import { AUTO_GRAPHICS_TOAST_KEY } from '../../features/autoGraphics/autoGraphicsToast'
 import type { EngineSession } from '../../features/session/useEngineSession'
 import { enterAsGuest, FakeDriver, type Harness } from '../harness'
@@ -104,6 +104,30 @@ describe('auto graphics toast in the HUD', () => {
     await waitFor(() => expect(h.session().settings.open).toBe(true))
     raise(h)
     await waitFor(() => expect(h.session().autoGraphics.notice).toBeNull())
+    expect(toast()).toBeNull()
+  })
+
+  it('is dropped with a popup over the HUD', async () => {
+    const h = renderHud()
+    await enterAsGuest(h)
+    act(() => {
+      openPopup(() => <div>popup</div>)
+    })
+    raise(h)
+    await waitFor(() => expect(h.session().autoGraphics.notice).toBeNull())
+    expect(toast()).toBeNull()
+  })
+
+  it('goes when a popup opens over it, and does not return when the popup closes', async () => {
+    const h = renderHud()
+    await enterAsGuest(h)
+    raise(h)
+    expect(await screen.findByRole('button', { name: 'Open graphics settings' })).toBeInTheDocument()
+    act(() => {
+      openPopup(() => <div>popup</div>)
+    })
+    await waitFor(() => expect(toast()).toBeNull())
+    act(() => resetPopups())
     expect(toast()).toBeNull()
   })
 })

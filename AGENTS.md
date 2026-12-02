@@ -62,6 +62,9 @@ Code that serves none of these deliverables is removed, not kept for reference:
 - A change to a `schemas/` table that a step of the TS import (`tooling/migration/`) writes or reads (its `source.toml` `targets` and load SQL) updates that step's load SQL, `MAPPING.md` and tests in the same change.
 - Record measured performance changes in the task report; follow-ups are candidates until measured.
 - Preserve wire, authorization and crash/resume contracts.
+- For changes affecting Explorer scene isolation, including web scene Fetch forwarding and shared
+  V8/Deno build, packaging or CI inputs, apply the
+  [scene sandbox review checks](rendering/bevy-explorer/docs/guidelines/security.md#reviewing-the-scene-sandbox).
 - Never reset an existing database to fit a changed schema.
 
 ## Code structure

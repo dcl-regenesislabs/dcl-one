@@ -520,19 +520,13 @@ impl ReleaseWorker {
             }
         };
 
-        let flipped = sqlx::query(
-            "UPDATE shop.usage_grants SET status = 'released' WHERE id = $1 AND status = 'active'",
-        )
-        .bind(g.id)
-        .execute(&self.credits.pool)
-        .await;
-        match flipped {
-            Ok(res) if res.rows_affected() > 0 => {
+        match mark_grant_released(&self.credits.pool, g.id, &idem).await {
+            Ok(marked) if marked > 0 => {
                 tracing::info!(grant_id = g.id, urn = %g.urn, tx_hash = %tx_hash, "escrow grant released to buyer at unlock");
                 true
             }
             Ok(_) => {
-                tracing::info!(grant_id = g.id, urn = %g.urn, "release: grant already released or revoked; idempotent no-op");
+                tracing::info!(grant_id = g.id, urn = %g.urn, "release: grant already released or revoked, or its release no longer stands; nothing to mark");
                 true
             }
             Err(e) => {
@@ -541,6 +535,27 @@ impl ReleaseWorker {
             }
         }
     }
+}
+
+/// Marks the grant `released` once its release under `idem` is sent. Fenced
+/// on that release still standing (`sent` or `confirmed`): a release the
+/// reconciler released as dead between the send and this mark leaves the
+/// grant `active`, and the next tick sends it again.
+async fn mark_grant_released(
+    pool: &sqlx::PgPool,
+    grant_id: i64,
+    idem: &str,
+) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(
+        "UPDATE shop.usage_grants SET status = 'released' WHERE id = $1 AND status = 'active' \
+         AND EXISTS (SELECT 1 FROM shop.escrow_actions \
+                     WHERE idempotency_key = $2 AND status IN ('sent', 'confirmed'))",
+    )
+    .bind(grant_id)
+    .bind(idem)
+    .execute(pool)
+    .await?
+    .rows_affected())
 }
 
 #[cfg(test)]
@@ -683,6 +698,42 @@ async fn release_batch(
 #[cfg(test)]
 mod progress_tests {
     use super::*;
+
+    /// A release the reconciler released as dead before the worker marks its
+    /// grant leaves the grant `active`, so the next tick sends it again.
+    #[tokio::test]
+    async fn a_grant_is_marked_released_only_while_its_release_stands() {
+        let Some(db) = crate::test_db::OwnDatabase::create("grant_release_fence").await else {
+            return;
+        };
+        let grant: i64 = sqlx::query_scalar("INSERT INTO shop.usage_grants (grantee_address, urn, category, unlock_at, token_id, collection) VALUES ('0x0000000000000000000000000000000000000001', 'urn:fence', 'wearable', timezone('UTC', now()) - interval '1 hour', '1', '0x0000000000000000000000000000000000000002') RETURNING id").fetch_one(&db.pool).await.unwrap();
+        let idem = format!("release:grant:{grant}");
+        sqlx::query("INSERT INTO shop.escrow_actions (idempotency_key, action, chain_id, status) VALUES ($1, 'release', 137, 'error')").bind(&idem).execute(&db.pool).await.unwrap();
+        assert_eq!(
+            mark_grant_released(&db.pool, grant, &idem).await.unwrap(),
+            0
+        );
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM shop.usage_grants WHERE id = $1")
+                .bind(grant)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            status, "active",
+            "a released-as-dead release does not mark the grant"
+        );
+        sqlx::query("UPDATE shop.escrow_actions SET status = 'sent' WHERE idempotency_key = $1")
+            .bind(&idem)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            mark_grant_released(&db.pool, grant, &idem).await.unwrap(),
+            1
+        );
+        db.drop().await;
+    }
 
     #[tokio::test]
     async fn release_sweep_reaches_ready_tail_and_retries_after_continuous_arrivals() {

@@ -72,7 +72,7 @@ async fn shop_worker_progress_upgrade_preserves_ledger_and_is_idempotent() {
         return;
     };
     let pool = &db.pool;
-    sqlx::query("DROP TABLE shop.worker_progress")
+    sqlx::query("DROP TABLE shop.ethereum_bid_refold, shop.worker_progress")
         .execute(pool)
         .await
         .unwrap();
@@ -87,6 +87,9 @@ async fn shop_worker_progress_upgrade_preserves_ledger_and_is_idempotent() {
     assert!(done.steps.is_empty());
     assert!(done.created.contains(&schema_migrate::Object::Relation(
         "shop.worker_progress".into()
+    )));
+    assert!(done.created.contains(&schema_migrate::Object::Relation(
+        "shop.ethereum_bid_refold".into()
     )));
     assert!(done.created.contains(&schema_migrate::Object::Index(
         "credits.revocations_chain_hash_idx".into()

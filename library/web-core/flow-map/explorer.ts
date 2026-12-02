@@ -1537,7 +1537,7 @@ export const ASCII_SOURCE = `# Explorer (/play): click/state sitemap
 Every edge is one user CLICK, or a LOAD\u{23F3} when the transition invokes work >100ms
 (engine boot, deploys, travel). States in CAPS are screens or engine states;
 \`/paths\` are URLs. Surveyed against library/ui/apps/hud, library/explorer-core,
-apps/ui3/src/play and the engine crates in rendering/bevy-explorer/source.
+apps/bevy-explorer/src/play and the engine crates in rendering/bevy-explorer/source.
 
 \`\`\`
 /play  (Sites shell \u{B7} HUD + engine in /play/app.html \u{B7} the engine holds the world)

@@ -124,6 +124,10 @@ export interface SceneStateReport {
   texturePreloads: number
   /** `--wait` commands still waiting for a scene to settle */
   settleWaits: number
+  /** The latest arrival (`WorldState.arrivals`) whose nine parcels around the player have been
+   *  ready, and the milliseconds since they were; `null` before one. Absent on a client that
+   *  predates it. */
+  firstRing?: { arrival: number; sinceReadyMs: number } | null
 }
 
 /**
@@ -361,7 +365,7 @@ export interface CommunityState {
 }
 
 export type RoomState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'failed'
-  | 'paused' | 'denied' | 'invalid' | 'identity_conflict' | 'credentials_required'
+  | 'paused' | 'denied' | 'invalid' | 'identity_conflict' | 'credentials_required' | 'not_connected'
 
 export interface VoiceState {
   mic: { available: boolean; enabled: boolean; sceneBlocked: boolean }
@@ -388,6 +392,8 @@ export interface ConnectivityState {
   probing: boolean
   everConnected: boolean
   suppressed: boolean
+  /** Another sign-in of the account ended the session (shown under `alfa-stop-on-duplicate-identity`). */
+  sessionEnded: boolean
   rooms: { scope: string; state: RoomState; retryAt: number | null }[]
 }
 

@@ -26,15 +26,13 @@ export const EXTERNAL_ENV_DRAG = 1.5;
 export const EXTERNAL_GROUND_FRICTION = 4;
 export const MAX_EXTERNAL_SPEED = 50;
 export const MAX_TICK_TIME = 0.25; // s, longest tick the model integrates
-// While the vertical speed of pushes and gravity points up, it fades with VERTICAL_DAMP_TIME (s) and slows by
-// VERTICAL_STOP_DECEL (m/s^2) on top of gravity. A fall is not damped.
-export const VERTICAL_DAMP_TIME = 0.75;
-export const VERTICAL_STOP_DECEL = 5;
+// While the vertical speed of pushes and gravity points up, it fades with VERTICAL_DAMP_TIME (s). A fall is not damped.
+export const VERTICAL_DAMP_TIME = 0.55;
 
 // Hard cap on total velocity magnitude — applied after external velocity is
 // added each frame, so runaway accumulation from repeated external impulses
 // can't produce absurd speeds.
-export const MAX_SPEED = 30;
+export const MAX_SPEED = 50;
 
 // Apex (m) of a jump released at once, standing and at full sprint speed. AvatarLocomotionSettings overrides both.
 export const JUMP_HEIGHT = 1;

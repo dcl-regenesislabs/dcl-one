@@ -6,9 +6,9 @@ import {
   GLIDE_CLOSE_TIME, GLIDE_COOLDOWN, GLIDE_DAMP_TIME, GLIDE_MIN_GROUND_DISTANCE, GLIDE_OPEN_TIME,
   GRAVITY, GROUNDED_HEIGHT,
   JUMP_BUFFER_TIME, JUMP_COYOTE_TIME, JUMP_HOLD_SCALE, JUMP_HOLD_TIME, JUMP_RISE_DECEL,
-  JUMP_TO_GLIDE_TIME, LANDING_STUN_DROP, MAX_STEP_HEIGHT, MIN_STEP_HEIGHT, STEP_UP_PLAN_SPEED, STEP_UP_REACH_TIME, STEP_UP_TIME,
+  JUMP_TO_GLIDE_TIME, LANDING_STUN_DROP, MAX_EXTERNAL_SPEED, MAX_STEP_HEIGHT, MIN_STEP_HEIGHT, STEP_UP_PLAN_SPEED, STEP_UP_REACH_TIME, STEP_UP_TIME,
   GROUNDED_ANGLE, PLAYER_COLLIDER_RADIUS, VEC3_FORWARD, VEC3_ZERO,
-  VERTICAL_DAMP_TIME, VERTICAL_STOP_DECEL,
+  VERTICAL_DAMP_TIME,
 } from './constants';
 import { engineDriven, horizontalResync, playerPosition, playerRotation, prevActualVelocity, prevExternalVelocity, prevRequestedVelocity, tickTime, velocity } from '.';
 import { movementAxis } from './horizontal';
@@ -265,7 +265,7 @@ function vstep(
     own = 0.5 * vy0 * h;
   }
   // on the ground the ballistic speed is all the pushes', so gravity takes it and the ground stops it
-  const vb = vb0 > 0 ? Math.max(0, vb0 * Math.exp(-h / VERTICAL_DAMP_TIME) - VERTICAL_STOP_DECEL * h) : vb0;
+  const vb = vb0 > 0 ? vb0 * Math.exp(-h / VERTICAL_DAMP_TIME) : vb0;
   if (onGround && !justJumped) {
     s.ve = Math.max(0, noGravity ? vb : vb - G * h);
     s.vg = 0;
@@ -383,7 +383,8 @@ function applyJumpAndGravity(noGravity: boolean) {
   // the steps up to the end of this frame run on the previous tick's keys
   vadvance(vstate, prevJumpPressed, prevRunning, onGround, noGravity, tickAdvance);
   if (!onGround || vstate.launched || pushLaunched) {
-    vstate.ve += prevExternalVelocity.y;
+    // the cap is on the rise the pushes give over gravity's part, which a long airtime under a steady force grows
+    vstate.ve = Math.max(-MAX_EXTERNAL_SPEED, Math.min(MAX_EXTERNAL_SPEED - vstate.vg, vstate.ve + prevExternalVelocity.y));
   }
   // a push launch ends once the avatar no longer rises
   if (pushLaunched && vstate.vy + vstate.ve <= 0) pushLaunched = false;

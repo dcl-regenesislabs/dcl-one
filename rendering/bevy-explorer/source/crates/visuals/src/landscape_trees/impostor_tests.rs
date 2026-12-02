@@ -630,6 +630,56 @@ fn landscape_trees_plugin_finishes_outside_preview_mode() {
     app.cleanup();
 }
 
+/// A range keeps its place in the renderer's table of ranges while other ranges come and go. The
+/// renderer copies that place into a mesh's instance data only when the mesh itself changes, so
+/// a range that moved would leave every tree standing by to fade over another tree's distances:
+/// trees vanish and return as the camera walks. Needs a GPU, so `#[ignore]`d:
+///
+/// ```text
+/// cargo test -p visuals a_range_keeps_its_place -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "needs a GPU; run with --ignored"]
+fn a_range_keeps_its_place_as_others_come_and_go() {
+    use bevy::render::{view::RenderVisibilityRanges, RenderApp};
+
+    let mut app = windowless_renderer();
+    app.finish();
+    app.cleanup();
+    let place = |app: &App, entity: Entity| {
+        app.sub_app(RenderApp)
+            .world()
+            .resource::<RenderVisibilityRanges>()
+            .lod_index_for_entity(entity.into())
+    };
+
+    // three trees of three sizes, each with its own range
+    let [first, second, third] =
+        [0.9, 1.0, 1.1].map(|scale| app.world_mut().spawn(model_range(5, scale)).id());
+    app.update();
+    let (second_place, third_place) = (place(&app, second), place(&app, third));
+    assert!(second_place.is_some() && third_place.is_some());
+    assert_ne!(second_place, third_place);
+
+    // one goes
+    app.world_mut().despawn(first);
+    app.update();
+    assert_eq!(place(&app, second), second_place);
+    assert_eq!(place(&app, third), third_place);
+
+    // another comes, with the impostor's range, and one of the first size returns
+    let impostor = app.world_mut().spawn(impostor_range(5, 1.0)).id();
+    let returned = app.world_mut().spawn(model_range(5, 0.9)).id();
+    app.update();
+    assert_eq!(place(&app, second), second_place);
+    assert_eq!(place(&app, third), third_place);
+    let places = [second, third, impostor, returned].map(|entity| place(&app, entity));
+    for (i, a) in places.iter().enumerate() {
+        assert!(a.is_some());
+        assert!(!places[..i].contains(a), "two ranges share a place");
+    }
+}
+
 /// The trees' shaders compile on this machine's adapter: a leaf surface and the trunk as they
 /// draw, with the prepasses, a shadowing light and a range to dither out over, and as each pass
 /// of the bake writes them; and an embedded impostor, dithering in. Needs a GPU, so `#[ignore]`d

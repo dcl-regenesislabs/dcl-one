@@ -1244,14 +1244,32 @@ class PlayImportTests(unittest.TestCase):
             play.verify_production(receipt, wait=60)
         sleep.assert_called_once()
 
-    def test_prepared_images_cannot_publish_after_failure_cancel_rerun_or_identity_change(self):
+    def test_prepared_images_cannot_publish_after_failure_cancel_or_identity_change(self):
         receipt, _, _ = self.production_receipt()
-        for candidate in (run(conclusion='failure'), run(conclusion='cancelled'), run(run_attempt=2),
-                          run(head_sha='b' * 40), run(head_branch='feature'), run(id=43),
+        for candidate in (run(conclusion='failure'), run(conclusion='cancelled'),
+                          run(conclusion='failure', run_attempt=2), run(head_sha='b' * 40),
+                          run(head_branch='feature'), run(id=43),
                           run(head_repository={'full_name': 'other/project'})):
             with self.subTest(candidate=candidate), patch.object(play, 'api', return_value=candidate), \
                     self.assertRaises(ValueError):
                 play.verify_production(receipt)
+
+    def test_rerun_of_failed_jobs_publishes_images_prepared_in_an_earlier_attempt(self):
+        receipt, jobs, record = self.production_receipt()
+        with patch.object(play, 'api', side_effect=[run(run_attempt=2), jobs,
+                {'total_count': 1, 'artifacts': [record]}]):
+            play.verify_production(receipt)
+        with patch.object(play, 'api', return_value=run(run_attempt=2, status='in_progress', conclusion=None)), \
+                self.assertRaisesRegex(RuntimeError, 'still pending'):
+            play.verify_production(receipt)
+        for artifacts in ([{**record, 'id': 2}], [record, {**record, 'id': 2}]):
+            with self.subTest(artifacts=artifacts), patch.object(play, 'api', side_effect=[run(run_attempt=2), jobs,
+                    {'total_count': len(artifacts), 'artifacts': artifacts}]), \
+                    self.assertRaisesRegex(ValueError, 'missing, expired or changed'):
+                play.verify_production(receipt)
+        receipt.write_text(json.dumps({**json.loads(receipt.read_text()), 'run_attempt': 2}))
+        with patch.object(play, 'api', return_value=run()), self.assertRaisesRegex(ValueError, 'identity changed'):
+            play.verify_production(receipt)
 
     def test_recovered_github_read_still_rejects_a_failed_production_run(self):
         receipt, _, _ = self.production_receipt()

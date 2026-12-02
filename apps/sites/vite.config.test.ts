@@ -33,3 +33,11 @@ describe("when the web Explorer signs in to a world's room", () => {
     },
   );
 });
+describe("when the Admin Toolkit shares a Cast presentation", () => {
+  it.each([
+    "/cast-presenter-service/presentations",
+    "/cast-presenter-service/presentations/0f6c/slides/ab12.png",
+  ])("should send %s to the node", (pathname) => {
+    expect(matched(pathname)).toEqual(["/cast-presenter-service"]);
+  });
+});

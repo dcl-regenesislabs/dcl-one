@@ -1,6 +1,7 @@
 //! Shop queries implementation.
 
 use super::*;
+use crate::market::trending_sales::ItemKey;
 
 /// One source of listings shaped like the old `mv_trades` join: an open
 /// trade whose sent asset resolves to a mirrored item, or a CollectionStore
@@ -595,7 +596,7 @@ pub fn build_unified_listings_sql(
     clock: FeedClock,
 ) -> Builder {
     let mut b = Builder::new();
-    let now_p = with_trades(&mut b, clock, named_contracts(f), None);
+    let now_p = with_trades(&mut b, clock, named_contracts(f), f.base.listing_type);
     let inner = unified_inner(&mut b, f, rate, &now_p);
     let (where_clause, order, limit_p, offset_p) = outer_page_clauses(
         &mut b,
@@ -617,9 +618,12 @@ pub fn build_unified_listings_sql(
     b
 }
 
-/// The UNION collapsed to one representative row per item: primary before
-/// secondary, native before legacy, cheapest, trade before store; with the
-/// per-item `listing_count` window. Callers wrap it as `d`.
+/// The UNION collapsed to one representative row per item, on its own
+/// network: primary before secondary, native before legacy, cheapest, trade
+/// before store; with the per-item `listing_count` window. The two
+/// networks' contracts can share an address, so an item is its network,
+/// contract and item ID, and a listing on one network never shadows or
+/// counts for the other's item. Callers wrap it as `d`.
 fn item_unified_core(
     b: &mut Builder,
     f: &UnifiedCatalogFilters,
@@ -628,9 +632,9 @@ fn item_unified_core(
 ) -> String {
     let inner = unified_inner(b, f, rate, now_p);
     format!(
-        "SELECT DISTINCT ON (f.contract_address, f.item_id) f.*, CEIL(f.usd_wei / {USD_WEI_PER_CREDIT}::numeric)::bigint AS price_credits, {compare_at} AS compare_at_credits \
-         FROM (SELECT u.*, COUNT(*) OVER (PARTITION BY u.contract_address, u.item_id) AS listing_count FROM ({inner}) u WHERE u.usd_wei > 0 AND u.usd_wei <= {MAX_USD_WEI}::numeric) f \
-         ORDER BY f.contract_address, f.item_id, (CASE WHEN f.trade_type = 'public_item_order' THEN 0 ELSE 1 END), (CASE WHEN f.source = 'native' THEN 0 ELSE 1 END), \
+        "SELECT DISTINCT ON (f.network, f.contract_address, f.item_id) f.*, CEIL(f.usd_wei / {USD_WEI_PER_CREDIT}::numeric)::bigint AS price_credits, {compare_at} AS compare_at_credits \
+         FROM (SELECT u.*, COUNT(*) OVER (PARTITION BY u.network, u.contract_address, u.item_id) AS listing_count FROM ({inner}) u WHERE u.usd_wei > 0 AND u.usd_wei <= {MAX_USD_WEI}::numeric) f \
+         ORDER BY f.network, f.contract_address, f.item_id, (CASE WHEN f.trade_type = 'public_item_order' THEN 0 ELSE 1 END), (CASE WHEN f.source = 'native' THEN 0 ELSE 1 END), \
                   f.usd_wei ASC, (CASE WHEN f.acquisition = 'trade' THEN 0 ELSE 1 END), f.trade_id",
         compare_at = compare_at_credits_expr("f"),
     )
@@ -642,7 +646,7 @@ pub fn build_unified_items_sql(
     clock: FeedClock,
 ) -> Builder {
     let mut b = Builder::new();
-    let now_p = with_trades(&mut b, clock, named_contracts(f), None);
+    let now_p = with_trades(&mut b, clock, named_contracts(f), f.base.listing_type);
     let core = item_unified_core(&mut b, f, rate, &now_p);
     let (where_clause, order, limit_p, offset_p) =
         outer_page_clauses(&mut b, "d", &f.base, vec!["d.usd_wei > 0".to_string()]);
@@ -650,19 +654,25 @@ pub fn build_unified_items_sql(
     b
 }
 
-/// The item core restricted to `<contract>-<itemId>` ids, over the open
-/// trades of the ids' contracts only; order is the caller's.
-pub fn build_items_by_ids_sql(
-    ids: &[String],
+/// The item core restricted to `keys`, each item on its own network (the
+/// network, contract and item ID of [`ItemKey`]), over the open trades of
+/// the keys' contracts only; order is the caller's.
+pub fn build_items_by_keys_sql(
+    keys: &[ItemKey],
     f: &UnifiedCatalogFilters,
     rate: ManaUsdRate,
     clock: FeedClock,
 ) -> Builder {
+    let ids: Vec<String> = keys.iter().map(|(_, c, i)| format!("{c}-{i}")).collect();
     let mut b = Builder::new();
-    let now_p = with_trades(&mut b, clock, Some(id_contracts(ids)), None);
+    let now_p = with_trades(&mut b, clock, Some(id_contracts(&ids)), None);
     let core = item_unified_core(&mut b, f, rate, &now_p);
-    let ids_p = b.bind_strings(ids);
-    b.push(&format!("SELECT d.* FROM ({core}) d WHERE d.usd_wei > 0 AND (d.contract_address || '-' || d.item_id) = ANY({ids_p})"));
+    let keyed: Vec<String> = keys
+        .iter()
+        .map(|(n, c, i)| format!("{n}:{c}-{i}"))
+        .collect();
+    let keys_p = b.bind_strings(&keyed);
+    b.push(&format!("SELECT d.* FROM ({core}) d WHERE d.usd_wei > 0 AND (lower(d.network) || ':' || d.contract_address || '-' || d.item_id) = ANY({keys_p})"));
     b
 }
 
@@ -701,11 +711,16 @@ pub(super) struct ReferenceItem {
     pub(super) rarity: Option<String>,
 }
 
+/// The rail of items like the anchor (`network`'s item at `contract_address`
+/// and `item_id`): its category, then its rarity's tier. The anchor itself
+/// is left out, and only on its own network: the other network's item at
+/// the same contract and item ID is another item.
 #[allow(
     clippy::too_many_arguments,
     reason = "one argument per related-items query parameter"
 )]
 pub fn build_related_items_sql(
+    network: Network,
     contract_address: &str,
     item_id: &str,
     reference_category: &str,
@@ -733,6 +748,7 @@ pub fn build_related_items_sql(
         include_legacy_secondary: rail.include_legacy_secondary,
     };
     let core = item_unified_core(&mut b, &f, rate, &now_p);
+    let net_p = b.bind_string(network.wire().to_string());
     let addr_p = b.bind_string(contract_address.to_lowercase());
     let item_p = b.bind_string(item_id.to_string());
     let limit_p = b.bind_i64(related_clamp_first(first));
@@ -740,7 +756,7 @@ pub fn build_related_items_sql(
         Some(rarity_expr) => format!("ORDER BY {rarity_expr}, d.created_at DESC, d.trade_id"),
         None => "ORDER BY d.created_at DESC, d.trade_id".to_string(),
     };
-    b.push(&format!("SELECT d.* FROM ({core}) d WHERE d.usd_wei > 0 AND (d.contract_address <> {addr_p} OR COALESCE(d.item_id, '') <> {item_p}) {order} LIMIT {limit_p}"));
+    b.push(&format!("SELECT d.* FROM ({core}) d WHERE d.usd_wei > 0 AND (d.network <> {net_p} OR d.contract_address <> {addr_p} OR COALESCE(d.item_id, '') <> {item_p}) {order} LIMIT {limit_p}"));
     b
 }
 
@@ -749,13 +765,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn related_limits_trade_proofs_to_the_requested_listing_type() {
+    fn feeds_limit_trade_proofs_to_the_requested_listing_type() {
         for (listing_type, predicate) in [
             (Some(ShopListingType::Primary), "= 'public_item_order'"),
             (Some(ShopListingType::Secondary), "= 'public_nft_order'"),
             (None, "IN ('public_item_order', 'public_nft_order')"),
         ] {
-            let query = build_related_items_sql(
+            let rate = ManaUsdRate::parse_usd_per_mana("0.02").unwrap();
+            let clock = FeedClock::unbounded();
+            let unified = UnifiedCatalogFilters {
+                base: ShopCatalogFilters {
+                    listing_type,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let related = build_related_items_sql(
+                Network::Matic,
                 "0xabc",
                 "1",
                 "wearable",
@@ -766,14 +792,20 @@ mod tests {
                     listing_type,
                     ..Default::default()
                 },
-                ManaUsdRate::parse_usd_per_mana("0.02").unwrap(),
-                FeedClock::unbounded(),
+                rate,
+                clock,
             );
-            let (_, listing_filter) = query.sql.split_once("WHERE t.type ").unwrap();
-            assert!(
-                listing_filter.starts_with(&format!("{predicate} AND t.expires_at")),
-                "{listing_type:?}: {listing_filter}"
-            );
+            for query in [
+                related,
+                build_unified_items_sql(&unified, rate, clock),
+                build_unified_listings_sql(&unified, rate, clock),
+            ] {
+                let (_, listing_filter) = query.sql.split_once("WHERE t.type ").unwrap();
+                assert!(
+                    listing_filter.starts_with(&format!("{predicate} AND t.expires_at")),
+                    "{listing_type:?}: {listing_filter}"
+                );
+            }
         }
     }
 

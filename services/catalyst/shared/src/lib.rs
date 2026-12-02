@@ -12,6 +12,7 @@ pub(crate) use dcl_http as http;
 pub mod as_of;
 pub mod audit;
 pub mod cache;
+pub mod casts;
 pub mod client_ip;
 pub mod collections;
 pub mod cors;
@@ -50,6 +51,7 @@ pub mod test_keys;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_wait;
 pub mod upstream;
+pub mod validator_signature;
 pub mod writes;
 
 /// Current UTC wall time for database timestamp binds.

@@ -363,8 +363,8 @@ def verify_production(receipt, wait=0):
     while True:
         run = api(f'actions/runs/{proof["run_id"]}', read_deadline)
         if (not trusted(run) or run['id'] != proof['run_id'] or run['head_sha'] != proof['revision']
-                or run['run_attempt'] != proof['run_attempt']):
-            raise ValueError('Production producer identity or attempt changed; rebuild the images')
+                or run['run_attempt'] < proof['run_attempt']):
+            raise ValueError('Production producer identity changed; rebuild the images')
         if run['status'] == 'completed':
             if run['conclusion'] != 'success':
                 raise ValueError('Complete Bevy CI did not pass; refusing publication')

@@ -80,10 +80,14 @@ jobs:
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
     timeout-minutes: 5
     steps:
-      - name: Reject a custom dist-tag from main
-        if: github.event_name == 'workflow_dispatch' && inputs.publish-tag != '' && github.ref == 'refs/heads/main'
+      - name: Reject a custom dist-tag from main, master or a tag, and next or latest anywhere
+        if: >-
+          github.event_name == 'workflow_dispatch' && inputs.publish-tag != '' &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' ||
+          !startsWith(github.ref, 'refs/heads/') ||
+          inputs.publish-tag == 'next' || inputs.publish-tag == 'latest')
         run: |
-          echo 'publish-tag is for branches; main publishes next on push' >&2
+          echo 'publish-tag is for branches other than main or master and cannot be next or latest; main publishes next on push' >&2
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check publication and selection guards
@@ -155,6 +159,7 @@ jobs:
       headless: ${{ steps.plan.outputs.headless }}
       web: ${{ steps.plan.outputs.web }}
       relay-wake: ${{ steps.plan.outputs.relay-wake }}
+      movement-scene: ${{ steps.plan.outputs.movement-scene }}
       native-matrix: ${{ steps.plan.outputs.native-matrix == 'true' || contains(github.event.pull_request.labels.*.name, 'ci:macos') }}
       images: ${{ steps.consumers.outputs.images }}
       held: ${{ steps.plan.outputs.held }}
@@ -353,6 +358,9 @@ jobs:
             rendering/bevy-explorer/source/target/
           key: ${{ steps.target-cache-key.outputs.key }}
           restore-keys: ${{ steps.target-cache-key.outputs.restore-keys }}
+      - name: Let the v8 build script restore its library after a partial cache match
+        if: steps.target-cache.outputs.cache-hit != 'true'
+        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-target-cache.py" v8-guard target
       - name: Restore the path dependencies' cached file times
         run: |
           python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore target
@@ -429,8 +437,21 @@ jobs:
           cargo test -p visuals --lib --profile ci-test --locked -- --ignored --test-threads=1 \
             | tee "$RUNNER_TEMP/explorer-shader-tests.log"
           grep -Fx 'test environment::tests::scene_environment_pipelines_compile ... ok' "$RUNNER_TEMP/explorer-shader-tests.log"
-          grep -Fx 'test shell_texturing::test::soft_shadow_pipelines_compile ... ok' "$RUNNER_TEMP/explorer-shader-tests.log"
+          grep -Fx 'test terrain::tests::soft_shadow_pipelines_compile ... ok' "$RUNNER_TEMP/explorer-shader-tests.log"
+          grep -Fx 'test grass::tests::grass_wind_compiles ... ok' "$RUNNER_TEMP/explorer-shader-tests.log"
           grep -Fx 'test skinned_pipelines_test::skinned_meshes_draw_with_computed_skin_matrices ... ok' "$RUNNER_TEMP/explorer-shader-tests.log"
+      - name: Test imposter shader switching
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          set -o pipefail
+          cargo test -p imposters --lib --profile ci-test --locked --no-run --message-format=json-render-diagnostics \
+            > target/cargo-messages/imposters.jsonl
+          cargo test -p imposters --lib --profile ci-test --locked \
+            debug_imposters::tests::debug_imposter_colors_render -- --ignored --exact --test-threads=1 \
+            | tee "$RUNNER_TEMP/explorer-imposter-shader-test.log"
+          grep -Fx 'test debug_imposters::tests::debug_imposter_colors_render ... ok' "$RUNNER_TEMP/explorer-imposter-shader-test.log"
       - name: Use Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -459,6 +480,8 @@ jobs:
         run: node --test crates/dcl_js/src/modules/Scene.test.cjs
       - name: Test scene signed fetch
         run: node --test crates/dcl_js/src/modules/SignedFetch.test.cjs
+      - name: Test scene credits
+        run: node --test crates/dcl_js/src/modules/SceneCredits.test.cjs
       - name: Test scene topic messaging
         run: node --test crates/dcl_js/src/modules/CommsApi.test.cjs
       - name: Test LiveKit browser bindings
@@ -580,6 +603,9 @@ jobs:
             rendering/bevy-explorer/source/target/
           key: ${{ steps.target-cache-key.outputs.key }}
           restore-keys: ${{ steps.target-cache-key.outputs.restore-keys }}
+      - name: Let the v8 build script restore its library after a partial cache match
+        if: steps.target-cache.outputs.cache-hit != 'true'
+        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-target-cache.py" v8-guard target
       - name: Restore the path dependencies' cached file times
         run: |
           python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore target
@@ -931,6 +957,35 @@ jobs:
     timeout-minutes: 60
     needs:
       - changes
+  movement-scene:
+    # The movement scene (movement-scene/) is an SDK scene outside the Cargo workspace, so no other job builds it: this
+    # one type-checks it and runs its unit tests, which run the scene's modules in Node.js.
+    if: needs.changes.outputs.movement-scene == 'true'
+    name: Movement scene
+    runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Install the movement scene's dependencies
+        run: corepack pnpm@12.21.0 install --frozen-lockfile --ignore-scripts
+      - name: Type-check the movement scene
+        run: corepack pnpm@12.21.0 run typecheck
+      - name: Test the movement scene
+        run: corepack pnpm@12.21.0 test
+    defaults:
+      run:
+        working-directory: rendering/bevy-explorer/source/movement-scene
+        shell: bash
+    timeout-minutes: 15
+    needs:
+      - changes
   toml:
     if: github.event.action != 'closed'
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
@@ -1090,12 +1145,12 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             rendering/bevy-explorer/source/target/
-          key: bevy-explorer-web-${{ hashFiles('rendering/bevy-explorer/source/Cargo.lock', 'rendering/bevy-explorer/source/Cargo.toml',
+          key: bevy-explorer-web-v2-${{ hashFiles('rendering/bevy-explorer/source/Cargo.lock', 'rendering/bevy-explorer/source/Cargo.toml',
             'rendering/bevy-explorer/source/.cargo/config.toml', 'rendering/bevy-explorer/vendor/**') }}
-          restore-keys: bevy-explorer-web-
-      - name: Restore the path dependencies' cached file times
-        if: steps.engine-cache.outputs.cache-matched-key == ''
-        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore target
+          # v1 entries hold manifests without a record time: main restores one once and saves it under v2.
+          restore-keys: |
+            bevy-explorer-web-v2-
+            bevy-explorer-web-
       - name: Install the web build tools from the flake
         if: (steps.engine-cache.outputs.cache-matched-key == '' || steps.preview-cache.outputs.cache-matched-key == '')
         uses: ./.github/actions/bevy-explorer-tools
@@ -1105,7 +1160,9 @@ jobs:
         if: (steps.engine-cache.outputs.cache-matched-key == '' || steps.preview-cache.outputs.cache-matched-key == '')
         run: python3 ../../../apps/bevy-explorer/install-web-tools.py ${{ env.BEVY_WEB_OPT == 'unoptimized' && '--no-opt' || '' }}
       # The preview's own workspace and target. A PR's build differs from main's only by skipping
-      # wasm-opt, so it reuses main's target; only main saves one.
+      # wasm-opt, so it reuses main's target; only main saves one. v1 entries hold manifests without
+      # a record time, which keep every input they disagree on at the checkout's time: main restores
+      # one once and saves it under v2 with a timed manifest.
       - name: Restore the avatar preview target cache
         if: steps.preview-cache.outputs.cache-matched-key == ''
         id: preview-target-cache
@@ -1116,12 +1173,17 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             rendering/avatar-preview/target/
-          key: avatar-preview-target-v1-${{ hashFiles('rendering/avatar-preview/Cargo.lock', 'rendering/avatar-preview/Cargo.toml',
+          key: avatar-preview-target-v2-${{ hashFiles('rendering/avatar-preview/Cargo.lock', 'rendering/avatar-preview/Cargo.toml',
             'rendering/avatar-preview/.cargo/config.toml', 'rendering/bevy-explorer/vendor/**') }}
-          restore-keys: avatar-preview-target-v1-
-      - name: Restore the avatar preview's path dependencies' cached file times
-        if: steps.preview-cache.outputs.cache-matched-key == ''
-        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore ../../avatar-preview/target
+          restore-keys: |
+            avatar-preview-target-v2-
+            avatar-preview-target-v1-
+      # One restore for both targets: a manifest older than the other target's build cannot give a
+      # changed input a time older than that build. A target whose cache was not restored holds no
+      # manifest.
+      - name: Restore the path dependencies' cached file times
+        if: (steps.engine-cache.outputs.cache-matched-key == '' || steps.preview-cache.outputs.cache-matched-key == '')
+        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore target ../../avatar-preview/target
       # The pnpm store is kept between runs, keyed on the two lockfiles; only main saves it.
       - name: Restore the pnpm store
         id: pnpm-cache
@@ -1408,13 +1470,41 @@ jobs:
     # Shared with bevy-explorer-rollout-manual.yml, which writes the same record outside the broker's lease.
     concurrency:
       group: bevy-explorer-cdn-rollout
+      queue: max
       cancel-in-progress: false
     steps:
+      - name: Roll out nothing older than the next dist-tag
+        id: newest
+        env:
+          VERSION: ${{ needs.publish-web.outputs.version }}
+        run: |
+          if ! tags=$(curl -fsS --retry 5 --retry-connrefused --retry-delay 15 --retry-max-time 120 --max-time 10 \
+            'https://registry.npmjs.org/-/package/@dcl-regenesislabs%2Fbevy-explorer-web/dist-tags'); then
+            echo '::error::Cannot read the dist-tags from registry.npmjs.org: re-run this job, or roll out with bevy-explorer-rollout-manual.yml'
+            exit 1
+          fi
+          next=$(jq -r '.next // empty' <<< "$tags" 2>/dev/null) || next=
+          run_id='^[0-9]+\.[0-9]+\.[0-9]+-([0-9]+)\.commit-'
+          [[ $next =~ $run_id ]] && newest=${BASH_REMATCH[1]} || newest=
+          [[ $VERSION =~ $run_id ]] && own=${BASH_REMATCH[1]} || own=
+          if [ -z "$newest" ] || [ -z "$own" ]; then
+            echo "::error::Cannot compare $VERSION with next $next by run ID: point next at a" \
+              "0.1.0-<run id>.commit-<sha> version, or roll out with bevy-explorer-rollout-manual.yml"
+            exit 1
+          fi
+          if [ "$newest" -gt "$own" ]; then
+            echo "::warning::next is $next, newer than $VERSION: rolling nothing out"
+            echo 'rollout=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'rollout=true' >> "$GITHUB_OUTPUT"
+          fi
       # cdn-deploy needs Node 22 or newer on PATH.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.newest.outputs.rollout == 'true'
         with:
           node-version: 24
       - uses: decentraland/actions/cdn-deploy@c80272b77e7aacba162024f7f4b9c1b0d701f012 # cdn-deploy-v1.0.2
+        if: steps.newest.outputs.rollout == 'true'
         with:
           package-name: '@dcl-regenesislabs/bevy-explorer-web'
           version: ${{ needs.publish-web.outputs.version }}
@@ -1585,7 +1675,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
       # pnpm manages dist-tags over OIDC since 12.12.1.
       - env:
           TAG: pr-${{ github.event.pull_request.number }}
@@ -1600,7 +1689,7 @@ jobs:
   # draft and an unmerged close must not leave a pass or a skip behind.
   gate:
     name: Explorer CI gate
-    needs: [source, changes, fmt, toml, clippy, test, relay-wake, headless-smoke, build-deploy-web, package-web, images-compile, images]
+    needs: [source, changes, fmt, toml, clippy, test, relay-wake, movement-scene, headless-smoke, build-deploy-web, package-web, images-compile, images]
     if: ${{ always() && !(github.event.action == 'closed' && github.event.pull_request.merged) }}
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
     timeout-minutes: 5

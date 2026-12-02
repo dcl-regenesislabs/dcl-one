@@ -1,11 +1,20 @@
 // from: auth@e081cc6:src/modules/translations/en.json (common, connection, email_input, email_login_modal,
-//       connection_layout)
+//       connection_layout, mobile_auth)
 // decentraland/auth is Apache-2.0.
-// The sign-in page's English copy, word for word, under the upstream keys.
+// The sign-in page's English copy, word for word, under the upstream keys. The mobile handoff's confirmation and
+// failure lines, which upstream doesn't have, are this site's own, under `mobile_handoff`.
 
 const COPY = {
   "common.try_again": "Try Again",
+  "clock_sync_modal.title": "Device Clock Out of Sync",
+  "clock_sync_modal.message":
+    "Please update your computer's time settings to the correct local time to avoid server timeout issues.",
+  "clock_sync_modal.continue_to_site": "Continue to site",
+  "clock_sync_modal.continue": "Continue",
   "connection.title": "Log in or Sign up to Jump In",
+  "connection.title_new_user": "Create an Account to Jump In",
+  "login.already_have_account": "Already have an account?",
+  "login.sign_in": "Sign In",
   "connection.continue_with": "Continue with {provider}",
   "connection.more_options": "More Options",
   "connection.or_continue_with": "or continue with",
@@ -43,6 +52,26 @@ const COPY = {
   "connection_layout.loading_magic": "Redirecting...",
   "connection_layout.error_generic": "Something went wrong. Please try again.",
   "connection_layout.error_contact_support": "Or contact support with the following error message:",
+  "mobile_auth.sign_in_successful": "Sign In Successful",
+  "mobile_auth.redirect_countdown": "You will be redirected to\n{explorerText} in {countdown}...",
+  "mobile_auth.redirecting": "Redirecting to {explorerText}...",
+  "mobile_auth.return_to": "Return to {explorerText}",
+  "mobile_auth.could_not_open": "Could not open {explorerText}",
+  "mobile_auth.app_not_launched":
+    "The application could not be launched. Please make sure {explorerText} is installed and try again.",
+  "mobile_handoff.title": "Sign in to the {explorerText}",
+  "mobile_handoff.signed_in_as": "You signed in as:",
+  "mobile_handoff.confirm":
+    "Continue only if you started this sign-in in the {explorerText} on this phone: it signs the app in with this account.",
+  "mobile_handoff.continue": "Continue",
+  "mobile_handoff.use_another_account": "Use another account",
+  "mobile_handoff.posting": "Getting your session ready for the {explorerText}.",
+  "mobile_handoff.post_failed_title": "Couldn\u2019t complete the sign-in",
+  "mobile_handoff.post_failed": "Something went wrong handing your sign-in to the app.",
+  "mobile_handoff.unknown_error": "Unknown error",
+  "mobile_handoff.try_again": "Try again",
+  "mobile_handoff.sign_in_again": "Sign in again",
+  "mobile_handoff.framed": "Open this page in its own tab to sign in.",
 } as const;
 
 export type CopyKey = keyof typeof COPY;

@@ -568,6 +568,8 @@ async fn process_profiles_observed(
                     .buffer_unordered(THIRD_PARTY_CONCURRENCY)
                     .collect::<HashMap<String, Vec<String>>>()
             );
+            #[cfg(test)]
+            state.test_hold_after_ownership().await;
             let (read, indexed_names, seen) = owned_res?;
             owned = read;
             observed = seen.map(|seen| seen.publications);
@@ -672,6 +674,23 @@ pub(super) async fn process_and_cache_profiles(
     entities: &[Value],
     looked_up: owned_items::Publications,
 ) -> Result<Vec<(String, Value)>, String> {
+    Ok(
+        process_and_cache_observed(state, pointers, entities, looked_up)
+            .await?
+            .into_iter()
+            .map(|(key, profile, _)| (key, profile))
+            .collect(),
+    )
+}
+
+/// [`process_and_cache_profiles`], each profile with the publications its
+/// ownership read observed (`None`: it depends on none).
+async fn process_and_cache_observed(
+    state: &MarketplaceState,
+    pointers: &[String],
+    entities: &[Value],
+    looked_up: owned_items::Publications,
+) -> Result<Vec<(String, Value, Option<owned_items::Publications>)>, String> {
     let processed = process_profiles_observed(state, entities).await?;
     let mut out = Vec::with_capacity(entities.len());
     let mut filled: HashSet<String> = Default::default();
@@ -685,7 +704,7 @@ pub(super) async fn process_and_cache_profiles(
             );
         }
         if !profile.is_null() {
-            out.push((key, profile));
+            out.push((key, profile, observed));
         }
     }
     for pointer in pointers {
@@ -698,10 +717,20 @@ pub(super) async fn process_and_cache_profiles(
     Ok(out)
 }
 
-enum Failure {
+#[derive(Clone, Debug)]
+pub(crate) enum Failure {
     Db,
     Reader(String),
 }
+
+/// A profile as one read answers it: the processed profile (`Null`: none)
+/// and the publications its ownership read observed (`None`: it depends on
+/// none).
+pub(crate) type ReadProfile = (Value, Option<owned_items::Publications>);
+
+/// What one profile read answers every caller that joined it: pointer ->
+/// its profile, or the read's failure.
+pub(crate) type ProfileRead = Result<std::sync::Arc<HashMap<String, ReadProfile>>, Failure>;
 
 impl Failure {
     fn layer(&self) -> &'static str {
@@ -719,47 +748,141 @@ impl Failure {
     }
 }
 
+/// Reads `pointers`' entities and processes them under `looked_up`
+/// ([`process_and_cache_observed`], which fills the per-id cache): pointer
+/// -> its profile, `Null` (depending on nothing) for a pointer without one.
+async fn read_profiles(
+    state: &MarketplaceState,
+    pointers: &[String],
+    looked_up: owned_items::Publications,
+) -> Result<HashMap<String, ReadProfile>, Failure> {
+    let entities = active_entities(state, pointers)
+        .await
+        .map_err(|()| Failure::Db)?;
+    let mut read: HashMap<String, ReadProfile> = HashMap::with_capacity(pointers.len());
+    for (key, profile, observed) in
+        process_and_cache_observed(state, pointers, &entities, looked_up)
+            .await
+            .map_err(Failure::Reader)?
+    {
+        read.entry(key).or_insert((profile, observed));
+    }
+    for pointer in pointers {
+        read.entry(pointer.clone()).or_insert((Value::Null, None));
+    }
+    Ok(read)
+}
+
 /// Per-id hits are reused across id sets; only misses are fetched; answer
-/// `(pointer, profile)` in request order, each pointer once.
+/// `(pointer, profile)` in request order, each pointer once. A miss another
+/// request is reading under the same publications joins that read
+/// (`profile_flights`), and the rest are read together in one. A joined
+/// read answered another request, so it is served only as a cache hit would
+/// be: a profile read under the publications this request looked up (or
+/// depending on none). A joined failure (a wallet of the other request's own
+/// may have failed it), a profile read under another publication, and a key
+/// whose read was dropped are read again here, for this request's keys
+/// alone.
 async fn profiles_via_cache(
     state: &MarketplaceState,
     pointers: &[String],
 ) -> Result<Vec<(String, Value)>, Failure> {
-    let wanted = unique_pointers(pointers);
     // The key of every hit and fill: a profile read under another
     // publication of the nft index is never served.
     let publications = owned_items::Publications::current(state)
         .await
         .map_err(|_| Failure::Db)?;
-    let mut found: HashMap<String, Value> = Default::default();
+    profiles_under(state, pointers, publications).await
+}
+
+/// [`profiles_via_cache`] for a request that looked up `publications`.
+pub(super) async fn profiles_under(
+    state: &MarketplaceState,
+    pointers: &[String],
+    publications: owned_items::Publications,
+) -> Result<Vec<(String, Value)>, Failure> {
+    let wanted = unique_pointers(pointers);
+    // Pointer -> its profile and the publications it was read under.
+    let mut found: HashMap<String, ReadProfile> = Default::default();
     let mut missing: Vec<String> = Vec::new();
     for pointer in &wanted {
         match state
             .profile_cache
             .get_fresh(&(pointer.clone(), publications))
         {
+            // Filed under the publications looked up (or depending on none):
+            // taken as read under them.
             Some(v) => {
-                found.insert(pointer.clone(), v);
+                found.insert(pointer.clone(), (v, Some(publications)));
             }
             None => missing.push(pointer.clone()),
         }
     }
     if !missing.is_empty() {
-        let entities = active_entities(state, &missing)
-            .await
-            .map_err(|()| Failure::Db)?;
-        for (key, profile) in process_and_cache_profiles(state, &missing, &entities, publications)
-            .await
-            .map_err(Failure::Reader)?
-        {
-            found.entry(key).or_insert(profile);
+        let asked: HashSet<&String> = missing.iter().collect();
+        let mut keep = |pointer: &String, read: &ReadProfile| {
+            if asked.contains(pointer) && !read.0.is_null() {
+                found.entry(pointer.clone()).or_insert_with(|| read.clone());
+            }
+        };
+        let keys: Vec<(String, owned_items::Publications)> = missing
+            .iter()
+            .map(|pointer| (pointer.clone(), publications))
+            .collect();
+        let many = state
+            .profile_flights
+            .run_many(&keys, |led| async move {
+                let pointers: Vec<String> = led.into_iter().map(|(pointer, _)| pointer).collect();
+                read_profiles(state, &pointers, publications)
+                    .await
+                    .map(std::sync::Arc::new)
+            })
+            .await;
+        if let Some(own) = many.own {
+            for (pointer, read) in own?.iter() {
+                keep(pointer, read);
+            }
         }
+        let mut again: Vec<String> = many
+            .orphaned
+            .into_iter()
+            .map(|(pointer, _)| pointer)
+            .collect();
+        for (read, keys) in many.joined {
+            for (pointer, _) in keys {
+                match read.as_ref().ok().and_then(|read| read.get(&pointer)) {
+                    Some(joined @ (_, observed))
+                        if observed.is_none_or(|observed| observed == publications) =>
+                    {
+                        keep(&pointer, joined)
+                    }
+                    _ => again.push(pointer),
+                }
+            }
+        }
+        if !again.is_empty() {
+            for (pointer, read) in read_profiles(state, &again, publications).await? {
+                keep(&pointer, &read);
+            }
+        }
+    }
+    // One page answers from one publication. Profiles read under different
+    // ones (a read that observed a publication the others did not) could
+    // show one NAME or item with two holders, so the page is read again,
+    // every pointer together in one ownership snapshot.
+    let read_under: HashSet<owned_items::Publications> = found
+        .values()
+        .filter(|(profile, _)| !profile.is_null())
+        .filter_map(|(_, observed)| *observed)
+        .collect();
+    if read_under.len() > 1 {
+        found = read_profiles(state, &wanted, publications).await?;
     }
     Ok(wanted
         .into_iter()
         .filter_map(|p| {
-            let profile = found.remove(&p).filter(|v| !v.is_null())?;
-            Some((p, profile))
+            let (profile, _) = found.remove(&p)?;
+            (!profile.is_null()).then_some((p, profile))
         })
         .collect())
 }
@@ -871,7 +994,7 @@ fn not_modified_since(entities: &[Value], threshold: i64) -> bool {
             .get("timestamp")
             .and_then(|t| {
                 t.as_i64()
-                    .or_else(|| t.as_f64().map(super::casts::saturating_i64))
+                    .or_else(|| t.as_f64().map(super::casts::f64_to_i64))
             })
             .is_some_and(|ts| ts.div_euclid(1000) * 1000 <= threshold)
     })
@@ -1215,6 +1338,155 @@ mod tests {
         let resp = super::super::lambdas_catalog::outfits(State(with), Path(address.clone())).await;
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    /// A face hook that counts the profile reads: each read warms its
+    /// entities' faces once, whether it found any.
+    struct CountingFaces(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl super::super::ProfileFaces for CountingFaces {
+        fn derives_faces(&self) -> bool {
+            false
+        }
+
+        fn warm(&self, _: Vec<String>) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// A state whose content reads go to a peer that holds nothing and
+    /// answers each `/entities/active` once the returned gate opens, with a
+    /// face hook that counts the profile reads; `None` without a test
+    /// database.
+    async fn gated_read_through_state() -> Option<(
+        Arc<MarketplaceState>,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<tokio::sync::Semaphore>,
+        std::path::PathBuf,
+    )> {
+        use axum::routing::post;
+        let pool = crate::db::scratch::pool(8).await?;
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let held = gate.clone();
+        let app = axum::Router::new().route(
+            "/content/entities/active",
+            post(move || {
+                let held = held.clone();
+                async move {
+                    let _ = held.acquire().await;
+                    Json(json!([]))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let tmp = std::env::temp_dir().join(format!(
+            "catalyst-shop-coalesce-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        let storage = Arc::new(crate::storage::Storage::from_config(&tmp).await.unwrap());
+        let read_through = Arc::new(crate::content::read_through::ReadThrough::new(
+            pool.clone(),
+            storage,
+            crate::content::sync::test_sync_client(reqwest::Client::new()),
+            vec![format!("http://{addr}/content")],
+            None,
+            crate::content::read_through::Fills::new(1, std::time::Duration::from_secs(30)),
+            crate::content::sync_deployer::SyncValidation::AuthChainOnly,
+        ));
+        let state = MarketplaceState::new(
+            pool,
+            crate::http::Outbound::for_tests(),
+            super::super::Settings::for_tests(),
+        )
+        .with_read_through(Some(read_through));
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        assert!(
+            state
+                .profile_images
+                .set(Arc::new(CountingFaces(reads.clone())))
+                .is_ok()
+        );
+        Some((Arc::new(state), reads, gate, tmp))
+    }
+
+    /// Concurrent misses of one profile under one publication share one read
+    /// (#2219): eight requests while the content read is held make one
+    /// profile read, and the filed miss then answers a later request.
+    #[tokio::test]
+    async fn concurrent_profile_misses_share_one_read() {
+        let Some((state, reads, gate, tmp)) = gated_read_through_state().await else {
+            eprintln!("skipping: CATALYST_TEST_DATABASE_URL not set");
+            return;
+        };
+        let address = format!("0x{}{}", uuid::Uuid::new_v4().simple(), "00000000");
+        let requests: Vec<_> = (0..8)
+            .map(|_| {
+                let (state, address) = (state.clone(), address.clone());
+                tokio::spawn(async move {
+                    fetch_profile_for_id(&state, &address)
+                        .await
+                        .map_err(|e| e.layer())
+                })
+            })
+            .collect();
+        // Every other request joins the read before the content answers it.
+        state.profile_flights.until(|c| c.joins() >= 7).await;
+        gate.add_permits(tokio::sync::Semaphore::MAX_PERMITS);
+        for request in requests {
+            assert_eq!(request.await.unwrap(), Ok(None));
+        }
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(state.profile_flights.reads_started(), 1);
+        assert_eq!(state.profile_flights.joins(), 7, "the others joined it");
+        assert_eq!(state.profile_flights.in_flight(), 0);
+        assert_eq!(
+            fetch_profile_for_id(&state, &address)
+                .await
+                .map_err(|e| e.layer()),
+            Ok(None)
+        );
+        assert_eq!(
+            reads.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the filed miss answers"
+        );
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    /// Concurrent misses of one address's outfits share one read too.
+    #[tokio::test]
+    async fn concurrent_outfits_misses_share_one_read() {
+        let Some((state, _, gate, tmp)) = gated_read_through_state().await else {
+            eprintln!("skipping: CATALYST_TEST_DATABASE_URL not set");
+            return;
+        };
+        let address = format!("0x{}{}", uuid::Uuid::new_v4().simple(), "00000000");
+        let requests: Vec<_> = (0..8)
+            .map(|_| {
+                let (state, address) = (state.clone(), address.clone());
+                tokio::spawn(async move {
+                    super::super::lambdas_catalog::outfits(State(state), Path(address))
+                        .await
+                        .status()
+                })
+            })
+            .collect();
+        state.lambdas.outfit_flights.until(|c| c.joins() >= 7).await;
+        gate.add_permits(tokio::sync::Semaphore::MAX_PERMITS);
+        for request in requests {
+            assert_eq!(request.await.unwrap(), StatusCode::NOT_FOUND);
+        }
+        assert_eq!(state.lambdas.outfit_flights.reads_started(), 1);
+        assert_eq!(
+            state.lambdas.outfit_flights.joins(),
+            7,
+            "the others joined it"
+        );
+        assert_eq!(state.lambdas.outfit_flights.in_flight(), 0);
         let _ = std::fs::remove_dir_all(tmp);
     }
 

@@ -5,6 +5,7 @@ import type { ConnectivitySnapshot } from '@explorer-core/engine/generated'
 export interface ConnectivityState {
   connectionLost: boolean
   probing: boolean
+  sessionEnded: boolean
   rooms: Array<{ scope: string; state: string; retryAt?: number | null }>
 }
 

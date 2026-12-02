@@ -22,7 +22,6 @@ vi.mock('/@/lib/creatorFundApi', () => ({
   getEnrollment: vi.fn(),
   getTerms: vi.fn(),
   getCycles: vi.fn(),
-  getPayouts: vi.fn(),
   getPayoutWallet: vi.fn(),
   getPlaces: vi.fn(),
 }));
@@ -109,7 +108,6 @@ describe('PayoutSetupBanner', () => {
     vi.mocked(api.getEnrollment).mockResolvedValue(ok(VERIFIED));
     vi.mocked(api.getTerms).mockReturnValue(never());
     vi.mocked(api.getCycles).mockResolvedValue(ok(CYCLES));
-    vi.mocked(api.getPayouts).mockResolvedValue(ok({ payouts: [] }));
     vi.mocked(api.getPayoutWallet).mockResolvedValue(fail(404));
     vi.mocked(api.getPlaces).mockResolvedValue(ok(myPlaces([place('a')])));
   });
@@ -258,7 +256,7 @@ describe('PayoutSetupBanner', () => {
 
     it('should open no dialog when the tab fails to load', async () => {
       await renderPage('my_places');
-      vi.mocked(api.getPayouts).mockResolvedValue(fail(500));
+      vi.mocked(api.getPayoutWallet).mockResolvedValue(fail(500));
 
       press(bannerButton(WALLET_STEP, 'Add wallet'));
 
@@ -268,10 +266,10 @@ describe('PayoutSetupBanner', () => {
 
     it('should open no dialog after Retry once the failed request was dropped', async () => {
       await renderPage('my_places');
-      vi.mocked(api.getPayouts).mockResolvedValue(fail(500));
+      vi.mocked(api.getPayoutWallet).mockResolvedValue(fail(500));
       press(bannerButton(WALLET_STEP, 'Add wallet'));
       const retry = await screen.findByRole('button', { name: 'Retry' });
-      vi.mocked(api.getPayouts).mockResolvedValue(ok({ payouts: [] }));
+      vi.mocked(api.getPayoutWallet).mockResolvedValue(fail(404));
 
       fireEvent.click(retry);
 

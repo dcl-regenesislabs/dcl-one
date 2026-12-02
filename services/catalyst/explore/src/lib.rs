@@ -33,6 +33,7 @@ pub(crate) use dcl_auth as auth;
 pub(crate) use dcl_http as http;
 
 pub mod api;
+pub(crate) mod casts;
 pub mod copies;
 pub mod cors;
 pub mod events;

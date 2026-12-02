@@ -1,7 +1,7 @@
 // What the in-world Shop takes from the page it runs in, as `@shop-host` (each host maps the alias to its own
 // module, as `@hud-host`): the web Shop's client and reads, its rollout switches, the Ethereum network and
 // chain reader of its LAND and NAME flows, the banned-NAMEs list and the credits mark. The /play host's is
-// apps/ui3/src/play/shopHost.ts, which checks itself against this type.
+// apps/bevy-explorer/src/play/shopHost.ts, which checks itself against this type.
 
 import type { ComponentType } from 'react'
 import type { ShopClient } from '@shop/api/shop'

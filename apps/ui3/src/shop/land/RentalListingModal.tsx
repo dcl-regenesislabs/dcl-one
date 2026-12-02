@@ -7,10 +7,11 @@
 // old signature on-chain and signing the new one. Rent is priced in MANA per day; nothing here is
 // priced in credits.
 
-import { useEffect, useMemo, useState } from "react";
+import type { ReviewToken } from "@shop/model/review";
+import { useReviewAttempts } from "../checkout/useReviewAttempts";
+import { useEffect, useMemo, useState, type RefObject } from "react";
 
-import { Button } from "@dcl/one-ui";
-import Modal from "../../components/Modal";
+import { Button, Modal } from "@dcl/one-ui";
 import type { Eip1193Provider } from "../../data/auth/wallet";
 import type { ShopClient } from "@shop/api/shop";
 import { landCategoryOf, landNetwork } from "@shop/land/contracts";
@@ -49,7 +50,7 @@ export type RentalListingModalProps = {
   onDone(rental: RentalListing): void;
   /** Remove the open listing instead (the separate remove flow). */
   onRemove?(): void;
-  portal?: boolean;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   /** Poll and receipt tuning, for tests. */
   timing?: { poll?: { retries?: number; delayMs?: number }; wait?: { pollMs?: number; timeoutMs?: number } };
 };
@@ -85,7 +86,7 @@ export default function RentalListingModal({
   onClose,
   onDone,
   onRemove,
-  portal,
+  returnFocusRef,
   timing,
 }: RentalListingModalProps) {
   const editing = isRentalOpen(rental);
@@ -132,11 +133,13 @@ export default function RentalListingModal({
     periods.length !== oldPeriods.length ||
     !oldPeriods.every((p) => periods.includes(p));
 
-  const run = async (fn: () => Promise<void>) => {
+  // Each step is the owner's confirmation, with a review token of its own (`@shop/model/review`), ended when the modal goes.
+  const attempts = useReviewAttempts();
+  const run = async (fn: (review: ReviewToken) => Promise<void>) => {
     setBusy(true);
     setError(null);
     try {
-      await fn();
+      await fn(attempts.begin());
     } catch (e) {
       const out = txOutcome(e);
       setError(out.text);
@@ -146,8 +149,9 @@ export default function RentalListingModal({
   };
 
   const authorize = () =>
-    run(async () => {
+    run(async (review) => {
       await ensureOperatorApproval(provider, {
+        review,
         chainId: asset.chainId,
         registry: asset.contractAddress,
         owner: account,
@@ -159,9 +163,10 @@ export default function RentalListingModal({
     });
 
   const sign = () =>
-    run(async () => {
+    run(async (review) => {
       const created = await upsertRental({
         provider,
+        review,
         account,
         asset: { chainId: asset.chainId, contractAddress: asset.contractAddress, tokenId: asset.tokenId },
         pricePerDay: price,
@@ -174,9 +179,10 @@ export default function RentalListingModal({
     });
 
   const removeOld = () =>
-    run(async () => {
+    run(async (review) => {
       await removeRental({
         provider,
+        review,
         account,
         asset: { chainId: asset.chainId, contractAddress: asset.contractAddress, tokenId: asset.tokenId, openRentalId: asset.openRentalId },
         client,
@@ -203,10 +209,15 @@ export default function RentalListingModal({
   const closable = !busy && !(step === "editConfirm" && stepOneDone);
 
   return (
-    <Modal onClose={closable ? onClose : undefined} closeOnBackdrop={closable} closeOnEsc={closable} showClose={closable} width={480} portal={portal} ariaLabel={title}>
+    <Modal
+      title={title}
+      onClose={onClose}
+      dismissible={closable}
+      closeButton={closable}
+      returnFocusRef={returnFocusRef}
+      className="shop-land-dialog shop-land-dialog--listing"
+    >
       <div className="shop-land-modal">
-        <h2>{title}</h2>
-
         {step === "checking" ? <p role="status">Checking your wallet's approvals…</p> : null}
 
         {step === "authorize" ? (

@@ -63,6 +63,7 @@ pub struct JobReport {
     /// Passes completed, whatever their outcome: a periodic job counts one
     /// per run of its task, a hand-rolled loop through [`JobContext::pass_done`].
     pub passes: u64,
+    pub fleet_wide: bool,
 }
 
 #[derive(Default)]
@@ -71,6 +72,7 @@ struct Trace {
     last_error: Option<String>,
     state: Option<JobState>,
     passes: u64,
+    fleet_wide: bool,
 }
 
 /// Handed to the job body: its cancellation token and the trace it reports into.
@@ -288,7 +290,7 @@ impl Jobs {
         F: FnOnce(JobContext) -> Fut,
         Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
-        self.spawn_with_token(name, self.root.child_token(), body)
+        self.spawn_with_token(name, self.root.child_token(), false, body)
     }
 
     /// Like [`Jobs::spawn`], under `parent`: the job ends when the parent
@@ -303,13 +305,14 @@ impl Jobs {
         F: FnOnce(JobContext) -> Fut,
         Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
-        self.spawn_with_token(name, parent.cancel.child_token(), body)
+        self.spawn_with_token(name, parent.cancel.child_token(), false, body)
     }
 
     fn spawn_with_token<F, Fut>(
         &self,
         name: impl Into<String>,
         cancel: CancellationToken,
+        fleet_wide: bool,
         body: F,
     ) -> CancellationToken
     where
@@ -317,7 +320,10 @@ impl Jobs {
         Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
         let name = name.into();
-        let trace = Arc::new(Mutex::new(Trace::default()));
+        let trace = Arc::new(Mutex::new(Trace {
+            fleet_wide,
+            ..Trace::default()
+        }));
         let ctx = JobContext {
             cancel: cancel.clone(),
             trace: trace.clone(),
@@ -394,7 +400,7 @@ impl Jobs {
         let lease_name = name.clone();
         let leases = self.leases.clone();
         let fleet_jobs = self.fleet_jobs;
-        self.spawn(name, move |ctx| async move {
+        self.spawn_with_token(name, self.root.child_token(), true, move |ctx| async move {
             if !fleet_jobs {
                 ctx.set_state(Some(JobState::StoodDown));
                 ctx.progress("stood down: this process runs no fleet jobs");
@@ -445,7 +451,7 @@ impl Jobs {
                             .poll
                             .saturating_mul(1u32 << failures.min(6))
                             .min(Duration::from_secs(600));
-                        tracing::error!(job = %lease_name, error = %format!("{err:#}"), wait_ms = wait.as_millis() as u64, "leased job failed; releasing the lease and retrying");
+                        tracing::error!(job = %lease_name, error = %format!("{err:#}"), wait_ms = millis(wait), "leased job failed; releasing the lease and retrying");
                         ctx.error(format!("{err:#}"));
                         ctx.progress(format!("failed; retrying in {} s", wait.as_secs()));
                         guard.release().await;
@@ -524,7 +530,7 @@ impl Jobs {
         let log_name = name.clone();
         let cfg = self.periodic_cfg(cfg);
         let task = Arc::new(tokio::sync::Mutex::new(task));
-        self.spawn_with_token(name, parent.cancel.child_token(), move |ctx| {
+        self.spawn_with_token(name, parent.cancel.child_token(), false, move |ctx| {
             run_periodic(ctx, log_name, cfg, task)
         })
     }
@@ -573,6 +579,7 @@ impl Jobs {
                     progress: t.progress.clone(),
                     last_error: t.last_error.clone(),
                     passes: t.passes,
+                    fleet_wide: t.fleet_wide,
                 }
             })
             .collect()
@@ -637,7 +644,7 @@ async fn run_periodic(
     let first_delay = cfg.first_delay(&log_name);
     tracing::info!(
         job = %log_name,
-        first_pass_in_ms = first_delay.as_millis() as u64,
+        first_pass_in_ms = millis(first_delay),
         "periodic job armed"
     );
     if !sleep_or_cancel(&ctx.cancel, first_delay).await {
@@ -645,7 +652,7 @@ async fn run_periodic(
     }
     tracing::info!(
         job = %log_name,
-        interval_ms = cfg.interval.as_millis() as u64,
+        interval_ms = millis(cfg.interval),
         "periodic job started"
     );
     let mut pass: u64 = 0;
@@ -660,7 +667,7 @@ async fn run_periodic(
         })
         .await;
         let elapsed = started.elapsed();
-        let elapsed_ms = elapsed.as_millis() as u64;
+        let elapsed_ms = millis(elapsed);
         observation.finish(
             match &outcome {
                 Ok(Ok(())) => "success",
@@ -679,7 +686,7 @@ async fn run_periodic(
             Ok(Err(err)) => {
                 failures += 1;
                 let wait = cfg.wait_after_failure(failures);
-                tracing::warn!(job = %log_name, pass, elapsed_ms, err = %format!("{err:#}"), wait_ms = wait.as_millis() as u64, "pass failed");
+                tracing::warn!(job = %log_name, pass, elapsed_ms, err = %format!("{err:#}"), wait_ms = millis(wait), "pass failed");
                 ctx.error(format!("pass {pass}: {err:#}"));
                 ctx.progress(format!("pass {pass} failed; next in {} s", wait.as_secs()));
                 wait
@@ -762,6 +769,24 @@ impl Default for LeaseSettings {
     }
 }
 
+/// The `pg_locks` condition, on alias `l`, that holds while a session holds
+/// lease `$name` of namespace `$namespace` (SQL expressions) in this
+/// database, as [`Leases`] takes it.
+#[macro_export]
+macro_rules! lease_lock_held {
+    ($namespace:literal, $name:literal) => {
+        concat!(
+            "l.locktype = 'advisory' AND l.granted AND l.objsubid = 2 \
+             AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+             AND l.classid = hashtext(",
+            $namespace,
+            ")::oid AND l.objid = hashtext(",
+            $name,
+            ")::oid"
+        )
+    };
+}
+
 /// This process's fleet-wide leases: one dedicated Postgres session holding
 /// a `pg_try_advisory_lock(hashtext(namespace), hashtext(name))` per job it
 /// runs. The session is opened on first use, detached from the pool (one
@@ -796,6 +821,21 @@ struct Holding {
     _metric: instrumentation::HeldLease,
     lost: CancellationToken,
     acquisition: u64,
+    backend_pid: i32,
+    backend_started_at: Option<String>,
+    namespace_hash: i32,
+    name_hash: i32,
+}
+
+/// Sampled lease identity for diagnostics. It never authorizes work.
+#[derive(Debug, Clone)]
+pub struct LeaseObservation {
+    pub name: String,
+    pub acquisition: u64,
+    pub backend_pid: i32,
+    pub backend_started_at: Option<String>,
+    pub namespace_hash: i32,
+    pub name_hash: i32,
 }
 
 /// Whether `err` ended the session. A statement the database refused with
@@ -944,6 +984,22 @@ impl Leases {
         names
     }
 
+    /// Copies identities captured on acquisition without waiting for the lease session.
+    pub fn observations(&self) -> Vec<LeaseObservation> {
+        self.held
+            .lock()
+            .iter()
+            .map(|(name, holding)| LeaseObservation {
+                name: name.clone(),
+                acquisition: holding.acquisition,
+                backend_pid: holding.backend_pid,
+                backend_started_at: holding.backend_started_at.clone(),
+                namespace_hash: holding.namespace_hash,
+                name_hash: holding.name_hash,
+            })
+            .collect()
+    }
+
     /// The lease session, dropped (losing every lease) first if the keeper
     /// marked it stale.
     async fn session(&self) -> tokio::sync::MutexGuard<'_, Option<PgConnection>> {
@@ -1004,16 +1060,17 @@ impl Leases {
             *slot = Some(self.connect().await?);
         }
         let conn = slot.as_mut().expect("connected above");
-        let taken: Result<bool, sqlx::Error> = self
+        let taken: Result<(bool, i32, Option<String>, i32, i32), sqlx::Error> = self
             .bounded(
-                sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtext($1), hashtext($2))")
+                sqlx::query_as("SELECT pg_try_advisory_lock(hashtext($1), hashtext($2)), pg_backend_pid(), \
+                    (SELECT backend_start::text FROM pg_stat_activity WHERE pid = pg_backend_pid()), hashtext($1), hashtext($2)")
                     .bind(&self.settings.namespace)
                     .bind(name)
                     .fetch_one(&mut *conn),
             )
             .await;
         match taken {
-            Ok(true) => {
+            Ok((true, backend_pid, backend_started_at, namespace_hash, name_hash)) => {
                 let lost = CancellationToken::new();
                 let acquisition =
                     LEASE_ACQUISITIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -1023,6 +1080,10 @@ impl Leases {
                         _metric: instrumentation::HeldLease::new(),
                         lost: lost.clone(),
                         acquisition,
+                        backend_pid,
+                        backend_started_at,
+                        namespace_hash,
+                        name_hash,
                     },
                 );
                 Ok(Some(LeaseGuard {
@@ -1033,7 +1094,7 @@ impl Leases {
                     released: false,
                 }))
             }
-            Ok(false) => Ok(None),
+            Ok((false, _, _, _, _)) => Ok(None),
             Err(err) => {
                 *slot = None;
                 self.lose_all("the lease connection failed while acquiring");
@@ -1153,7 +1214,7 @@ impl Leases {
             }
             Err(_) => {
                 tracing::warn!(
-                    timeout_ms = self.settings.keepalive.as_millis() as u64,
+                    timeout_ms = millis(self.settings.keepalive),
                     "lease keepalive timed out"
                 );
                 *slot = None;
@@ -1294,8 +1355,13 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
     }
 }
 
+/// Whole milliseconds for a log field, saturated.
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
 fn first_fire_jitter(name: &str, bound: Duration) -> Duration {
-    let bound_nanos = bound.as_nanos().min(u64::MAX as u128) as u64;
+    let bound_nanos = u64::try_from(bound.as_nanos()).unwrap_or(u64::MAX);
     if bound_nanos == 0 {
         return Duration::ZERO;
     }
@@ -1306,7 +1372,14 @@ fn first_fire_jitter(name: &str, bound: Duration) -> Duration {
     }
     let entropy = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
+        .map(|d| {
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "keeps the low 64 bits as entropy by design"
+            )]
+            let low = d.as_nanos() as u64;
+            low
+        })
         .unwrap_or(0);
     h ^= entropy.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     h = h.wrapping_mul(0x0000_0100_0000_01b3);
@@ -1820,6 +1893,35 @@ mod lease_tests {
     /// An error the database answers to a control operation (here a lock
     /// timeout) fails only that operation: the session and every lease on it
     /// stay.
+    #[tokio::test]
+    async fn another_session_finds_a_held_lease_in_pg_locks_until_it_is_released() {
+        let Some(pool) = catalyst_db::scratch::pool(6).await else {
+            return;
+        };
+        let leases = Arc::new(Leases::new(pool.clone(), settings("visible")));
+        let guard = leases
+            .try_acquire("sync")
+            .await
+            .unwrap()
+            .expect("a free name");
+        let pid = leases.backend_pid().await.expect("connected");
+        let namespace = leases.settings().namespace.clone();
+        let holder = || async {
+            sqlx::query_scalar::<_, i32>(concat!(
+                "SELECT l.pid FROM pg_locks l WHERE ",
+                crate::lease_lock_held!("$1", "$2")
+            ))
+            .bind(&namespace)
+            .bind("sync")
+            .fetch_optional(&pool)
+            .await
+            .unwrap()
+        };
+        assert_eq!(holder().await, Some(pid));
+        guard.release().await;
+        assert_eq!(holder().await, None);
+    }
+
     #[tokio::test]
     async fn a_database_error_in_a_control_operation_keeps_the_leases() {
         let Some(pool) = catalyst_db::scratch::pool(6).await else {

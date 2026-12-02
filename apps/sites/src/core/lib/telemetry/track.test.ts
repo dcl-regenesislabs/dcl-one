@@ -695,6 +695,97 @@ describe("page, identify, gates and the telemetry client (fetch mocked)", () => 
     expect(sent(fetchMock)[0].body.writeKey).toBe("shop-server-key");
   });
 
+  it("sends the sign-in pages' events with the auth source's own key, never Sites' or the Shop's", () => {
+    stubBrowser({ publicEnv: { SEGMENT_WRITE_KEY: "key-1", SHOP_SEGMENT_WRITE_KEY: "shop-key", AUTH_SEGMENT_WRITE_KEY: "auth-key" } });
+    trackAny("Login Success", { type: "web2" }, { sid: "s", source: "auth" });
+    expect(sent(fetchMock)[0].body.writeKey).toBe("auth-key");
+    fetchMock.mockClear();
+    stubBrowser({ publicEnv: { SEGMENT_WRITE_KEY: "key-1", SHOP_SEGMENT_WRITE_KEY: "shop-key" } });
+    trackAny("Login Success", { type: "web2" }, { sid: "s", source: "auth" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  describe("the auth source's payload", () => {
+    const BOTH = { SEGMENT_WRITE_KEY: "key-1", AUTH_SEGMENT_WRITE_KEY: "auth-key" };
+    const WALLET = "0x4e9c4a2502fdf71e93ed8ed6ca9ddbd891d6f295";
+    // Everything but the per-message ids and times.
+    const pinned = (body: Record<string, any>) => {
+      const { messageId: _m, timestamp: _t, sentAt: _s, ...rest } = body;
+      return rest;
+    };
+
+    it("is pinned for a signed-in visitor with both keys: one auth call, the route, the anonymous id, no wallet", () => {
+      stubBrowser({ path: "/auth/login", search: "?utm_source=newsletter&utm_campaign=winter-26", publicEnv: BOTH });
+      vi.stubGlobal("document", { referrer: `https://sites.example/invite/${WALLET}?referrer=${WALLET}`, title: "Sign in" });
+      page("/auth/login", {}, { sid: "sid-1", source: "auth", userId: WALLET });
+      identify(WALLET, { ethAddress: WALLET }, { sid: "sid-1", source: "auth" });
+      const calls = sent(fetchMock);
+      expect(calls).toHaveLength(1);
+      expect(calls[0].url).toBe("https://api.segment.io/v1/page");
+      expect(pinned(calls[0].body)).toEqual({
+        type: "page",
+        name: "/auth/login",
+        anonymousId: "sid-1",
+        properties: { url: "https://sites.example/auth/login", path: "/auth/login", referrer: "https://sites.example", search: "", title: "" },
+        writeKey: "auth-key",
+        context: {
+          direct: true,
+          page: { url: "https://sites.example/auth/login", path: "/auth/login", referrer: "https://sites.example", search: "", title: "" },
+          campaign: { source: "newsletter", name: "winter-26" },
+          userAgent: expect.any(String),
+          locale: "en",
+          timezone: expect.any(String),
+          library: { name: "dcl-sites-beacon", version: "1.0.0" },
+        },
+        integrations: {},
+      });
+      expect(JSON.stringify(calls[0].body).toLowerCase()).not.toContain(WALLET.slice(2));
+    });
+
+    it("names the sign-in routes and never their ids or a capability in the query", () => {
+      for (const [path, search, route] of [
+        ["/auth/native", "?id=SECRET-ID&ephemeral=0xEPHEMERAL&expiration=2026-12-01", "/auth/native"],
+        ["/auth/pair/PAIR-SESSION-1", "", "/auth/pair/:session"],
+        ["/AUTH/requests/123e4567-e89b-42d3-a456-426614174000", "?authRequestId=REQ-1&flow=deeplink", "/auth/requests/:id"],
+        ["/auth/something-new/extra", "?x=1", "/auth/*"],
+      ]) {
+        fetchMock.mockClear();
+        stubBrowser({ path, search, publicEnv: BOTH });
+        page(path, { url: `https://sites.example${path}${search}`, search }, { sid: "s", source: "auth" });
+        trackAny("Login Success", { type: "web2" }, { sid: "s", source: "auth" });
+        for (const { body } of sent(fetchMock)) {
+          const raw = JSON.stringify(body);
+          for (const secret of ["SECRET-ID", "EPHEMERAL", "PAIR-SESSION-1", "123e4567", "REQ-1", "extra"]) expect(raw, `${path} ${secret}`).not.toContain(secret);
+          expect(body.context.page.path).toBe(route);
+        }
+        expect(sent(fetchMock)[0].body.name).toBe(route);
+      }
+    });
+
+    it("keeps only plain campaign words: never an e-mail or a wallet", () => {
+      stubBrowser({
+        path: "/auth/login",
+        search: `?utm_source=jane.doe%40example.com&utm_medium=email&utm_campaign=${WALLET}&utm_content=hero%20banner&email=jane.doe%40example.com`,
+        publicEnv: BOTH,
+      });
+      page("/auth/login", {}, { sid: "s", source: "auth" });
+      const [{ body }] = sent(fetchMock);
+      expect(body.context.campaign).toEqual({ medium: "email", content: "hero banner" });
+      const raw = JSON.stringify(body);
+      expect(raw).not.toContain("jane.doe");
+      expect(raw.toLowerCase()).not.toContain(WALLET.slice(2));
+    });
+
+    it("leaves the Sites source as it was", () => {
+      stubBrowser({ path: "/create", search: "?utm_source=mail&tab=x", publicEnv: BOTH });
+      page("/create", {}, { sid: "s", userId: WALLET });
+      const [{ body }] = sent(fetchMock);
+      expect(body.writeKey).toBe("key-1");
+      expect(body.userId).toBe(WALLET);
+      expect(body.properties).toMatchObject({ url: "https://sites.example/create?utm_source=mail&tab=x", search: "?utm_source=mail&tab=x" });
+    });
+  });
+
   describe("createTelemetryClient", () => {
     it("carries the identified user on later events, lowercased", () => {
       stubBrowser({ publicEnv: { SHOP_SEGMENT_WRITE_KEY: "shop-key" } });

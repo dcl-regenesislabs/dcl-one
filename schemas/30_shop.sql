@@ -25,6 +25,18 @@
 
 CREATE SCHEMA shop;
 
+-- One authority for every replica's broadcast admission. The seed runs only
+-- when the table is created; startup and repeated migration preserve edits.
+CREATE TABLE shop.relayer_control (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    enabled boolean NOT NULL DEFAULT true,
+    signer_preference text NOT NULL DEFAULT 'auto'
+        CHECK (signer_preference IN ('auto', 'oz', 'direct')),
+    revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0),
+    updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now())
+);
+INSERT INTO shop.relayer_control (singleton) VALUES (true);
+
 CREATE TYPE shop.trade_type AS ENUM ('bid', 'public_nft_order', 'public_item_order');
 CREATE TYPE shop.asset_direction_type AS ENUM ('sent', 'received');
 
@@ -209,6 +221,7 @@ CREATE TABLE shop.items (
     minters text[] NOT NULL DEFAULT '{}',
     minter_allowances numeric(78,0)[] NOT NULL DEFAULT '{}',
     testnet_verified boolean NOT NULL DEFAULT false,
+    content_hash text,
     PRIMARY KEY (network, contract_address, item_id),
     CONSTRAINT items_urn_key UNIQUE (urn),
     CONSTRAINT items_network_known CHECK (network IN ('ethereum', 'matic')),
@@ -648,6 +661,8 @@ CREATE INDEX nft_event_successful_order ON shop.nft_event(network,block_number) 
 -- (then position; a legacy row can carry time 0) to its cap.
 CREATE INDEX nft_event_transfer_from_idx ON shop.nft_event (network, from_address, block_time DESC, block_number DESC, log_index DESC) WHERE kind = 'transfer';
 CREATE INDEX nft_event_transfer_to_idx ON shop.nft_event (network, to_address, block_time DESC, block_number DESC, log_index DESC) WHERE kind = 'transfer';
+-- Wallet-filtered accounts also include issuance and NAME registration recipients.
+CREATE INDEX nft_event_receipt_to_idx ON shop.nft_event (network, to_address, block_number) WHERE kind IN ('issue_v1', 'name_registered');
 
 -- The ownership fold of the collections' and names' transfers: owner is the
 -- latest Transfer's `to` (NULL once burned), the mint the first; item_id and
@@ -725,8 +740,8 @@ CREATE INDEX nft_order_open_idx ON shop.nft_order (network, contract_address, ex
 -- How far each network's legacy order book (`shop.legacy_order`) is folded,
 -- and from which branch: the nft walk's last block and its hash when the
 -- order fold last ran, in the nft fold's transaction. No row (a database
--- that predates the book) means the book does not stand: readers refuse it,
--- and the next nft fold folds it whole. The book stands only while the nft
+-- that predates the book) means the book does not stand. The next NFT fold
+-- publishes a proven empty book or opens a private build. The book stands only while the NFT
 -- walk's recovery point at that
 -- block (`shop.chain_checkpoint`) still has that hash: a rewind (by any
 -- binary) drops the points past its target, so a branch republished at the
@@ -734,8 +749,8 @@ CREATE INDEX nft_order_open_idx ON shop.nft_order (network, contract_address, ex
 -- points loses its point. The order fold refolds the orders touched past the
 -- lower of this block and the nft fold's own marker, so the book catches up
 -- with nft folds that ran without it (a replica on an earlier binary during a
--- rollout); a book that no longer stands, or a rebuild, is refolded whole
--- after its rows are deleted. A reader serves the book only while it stands
+-- rollout). A private rebuild reconciles the rows behind a publication gate.
+-- A reader serves the book only while it stands
 -- and its block reaches the published nft fold (`folded_block`). This
 -- binary's rewind lowers the block to its target and clears the hash.
 CREATE TABLE shop.legacy_order_cursor (
@@ -760,6 +775,115 @@ CREATE TABLE shop.legacy_order_refold (
     PRIMARY KEY (network, contract_address, token_id),
     CONSTRAINT legacy_order_refold_network_known CHECK (network IN ('ethereum', 'matic'))
 );
+
+-- Shadow rebuild progress. The opening point and moving checkpoint fence
+-- bind the build to a branch. Once applying starts, only the legacy book
+-- stays unpublished, including across a reset onto a different branch.
+CREATE TABLE shop.legacy_order_rebuild (
+    network text PRIMARY KEY,
+    phase text NOT NULL DEFAULT 'scan' CHECK (phase IN ('reset', 'scan', 'build', 'tail',
+        'repair_clear', 'repair_scan', 'repair_build', 'reconcile', 'publish', 'cleanup')),
+    upto bigint NOT NULL,
+    upto_hash text NOT NULL,
+    anchor_block bigint NOT NULL,
+    anchor_hash text NOT NULL,
+    reorg_rewinds integer NOT NULL,
+    rebuilds integer NOT NULL,
+    visible_through bigint,
+    visible_hash text,
+    target bigint NOT NULL,
+    scan_block bigint NOT NULL DEFAULT -1,
+    scan_log integer NOT NULL DEFAULT -1,
+    step_block bigint NOT NULL DEFAULT -1,
+    step_log integer NOT NULL DEFAULT -1,
+    repair_contract varchar(42),
+    repair_token numeric(78,0),
+    repair_revision bigint,
+    applying boolean NOT NULL DEFAULT false,
+    reconciled boolean NOT NULL DEFAULT false,
+    applied_marketplace varchar(42),
+    applied_order text,
+    progressed_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    CONSTRAINT legacy_order_rebuild_network_known CHECK (network IN ('ethereum', 'matic'))
+);
+
+-- Only order events already passed by the shadow scan need replay. This
+-- queue is independent from the queue read by deployed book writers.
+CREATE TABLE shop.legacy_order_build_dirty (
+    network text NOT NULL,
+    contract_address varchar(42) NOT NULL,
+    token_id numeric(78,0) NOT NULL,
+    revision bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (network, contract_address, token_id)
+);
+
+CREATE FUNCTION shop.note_legacy_order_build_change(
+    net text, contract varchar, token numeric, block bigint, idx integer
+) RETURNS void LANGUAGE sql AS $$
+    INSERT INTO shop.legacy_order_build_dirty AS d (network, contract_address, token_id)
+    SELECT r.network, contract, token FROM shop.legacy_order_rebuild r
+    WHERE r.network = net AND r.phase NOT IN ('reset', 'cleanup')
+      AND (block, idx) <= (r.scan_block, r.scan_log)
+    ON CONFLICT (network, contract_address, token_id)
+    DO UPDATE SET revision = d.revision + 1;
+$$;
+
+CREATE FUNCTION shop.capture_legacy_order_build_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP <> 'INSERT' AND OLD.kind IN ('order_created', 'order_successful', 'order_cancelled') THEN
+        PERFORM shop.note_legacy_order_build_change(OLD.network, OLD.contract_address,
+            OLD.token_id, OLD.block_number, OLD.log_index);
+    END IF;
+    IF TG_OP <> 'DELETE' AND NEW.kind IN ('order_created', 'order_successful', 'order_cancelled') THEN
+        PERFORM shop.note_legacy_order_build_change(NEW.network, NEW.contract_address,
+            NEW.token_id, NEW.block_number, NEW.log_index);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER nft_event_order_build_insert AFTER INSERT ON shop.nft_event
+FOR EACH ROW WHEN (NEW.kind IN ('order_created', 'order_successful', 'order_cancelled'))
+EXECUTE FUNCTION shop.capture_legacy_order_build_change();
+CREATE TRIGGER nft_event_order_build_update AFTER UPDATE ON shop.nft_event
+FOR EACH ROW WHEN (OLD.kind IN ('order_created', 'order_successful', 'order_cancelled')
+                   OR NEW.kind IN ('order_created', 'order_successful', 'order_cancelled'))
+EXECUTE FUNCTION shop.capture_legacy_order_build_change();
+CREATE TRIGGER nft_event_order_build_delete AFTER DELETE ON shop.nft_event
+FOR EACH ROW WHEN (OLD.kind IN ('order_created', 'order_successful', 'order_cancelled'))
+EXECUTE FUNCTION shop.capture_legacy_order_build_change();
+
+-- Private order input. These indexes bound each creation's next-creation
+-- and latest-terminal probes even where one token has a long history.
+CREATE TABLE shop.legacy_order_build_event (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    block_time bigint NOT NULL,
+    kind text NOT NULL,
+    emitter varchar(42) NOT NULL,
+    contract_address varchar(42) NOT NULL,
+    token_id numeric(78,0) NOT NULL,
+    from_address varchar(42),
+    to_address varchar(42),
+    amount numeric(78,0),
+    expires_at bigint,
+    detail text NOT NULL,
+    PRIMARY KEY (network, block_number, log_index)
+);
+
+CREATE INDEX legacy_order_build_event_token_idx
+    ON shop.legacy_order_build_event (network, contract_address, token_id, block_number, log_index);
+CREATE INDEX legacy_order_build_created_idx
+    ON shop.legacy_order_build_event (network, block_number, log_index) WHERE kind = 'order_created';
+CREATE INDEX legacy_order_build_token_created_idx
+    ON shop.legacy_order_build_event (network, contract_address, token_id, block_number, log_index)
+    WHERE kind = 'order_created';
+CREATE INDEX legacy_order_build_terminal_idx
+    ON shop.legacy_order_build_event
+        (network, contract_address, token_id, emitter, detail, block_number, log_index)
+    WHERE kind IN ('order_successful', 'order_cancelled');
 
 -- Queues the token of an order event written at or below its network's book
 -- marker. Only order events fire it; one past the marker is the fold's own.
@@ -822,11 +946,66 @@ CREATE TABLE shop.legacy_order (
     CONSTRAINT legacy_order_price_nonneg CHECK (price >= 0)
 );
 
--- A database that predates the table gets it empty and with no marker, so
--- the book does not stand: the first nft fold after the upgrade refolds it
--- whole, in the fold's own transaction, and readers refuse it until that fold
--- is published. The schema run never reads `shop.nft_event`: a whole book is
--- a large statement, and the run is not where a statement may take minutes.
+-- The build has the live row shape and only the indexes the writer needs.
+-- It is never read by the routes.
+CREATE TABLE shop.legacy_order_build (
+    network text NOT NULL,
+    marketplace_address varchar(42) NOT NULL,
+    order_id text NOT NULL,
+    contract_address varchar(42) NOT NULL,
+    token_id numeric(78,0) NOT NULL,
+    seller varchar(42) NOT NULL,
+    buyer varchar(42),
+    price numeric(78,0) NOT NULL,
+    expires_at bigint NOT NULL,
+    status text NOT NULL,
+    created_block bigint NOT NULL,
+    created_log integer NOT NULL,
+    created_at bigint NOT NULL,
+    updated_block bigint NOT NULL,
+    updated_log integer NOT NULL,
+    updated_at bigint NOT NULL,
+    PRIMARY KEY (network, marketplace_address, order_id)
+);
+CREATE INDEX legacy_order_build_token_idx
+    ON shop.legacy_order_build (network, contract_address, token_id, marketplace_address, order_id);
+
+-- Keys changed by a deployed live writer during reconciliation or by
+-- shadow catch-up after the keyset pass. The lane drains them before release.
+CREATE TABLE shop.legacy_order_apply_dirty (
+    network text NOT NULL,
+    marketplace_address varchar(42) NOT NULL,
+    order_id text NOT NULL,
+    PRIMARY KEY (network, marketplace_address, order_id)
+);
+
+CREATE FUNCTION shop.capture_legacy_order_apply_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF current_setting('shop.legacy_order_apply', true) IS DISTINCT FROM 'on' THEN
+        INSERT INTO shop.legacy_order_apply_dirty (network, marketplace_address, order_id)
+        SELECT w.network, w.marketplace_address, w.order_id
+        FROM written w JOIN shop.legacy_order_rebuild r USING (network)
+        WHERE r.applying AND r.phase <> 'cleanup'
+          AND (TG_TABLE_NAME = 'legacy_order' OR r.reconciled)
+        ON CONFLICT DO NOTHING;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER legacy_order_apply_insert AFTER INSERT ON shop.legacy_order
+REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.capture_legacy_order_apply_change();
+CREATE TRIGGER legacy_order_apply_update AFTER UPDATE ON shop.legacy_order
+REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.capture_legacy_order_apply_change();
+CREATE TRIGGER legacy_order_apply_delete AFTER DELETE ON shop.legacy_order
+REFERENCING OLD TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.capture_legacy_order_apply_change();
+CREATE TRIGGER legacy_order_build_apply_insert AFTER INSERT ON shop.legacy_order_build
+REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.capture_legacy_order_apply_change();
+CREATE TRIGGER legacy_order_build_apply_update AFTER UPDATE ON shop.legacy_order_build
+REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.capture_legacy_order_apply_change();
+CREATE TRIGGER legacy_order_build_apply_delete AFTER DELETE ON shop.legacy_order_build
+REFERENCING OLD TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.capture_legacy_order_apply_change();
 
 -- A token's orders: the fold's and the rewind's per-token rewrite, and
 -- /v1/orders?contractAddress=&tokenId= (which names no network).
@@ -16799,6 +16978,15 @@ CREATE INDEX broker_purchases_unsettled_idx
     ON shop.broker_purchases (id) WHERE status IN ('sent', 'bought', 'forwarding');
 
 -- LandilerEscrow lifecycle calls (reclaim before unlock, release at/after).
+-- As on shop.broker_purchases, the signed transaction (`signed_tx`) is
+-- recorded with its hash before it is broadcast, fenced on the claim still
+-- being `pending`, and the reconciler re-sends those bytes. Two looks at
+-- least ten minutes apart (the first kept in `dead_seen_at`) that find it can
+-- never mine release the row to `error`, keeping its hash in
+-- `released_tx_hashes`, unless the transaction was recorded (`recorded_at`)
+-- more than seven days ago; the same statement puts a usage grant marked
+-- `released` by this release back to `active`. A row recorded before these
+-- columns has no `signed_tx` and is settled from its receipt alone.
 CREATE TABLE shop.escrow_actions (
     id bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     action text NOT NULL,
@@ -16812,6 +17000,10 @@ CREATE TABLE shop.escrow_actions (
     chain_id bigint,
     created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
     updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    signed_tx text,
+    dead_seen_at timestamp without time zone,
+    released_tx_hashes text[],
+    recorded_at timestamp without time zone,
     CONSTRAINT escrow_actions_action_known CHECK (action IN ('reclaim', 'release')),
     CONSTRAINT escrow_actions_status_known CHECK (status IN ('pending', 'sent', 'confirmed', 'reverted', 'error'))
 );
@@ -16822,6 +17014,8 @@ CREATE UNIQUE INDEX escrow_actions_idempotency_key_uidx
 CREATE INDEX escrow_actions_unsettled_idx ON shop.escrow_actions (id) WHERE status = 'sent';
 
 -- Relayer-custodied NAME transfers (the manage/release leg of the NAME lease).
+-- `signed_tx`, `dead_seen_at`, `released_tx_hashes` and `recorded_at` follow
+-- shop.escrow_actions.
 CREATE TABLE shop.name_transfers (
     id bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     idempotency_key text NOT NULL UNIQUE,
@@ -16834,6 +17028,10 @@ CREATE TABLE shop.name_transfers (
     status text NOT NULL DEFAULT 'pending',
     created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
     updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    signed_tx text,
+    dead_seen_at timestamp without time zone,
+    released_tx_hashes text[],
+    recorded_at timestamp without time zone,
     CONSTRAINT name_transfers_status_known CHECK (status IN ('pending', 'sent', 'confirmed', 'reverted', 'error'))
 );
 
@@ -17147,8 +17345,7 @@ CREATE INDEX mana_transfer_recipient ON shop.mana_transfer (network, recipient, 
 -- the Polygon Committee contracts' MemberSet logs, appended with the cursor
 -- advance and deleted past a reorg rewind. Workload: tens of rows in all.
 -- A wallet is a member when its latest row (chain order, across both
--- contracts) has is_member; builder reads that set by shared SQL up to the
--- cursor's published block (DATABASE.md "Curation committee").
+-- contracts) has is_member.
 CREATE TABLE shop.committee_event (
     network text NOT NULL CHECK (network = 'matic'),
     block_number bigint NOT NULL CHECK (block_number >= 0),
@@ -17255,6 +17452,18 @@ CREATE TABLE shop.sale_payment (
        REFERENCES shop.sale_execution ON DELETE CASCADE
 );
 CREATE INDEX sale_payment_read_beneficiary ON shop.sale_payment (network,beneficiary,block_number) WHERE consideration;
+-- A trade bid pays the first consideration beneficiary in the asset's currency.
+-- Keep the signer as evidence on sale_asset. The public seller can be unknown.
+CREATE FUNCTION shop.sale_seller(venue_kind text, asset_kind text, raw_seller text,
+    sale_network text, sale_block bigint, sale_log integer, sale_currency text)
+RETURNS TABLE (address text) LANGUAGE sql STABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN venue_kind='trade' AND asset_kind='bid' THEN (
+        SELECT p.beneficiary FROM shop.sale_payment p
+        WHERE (p.network,p.block_number,p.log_index,p.currency)=(sale_network,sale_block,sale_log,sale_currency)
+          AND p.consideration ORDER BY p.ordinal LIMIT 1
+    ) ELSE raw_seller END
+$$;
+
 CREATE TABLE shop.sale_payout (
     network text NOT NULL,
     block_number bigint NOT NULL,
@@ -17614,6 +17823,24 @@ $$;
 CREATE TRIGGER chain_cursor_publication AFTER INSERT OR UPDATE OF folded_block, folded_at ON shop.chain_cursor
 FOR EACH ROW EXECUTE FUNCTION shop.acknowledge_projection_writes();
 
+-- Older writers acknowledge every projection at each NFT publication,
+-- including a same-height update. Keep the legacy book alone withheld
+-- until reconciliation certifies the complete book and writes its marker.
+CREATE FUNCTION shop.keep_legacy_order_pending() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT FROM shop.legacy_order_rebuild r
+               WHERE r.network = NEW.network AND r.applying AND r.phase <> 'cleanup') THEN
+        NEW.pending := true;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER legacy_order_publication_gate BEFORE UPDATE OF pending ON shop.projection_write
+FOR EACH ROW WHEN (OLD.indexer = 'nft' AND OLD.projection = 'legacy_order' AND OLD.pending AND NOT NEW.pending)
+EXECUTE FUNCTION shop.keep_legacy_order_pending();
+
 -- On upgrade an existing NFT cursor must publish once after the object pass
 -- adds the nft_order triggers. Even an empty order projection gains proof.
 -- The shared publication trigger acknowledges writes on existing rows.
@@ -17689,6 +17916,28 @@ CREATE TABLE shop.worker_progress (
     PRIMARY KEY (worker, scope),
     CHECK (position >= 0 AND ceiling >= position),
     CHECK (cardinality(key_position) <= 2 AND cardinality(key_ceiling) <= 2)
+);
+
+-- The verified last archive window is durable while the public bid-history
+-- marker stays below its ceiling. A page and its resume key commit together.
+CREATE TABLE shop.ethereum_bid_refold (
+    worker text PRIMARY KEY CHECK (worker = 'ethereum_bid_history'),
+    scope bigint NOT NULL DEFAULT 1 CHECK (scope = 1),
+    FOREIGN KEY (worker, scope) REFERENCES shop.worker_progress(worker, scope) ON DELETE CASCADE,
+    run_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    archive_position bigint NOT NULL,
+    archive_ceiling bigint NOT NULL,
+    end_hash text NOT NULL,
+    rewinds integer NOT NULL,
+    rebuilds integer NOT NULL,
+    upper_contract varchar(42) NOT NULL,
+    upper_token numeric(78,0) NOT NULL,
+    upper_bidder varchar(42) NOT NULL,
+    last_contract varchar(42) NOT NULL DEFAULT '',
+    last_token numeric(78,0) NOT NULL DEFAULT 0,
+    last_bidder varchar(42) NOT NULL DEFAULT '',
+    pages bigint NOT NULL DEFAULT 0,
+    page_size integer NOT NULL DEFAULT 256 CHECK (page_size BETWEEN 1 AND 256)
 );
 
 -- Provider state after each Polygon registry event. Keep previous versions
@@ -17769,6 +18018,313 @@ CREATE INDEX collection_event_creatorship_position_idx
 -- rows): the fold of the collections it replays from their creation.
 CREATE INDEX collection_event_replay_idx ON shop.collection_event (network, contract_address, block_number, log_index)
     WHERE kind <> 'issue';
+
+-- The transaction behind each Polygon event that can be a committee curation
+-- (`set_approved`, `rescue_item`), as the collections subgraph reads it, and
+-- the curator the gate resolves from it (`tx.from` for a direct
+-- `manageCollection`, else the meta-transaction's signer; NULL when the input
+-- is no committee call). The walk writes the row with the event, carrying the
+-- hash of the log it read the event from. Its only other source is the repair
+-- of pre-upgrade curations (`shop.curation_attestation`), which writes a row,
+-- resolved, only where the subgraph and the walk's RPC agree. So an event
+-- stored before the table has none until that repair confirms it, and one
+-- stored by a write that kept another event at its position has none until
+-- the collections walk reads it again. The gate finds
+-- the transaction's index in its block (`tx_index`) in the block's logs, reads
+-- the transaction by that position, which needs no transaction-hash index on
+-- the endpoint, and checks its hash; its save requires the row to be the
+-- version it read. `attempts` counts the reads that gave no usable answer, and
+-- `retry_after` puts the next one off (30 s, doubling, at most 6 h): the gate
+-- reads the least tried first, so an unreadable transaction neither holds the
+-- others nor takes the gate's time on every attempt. A rewind removes a row
+-- with its event.
+--
+-- `strict` marks a row resolved under the strict committee rule
+-- (`curations::committee_call`): its NULL curator is a proven transaction
+-- that calls no committee function. The gate's resolver and the repair set
+-- it. A row resolved with a NULL curator before it existed (or by a binary
+-- without it) may hide a committee call the rule could not read, so it
+-- reads as unknown until the gate checks it again by its stored position
+-- (`shop.curation_recheck`): kept and marked if it calls no committee
+-- function, returned to unresolved otherwise. `reason` is why the row's last
+-- read settled nothing (`undecodable`: a committee call naming no curator;
+-- `malformed`: an answer not well-formed; `other_tx`, `no_tx`: its position
+-- holds another transaction, or none; `rpc`: the request failed), cleared
+-- when the row is settled.
+CREATE TABLE shop.collection_event_tx (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    tx_hash text NOT NULL,
+    tx_index integer,
+    resolved boolean NOT NULL DEFAULT false,
+    curator varchar(42),
+    attempts integer NOT NULL DEFAULT 0,
+    retry_after timestamp without time zone,
+    strict boolean NOT NULL DEFAULT false,
+    reason text CONSTRAINT collection_event_tx_reason
+        CHECK (reason IN ('undecodable', 'malformed', 'other_tx', 'no_tx', 'rpc')),
+    PRIMARY KEY (network, block_number, log_index),
+    CONSTRAINT collection_event_tx_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE,
+    CONSTRAINT collection_event_tx_hash CHECK (tx_hash ~ '^0x[0-9a-f]{64}$'),
+    CONSTRAINT collection_event_tx_index CHECK (tx_index >= 0),
+    CONSTRAINT collection_event_tx_attempts CHECK (attempts >= 0),
+    CONSTRAINT collection_event_tx_resolved CHECK (NOT resolved OR tx_index IS NOT NULL),
+    CONSTRAINT collection_event_tx_curator CHECK (curator IS NULL OR (resolved AND curator ~ '^0x[0-9a-f]{40}$')),
+    CONSTRAINT collection_event_tx_strict CHECK (NOT strict OR resolved)
+);
+CREATE INDEX collection_event_tx_unresolved_idx
+    ON shop.collection_event_tx (network, attempts, block_number, log_index) WHERE NOT resolved;
+-- The other unresolved events of a transaction the gate read.
+CREATE INDEX collection_event_tx_hash_idx
+    ON shop.collection_event_tx (network, tx_hash) WHERE NOT resolved;
+-- The rows whose last read settled nothing, counted by reason for
+-- `/v1/indexes`.
+CREATE INDEX collection_event_tx_reason_idx
+    ON shop.collection_event_tx (network, reason) WHERE reason IS NOT NULL;
+-- The rows resolved with a NULL curator before the strict rule, which the
+-- gate checks again.
+CREATE INDEX collection_event_tx_unchecked_idx
+    ON shop.collection_event_tx (network, attempts, block_number, log_index)
+    WHERE resolved AND curator IS NULL AND NOT strict;
+
+-- What the gate's check of `shop.collection_event_tx` rows resolved with a
+-- NULL curator before the strict rule has done, cumulative across restarts:
+-- `checked` rows read and classified, `kept` those that call no committee
+-- function (marked strict), `flipped` those returned to unresolved, and
+-- `unclassifiable` the flipped ones whose position gave an answer not well
+-- formed, another transaction or none. Raised in the transaction that writes
+-- the rows.
+CREATE TABLE shop.curation_recheck (
+    network text PRIMARY KEY,
+    checked bigint NOT NULL DEFAULT 0,
+    kept bigint NOT NULL DEFAULT 0,
+    flipped bigint NOT NULL DEFAULT 0,
+    unclassifiable bigint NOT NULL DEFAULT 0,
+    CONSTRAINT curation_recheck_network CHECK (network = 'matic'),
+    CONSTRAINT curation_recheck_counts CHECK (
+        checked = kept + flipped AND unclassifiable BETWEEN 0 AND flipped AND kept >= 0
+    )
+);
+
+-- The repair of pre-upgrade curation history (#2806): the scan of the
+-- collections subgraph that attests the transaction and curator of each
+-- candidate event the walk stored before `shop.collection_event_tx`
+-- existed. `scan_id` names the scan (raised by every pin); `walk_owner` and
+-- `walk_epoch` are the collections walk's owner generation and epoch it was
+-- pinned on (once either moves, a new scan is pinned). Every page is read
+-- at one finalized block the collections walk retained (`block_number`,
+-- `block_hash`), of one deployment (`deployment`); `last_id` is the last
+-- curation id read (a scheduling hint, never a proof of completeness),
+-- `finished_at` when the scan ended, `negatives_at` when the candidates the
+-- subgraph has no curation for were checked, and `retry_after` and
+-- `failures` the repair's own backoff, apart from the walk's (kept even
+-- before a scan is pinned, when the pin columns are NULL; three failures in
+-- a row pin an unfinished scan again). `confirm_chunk` is the size of the
+-- confirmation's rounds, halved after a round a slow endpoint cut with
+-- nothing settled and doubled back, to 100, after a whole one. `pin_below`
+-- is where a pin's search for a checkpoint the subgraph serves goes on:
+-- only checkpoints under it are tried (NULL: from the newest).
+-- `debt_checked_at` is when an attempt's debt check last found nothing to
+-- do: no candidate owed, or a finished scan, its negatives checked, with
+-- every owed candidate accounted for and no staged curation waiting. For a
+-- minute after it, attempts skip the candidates scan, so any debt, however
+-- stored, shows up within that.
+CREATE TABLE shop.curation_attestation (
+    network text PRIMARY KEY,
+    scan_id bigint NOT NULL DEFAULT 0,
+    walk_owner bigint,
+    walk_epoch bigint,
+    deployment text,
+    block_number bigint,
+    block_hash text,
+    last_id text NOT NULL DEFAULT '',
+    finished_at timestamp without time zone,
+    negatives_at timestamp without time zone,
+    retry_after timestamp without time zone,
+    failures integer NOT NULL DEFAULT 0,
+    confirm_chunk integer NOT NULL DEFAULT 100,
+    pin_below bigint,
+    debt_checked_at timestamp without time zone,
+    CONSTRAINT curation_attestation_network CHECK (network = 'matic'),
+    CONSTRAINT curation_attestation_hash CHECK (block_hash ~ '^0x[0-9a-f]{64}$'),
+    CONSTRAINT curation_attestation_pinned CHECK (num_nulls(walk_owner, walk_epoch, deployment, block_number, block_hash) IN (0, 5)),
+    CONSTRAINT curation_attestation_failures CHECK (failures >= 0),
+    CONSTRAINT curation_attestation_chunk CHECK (confirm_chunk > 0)
+);
+
+-- The attestations the current scan of `shop.curation_attestation` read,
+-- staged until the whole pinned view is read: an event with exactly one is
+-- confirmed through the RPC and written; one with more is a disagreement.
+-- `block_time` and `is_approved` are the curation's own: the event must
+-- still match them to be confirmed on it. Cleared when a new scan is
+-- pinned; it goes with its event.
+CREATE TABLE shop.curation_attestation_staged (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    curation_id text NOT NULL,
+    tx_hash text NOT NULL,
+    curator text NOT NULL,
+    block_time bigint NOT NULL,
+    is_approved boolean NOT NULL,
+    PRIMARY KEY (network, block_number, log_index, curation_id),
+    CONSTRAINT curation_attestation_staged_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
+);
+
+-- The block hash the collections subgraph names at a negative's height
+-- (`_meta(block: { number })`), proven for the current scan (its pinned
+-- deployment, no indexing errors, a well-formed hash): kept as soon as it is
+-- read, so an attempt cut after it asks only the RPC again. Cleared when a
+-- new scan is pinned.
+CREATE TABLE shop.curation_attestation_height (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    block_hash text NOT NULL,
+    PRIMARY KEY (network, block_number),
+    CONSTRAINT curation_attestation_height_hash CHECK (block_hash ~ '^0x[0-9a-f]{64}$'),
+    CONSTRAINT curation_attestation_height_scan FOREIGN KEY (network)
+        REFERENCES shop.curation_attestation (network) ON DELETE CASCADE
+);
+
+-- A candidate event's log evidence for the current scan: the transaction
+-- (hash, index in its block) its log at its position gave, once that log
+-- passed every check (the stored event's fields, and the attested hash or
+-- the proven block hash), kept while the transaction is not read yet, so an
+-- attempt cut after the log goes on from it. `event_digest` is the checked
+-- identity of the candidate the log was checked against: a keccak-256
+-- digest of its position and checked fields (block time, kind, collection,
+-- item, flag, content hash, metadata). The evidence is written only while
+-- the stored event is still that candidate, and the statement that writes
+-- a row confirmed from it requires it, as it is then, for the very
+-- candidate confirmed; a refused row drops it, and the log is read again.
+-- A position that no longer holds that transaction is forgotten, and the
+-- log read again. Cleared when a new scan is pinned; it goes with its
+-- event.
+CREATE TABLE shop.curation_attestation_log (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    tx_hash text NOT NULL,
+    tx_index integer NOT NULL,
+    event_digest text NOT NULL,
+    PRIMARY KEY (network, block_number, log_index),
+    CONSTRAINT curation_attestation_log_hash CHECK (tx_hash ~ '^0x[0-9a-f]{64}$'),
+    CONSTRAINT curation_attestation_log_index CHECK (tx_index >= 0),
+    CONSTRAINT curation_attestation_log_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
+);
+
+-- The candidate events the current scan covers: those owed when it was
+-- pinned, at or below its block, each with the checked identity it had
+-- then (`event_digest`, as in `shop.curation_attestation_log`). An attempt
+-- drops the row of each one it does not owe as it was pinned (resolved,
+-- out of the candidates rule for now, changed, or gone) before it reads a
+-- page, so every page of the scan is read while each remaining one is owed
+-- as it was, and the scan stages, confirms and checks as negatives these
+-- alone. Every write the scan makes for an event (its row, a dispute, a
+-- deferral, its staging, its kept log) requires its row here, with the
+-- identity it was judged as, in the same statement: a replaced event's row
+-- went with the old event, and one changed in place is dropped by the next
+-- attempt. An event stored, changed or dropped since the pin may have its
+-- curation on a page read without it, so it waits for the next scan, pinned
+-- once this one is done. Cleared when a new scan is pinned; it goes with
+-- its event.
+CREATE TABLE shop.curation_attestation_covered (
+    network text NOT NULL,
+    scan_id bigint NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    event_digest text NOT NULL,
+    PRIMARY KEY (network, block_number, log_index),
+    CONSTRAINT curation_attestation_covered_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
+);
+
+-- A candidate event of the current scan whose evidence a request did not
+-- give (it failed, or answered without what the check needs): read again
+-- once `retry_after` passes (30 seconds, doubling with `attempts`, at most
+-- an hour), the least tried first, so no event whose evidence is missing
+-- holds back another. Missing evidence is no disagreement: the event stays
+-- unknown. Cleared when a new scan is pinned; it goes with its event.
+CREATE TABLE shop.curation_attestation_retry (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    attempts integer NOT NULL,
+    retry_after timestamp without time zone NOT NULL,
+    PRIMARY KEY (network, block_number, log_index),
+    CONSTRAINT curation_attestation_retry_attempts CHECK (attempts > 0),
+    CONSTRAINT curation_attestation_retry_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
+);
+
+-- A candidate event of the current scan whose block the chain has answered
+-- with no log at all on its last `reads` reads in a row: a read with any
+-- other outcome ends the run, and deletes the row. At ten reads the event is
+-- a `missing:` disagreement (an event not on the chain as stored, or a
+-- backend that lacks the block), not evidence missing. Kept apart from the
+-- deferral's `attempts`, which every missing evidence raises. Cleared when a
+-- new scan is pinned; it goes with its event.
+CREATE TABLE shop.curation_attestation_absent (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    reads integer NOT NULL,
+    PRIMARY KEY (network, block_number, log_index),
+    CONSTRAINT curation_attestation_absent_reads CHECK (reads > 0),
+    CONSTRAINT curation_attestation_absent_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
+);
+
+-- A candidate event on which the subgraph's attestation and the chain, read
+-- through the walk's RPC, disagree, or which they leave ambiguous: no row is
+-- written for it from either alone, so its collection reads as unknown.
+-- `reason` names both observations, or the one missing; `scan_id` is the
+-- scan that last found it. A later scan reads the event again: agreement
+-- writes its row and deletes this one in the same statement, a disagreement
+-- again updates it. It goes with its event.
+CREATE TABLE shop.curation_disagreement (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    reason text NOT NULL,
+    scan_id bigint NOT NULL,
+    seen_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    PRIMARY KEY (network, block_number, log_index),
+    CONSTRAINT curation_disagreement_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
+);
+
+-- The curation repair's status, as `/v1/indexes` serves it: one row per
+-- network, written by the collections gate (at most every 30 seconds, after
+-- its curation stage) from one snapshot of everything it counts, with the
+-- walk it counted (`walk_owner`, `walk_epoch`) and when (`computed_at`), so
+-- the public route reads one row instead of the candidates' whole history.
+-- A row older than five minutes, or of another walk, reads as unknown; a
+-- node with no row reads the history itself, within two seconds. `through`
+-- is the collections cursor counted to (NULL with no cursor, when every
+-- count is NULL too); `reasons` and `recheck` are the gate's check of
+-- curations resolved before the strict rule, and `scan` the repair's scan.
+CREATE TABLE shop.curation_status (
+    network text PRIMARY KEY,
+    walk_owner bigint NOT NULL,
+    walk_epoch bigint NOT NULL,
+    computed_at timestamp without time zone NOT NULL,
+    through bigint,
+    rowless bigint,
+    unresolved bigint,
+    unchecked bigint,
+    unknown_collections bigint,
+    disagreed bigint,
+    deferred bigint,
+    reasons jsonb,
+    recheck jsonb,
+    scan jsonb,
+    CONSTRAINT curation_status_network CHECK (network = 'matic')
+);
 
 -- The collections each factory lists (`collections(i)` at index `idx`), read
 -- by the collections index's gate before each attempt: the walk's address

@@ -113,7 +113,6 @@
 /apps/ui3/src/explorer/ @decentraland/web-applications
 
 # creator-ui
-/apps/ui3/editor-scene/ @decentraland/web-applications
 /apps/creator-hub/ @decentraland/web-applications
 /.github/workflows/creator-hub-*.yml @decentraland/web-applications
 /.github/actions/creator-hub-*/ @decentraland/web-applications
@@ -133,6 +132,9 @@
 /infra/packages/bevy-explorer-native.nix @decentraland/client
 /infra/packages/bevy-explorer.nix @decentraland/client
 
+# play-host
+/apps/bevy-explorer/src/play/ @decentraland/web-applications
+
 # explorer-rust
 /rendering/bevy-explorer/source/crates/ @robtfm
 /rendering/bevy-explorer/source/src/ @robtfm
@@ -149,9 +151,8 @@
 # uuav-native
 /library/uuav/ @decentraland/client
 /tooling/uuav/ @decentraland/client
-/tooling/native-lock/ @decentraland/client
-/.github/workflows/uuav-native.yml @decentraland/client
-/.github/workflows/uuav-verify.yml @decentraland/client
+/infra/packages/uuav.nix @decentraland/client
+/.github/workflows/uuav.yml @decentraland/client
 
 # avatar-preview
 /rendering/avatar-preview/ @decentraland/client

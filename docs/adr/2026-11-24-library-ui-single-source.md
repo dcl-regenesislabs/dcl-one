@@ -3,6 +3,7 @@
 - Status: Proposed
 - Date: 2026-11-24
 - Amends: [Shared UI library](2026-10-30-shared-ui-library.md), [Shared UI import name](2026-11-09-shared-ui-import-name.md), [Shared Explorer HUD UI](2026-11-10-shared-explorer-hud-ui.md), [Shared UI imports through the package entry](2026-11-23-shared-ui-entry-imports.md)
+- Amended by: [The /play web host lives in `apps/bevy-explorer`](2026-11-30-play-web-host-in-bevy-explorer.md) (where the `/play` host moves)
 
 ## Context
 

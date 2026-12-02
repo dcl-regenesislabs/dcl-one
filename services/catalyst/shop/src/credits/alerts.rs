@@ -308,7 +308,8 @@ pub(crate) async fn record_reversal(
 ///
 /// The other CTEs read the table as it was before the flip, so the rows this
 /// sweep expires come from `expired` (`fresh`), the earlier ones from the
-/// table. A repeated expiry counts a wallet's attempts at one item created
+/// table. A repeated expiry counts a wallet's attempts at one item, or at
+/// the collection a line names alone (a publication fee), created
 /// within the window before the newest fresh one (a pledge reaches the sweep
 /// only after its TTL and the index's lag, so the window is anchored on the
 /// attempts, not on the sweep), and is keyed by that newest attempt: each
@@ -343,6 +344,7 @@ pub(crate) fn expiry_ctes(now: &str, chain: &str) -> String {
          ), expired_items AS ( \
              SELECT DISTINCT t.id, t.address, t.created_at, t.fresh, \
                     COALESCE(l.asset_contract || ':' || COALESCE(l.asset_item_id::text, l.asset_token_id::text, lower(l.registered_name)), \
+                             l.asset_contract, \
                              t.contract_address || ':' || t.item_id) AS item \
              FROM expired_attempts t LEFT JOIN credits.authorization_lines l ON l.authorization_id = t.id \
          ), anchored AS ( \

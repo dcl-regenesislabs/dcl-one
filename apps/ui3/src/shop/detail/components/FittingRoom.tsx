@@ -1,11 +1,11 @@
 // from: shop@94584a5c:app/src/components/FittingRoom/FittingRoom.tsx
 // Try the item on together with the wearables already in the cart: one per slot (equipping one swaps
 // out what held its slot), emotes never worn, the body chosen so nothing renders invisible. The 3D
-// preview is the wearable-preview iframe; the list works without it.
+// preview is the wearable-preview iframe; the list works without it, and the stage says when it can't draw.
 
+import { Modal } from "@dcl/one-ui";
 import { useMemo, useState } from "react";
 
-import Modal from "../../../components/Modal";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { conflictingIds, defaultWorn, isWearable, toggleWorn, wornUrns } from "@shop/discovery/lib/outfit";
@@ -13,7 +13,7 @@ import { BASE_MALE, dominantShape, isCompatible, itemShapes, requiredShape, shap
 import AvatarStage from "./AvatarStage";
 import "./fittingroom.css";
 
-export default function FittingRoom({ items, onClose, portal = true }: { items: CatalogItem[]; onClose: () => void; portal?: boolean }) {
+export default function FittingRoom({ items, onClose }: { items: CatalogItem[]; onClose: () => void }) {
   const target = useMemo(() => requiredShape(items) ?? dominantShape(items), [items]);
   const [worn, setWorn] = useState(() => defaultWorn(items, target));
   const conflicts = useMemo(() => conflictingIds(items), [items]);
@@ -21,7 +21,13 @@ export default function FittingRoom({ items, onClose, portal = true }: { items: 
   const body = target ?? BASE_MALE;
 
   return (
-    <Modal onClose={onClose} width={880} portal={portal} ariaLabel={t("fittingRoom.title")}>
+    <Modal
+      title={t("fittingRoom.title")}
+      titleHidden
+      closeLabel={t("fittingRoom.close")}
+      onClose={onClose}
+      className="shop-fitting-modal"
+    >
       <div className="shop-fitting" data-testid="fitting-room">
         <div className="shop-fitting__stage">
           {urns.length === 0 ? (
@@ -38,7 +44,13 @@ export default function FittingRoom({ items, onClose, portal = true }: { items: 
                   {t("itemDetail.previewLoading")}
                 </div>
               }
-              unavailable={false}
+              // A browser without WebGL, or a preview that failed: said so, while the list still works.
+              unavailable={
+                <div className="shop-fitting__empty" role="status">
+                  <strong>{t("fittingRoom.previewUnavailableTitle")}</strong>
+                  <span>{t("fittingRoom.previewUnavailableBody")}</span>
+                </div>
+              }
             />
           )}
         </div>

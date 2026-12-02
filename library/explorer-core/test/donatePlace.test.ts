@@ -1,6 +1,6 @@
 // The place Donate names for where the player stands (features/donate/place).
 import { describe, expect, it } from 'vitest'
-import { donatePlaceOf, donateSceneKey } from '../features/donate/place'
+import { donatePlaceOf, donatePlaceOfListing, donateSceneKey } from '../features/donate/place'
 
 describe('the place Donate names', () => {
   it('is the parcel in Genesis City, and the World by its name elsewhere', () => {
@@ -13,6 +13,14 @@ describe('the place Donate names', () => {
     expect(donatePlaceOf({ genesis: true, preview: true, parcel: { x: 0, y: 0 } })).toBeNull()
     expect(donatePlaceOf({ realm: 'http://127.0.0.1:8000', parcel: { x: 0, y: 0 } })).toBeNull()
     expect(donatePlaceOf({ genesis: true })).toBeNull()
+  })
+
+  it('is a place picked on the map by its World name, or else by the parcel it is based at', () => {
+    expect(donatePlaceOfListing({ world_name: 'Mansion.dcl.eth', base_position: '0,0' })).toEqual({ world: 'mansion.dcl.eth' })
+    expect(donatePlaceOfListing({ world_name: '', base_position: '-20,60' })).toEqual({ parcel: { x: -20, y: 60 } })
+    expect(donatePlaceOfListing({ base_position: '-20,60' })).toEqual({ parcel: { x: -20, y: 60 } })
+    expect(donatePlaceOfListing({ world_name: null, base_position: 'nowhere' })).toBeNull()
+    expect(donatePlaceOfListing({})).toBeNull()
   })
 
   it('changes with the scene, not with each parcel crossed inside it, and is none where no scene is', () => {

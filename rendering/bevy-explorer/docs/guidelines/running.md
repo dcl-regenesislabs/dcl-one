@@ -73,20 +73,38 @@ certificates are checked against the operating system's trust store.
 Use HTTPS for remote deployments. Plain HTTP sends signed headers and any request
 credentials in cleartext.
 
-The gateway flag leaves Pulse, social RPC, Ethereum RPC and storage on their explicit
+The gateway flag leaves Pulse, social RPC, Ethereum RPC, storage and Credits on their explicit
 overrides or base-domain defaults. The default base domain is `decentraland.org`.
 Pulse also accepts the `PULSE_SERVER` environment variable. Configure a private deployment with
-`--pulse-server <host[:port]>`, `--social-rpc wss://example.org/social-rpc`,
-`--ethereum-rpc wss://example.org/rpc` and `--storage https://storage.example.org`
-as appropriate for that deployment. Storage delegates authorize an origin, so select
-the intended storage origin explicitly. The authentication page and public Reels links
+`--pulse-server <host[:port]>`, `--social-rpc wss://example.org/social-rpc` and
+`--ethereum-rpc wss://example.org/rpc` as appropriate for that deployment. Storage and Credits
+are the headless server's alone, so only the headless binary takes their flags. Storage
+delegates authorize an origin, so select the intended storage origin explicitly with
+`--storage https://storage.example.org`. A server that pays scene Credits signs its Credits
+requests the same way: set `--credits https://credits.example.org` when it is not the base
+domain's, over HTTPS only. The authentication page and public Reels links
 also keep their configured destinations, set with `--auth-page https://example.org/auth`
 and `--reels https://example.org/reels` when needed.
+
+The web client takes the same gateway as `?gateway=<url>`. Both HUD hosts route their own requests
+with the segments from the engine's service table (`library/explorer-core/lib/gateway.ts`) and
+hand the gateway to the engine; both sign the paths a `gateway.` host forwards. A link with any
+gateway other than `https://gateway.<base>`, with no port or path, for a
+session on `decentraland.org` or `decentraland.zone`, stops on the untrusted-launch prompt; on
+`/play`, the page's own origin outside those domains is trusted too. A gateway with a path is never trusted,
+since a node proxies other hosts under `/_scene/<host>`. A `decentraland://` link selects one with
+`gateway=<url>`. The native client accepts from a link only such a gateway of its base domain,
+since a link reaches it without a prompt, and refuses to start with any other. An explicit `--gateway` takes precedence over the link's.
+A gateway also carries feature flags, as `--gateway` does: its `/feature-flags` is one document
+for everyone, so a session with a gateway has no per-player A/B or rollout group. `/play` without
+`?gateway=` reads the flags service directly, keeping them; pass `--feature-flags` (or
+`?featureFlags=`) to keep them with a gateway.
 
 With Python 3 and Node.js 24 installed, run
 `cargo test --locked -p common gateway_routes_match_deployment -- --ignored` from the
 Explorer workspace to compare its resolved routes with the HUD resolver and the rendered nginx maps.
-This also checks signature paths and the intentionally separate RPC and storage defaults.
+This also checks signature paths, the intentionally separate RPC and storage defaults, and that
+the HUD's `?gateway=` resolves to the same endpoints as `--gateway`.
 
 To package, follow the [desktop workflow](../../../../.github/workflows/bevy-explorer-desktop.yml):
 pinned Rust, protoc, CEF and platform libraries, including `CEF_PATH`. With those installed:
@@ -147,7 +165,7 @@ For the distributable, run `make web` in repository-root `apps/bevy-explorer`
 does not start a dev server. `make web-dev` skips wasm optimization. Import the artifact
 with `python3 tooling/fetch-play.py --from-build apps/bevy-explorer/dist/web` from the
 repository root, then follow the root README to run Sites. Sites serves it under `/play`
-with its HUD host, `apps/ui3/src/play`, which runs the same shared HUD as `react-web`; see
+with its HUD host, `apps/bevy-explorer/src/play`, which runs the same shared HUD as `react-web`; see
 `rendering/bevy-explorer/README.md` for what each host keeps. Full DevTools logging needs DevTools open before the page loads.
 The engine console lives in the app iframe.
 
@@ -208,6 +226,11 @@ Performance and Memory and limits expose the engine's measurements and budgets: 
 frame-time snapshots, the frame-time breakdown and the memory tiers; a `performance-profiler`
 build adds Render and Profiler, Bevy's per-pass render timings and the scope profiler
 ([profiling](profiling.md)).
+In **LOD**, **Debug imposters** colors the visible 3D proxies by the requested tile, so two
+neighbors sharing a fallback bake are distinguishable. Turning it off restores the original
+shaders. In any build, `/debug_imposters [true|false]` sets the same session toggle and replies
+with `debug imposters: true` or `debug imposters: false`. `/lod_state` reports `debug_imposters`
+along with tile counts, asset counts and VRAM.
 The room, voice, rendering, media and avatar sections appear with the plugins that
 supply them. When several readings need the same scene, peer or sample, the panel
 shows the cause once. Expand the reading count to see which fields it affects.
@@ -281,9 +304,15 @@ State, in every build:
   `running`, `blocked`, `broken`), `gltf`, `preloads`, `texturePreloads`, `current` and
   `settleWaits` (the `--wait` commands still waiting). The scene's title (`name`), SDK version
   and tick are in `/current_scene_state`, which reads the scene once the player has landed.
+  `firstRing` is the latest arrival (`/world_state`'s `arrivals`) whose first ring, the player's
+  scene and every scene within one parcel of the player, has been ready, and `sinceReadyMs`;
+  `null` before one. A driver timing a teleport from outside waits for `firstRing.arrival` to
+  reach the teleport's arrival and dates it as the reply's time less `sinceReadyMs`. A
+  destination already loaded, or an empty parcel, is ready on its first frame in world.
 - `/avatar_state [all|<address>]`: avatars as selected (body shape, wearables, emotes, forced
   slots), as rendered (built or not, wearables by category, hidden categories), the files it
-  could not be built from (`loadFailures`: bodies and wearables its builds leave out, `noBody`
+  could not be built from (`loadFailures`: bodies and wearables its builds leave out, `fetches`
+  for wearables whose fetch failed in the last pass, `noBody`
   when neither its body nor the default body could be built) and the emote
   each plays (with `idle`: whether a triggered emote may take over, which a scene's non-idle
   movement animation does not let it), as a JSON array; the player's by default. The HUD's preview avatars are tagged
@@ -385,12 +414,16 @@ State, in every build:
   `count`), the `account` and where its saved list stands (`load`: `idle` signed out, `loading`,
   `loaded`, `failed`). `/nearby_mute on|off <address>` mutes or unmutes one, as the profile
   menu's Hush and Hear do, and saves it on the social service.
-- `/connectivity_state`: `connectionLost`, `probing`, `everConnected`, `suppressed` and `rooms`
-  (`scope`, `state`, `retryAt`). Scope names identify realm, scene or private chat rooms without
-  adapter URLs or credentials. `/connectivity_retry` requests immediate recovery and a new
+- `/connectivity_state`: `connectionLost`, `probing`, `everConnected`, `suppressed`,
+  `sessionEnded` (another sign-in of the account ended the session, under
+  `alfa-stop-on-duplicate-identity`) and `rooms` (`scope`, `state`, `retryAt`). Scope names
+  identify realm, scene or private chat rooms, and `pulse` the avatar connection, without adapter
+  URLs or credentials. A Pulse, realm, scene or island row still connecting after 30 s reads
+  `not_connected`, unless the realm has no multiplayer by design or the world is held. `/connectivity_retry` requests immediate recovery and a new
   reachability check; terminal admission failures and intentional pauses stay stopped.
   The Connectivity debug section exposes both. The HUD's Connection Lost alert has Retry and
   Exit Application buttons; recovery dismisses it, while Exit signs out through the existing session flow.
+  `sessionEnded` opens Session Ended.
   Room states share the same calculation as voice and room diagnostics: first admission is
   `connecting`, a refused dial is `failed`, and pauses and terminal refusals retain their
   specific labels. Room diagnostic `attempts` counts failures since the last stable reset.
@@ -402,7 +435,10 @@ State, in every build:
   why, waiting for the endpoint flag, or waiting for the GPU's texture formats), `formats` (the
   variant formats this build takes and those it does not), `manifestCounts` (manifests loaded,
   none, failed, not eligible and pending), `manifests` (each entity's manifest state: scene,
-  wearable or emote), `served` (variants downloaded and read from the cache), `servedByFormat`
+  wearable or emote), `served` (variants downloaded and read from the cache), `loadsByKind`
+  (per scene, wearable and emote: the textures and `.glb` models whose latest read a variant
+  answered, of all such files, each counted once and with variants off too, where `served`
+  counts every serve, reloads included), `servedByFormat`
   (the same per format: `ktx2-bc`, `glb`, and `glb-br` on web), `fallbacks` (files that loaded
   their original instead), `fallbacksByFormat` (those whose chosen variant failed, per format)
   and `recentFallbacks` (the last 20, with the file, its entity and the reason).
@@ -422,6 +458,15 @@ State, in every build:
   `closed` event is still to come; such a scene's next request is `WAS_ALREADY_OPEN`). No price,
   balance, wallet or scene-written text appears. `/item_purchase_cancel` drops the request in flight: an open one reports
   `Dismissed` to its scene, and the HUD's confirmation stays up with its later reports ignored.
+- `/explorer_ui_state`: the menu pages scenes open (`openExplorerUi` with a fullscreen panel) as
+  JSON, the Scene-opened menu pages debug section's source: `open` (the menu page the HUD reports,
+  `Shop` included), `keyListeners` (HUDs taking the key actions that open the other pages; with
+  none, those pages are answered `REJECTED_FEATURE_DISABLED`) and `shopListeners` (HUDs
+  subscribed to Shop requests; with none, `EU_SHOP` and `EU_SHOP_NAMES` are answered
+  `REJECTED_FEATURE_DISABLED`), `pending` (the request the HUD has
+  been asked for and has not shown or refused: `ui`, `scene`, `requestId`), `tracked` (the same
+  for the page a scene opened that is still showing, whose `closed` event is owed) and `last`
+  (the last request answered, with its `verdict`).
 - `/home_state`: the home as JSON, the Home debug section's source: `account` (the signed-in
   wallet address, the key of its home; `null` before sign-in and for a guest with no account),
   `pinned` (that account's home as
@@ -531,9 +576,19 @@ State, in every build:
   as `--deep-link` does at launch, and answers once the realm or the teleport is set. Sign-in links
   are not handled.
 
-- `/tree_wind [true|false]`: whether the landscape's trees and bushes sway in the wind. Still,
-  they stand in their rest pose, so two frames of them agree whenever they were taken; the visual
-  scenarios hold them still for their frames.
+- `/tree_wind [true|false]`: whether the landscape's trees, bushes, grass, flowers and reeds sway
+  in the wind. Still, they stand in their rest pose, so two frames of them agree whenever they
+  were taken; the visual scenarios hold them still for their frames. The debug panel's
+  "Landscape" section toggles it ("Tree wind").
+- `/landscape [ground|trees|grass] [true|false]`: the landscape layers as JSON:
+  `ground`, `trees` and `grass` (each layer's toggle; `grass` covers the grass, flowers and
+  reeds), `treeCount`, `grassParcels` (empty parcels carrying grass), `grassTufts` (grass tufts in
+  their meshes), `loadDistance` (the scene load distance), `landscapeDistance` (how far the
+  landscape reaches, in m), `treeWind` (whether the landscape sways, as `/tree_wind` sets it) and
+  `groundTextures` (`loading`, `loaded` or `failed`: the ground, sand and cliff textures; until
+  one loads, or if it fails, its part of the ground or cliffs is drawn in a flat colour). With a
+  layer and a value it shows or hides that layer, in preview mode only. The debug panel's
+  "Landscape" section binds it.
 - `/media_state`: the loaded video players and audio streams as JSON, the Media player debug
   section's reading. On the web each row also carries the source's reopen state:
   `retryAttempt` (reopens since its last 5 s of playback), `retryFailures` (failures since the
@@ -755,6 +810,14 @@ of the contract.
 - `cargo test --all`, not `cargo test -p <crate>`. The full workspace unifies `serde_json` with
   `preserve_order` from `deno_core`, so a per-crate run can pass on map ordering that the
   workspace run breaks. Parse JSON in tests; never compare serialised strings.
+- A passing test logs no `ERROR`, so one in the output means a failure. An ECS fixture builds
+  only the resources and entities its systems use, and calls `test_logging::init()` (a
+  dev-dependency) instead of adding `LogPlugin`: the harness captures the logs and prints them
+  when the test fails. Capture follows the test thread and threads it spawns; logs from Bevy's
+  process-wide global task pools go to whichever test initialized them first, so pass
+  `--nocapture` (with `RUST_LOG`) when inspecting pooled async work or a passing test.
+- `av::test::test_ffmpeg` needs network access: it fetches an HTTPS video to check the decoder
+  in the binary that also links libwebrtc. The other AV tests read a local source.
 - `react-web`: `pnpm test` runs the checked-in Vitest suite. The Playwright visual/engine
   gate specs and configs are absent from this public checkout; the corresponding package
   scripts do not establish suite availability. See `react-web/review.md` for the optional

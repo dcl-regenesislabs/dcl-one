@@ -259,12 +259,11 @@
     },
     {
       "id": "creator-ui",
-      "description": "Creator editor (web) and the Creator Hub desktop workspace (Electron app, inspector, asset packs)",
+      "description": "The Creator Hub desktop workspace (Electron app, inspector, asset packs)",
       "owners": [
         "@decentraland/web-applications"
       ],
       "paths": [
-        "/apps/ui3/editor-scene/",
         "/apps/creator-hub/",
         "/.github/workflows/creator-hub-*.yml",
         "/.github/actions/creator-hub-*/"
@@ -293,6 +292,16 @@
       ]
     },
     {
+      "id": "play-host",
+      "description": "The Sites /play web host that Sites compiles; listed after explorer-client so the narrower path wins",
+      "owners": [
+        "@decentraland/web-applications"
+      ],
+      "paths": [
+        "/apps/bevy-explorer/src/play/"
+      ]
+    },
+    {
       "id": "explorer-rust",
       "description": "Explorer Rust source, its workspace manifest, build script and Cargo configuration, the Rust harness crates, the vendored Rust crates, and the upstream references and patch series of Bevy and the forked crates",
       "owners": [
@@ -314,16 +323,15 @@
     },
     {
       "id": "uuav-native",
-      "description": "UUAV native video player: the client crate the Explorer links, the sandboxed uuav-helper, the committed runtime set and its lock, the native build and verification workflows",
+      "description": "UUAV native video player: the client crate the Explorer links, the sandboxed uuav-helper, the Nix-built runtime set and its workflow",
       "owners": [
         "@decentraland/client"
       ],
       "paths": [
         "/library/uuav/",
         "/tooling/uuav/",
-        "/tooling/native-lock/",
-        "/.github/workflows/uuav-native.yml",
-        "/.github/workflows/uuav-verify.yml"
+        "/infra/packages/uuav.nix",
+        "/.github/workflows/uuav.yml"
       ]
     },
     {

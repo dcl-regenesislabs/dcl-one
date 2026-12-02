@@ -13,8 +13,7 @@ use serde_json::{Value, json};
 use super::auth::AdminSession;
 use super::{SharedState, audit};
 use crate::content::SyncState;
-use crate::content::sync::orchestrator::SyncControl;
-use crate::jobs::JobState;
+use crate::content::operator_control::{self, SyncAction};
 use crate::shared::writes::WRITES_DISABLED_MESSAGE;
 
 const DOMAIN: &str = "content";
@@ -79,55 +78,90 @@ fn internal(e: impl std::fmt::Display) -> Response {
     )
 }
 
-/// A sync control, applied and audited after the effect (process state, not
-/// SQL). Without a sync worker the answer is the old backend's 501.
-async fn control(
+/// The edit and audit share a bounded transaction. A transport error or timeout
+/// during COMMIT cannot establish whether PostgreSQL committed the transaction.
+pub(super) struct ControlError {
+    pub error: sqlx::Error,
+    pub outcome_unknown: bool,
+}
+
+pub(super) async fn edit_control<T>(
     state: &SharedState,
     session: &AdminSession,
-    action: &str,
-    apply: fn(&SyncControl) -> Value,
-) -> Response {
-    let entry = audit::Entry::new(session.address(), DOMAIN, action);
-    match &state.sync_control {
-        Some(control) => {
-            let body = apply(control);
-            audit::record_after(&state.pool, &entry).await;
-            AdminEnvelope::success(body)
-        }
-        None => {
-            let message = format!("{} not supported by this backend", action.replace('.', " "));
-            audit::record_after(
-                &state.pool,
-                &entry.detail(json!({ "error": message })).result("error"),
-            )
-            .await;
-            AdminEnvelope::error(StatusCode::NOT_IMPLEMENTED, json!({ "error": message }))
-        }
+    action: &'static str,
+    edit: impl for<'a> FnOnce(
+        &'a mut sqlx::PgConnection,
+    ) -> futures::future::BoxFuture<'a, sqlx::Result<(T, Value)>>,
+) -> Result<T, ControlError> {
+    let mut committing = false;
+    let result = tokio::time::timeout(operator_control::TIMEOUT, async {
+        let mut tx = state.pool.begin().await?;
+        sqlx::raw_sql("SET LOCAL statement_timeout = '2000ms'; SET LOCAL lock_timeout = '1000ms'; SET LOCAL idle_in_transaction_session_timeout = '3000ms'")
+            .execute(&mut *tx).await?;
+        let (value, detail) = edit(&mut tx).await?;
+        audit::record(&mut *tx, &audit::Entry::new(session.address(), DOMAIN, action).detail(detail)).await?;
+        committing = true;
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(value)
+    }).await.unwrap_or(Err(sqlx::Error::PoolTimedOut));
+    result.map_err(|error| ControlError {
+        error,
+        outcome_unknown: committing,
+    })
+}
+
+pub(super) fn control_error(name: &str, error: ControlError, status_path: &str) -> Response {
+    AdminEnvelope::error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({
+            "error": name, "message": error.error.to_string(),
+            "outcome": if error.outcome_unknown { "unknown" } else { "not-committed" },
+            "statusPath": status_path,
+            "reconciliation": "Read durable status before retrying; a queued response is not worker completion"
+        }),
+    )
+}
+
+/// Persist desired sync state and audit together. Local worker configuration does
+/// not establish whether another process can execute the request.
+async fn control(state: &SharedState, session: &AdminSession, action: SyncAction) -> Response {
+    let name = match action {
+        SyncAction::Pause => "sync.pause",
+        SyncAction::Resume => "sync.resume",
+        SyncAction::Force => "sync.force",
+    };
+    let outcome = edit_control(state, session, name, move |conn| {
+        Box::pin(async move {
+            let intent = operator_control::edit_sync(conn, action).await?;
+            let detail =
+                json!({ "revision": intent.revision, "forceGeneration": intent.force_generation });
+            Ok((intent, detail))
+        })
+    })
+    .await;
+    match outcome {
+        Ok(intent) => AdminEnvelope::success(json!({
+            "control": if intent.paused { "paused" } else { "run" },
+            "forced": name == "sync.force", "queued": true,
+            "revision": intent.revision, "forceGeneration": intent.force_generation,
+            "workerConfiguredLocally": state.sync_control.is_some(),
+            "localObservedRevision": state.sync_control.as_ref().and_then(|c| c.observed_revision()),
+            "observation": "desired-state-persisted"
+        })),
+        Err(error) => control_error("sync-control-unavailable", error, "/admin/api/sync"),
     }
 }
 
 pub async fn sync_pause(session: AdminSession, State(state): State<SharedState>) -> Response {
-    control(&state, &session, "sync.pause", |c| {
-        c.pause();
-        json!({ "control": "paused" })
-    })
-    .await
+    control(&state, &session, SyncAction::Pause).await
 }
 
 pub async fn sync_resume(session: AdminSession, State(state): State<SharedState>) -> Response {
-    control(&state, &session, "sync.resume", |c| {
-        c.resume();
-        json!({ "control": "run" })
-    })
-    .await
+    control(&state, &session, SyncAction::Resume).await
 }
 
 pub async fn sync_force(session: AdminSession, State(state): State<SharedState>) -> Response {
-    control(&state, &session, "sync.force", |c| {
-        c.force();
-        json!({ "forced": true, "control": "run" })
-    })
-    .await
+    control(&state, &session, SyncAction::Force).await
 }
 
 pub async fn flush_cache(session: AdminSession, State(state): State<SharedState>) -> Response {
@@ -135,14 +169,25 @@ pub async fn flush_cache(session: AdminSession, State(state): State<SharedState>
         return refused;
     }
     let entries = state.content.deployments_cache.len();
-    state.content.deployments_cache.clear();
-    audit::record_after(
-        &state.pool,
-        &audit::Entry::new(session.address(), DOMAIN, "flush-cache")
-            .detail(json!({ "entries": entries })),
-    )
+    let outcome = edit_control(&state, &session, "flush-cache", move |conn| {
+        Box::pin(async move {
+            let epoch = operator_control::flush_cache(conn).await?;
+            Ok((
+                epoch,
+                json!({ "entries": entries, "epoch": epoch, "entriesScope": "local" }),
+            ))
+        })
+    })
     .await;
-    AdminEnvelope::success(json!({ "cleared": true, "entries": entries }))
+    match outcome {
+        Ok(epoch) => {
+            state.content.cache_epoch.observe(epoch);
+            state.content.deployments_cache.clear();
+            AdminEnvelope::success(json!({ "cleared": true, "entries": entries,
+                "entriesScope": "local", "epoch": epoch, "scope": "fleet-background-refresh", "propagationTargetSecs": 5 }))
+        }
+        Err(error) => control_error("cache-control-unavailable", error, "/admin/api/jobs"),
+    }
 }
 
 #[derive(Deserialize)]
@@ -245,24 +290,15 @@ pub async fn failed_clear(
     outcome.unwrap_or_else(internal)
 }
 
-/// `GET /admin/api/jobs`: the job registry as it stands (process state).
+/// `GET /admin/api/jobs`: retained fleet observations and current lock evidence.
 pub async fn jobs(_session: AdminSession, State(state): State<SharedState>) -> Response {
-    let jobs: Vec<Value> = state
-        .jobs
-        .report()
-        .into_iter()
-        .map(|j| {
-            json!({
-                "name": j.name,
-                "state": match j.state { JobState::Running => "running", JobState::Standby => "standby", JobState::StoodDown => "stood-down", JobState::Finished => "finished", JobState::Failed => "failed" },
-                "uptimeSecs": j.started_at.elapsed().as_secs(),
-                "progress": j.progress,
-                "lastError": j.last_error,
-                "passes": j.passes,
-            })
-        })
-        .collect();
-    AdminEnvelope::success(json!({ "jobs": jobs }))
+    match super::fleet_jobs::read(&state.pool).await {
+        Ok(report) => AdminEnvelope::success(json!(report)),
+        Err(error) => AdminEnvelope::error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "fleet-jobs-unavailable", "message": error.to_string() }),
+        ),
+    }
 }
 
 /// `GET /admin/api/cache`: the in-process caches the console can flush or
@@ -300,11 +336,16 @@ pub async fn sync(_session: AdminSession, State(state): State<SharedState>) -> R
         SyncState::Syncing => ("Syncing", None),
         SyncState::Failed => ("Failed", None),
     };
-    let control = match &state.sync_control {
-        None => "unavailable",
-        Some(c) if c.is_paused() => "paused",
-        Some(_) => "run",
+    let intent = match operator_control::read_sync(&state.pool).await {
+        Ok(intent) => intent,
+        Err(error) => {
+            return AdminEnvelope::error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({ "error": "sync-control-unavailable", "message": error.to_string() }),
+            );
+        }
     };
+    let control = if intent.paused { "paused" } else { "run" };
     let now = chrono::Utc::now().naive_utc();
     let outcome: Result<Response, sqlx::Error> = async {
         let peers = sqlx::query_as::<_, PeerCursor>(
@@ -328,7 +369,9 @@ pub async fn sync(_session: AdminSession, State(state): State<SharedState>) -> R
             "readyTypes": ready_types,
             "frontierMs": status.sync_frontier_ms(),
             "heartbeatMs": status.heartbeat_ms(),
-            "control": control,
+            "control": control, "desiredRevision": intent.revision, "forceGeneration": intent.force_generation,
+            "workerConfiguredLocally": state.sync_control.is_some(),
+            "localObservedRevision": state.sync_control.as_ref().and_then(|c| c.observed_revision()),
             "peers": peers.iter().map(|p| json!({ "server": p.server_url, "cursorMs": p.cursor_ms, "updatedAt": p.updated_at })).collect::<Vec<_>>(),
             "failedDeployments": {
                 "total": failed.total,
@@ -377,7 +420,9 @@ pub async fn audit_list(
             let limit = filter
                 .limit
                 .unwrap_or(audit::DEFAULT_PAGE)
-                .clamp(1, audit::MAX_PAGE) as usize;
+                .clamp(1, audit::MAX_PAGE);
+            // Clamped to 1..=MAX_PAGE, so the conversion holds.
+            let limit = usize::try_from(limit).unwrap_or(0);
             let next_before = (rows.len() == limit)
                 .then(|| rows.last().map(|r| r.id))
                 .flatten();

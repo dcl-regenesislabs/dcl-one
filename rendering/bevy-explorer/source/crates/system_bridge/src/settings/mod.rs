@@ -43,22 +43,20 @@ use constrain_ui::ConstrainUiSetting;
 use frame_rate::FpsTargetSetting;
 use language_setting::LanguageSetting;
 use left_drag_camera::LeftDragCameraSetting;
-use load_distance::{LoadDistanceSetting, UnloadDistanceSetting};
 use max_avatars::MaxAvatarsSetting;
 use max_avatars_unlimited::UnlimitedAvatarsSetting;
 use max_downloads::MaxDownloadsSetting;
-use max_lods::{MaxFarLodsSetting, MaxNearLodsSetting};
 use mute_mic_in_background_setting::MuteMicInBackgroundSetting;
 use oob_setting::OobSetting;
 use player_settings::{JumpSetting, RunSpeedSetting, WalkSpeedSetting};
-use rings::{FarLodRingSetting, LiveSceneRingSetting, NearLodRingSetting};
+use rings::{FarLodRingSetting, ImposterRingSetting, LiveSceneRingSetting, NearLodRingSetting};
 use scene_threads::SceneThreadsSetting;
 use shadow_settings::{LightCountSetting, ShadowCasterCountSetting, ShadowDistanceSetting};
 use spring_bones_setting::SpringBonesSetting;
 use video_threads::VideoThreadsSetting;
 use volume_settings::{
-    AvatarVolumeSetting, MasterVolumeSetting, SceneVolumeSetting, SystemVolumeSetting,
-    VoiceChatVolumeSetting, VoiceVolumeSetting,
+    AvatarVolumeSetting, MasterVolumeSetting, SceneVolumeSetting, StreamingVolumeSetting,
+    SystemVolumeSetting, VoiceChatVolumeSetting, VoiceVolumeSetting,
 };
 
 pub mod aa_settings;
@@ -80,11 +78,9 @@ pub mod imposter_settings;
 pub mod language_setting;
 mod left_drag_camera;
 pub mod lens_flare_setting;
-pub mod load_distance;
 pub mod max_avatars;
 pub mod max_avatars_unlimited;
 pub mod max_downloads;
-pub mod max_lods;
 // only the web host reports microphones
 #[cfg(any(target_arch = "wasm32", test))]
 mod microphone_setting;
@@ -204,9 +200,6 @@ impl Plugin for SettingBridgePlugin {
             apply_to_camera::<ShadowSetting>.in_set(SceneSets::RestrictedActions),
         );
 
-        if !is_preview {
-            add_enum_setting::<ImposterSetting>(app, &mut settings, &mut schedule, &config);
-        }
         add_enum_setting::<ParcelGrassSetting>(app, &mut settings, &mut schedule, &config);
         add_enum_setting::<FogSetting>(app, &mut settings, &mut schedule, &config);
         add_enum_setting::<BloomSetting>(app, &mut settings, &mut schedule, &config);
@@ -231,13 +224,13 @@ impl Plugin for SettingBridgePlugin {
         }
 
         if !is_preview {
-            add_int_setting::<LoadDistanceSetting>(app, &mut settings, &mut schedule, &config);
-            add_int_setting::<UnloadDistanceSetting>(app, &mut settings, &mut schedule, &config);
-            add_int_setting::<MaxNearLodsSetting>(app, &mut settings, &mut schedule, &config);
-            add_int_setting::<MaxFarLodsSetting>(app, &mut settings, &mut schedule, &config);
+            // the switch first, above the two rings it turns off, then the four bands, nearest
+            // first
+            add_enum_setting::<ImposterSetting>(app, &mut settings, &mut schedule, &config);
             add_int_setting::<LiveSceneRingSetting>(app, &mut settings, &mut schedule, &config);
             add_int_setting::<NearLodRingSetting>(app, &mut settings, &mut schedule, &config);
             add_int_setting::<FarLodRingSetting>(app, &mut settings, &mut schedule, &config);
+            add_int_setting::<ImposterRingSetting>(app, &mut settings, &mut schedule, &config);
         }
 
         add_enum_setting::<FpsTargetSetting>(app, &mut settings, &mut schedule, &config);
@@ -255,6 +248,7 @@ impl Plugin for SettingBridgePlugin {
         add_int_setting::<MaxAvatarsSetting>(app, &mut settings, &mut schedule, &config);
         add_int_setting::<MasterVolumeSetting>(app, &mut settings, &mut schedule, &config);
         add_int_setting::<SceneVolumeSetting>(app, &mut settings, &mut schedule, &config);
+        add_int_setting::<StreamingVolumeSetting>(app, &mut settings, &mut schedule, &config);
         add_int_setting::<VoiceVolumeSetting>(app, &mut settings, &mut schedule, &config);
         add_int_setting::<VoiceChatVolumeSetting>(app, &mut settings, &mut schedule, &config);
         add_int_setting::<SystemVolumeSetting>(app, &mut settings, &mut schedule, &config);
@@ -401,6 +395,13 @@ pub struct Setting {
     /// The named choices change at runtime, so a list taken once goes stale.
     runtime_choices: bool,
     is_disabled: fn(&AppConfig) -> bool,
+}
+
+impl Setting {
+    /// True when the named choices change at runtime: they are the device's, not the engine's.
+    pub fn runtime_choices(&self) -> bool {
+        self.runtime_choices
+    }
 }
 
 #[derive(Resource)]
@@ -663,6 +664,18 @@ pub fn record_cameras(
     }
 }
 
+/// A setting's value as an f64, from its whole step count. Settings use whole steps (including
+/// tens, tenths and twentieths), so this converts the step count to a JSON or HTML number without
+/// widening a binary f32 approximation of e.g. 0.05 or 1/10.
+pub fn step_number(value: f32, step: f32) -> f64 {
+    let steps = f64::from((value / step).round());
+    if step >= 1.0 {
+        steps * f64::from(step)
+    } else {
+        steps / f64::from(step.recip())
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[inline(always)]
 fn is_fullscreen_available() -> bool {
@@ -865,5 +878,33 @@ mod tests {
         assert!(!world.entity(primary).contains::<NormalPrepass>());
         assert!(!world.entity(texture).contains::<DepthPrepass>());
         assert!(!world.entity(texture).contains::<NormalPrepass>());
+    }
+
+    #[test]
+    fn gameplay_numbers_use_the_player_settings_decimal_steps() {
+        let mut config = AppConfig::default();
+        config.player_settings.walk_speed = 1.3;
+        let mut settings = Settings {
+            settings: Vec::new(),
+        };
+        settings.add_int_setting::<WalkSpeedSetting>(&config);
+        let info = &settings.settings[0].info;
+        assert_eq!(step_number(info.value, info.step_size), 1.3);
+        assert_eq!(step_number(info.min_value, info.step_size), 0.1);
+        assert_eq!(step_number(1.9, 0.05), 1.9);
+        assert_eq!(step_number(0.05, 0.05), 0.05);
+    }
+
+    #[test]
+    fn render_resolution_numbers_use_whole_ten_percent_steps() {
+        let mut settings = Settings {
+            settings: Vec::new(),
+        };
+        settings.add_int_setting::<render_scale_setting::RenderScaleSetting>(&AppConfig::default());
+        let info = &settings.settings[0].info;
+        assert_eq!(step_number(info.min_value, info.step_size), 50.0);
+        assert_eq!(step_number(info.max_value, info.step_size), 100.0);
+        assert_eq!(step_number(info.step_size, info.step_size), 10.0);
+        assert_eq!(step_number(70.0, info.step_size), 70.0);
     }
 }

@@ -22,7 +22,7 @@ export default function ConnectButton({ label, className }: ConnectButtonProps) 
     padding: "10px 16px",
     borderRadius: 8,
     border: "1px solid rgba(255,255,255,0.18)",
-    background: "var(--brand-cta)",
+    background: "var(--dcl-primary-primary-dark-2)",
     color: "#fff",
     font: "600 14px/1 system-ui, sans-serif",
     cursor: "pointer",

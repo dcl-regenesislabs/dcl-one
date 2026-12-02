@@ -96,10 +96,13 @@ pub struct SceneDistanceCommand {
 pub fn scene_distance(
     mut input: ConsoleCommand<SceneDistanceCommand>,
     mut scene_load_distance: ResMut<SceneLoadDistance>,
+    config: Res<AppConfig>,
 ) {
     if let Some(Ok(command)) = input.take() {
         let distance = command.distance.unwrap_or(75.0);
         scene_load_distance.load = distance;
+        // a negative distance turns the rings off with it
+        scene_load_distance.set_ring(&config);
         if let Some(unload) = command.unload {
             scene_load_distance.unload = unload;
         }

@@ -392,6 +392,11 @@ pub(crate) fn set_content_type(headers: &mut [(&'static str, String)], mime: &st
     }
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1063,6 +1068,8 @@ mod tests {
             "a range is not the whole file"
         );
 
+        // The store keeps a present blob of the same length; a real key cannot change its bytes.
+        node.state.storage.delete_strict(TEST_CID).await.unwrap();
         node.store(TEST_CID, bmp.clone()).await;
         let whole = get(&node, Method::GET, Some(""), None).await.unwrap();
         assert_eq!(type_of(&whole), "image/gif", "kept");

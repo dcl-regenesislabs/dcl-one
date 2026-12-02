@@ -4,7 +4,7 @@
 // decentraland/auth is Apache-2.0.
 // Upstream shows WalletConnect's own modal; this site has no such SDK, so its pairing code sits in the same modal.
 
-import { dclLogoUrl as logo } from "@dcl/one-ui";
+import { Button, dclLogoUrl as logo, Modal } from "@dcl/one-ui";
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 
 import emailIcon from "./assets/email.svg?url";
@@ -161,6 +161,36 @@ export function ConnectionModal({
         </div>
       </div>
     </Overlay>
+  );
+}
+
+/**
+ * The device's clock is off from the sign-in relay's (upstream's ClockSyncModal): the session is made, but its signed
+ * requests may be refused until the clock is fixed. Continue goes on anyway; closing stays on the page.
+ */
+export function ClockSyncModal({
+  continueLabel,
+  onContinue,
+  onClose,
+}: {
+  continueLabel: string;
+  onContinue: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal
+      layout="message"
+      title={t("clock_sync_modal.title")}
+      description={t("clock_sync_modal.message")}
+      image={<img src={logo} alt="" width={48} height={48} />}
+      actions={
+        <Button onClick={onContinue} data-testid="clock-sync-continue-button">
+          {continueLabel}
+        </Button>
+      }
+      onClose={onClose}
+      data-testid="clock-sync-modal"
+    />
   );
 }
 

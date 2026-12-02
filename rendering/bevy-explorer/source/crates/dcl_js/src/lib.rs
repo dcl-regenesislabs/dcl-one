@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 use anyhow::anyhow;
 use bevy::log::debug;
 use common::structs::SceneJsFile;
-use common::structs::{CameraFov, GlobalCrdtStateUpdate, TimeOfDay};
+use common::structs::{CameraFov, GlobalCrdtStateUpdate, TimeOfDay, SYSTEM_SCENE_STORAGE_PREFIX};
 use common::util::AsH160;
 use dcl_component::{
     proto_components::sdk::components::PbPlayerIdentityData, DclReader, FromDclReader,
@@ -33,6 +33,7 @@ pub mod ethereum_controller;
 pub mod events;
 pub mod fetch;
 pub mod player;
+pub mod scene_credits;
 pub mod system_api;
 pub mod testing;
 
@@ -221,7 +222,7 @@ pub fn init_state(
     state.put(scene_context);
     state.put(allocator);
     state.put(scene_js);
-    state.put(storage_root);
+    state.put(StorageRoot(storage_root));
     state.put(crdt_component_interfaces);
     state.put(thread_sx);
     state.put(Arc::new(Mutex::new(thread_rx)));
@@ -348,6 +349,19 @@ pub fn storage_address(state: &impl State) -> Result<String, anyhow::Error> {
         .ok_or_else(|| anyhow!("localStorage is not available until the player has signed in"))
 }
 
+/// What the scene's `localStorage` is kept under (`scene_runner::initialize_scene::storage_root`).
+pub struct StorageRoot(pub String);
+
+impl StorageRoot {
+    /// The root as a folder's name. None unless it is a system scene's realm name.
+    pub fn folder(&self) -> Option<&str> {
+        let name = self.0.as_str();
+        let safe_name =
+            name.starts_with(SYSTEM_SCENE_STORAGE_PREFIX) && !name.contains(['/', '\\']);
+        safe_name.then_some(name)
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_state {
     use super::State;
@@ -443,6 +457,31 @@ mod storage_address_tests {
         assert!(storage_address(&state(false, None)).is_err());
         assert!(storage_address(&state(false, Some(""))).is_err());
         assert!(storage_address(&state(true, Some(address))).is_err());
+    }
+
+    #[test]
+    fn only_a_system_scene_storage_root_names_a_folder() {
+        let folder = |root: &str| StorageRoot(root.to_owned()).folder().map(str::to_owned);
+        assert_eq!(
+            folder("system-scene.BevyExplorerUI").as_deref(),
+            Some("system-scene.BevyExplorerUI")
+        );
+        assert_eq!(
+            folder("system-scene.a%2Fb").as_deref(),
+            Some("system-scene.a%2Fb")
+        );
+        for root in [
+            "",
+            ".",
+            "..",
+            "urn:decentraland:entity:bafkreione?=&baseUrl=https://play.example/",
+            "urn:decentraland:entity:bafkreione",
+            "a\\b",
+            "system-scene.a/b",
+            "system-scene.a\\b",
+        ] {
+            assert_eq!(folder(root), None, "{root}");
+        }
     }
 }
 

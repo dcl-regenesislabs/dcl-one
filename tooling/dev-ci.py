@@ -31,7 +31,7 @@ MACOS = ('tooling/dev*', 'tooling/catalyst-test*', 'tooling/tests/test_catalyst_
          '**/rust-toolchain*', 'services/catalyst/.cargo/**', 'library/vendor/rusty_enet/**')
 # Inputs whose Rust-job behaviour the Linux leg covers: web apps, other Python tooling and Rust/SQL
 # source whose compiled code is the same on both platforms. Main pushes still run them on macOS.
-LINUX_ONLY = ('apps/sites/**', 'apps/ui3/**', 'apps/creator-hub/packages/zip-extract/**',
+LINUX_ONLY = ('apps/sites/**', 'apps/ui3/**', 'apps/bevy-explorer/src/play/**', 'apps/creator-hub/packages/zip-extract/**',
               'tooling/*.py', 'tooling/tests/**', 'tooling/migration/**', 'services/catalyst/**', 'library/**', 'schemas/**',
               '.github/workflows/closed-pr-cache.yml', '.github/workflows/creator-hub-ci.yml',
               '.github/workflows/bevy-explorer-benchmark.yml')
@@ -162,7 +162,7 @@ BACKEND_CRATES = frozenset({
     'builder', 'camera-reel', 'chain-index', 'comms', 'content', 'db', 'explore',
     'fed', 'jobs', 'land-authz', 'price', 'shop', 'social', 'storage', 'testing', 'worlds',
 })
-FRONTEND_ROOTS = ('apps/ui3', 'apps/sites', 'library')
+FRONTEND_ROOTS = ('apps/ui3', 'apps/sites', 'apps/bevy-explorer/src/play', 'library')
 SOURCE_EXTENSIONS = ('ts', 'tsx', 'js', 'jsx', 'mts', 'mjs', 'cts', 'cjs', 'json')
 BACKEND_REFERENCE = re.compile(r'services/catalyst(?:/[A-Za-z0-9_.@+-]+)*')
 
@@ -253,8 +253,9 @@ def web_plan(event, base, head):
                    for path in paths for reference in references):
                 return {'run-web-unit-tests': True,
                         'reason': 'Frontend sources or helpers reference changed backend inputs'}
-        # Observation only: both suites still run. UI3 is not skippable for these paths yet, since
-        # apps/ui3/src/play/test/shellSitesKeys.test.ts reads Sites auth sources from disk.
+        # Observation only: both suites still run. The ui3 leg, which also runs the /play web host's tests, is not
+        # skippable for these paths yet: apps/bevy-explorer/src/play/test/shellSitesKeys.test.ts reads Sites auth
+        # sources from disk.
         if all(path.startswith('apps/sites/src/') for path in paths):
             return {'run-web-unit-tests': True,
                     'reason': 'Sites source only; both suites still run'}

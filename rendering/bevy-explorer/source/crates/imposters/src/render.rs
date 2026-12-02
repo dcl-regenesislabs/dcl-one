@@ -18,7 +18,7 @@ use bevy::{
 use boimp::{bake::ImposterBakeMaterialPlugin, render::Imposter, ImposterLoaderSettings};
 use common::{
     sets::SceneSets,
-    structs::{AppConfig, CurrentRealm, DebugInfo, PrimaryCamera, PrimaryUser},
+    structs::{AppConfig, CurrentRealm, PrimaryCamera, PrimaryUser},
     util::{TaskCompat, TaskExt, TryPushChildrenEx},
 };
 use ipfs::IpfsAssetServer;
@@ -35,15 +35,12 @@ use scene_runner::{
 use crate::{
     bake_scene::IMPOSTERCEPTION_LAYER,
     floor_imposter::{FloorImposter, FloorImposterLoader},
-    imposter_mesh::ImposterMesh,
+    imposter_mesh::{ImposterMesh, ImposterProxy},
     imposter_spec::{floor_path, load_imposter, texture_path, BakedScene, ImposterSpec},
     DclImposterPlugin,
 };
 
 pub struct DclImposterRenderPlugin;
-
-#[derive(Resource, Default)]
-pub struct DebugImpostersEnabled(pub bool);
 
 impl Plugin for DclImposterRenderPlugin {
     fn build(&self, app: &mut App) {
@@ -55,7 +52,6 @@ impl Plugin for DclImposterRenderPlugin {
         .insert_resource(ImposterTiling::Pending)
         .init_resource::<ImposterFocus>()
         .init_resource::<ImposterManagerData>()
-        .init_resource::<DebugImpostersEnabled>()
         .init_asset_loader::<FloorImposterLoader>()
         .add_systems(Startup, setup)
         .add_systems(
@@ -64,12 +60,7 @@ impl Plugin for DclImposterRenderPlugin {
         )
         .add_systems(
             Update,
-            (
-                focus_imposters,
-                spawn_imposters,
-                load_imposters,
-                debug_write_imposters.run_if(|e: Res<DebugImpostersEnabled>| e.0),
-            )
+            (focus_imposters, spawn_imposters, load_imposters)
                 .chain()
                 .in_set(SceneSets::PostLoop),
         )
@@ -216,14 +207,12 @@ pub fn spawn_imposters(
     mut manager: ImposterSpecManager,
     mut tiling: ResMut<ImposterTiling>,
 ) {
-    if config.scene_imposter_distances.is_empty() {
-        tiling.set_if_neq(ImposterTiling::Off);
-    }
     if current_realm.is_changed() || config.scene_imposter_distances.is_empty() {
-        if !config.scene_imposter_distances.is_empty() {
-            // no far LOD fits until the layout around the new realm's focus is published
-            tiling.set_if_neq(ImposterTiling::Pending);
-        }
+        // no far LOD fits until the layout around the new realm's focus is published. Without
+        // imposter distances there are no far LODs either (`AppConfig::far_lods_cap`), and the
+        // layout stays unpublished, so turning them back on starts none before it is known,
+        // whichever of this system and the stand-ins' runs first
+        tiling.set_if_neq(ImposterTiling::Pending);
         for (entity, _) in &current_imposters {
             if let Ok(mut commands) = commands.get_entity(entity) {
                 commands.despawn();
@@ -1162,40 +1151,26 @@ fn load_imposters(
             .entity(entity)
             .despawn_related::<Children>()
             .try_with_children(|c| {
-                if let Some((imposter, spec)) = maybe_imposter {
-                    let (mesh, aabb) = if error == 0 {
-                        (imposter_meshes.cube.clone(), imposter_meshes.aabb)
-                    } else {
-                        let mut mesh = ImposterMesh::from_spec(&spec, base_imposter);
-                        let aabb = mesh.compute_aabb().unwrap();
-                        mesh.transfer_priority = RenderAssetTransferPriority::Immediate;
-
-                        (meshes.add(mesh), aabb)
+                let volume = maybe_imposter.and_then(|(imposter, spec)| {
+                    let (transform, proxy) =
+                        ImposterMesh::render_proxy(&spec, scene_imposter.level, base_imposter)?;
+                    Some((imposter, transform, proxy))
+                });
+                if let Some((imposter, transform, proxy)) = volume {
+                    let (mesh, aabb) = match proxy {
+                        ImposterProxy::SharedCube => {
+                            (imposter_meshes.cube.clone(), imposter_meshes.aabb)
+                        }
+                        ImposterProxy::Clipped(proxy) => (
+                            meshes.add(proxy.build()),
+                            Aabb::from_min_max(proxy.min, proxy.max),
+                        ),
                     };
 
-                    // Stretch the cube's y down to the world floor without
-                    // touching the material's imposter_data (which still
-                    // holds the original bake spec_mid/scale, so UV math
-                    // stays aligned with the baked texture). Fragments at
-                    // world y in [0, original region_min.y] sample at V<0
-                    // and discard — the floor imposter quad covers the gap.
-                    let floor_y = 0.0_f32.min(spec.region_min.y);
-                    let mid_y = (floor_y + spec.region_max.y) * 0.5;
-                    let scale_y = spec.region_max.y - floor_y;
-                    let scale_xz = spec.region_max - spec.region_min;
-                    let scale = Vec3::new(scale_xz.x, scale_y, scale_xz.z);
-                    let translation = Vec3::new(
-                        (spec.region_min.x + spec.region_max.x) * 0.5,
-                        mid_y,
-                        (spec.region_min.z + spec.region_max.z) * 0.5,
-                    );
                     c.spawn((
                         Mesh3d(mesh),
                         MeshMaterial3d(imposter),
-                        Transform::from_translation(translation).with_scale(
-                            scale.max(Vec3::splat(0.001))
-                                * (1.0 + scene_imposter.level as f32 / 1000.0),
-                        ),
+                        transform,
                         // ShowAabbGizmo { color },
                         aabb,
                         NotShadowCaster,
@@ -1260,40 +1235,4 @@ fn load_imposters(
                 }
             });
     }
-}
-
-fn debug_write_imposters(
-    assets: Res<Assets<Imposter>>,
-    tick: Res<FrameCount>,
-    mut debug: ResMut<DebugInfo>,
-    done: Query<&SceneImposter, Without<RetryImposter>>,
-    pending: Query<&SceneImposter, With<RetryImposter>>,
-) {
-    if !tick.0.is_multiple_of(100) {
-        return;
-    }
-
-    let mut count = 0;
-    let mut memory: usize = 0;
-    for (_, imposter) in assets.iter() {
-        count += 1;
-        memory += imposter.vram_bytes;
-    }
-
-    debug.info.insert(
-        "Imposter memory",
-        format!(
-            "{} bytes ({} mb) over {} imposters",
-            memory,
-            memory / 1024 / 1024,
-            count
-        ),
-    );
-
-    let done = done.iter().count();
-    let pending = pending.iter().count();
-    debug.info.insert(
-        "Imposter states",
-        format!("done: {done}, pending: {pending}"),
-    );
 }

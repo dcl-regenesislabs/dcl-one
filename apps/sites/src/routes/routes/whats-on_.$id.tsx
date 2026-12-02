@@ -1,10 +1,12 @@
 import { redirect } from "react-router";
 
-import { legacyEventsHref } from "@/features/events/view";
+import { EVENTS_PATH, legacyEventsHref } from "@/features/events/view";
 
 import type { Route } from "./+types/whats-on_.$id";
 
-/** An old event detail link opens the same event in the Events page's detail. */
+/** Preserve old create links and event detail links. */
 export function loader({ request, params }: Route.LoaderArgs) {
-  return redirect(legacyEventsHref(new URL(request.url), params.id));
+  const url = new URL(request.url);
+  if (params.id === "new-event") return redirect(`${EVENTS_PATH}/new-event${url.search}`);
+  return redirect(legacyEventsHref(url, params.id));
 }

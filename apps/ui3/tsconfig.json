@@ -14,22 +14,13 @@
       "@catalyst-api/*": ["../../library/catalyst-api/*"],
       // The Shop's portable core (model, prices, rules), shared with sites and the Explorer HUD.
       "@shop/*": ["../../library/shop/*"],
-      // The Explorer HUD UI both HUD hosts compile, and the behaviours /play supplies to it.
-      "@hud/*": ["../../library/ui/apps/hud/*"],
+      // The Explorer page core's avatar hides and map grid age, which the wearable preview and LAND map read.
       "@explorer-core/*": ["../../library/explorer-core/*"],
-      "@hud-host": ["./src/play/host.ts"],
-      // The in-world Shop UI (library/ui/apps/shop) and what /play supplies to it.
-      "@shop-host": ["./src/play/shopHost.ts"],
-      // library/ui/apps/hud has no node_modules of its own: React resolves to this app's copy.
+      // library/ has no node_modules of its own: React resolves to this app's copy.
       "react": ["./node_modules/@types/react"],
-      // ...and so does TanStack Query for library/ui/apps/shop.
-      "@tanstack/react-query": ["./node_modules/@tanstack/react-query"],
       "react/*": ["./node_modules/@types/react/*"],
       "react-dom": ["./node_modules/@types/react-dom"],
       "react-dom/*": ["./node_modules/@types/react-dom/*"],
-      // the shared HUD's test harness, type-checked with /play's tests
-      "@testing-library/*": ["./node_modules/@testing-library/*"],
-      "@noble/*": ["./node_modules/@noble/*"],
       // library/shop has no node_modules of its own: its packages resolve to this app's copy.
       "viem": ["./node_modules/viem"],
       // ...and so do library/web-core's.
@@ -69,10 +60,7 @@
     "noUnusedParameters": true,
     "allowUnreachableCode": false
   },
-  // src/play is the Explorer HUD moved from decentraland/bevy-explorer (react-web); it keeps that
-  // project's compiler profile in tsconfig.play.json and `pnpm typecheck` runs both.
   // library/shop's and library/web-core's tests, which ui3 runs (their sources come in through their imports; each
   // library's own profile is its tsconfig.json).
-  "include": ["src", "../../library/shop/**/*.test.ts", "../../library/web-core/**/*.test.ts"],
-  "exclude": ["src/play"]
+  "include": ["src", "../../library/shop/**/*.test.ts", "../../library/web-core/**/*.test.ts"]
 }

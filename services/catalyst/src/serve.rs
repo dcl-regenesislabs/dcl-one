@@ -166,6 +166,9 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     install_metrics(&config.node.serve_metrics_bind)?;
     shop::market::lambdas_metrics::record_build_info(&config.commit_hash().unwrap_or_default());
     tracing::info!("{}", catalyst_config::posture::startup_line(&config));
+    if let Some(line) = catalyst_config::posture::subgraph_fallbacks_line(&config) {
+        tracing::info!("{line}");
+    }
     if let Ok(Some(warning)) = catalyst_config::posture::worlds_names_reader(&config) {
         tracing::warn!("{warning}");
     }
@@ -239,6 +242,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         tracing::info!("FLEET_JOBS_ENABLED=false: fleet jobs stand down in this process");
     }
     let jobs = Arc::new(crate::settings::jobs_from_config(&config, &pool));
+    ops::admin::fleet_jobs::spawn(&jobs, pool.clone());
+    content::operator_control::spawn_cache_refresh(&jobs, content.clone());
     // Every process mirrors the sync leader's state from the database into its
     // own SyncStatus; the leader (the process holding the `sync` lease) writes it.
     content::sync::status_mirror::spawn_mirror(&jobs, pool.clone(), sync_status.clone());
@@ -246,7 +251,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     // The snapshot generator: the time-windowed files /snapshots lists, so
     // another catalyst can name this node in its SYNC_SOURCE. With the sync
     // worker attached it waits for Syncing; SNAPSHOT_GENERATION_INTERVAL_HOURS=0
-    // turns it off (the console's regenerate then answers 501).
+    // turns the local worker off; fleet regeneration requests can still be queued.
     let snapshot_gen = content::snapshot_gen::Settings::from_hours(
         config.content.snapshot_generation_interval_hours,
     )
@@ -655,6 +660,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             content::create_entity::reclaim_stale_spool(&spool_root, stale_after).await;
         });
     }
+    spawn_staging_sweep(&jobs, storage.clone());
     // Expired partial uploads (content::partial_deployments) are reclaimed
     // only where they can be made: a node taking local writes.
     if config.writes.content_writes() {
@@ -854,30 +860,17 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         );
     }
 
-    // The creator plane (the old catalyrst-create bundle): the builder and the
-    // camera reel over the same pool, client, blob store and validator, both
-    // behind CREATE_WRITES_ENABLED (builder::writes).
     let builder = Arc::new(
         builder::State::new(
             pool.clone(),
             storage.clone(),
             content.denylist.clone(),
             http_client.clone(),
+            builder::guarded_client()?,
             Some(market.index.clone()),
             eip1654.clone(),
-            builder::Settings::parse(builder::RawSettings {
-                writes_enabled: config.create.create_writes_enabled,
-                content_bucket_url: config.create.builder_content_bucket_url.clone(),
-                asset_packs_bucket_url: config.create.builder_asset_packs_bucket_url.clone(),
-                polygon_rpc_url: config.create.builder_polygon_rpc_url.clone(),
-                admin_addresses: config.create.builder_admin_addresses.clone(),
-                admin_token: config.create.catalyrst_builder_admin_token.clone(),
-                newsletter_service_url: config.create.newsletter_service_url.clone(),
-                newsletter_publication_id: config.create.newsletter_publication_id.clone(),
-                newsletter_api_key: config.create.newsletter_service_api_key.clone(),
-                foundation_url: Some(config.create.builder_foundation_url.clone()),
-            })
-            .context("BUILDER_* / NEWSLETTER_* configuration")?,
+            sync_status.clone(),
+            builder_settings(&config)?,
         )
         .context("builder state")?,
     );
@@ -908,6 +901,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         .await
         .context("loading camera_reel.withheld_blobs")?;
     camera_reel.spawn_ranking_job(&jobs);
+    builder.spawn_jobs(&jobs);
     camera_reel::events::spawn_retention_job(&camera_reel, &jobs);
     tracing::info!(
         builder = %builder.sources_label(),
@@ -916,6 +910,18 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         withheld_blobs = withheld,
         "creator routes"
     );
+    if builder.registry_indexed()
+        && !config
+            .marketplace
+            .marketplace_third_party_registry_index_enabled
+    {
+        tracing::warn!(
+            "builder third parties: on Polygon the registry is read from the shop's published \
+             index, and this node does not run it; the third-party routes answer 503 unless \
+             another node publishes it on this database \
+             (MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED=true)"
+        );
+    }
     if config.create.create_writes_enabled {
         tracing::warn!("CREATE_WRITES_ENABLED=true: this node is the authority for creator writes");
     } else {
@@ -947,6 +953,9 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         },
     )
     .await?;
+    stage5_ops
+        .credits
+        .attach_publications(Arc::new(adapters::BuilderPublications(builder.clone())));
 
     // The worlds permission core: ONE instance for the worlds product
     // surface, the storage routes, the scene host, archipelago's ban check
@@ -1238,6 +1247,17 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     if let Some(names) = market.authorizing_names.clone() {
         social.communities.set_name_authority(names);
     }
+    // First-wear notices name items as the shop's catalogue reads them.
+    social
+        .notifications
+        .set_item_source(Arc::new(adapters::ShopBuyableItems(market.clone())));
+    if social.notifications.settings.first_wear_enabled
+        && !shop::market::owned_items::walks_here(&market)
+    {
+        tracing::warn!(
+            "FIRST_WEAR_ENABLED on a node that does not walk the nft index (MARKETPLACE_NFT_INDEX_ENABLED): it cannot read listings, so every first wear completes without a notice"
+        );
+    }
     social
         .communities
         .set_explorer_flags(explorer_api.flags.clone());
@@ -1386,8 +1406,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         );
     }
 
-    // The orchestrator's pause/resume/force handle goes to the operator
-    // console; without a sync worker its controls answer 501.
+    // The local sync observation goes to the operator console; durable controls
+    // remain available even when this process runs no worker.
     let sync_control = match &sync_settings {
         Some(settings) => Some(
             worker::start(
@@ -1551,6 +1571,51 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         },
     );
     run_http(addr, app, connector_lifecycle, &jobs).await
+}
+
+/// Staging files of blob writers that died before their rename, swept by one
+/// process per store: every pod sharing the store would otherwise list all
+/// of its shards.
+fn spawn_staging_sweep(jobs: &jobs::Jobs, storage: Arc<storage::Storage>) {
+    jobs.spawn_periodic_leased(
+        storage::STAGING_SWEEP_JOB,
+        jobs::PeriodicCfg::every(storage::STAGING_SWEEP_INTERVAL),
+        move |_ctx| {
+            let storage = storage.clone();
+            async move {
+                storage.sweep_stale_staging().await;
+                Ok(())
+            }
+        },
+    );
+}
+
+#[cfg(test)]
+mod staging_sweep_tests {
+    use super::*;
+
+    /// `serve` registers the sweep under its lease name, and without leases
+    /// (a single-process setup) the job runs a pass at once.
+    #[tokio::test]
+    async fn serve_registers_the_leased_staging_sweep() {
+        let dir = std::env::temp_dir().join(format!(
+            "catalyst-staging-sweep-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let storage = Arc::new(storage::Storage::from_config(&dir).await.unwrap());
+        let jobs = jobs::Jobs::new();
+        spawn_staging_sweep(&jobs, storage);
+
+        let report = jobs.report();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].name, "storage-staging-sweep");
+        assert!(
+            crate::shared::test_wait::until(async || jobs.report()[0].passes >= 1).await,
+            "the sweep never ran a pass"
+        );
+        jobs.shutdown(Duration::from_secs(1)).await;
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
 }
 
 /// The base of `/hot-scenes` thumbnails, the server the scenes are read from, as

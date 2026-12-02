@@ -115,7 +115,7 @@ failed, 2 usage or manifest error.";
 
     struct Manifest {
         areas: Vec<(String, String)>,
-        tools: Vec<Tool>,
+        host_dependencies: Vec<HostDependency>,
     }
 
     #[derive(Deserialize)]
@@ -128,7 +128,7 @@ failed, 2 usage or manifest error.";
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct Tool {
+    struct HostDependency {
         #[serde(skip)]
         name: String,
         areas: Vec<String>,
@@ -187,18 +187,21 @@ failed, 2 usage or manifest error.";
                     _ => Err(anyhow!("[areas] {area} must be a string")),
                 })
                 .collect::<Result<_>>()?;
-            let tools = file
+            let host_dependencies = file
                 .tools
                 .into_iter()
                 .map(|(name, entry)| {
-                    let mut tool: Tool = entry
+                    let mut host_dependency: HostDependency = entry
                         .try_into()
                         .with_context(|| format!("[tools.{name}]"))?;
-                    tool.name = name;
-                    Ok(tool)
+                    host_dependency.name = name;
+                    Ok(host_dependency)
                 })
                 .collect::<Result<_>>()?;
-            Ok(Manifest { areas, tools })
+            Ok(Manifest {
+                areas,
+                host_dependencies,
+            })
         }
 
         fn is_area(&self, name: &str) -> bool {
@@ -217,25 +220,25 @@ failed, 2 usage or manifest error.";
         Version(String),
     }
 
-    /// A tool's ProbeResult judged against its pin.
+    /// A host dependency's ProbeResult judged against its pin.
     #[derive(Clone, Copy, PartialEq)]
-    enum ToolStatus {
+    enum HostDependencyStatus {
         Installed,
         Missing,
         Broken,
     }
 
-    impl ToolStatus {
+    impl HostDependencyStatus {
         fn label(self) -> &'static str {
             match self {
-                ToolStatus::Installed => "installed",
-                ToolStatus::Missing => "missing",
-                ToolStatus::Broken => "broken",
+                HostDependencyStatus::Installed => "installed",
+                HostDependencyStatus::Missing => "missing",
+                HostDependencyStatus::Broken => "broken",
             }
         }
     }
 
-    impl Tool {
+    impl HostDependency {
         fn rule(&self) -> Rule {
             match (self.version.as_str(), self.matching) {
                 ("any", _) => Rule::Any,
@@ -263,14 +266,14 @@ failed, 2 usage or manifest error.";
             }
         }
 
-        fn status(&self, root_path: &Path) -> (ToolStatus, String) {
+        fn status(&self, root_path: &Path) -> (HostDependencyStatus, String) {
             match self.probe(root_path) {
-                ProbeResult::Absent => (ToolStatus::Missing, "-".into()),
-                ProbeResult::Unusable(reason) => (ToolStatus::Broken, reason),
+                ProbeResult::Absent => (HostDependencyStatus::Missing, "-".into()),
+                ProbeResult::Unusable(reason) => (HostDependencyStatus::Broken, reason),
                 ProbeResult::Version(version) if self.accepts(&version) => {
-                    (ToolStatus::Installed, version)
+                    (HostDependencyStatus::Installed, version)
                 }
-                ProbeResult::Version(version) => (ToolStatus::Broken, version),
+                ProbeResult::Version(version) => (HostDependencyStatus::Broken, version),
             }
         }
 
@@ -372,32 +375,37 @@ failed, 2 usage or manifest error.";
 
     fn check(root_path: &Path, manifest: &Manifest, selection: &[String]) -> Result<ExitCode> {
         if let Some(name) = selection.iter().find(|name| {
-            !manifest.is_area(name) && !manifest.tools.iter().any(|t| &t.name == *name)
+            !manifest.is_area(name)
+                && !manifest
+                    .host_dependencies
+                    .iter()
+                    .any(|host_dependency| &host_dependency.name == *name)
         }) {
             bail!("`{name}` is neither an area nor a tool; see `tooling\\windoctor.ps1 help`");
         }
-        let selected = |tool: &Tool| {
+        let selected = |host_dependency: &HostDependency| {
             selection.is_empty()
                 || selection.iter().any(|name| {
-                    &tool.name == name
-                        || tool.areas.contains(name)
-                        || (manifest.is_area(name) && tool.areas.iter().any(|area| area == "core"))
+                    &host_dependency.name == name
+                        || host_dependency.areas.contains(name)
+                        || (manifest.is_area(name)
+                            && host_dependency.areas.iter().any(|area| area == "core"))
                 })
         };
         let rows: Vec<[String; 5]> = manifest
-            .tools
+            .host_dependencies
             .iter()
-            .filter(|tool| selected(tool))
-            .map(|tool| {
-                let (status, found) = tool.status(root_path);
-                let hint = if status == ToolStatus::Installed {
+            .filter(|host_dependency| selected(host_dependency))
+            .map(|host_dependency| {
+                let (status, found) = host_dependency.status(root_path);
+                let hint = if status == HostDependencyStatus::Installed {
                     String::new()
                 } else {
-                    tool.hint_text()
+                    host_dependency.hint_text()
                 };
                 [
-                    tool.name.clone(),
-                    tool.required(),
+                    host_dependency.name.clone(),
+                    host_dependency.required(),
                     found,
                     status.label().to_string(),
                     hint,
@@ -407,7 +415,7 @@ failed, 2 usage or manifest error.";
         print_table(&["tool", "required", "found", "status", "install"], &rows);
         let failing = rows
             .iter()
-            .filter(|row| row[3] != ToolStatus::Installed.label())
+            .filter(|row| row[3] != HostDependencyStatus::Installed.label())
             .count();
         if failing == 0 {
             println!("\nEvery checked tool is installed.");
@@ -421,59 +429,71 @@ failed, 2 usage or manifest error.";
         }
     }
 
-    /// The tools `names` selects, in manifest order; `all` selects every tool. No names selects
+    /// The tools `names` selects, in manifest order; `all` selects every host_dependency. No names selects
     /// none and prints the names to choose from.
-    fn selected_tools<'a>(manifest: &'a Manifest, names: &[String]) -> Result<Vec<&'a Tool>> {
+    fn selected_host_dependencies<'a>(
+        manifest: &'a Manifest,
+        names: &[String],
+    ) -> Result<Vec<&'a HostDependency>> {
         if names.is_empty() {
             println!("Nothing installed. Name the tools to install, or `all` for every missing or broken one:");
-            for tool in &manifest.tools {
-                println!("  {:<18} {}", tool.name, tool.areas.join(", "));
+            for host_dependency in &manifest.host_dependencies {
+                println!(
+                    "  {:<18} {}",
+                    host_dependency.name,
+                    host_dependency.areas.join(", ")
+                );
             }
             return Ok(vec![]);
         }
         if names.iter().any(|name| name == "all") {
-            return Ok(manifest.tools.iter().collect());
+            return Ok(manifest.host_dependencies.iter().collect());
         }
-        if let Some(name) = names
-            .iter()
-            .find(|name| !manifest.tools.iter().any(|t| &t.name == *name))
-        {
+        if let Some(name) = names.iter().find(|name| {
+            !manifest
+                .host_dependencies
+                .iter()
+                .any(|host_dependency| &host_dependency.name == *name)
+        }) {
             bail!("unknown tool `{name}`; `tooling\\windoctor.ps1 install` lists the names");
         }
         Ok(manifest
-            .tools
+            .host_dependencies
             .iter()
-            .filter(|tool| names.contains(&tool.name))
+            .filter(|host_dependency| names.contains(&host_dependency.name))
             .collect())
     }
 
     fn install(root_path: &Path, manifest: &Manifest, names: &[String]) -> Result<ExitCode> {
         add_cargo_bin_to_path();
         let mut failed = false;
-        for tool in selected_tools(manifest, names)? {
-            let (status, found) = tool.status(root_path);
-            if status == ToolStatus::Installed {
-                if names.contains(&tool.name) {
-                    println!("{}: already installed ({found})", tool.name);
+        for host_dependency in selected_host_dependencies(manifest, names)? {
+            let (status, found) = host_dependency.status(root_path);
+            if status == HostDependencyStatus::Installed {
+                if names.contains(&host_dependency.name) {
+                    println!("{}: already installed ({found})", host_dependency.name);
                 }
                 continue;
             }
             println!(
                 "\n{}: {} (required {}, found {found})",
-                tool.name,
+                host_dependency.name,
                 status.label(),
-                tool.required()
+                host_dependency.required()
             );
-            let Some(command) = tool.install_command() else {
+            let Some(command) = host_dependency.install_command() else {
                 println!(
                     "  No install command. {}",
-                    tool.expand_placeholders(&tool.hint)
+                    host_dependency.expand_placeholders(&host_dependency.hint)
                 );
                 failed = true;
                 continue;
             };
-            if !tool.hint.is_empty() {
-                println!("  Note: {}", tool.expand_placeholders(&tool.hint));
+            if !host_dependency.hint.is_empty() {
+                println!(
+                    "  Note: {}",
+                    host_dependency.expand_placeholders(&host_dependency.hint)
+                );
             }
             println!("  Command: {command}");
             if !confirm("  Run it?") {
@@ -484,20 +504,20 @@ failed, 2 usage or manifest error.";
             match shell(&command).current_dir(root_path).status() {
                 Ok(exit) if exit.success() => {
                     add_cargo_bin_to_path();
-                    let (after, found) = tool.status(root_path);
-                    println!("  {}: {} ({found})", tool.name, after.label());
+                    let (after, found) = host_dependency.status(root_path);
+                    println!("  {}: {} ({found})", host_dependency.name, after.label());
                     // A later install may need this tool (cargo, npm, corepack).
                     match after {
-                        ToolStatus::Installed => {}
-                        ToolStatus::Missing => {
+                        HostDependencyStatus::Installed => {}
+                        HostDependencyStatus::Missing => {
                             println!("  Open a new shell so its PATH changes apply, then run the install again.");
                             return Ok(ExitCode::FAILURE);
                         }
-                        ToolStatus::Broken => {
+                        HostDependencyStatus::Broken => {
                             println!(
                                 "  It installed {found}, but {} is required. {}",
-                                tool.required(),
-                                tool.expand_placeholders(&tool.hint)
+                                host_dependency.required(),
+                                host_dependency.expand_placeholders(&host_dependency.hint)
                             );
                             return Ok(ExitCode::FAILURE);
                         }
@@ -611,8 +631,8 @@ failed, 2 usage or manifest error.";
     }
 
     /// The toolchain's version when rustup has it with every component and target.
-    fn rust_toolchain(tool: &Tool) -> ProbeResult {
-        let channel = tool.version.as_str();
+    fn rust_toolchain(host_dependency: &HostDependency) -> ProbeResult {
+        let channel = host_dependency.version.as_str();
         let here = Path::new(".");
         let Some(list) = output(&["rustup", "toolchain", "list"], here) else {
             return ProbeResult::Absent;
@@ -642,20 +662,21 @@ failed, 2 usage or manifest error.";
         };
         let components = installed("component");
         let targets = installed("target");
-        let mut lacking: Vec<&str> = tool
+        let mut lacking: Vec<&str> = host_dependency
             .components
             .iter()
-            .filter(|c| {
-                !components
-                    .lines()
-                    .any(|line| line == c.as_str() || line.starts_with(&format!("{c}-")))
+            .filter(|component| {
+                !components.lines().any(|line| {
+                    line == component.as_str() || line.starts_with(&format!("{component}-"))
+                })
             })
             .map(String::as_str)
             .collect();
         lacking.extend(
-            tool.targets
+            host_dependency
+                .targets
                 .iter()
-                .filter(|t| !targets.lines().any(|line| line == t.as_str()))
+                .filter(|target| !targets.lines().any(|line| line == target.as_str()))
                 .map(String::as_str),
         );
         if !lacking.is_empty() {
@@ -955,16 +976,20 @@ failed, 2 usage or manifest error.";
             let text = "[areas]\ncore = \"every area\"\nweb = \"the web\"\n\n[tools.b]\nareas = [\"core\"]\nversion = \"1.2\"\nmatch = \"major\"\n\n[tools.a]\nareas = [\"web\"]\nversion = \"any\"\n";
             let manifest = Manifest::parse(text).unwrap();
             let areas: Vec<&str> = manifest.areas.iter().map(|(a, _)| a.as_str()).collect();
-            let tools: Vec<&str> = manifest.tools.iter().map(|t| t.name.as_str()).collect();
+            let tools: Vec<&str> = manifest
+                .host_dependencies
+                .iter()
+                .map(|host_dependency| host_dependency.name.as_str())
+                .collect();
             assert_eq!((areas, tools), (vec!["core", "web"], vec!["b", "a"]));
-            assert!(matches!(manifest.tools[0].rule(), Rule::Major));
-            assert!(matches!(manifest.tools[1].rule(), Rule::Any));
-            let tool = "[areas]\n[tools.x]\nareas = []\nversion = \"1\"\n";
-            assert!(Manifest::parse(&format!("{tool}instal = \"x\"\n")).is_err());
-            assert!(Manifest::parse(&format!("{tool}match = \"newest\"\n")).is_err());
-            assert!(Manifest::parse(&format!("{tool}version = \"2\"\n")).is_err());
-            assert!(Manifest::parse(&format!("{tool}[copies]\n")).is_err());
-            let error = Manifest::parse(&format!("{tool}instal = \"x\"\n"))
+            assert!(matches!(manifest.host_dependencies[0].rule(), Rule::Major));
+            assert!(matches!(manifest.host_dependencies[1].rule(), Rule::Any));
+            let entry = "[areas]\n[tools.x]\nareas = []\nversion = \"1\"\n";
+            assert!(Manifest::parse(&format!("{entry}instal = \"x\"\n")).is_err());
+            assert!(Manifest::parse(&format!("{entry}match = \"newest\"\n")).is_err());
+            assert!(Manifest::parse(&format!("{entry}version = \"2\"\n")).is_err());
+            assert!(Manifest::parse(&format!("{entry}[copies]\n")).is_err());
+            let error = Manifest::parse(&format!("{entry}instal = \"x\"\n"))
                 .err()
                 .unwrap();
             assert!(format!("{error:#}").starts_with("[tools.x]: unknown field `instal`"));
@@ -977,16 +1002,16 @@ failed, 2 usage or manifest error.";
             let names = |selection: &[&str]| -> Vec<String> {
                 let selection: Vec<String> =
                     selection.iter().map(|name| name.to_string()).collect();
-                selected_tools(&manifest, &selection)
+                selected_host_dependencies(&manifest, &selection)
                     .unwrap()
                     .iter()
-                    .map(|tool| tool.name.clone())
+                    .map(|host_dependency| host_dependency.name.clone())
                     .collect()
             };
             assert_eq!(names(&["b", "a"]), ["a", "b"]);
             assert_eq!(names(&["all"]), ["a", "b"]);
             assert!(names(&[]).is_empty());
-            assert!(selected_tools(&manifest, &["c".to_string()]).is_err());
+            assert!(selected_host_dependencies(&manifest, &["c".to_string()]).is_err());
         }
 
         #[test]
@@ -1045,9 +1070,12 @@ failed, 2 usage or manifest error.";
             let root_path = repository_root_path().expect("run the tests inside the checkout");
             let manifest = Manifest::load(&root_path).unwrap();
             assert!(manifest
-                .tools
+                .host_dependencies
                 .iter()
-                .all(|tool| tool.areas.iter().all(|area| manifest.is_area(area))));
+                .all(|host_dependency| host_dependency
+                    .areas
+                    .iter()
+                    .all(|area| manifest.is_area(area))));
             let kinds = [
                 "rustup",
                 "cef",
@@ -1058,16 +1086,32 @@ failed, 2 usage or manifest error.";
                 "env-dir",
                 "cargo-target-dir",
             ];
-            for tool in &manifest.tools {
-                match tool.kind.as_deref() {
-                    Some(kind) => assert!(kinds.contains(&kind), "{}: kind {kind}", tool.name),
-                    None => assert!(tool.probe.is_some(), "{} has no probe", tool.name),
+            for host_dependency in &manifest.host_dependencies {
+                match host_dependency.kind.as_deref() {
+                    Some(kind) => assert!(
+                        kinds.contains(&kind),
+                        "{}: kind {kind}",
+                        host_dependency.name
+                    ),
+                    None => assert!(
+                        host_dependency.probe.is_some(),
+                        "{} has no probe",
+                        host_dependency.name
+                    ),
                 }
-                if tool.kind.as_deref() == Some("env-dir") {
-                    assert!(tool.env.is_some() && tool.file.is_some(), "{}", tool.name);
+                if host_dependency.kind.as_deref() == Some("env-dir") {
+                    assert!(
+                        host_dependency.env.is_some() && host_dependency.file.is_some(),
+                        "{}",
+                        host_dependency.name
+                    );
                 }
-                if tool.kind.as_deref() == Some("vswhere") {
-                    assert!(tool.requires.is_some(), "{}", tool.name);
+                if host_dependency.kind.as_deref() == Some("vswhere") {
+                    assert!(
+                        host_dependency.requires.is_some(),
+                        "{}",
+                        host_dependency.name
+                    );
                 }
             }
         }

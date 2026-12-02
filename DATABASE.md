@@ -7362,6 +7362,26 @@ no SQL checkout during that read; the successor rechecks projection and session
 facts in the subsequent transaction. The implementation uses the existing serve pool and no dedicated
 connection. Production pass-age and query-cost measurements remain required.
 
+Presenter additions validate `social.scene_stream_access` (`id`, `room_id`,
+`active`, `created_at`, `expiration_time`) in their own SQL transaction. Tagged
+publishers require their exact active, unexpired credential and room; untagged
+legacy publishers require an active, unexpired room credential. After the room
+advisory lock, matching credential rows are locked `FOR SHARE` in UUID order and
+held through the presenter write. This conflicts with deactivation's active-field
+update; deactivation commits before its cleanup acquires the room lock. Initial
+adoption filters invalid publisher seeds without reordering unrelated presenters.
+The same boundary protects manual, token and deferred webhook additions.
+
+Credential cleanup reads the current projection SID and enabled identities under
+the shared room lock, removes grants for its exact credential ID and legacy
+untagged publishers, and advances the projection revision in that transaction.
+It preserves unrelated grants and manual demotion tombstones. This SQL work does
+not depend on stored room inventory or physical eviction succeeding. A missing
+initial scope remains an explicit legacy adoption obligation; an unconfigured
+worker retains physical cleanup after closing known SQL authority. Derived
+projection failure retains its own durable work without delaying completion of
+otherwise successful safety cleanup.
+
 Presenter edits, streamer mint/join/leave, credential cleanup, admin admission
 promotion and moderation refresh all use the complete projector. Bans/admins
 remain in their existing relations and policy interfaces; no authoritative JSON

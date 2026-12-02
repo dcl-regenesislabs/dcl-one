@@ -52,7 +52,7 @@ async fn adopt(
     info: &Value,
 ) -> Result<String, ApiError> {
     let sid = incarnation(info)?;
-    let seeds = observed_presenters(info)?;
+    let mut seeds = observed_presenters(info)?;
     let mut tx = durable::begin(pool).await?;
     durable::lock_room(&mut tx, room).await?;
     let current: Option<String> = sqlx::query_scalar(
@@ -65,6 +65,8 @@ async fn adopt(
         if current.is_some() || current.as_deref() != before {
             return Err(unavailable());
         }
+        let allowed = super::streaming::cast::presenter_grants_on(&mut tx, room, &seeds).await?;
+        seeds.retain(|identity| allowed.contains(identity));
         sqlx::query(
             "INSERT INTO social.room_metadata_projection(room_name,room_sid) VALUES($1,$2)",
         )
@@ -273,6 +275,16 @@ pub(super) async fn edit(
     };
     let mut tx = durable::begin(&state.pool).await?;
     durable::lock_room(&mut tx, room).await?;
+    if enabled
+        && !super::streaming::cast::presenter_grants_on(&mut tx, room, &[identity.to_owned()])
+            .await?
+            .contains(identity)
+    {
+        return Err(ApiError::http(
+            403,
+            "Presenter credential is no longer active in this room",
+        ));
+    }
     let session: Option<(String,String)> = sqlx::query_as("SELECT participant_sid,event_id FROM social.livekit_webhook_sessions WHERE identity_key=$1")
         .bind(super::webhook::identity_key(room, identity)).fetch_optional(&mut *tx).await?;
     let (participant, event) = session
@@ -320,6 +332,12 @@ pub(super) async fn finish_admission(
 ) -> Result<(), ApiError> {
     let mut tx = durable::begin(&state.pool).await?;
     durable::lock_room(&mut tx, room).await?;
+    if !super::streaming::cast::presenter_grants_on(&mut tx, room, &[identity.to_owned()])
+        .await?
+        .contains(identity)
+    {
+        return Ok(());
+    }
     let changed = sqlx::query("INSERT INTO social.room_presenters(room_name,room_sid,identity,enabled) SELECT $1,$2,$3,true FROM social.room_metadata_projection WHERE room_name=$1 AND room_sid=$2 AND ($4::bigint=0 OR EXISTS(SELECT 1 FROM social.room_presenters WHERE room_name=$1 AND room_sid=$2 AND identity=$3 AND manual_revision=$4)) ON CONFLICT(room_name,room_sid,identity) DO UPDATE SET enabled=true,position=CASE WHEN room_presenters.enabled THEN room_presenters.position ELSE excluded.position END WHERE room_presenters.manual_revision=$4")
         .bind(room).bind(&captured.0).bind(identity).bind(captured.1).execute(&mut *tx).await?.rows_affected();
     if changed > 0 {
@@ -409,6 +427,22 @@ where
         .map(String::as_str)
         .filter(|id| !previous.contains(id))
         .collect();
+    let additions: Vec<String> = added
+        .iter()
+        .map(|identity| (*identity).to_owned())
+        .collect();
+    let allowed = super::streaming::cast::presenter_grants_on(&mut tx, room, &additions).await?;
+    if additions.iter().any(|identity| !allowed.contains(identity)) {
+        if let Some((proof, _, attempt)) = event {
+            supersede(&mut tx, proof, attempt).await?;
+            tx.commit().await?;
+            return Ok(());
+        }
+        return Err(ApiError::http(
+            403,
+            "Presenter credential is no longer active in this room",
+        ));
+    }
     if !removed.is_empty() {
         // A manually changed session retains its edit even if an unfinished
         // leave effect is recovered after the operator's request.
@@ -435,6 +469,40 @@ where
     tx.commit().await?;
     project(state, room, Some(&sid)).await?;
     Ok(())
+}
+
+/// Credential revocation removes known SQL authority even when stored room
+/// inventory is absent. The caller retains legacy uncertainty if no scope exists.
+pub(super) async fn remove_matching(
+    state: &CommsState,
+    room: &str,
+    removed: impl Fn(&str) -> bool,
+) -> Result<Option<String>, ApiError> {
+    let mut tx = durable::begin(&state.pool).await?;
+    durable::lock_room(&mut tx, room).await?;
+    let sid: Option<String> = sqlx::query_scalar(
+        "SELECT room_sid FROM social.room_metadata_projection WHERE room_name=$1 FOR UPDATE",
+    )
+    .bind(room)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(sid) = sid else { return Ok(None) };
+    let current: Vec<String> = sqlx::query_scalar("SELECT identity FROM social.room_presenters WHERE room_name=$1 AND room_sid=$2 AND enabled")
+        .bind(room).bind(&sid).fetch_all(&mut *tx).await?;
+    let identities: Vec<String> = current
+        .into_iter()
+        .filter(|identity| removed(identity))
+        .collect();
+    if !identities.is_empty() {
+        sqlx::query("UPDATE social.room_presenters SET enabled=false WHERE room_name=$1 AND room_sid=$2 AND identity=ANY($3::text[])")
+            .bind(room).bind(&sid).bind(&identities).execute(&mut *tx).await?;
+        // Manual tombstones keep their causal boundary; only automatic rows retire.
+        sqlx::query("DELETE FROM social.room_presenters WHERE room_name=$1 AND room_sid=$2 AND identity=ANY($3::text[]) AND NOT enabled AND manual_revision=0")
+            .bind(room).bind(&sid).bind(&identities).execute(&mut *tx).await?;
+    }
+    dirty(&mut tx, room, &sid).await?;
+    tx.commit().await?;
+    Ok(Some(sid))
 }
 
 async fn supersede(

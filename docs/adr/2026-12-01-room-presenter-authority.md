@@ -76,6 +76,29 @@ Streamer pruning retains connected streamers. Idle expired tokens are removed
 first, followed by the oldest idle entries when needed for the existing nominal
 32-entry limit. This limit never evicts a connected streamer merely to fit.
 
+Credential cleanup prunes known SQL grants under the room lock independently of
+stored room inventory and physical eviction. It targets the revoked credential's
+ID and legacy untagged publishers; a replacement created while cleanup is in
+flight keeps its own grants. SQL revocation commits with durable projection work
+before the best-effort provider update. A delayed old update cannot restore SQL
+authority, and the normal recovery worker repairs its metadata.
+
+Every SQL presenter addition checks a publisher's active, unexpired credential
+and exact room binding within the addition transaction, including first adoption,
+manual promotion, token minting and webhook recovery. The transaction takes the
+room lock and then credential row share locks in UUID order, keeping them through
+the grant write. Deactivation commits before its cleanup takes the room lock.
+A delayed join cannot restore a grant after deactivation even if its webhook
+session remains current; that effect is superseded. Invalid legacy seeds are
+omitted, while an invalid new promotion or token grant is refused.
+
+Physical eviction and SQL revocation both run even if the other fails. Either
+safety failure retains the credential cleanup receipt. An unconfigured worker
+still prunes known SQL grants but retains physical cleanup without calling the
+provider. When no presenter scope has ever been adopted, missing room inventory
+leaves legacy presenter cleanup pending; it cannot establish an empty authority
+set. Only derived projection failure can outlive a completed safety cleanup.
+
 ## Cast commands
 
 The private cast-bot `ready` message includes the SID of the room it actually

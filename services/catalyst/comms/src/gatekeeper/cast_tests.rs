@@ -2533,21 +2533,21 @@ async fn revoking_a_key_removes_the_cast_publishers_it_admitted() {
     ] {
         h.livekit.join(&scene.room, id, at);
     }
-    // These are authoritative grants, including a replacement token not yet
-    // connected. A metadata-only injection would intentionally be repaired away.
-    for identity in [&untagged, &visitor, &pending] {
+    for identity in [&untagged, &visitor] {
         crate::gatekeeper::room_metadata::edit(&h.state, &scene.room, identity, true)
             .await
             .unwrap();
     }
 
-    crate::gatekeeper::streaming::cast::evict_revoked_publishers(
-        &h.state,
-        &scene.room,
-        Some(replacement),
-    )
-    .await
-    .unwrap();
+    // Existing authority from another credential is deliberately retained here:
+    // exact cleanup must not erase unrelated facts, even if that credential is
+    // not the active one. A new manual grant would correctly refuse this ID.
+    sqlx::query("INSERT INTO social.room_presenters(room_name,room_sid,identity,enabled) SELECT room_name,room_sid,$2,true FROM social.room_metadata_projection WHERE room_name=$1")
+        .bind(&scene.room).bind(&pending).execute(&pool).await.unwrap();
+
+    crate::gatekeeper::streaming::cast::evict_revoked_publishers(&h.state, &scene.room, current)
+        .await
+        .unwrap();
     let mut connected = h.livekit.connected(&scene.room);
     connected.sort();
     let mut expected = vec![fresh.clone(), visitor.clone()];
@@ -5818,4 +5818,431 @@ async fn unknown_live_read_capability_keeps_demotion_and_successor_pending() {
             .await
             .unwrap()
     );
+}
+
+async fn seed_presenter_credential(pool: &PgPool, room: &str, id: Uuid) {
+    sqlx::query("INSERT INTO social.scene_stream_access(id,place_id,streaming_url,streaming_key,room_id,generated_by,created_at,expiration_time,active) VALUES($1,$2,'rtmp://ingress.example/live',$2,$3,$4,timezone('UTC',now()),timezone('UTC',now())+interval '1 hour',true)")
+        .bind(id).bind(format!("presenter-{id}")).bind(room).bind(address_of(KEY)).execute(pool).await.unwrap();
+}
+
+#[tokio::test]
+async fn credential_revocation_prunes_sql_with_missing_inventory_and_repairs_a_late_projection() {
+    use crate::gatekeeper::{room_metadata as metadata, streaming::cast::evict_revoked_publishers};
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let h = harness(pool.clone(), None, PermissionDecision::Allowed, None).await;
+    let room = format!("scene:preview:{}", tag());
+    let revoked = Uuid::new_v4();
+    let replacement = Uuid::new_v4();
+    let old = format!("stream:place:{revoked}:{}", Uuid::new_v4());
+    let kept = format!("stream:place:{replacement}:{}", Uuid::new_v4());
+    let moderator = wallet().to_string();
+    seed_presenter_credential(&pool, &room, revoked).await;
+    h.livekit
+        .set_metadata(&room, json!({"presenters":[old],"other":"retained"}));
+    metadata::observe(&h.state, &room, None, true)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE social.scene_stream_access SET active=false WHERE id=$1")
+        .bind(revoked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    seed_presenter_credential(&pool, &room, replacement).await;
+    metadata::edit(&h.state, &room, &kept, true).await.unwrap();
+    metadata::edit(&h.state, &room, &moderator, true)
+        .await
+        .unwrap();
+    h.livekit.join(&room, &old, 100);
+    h.livekit.join(&room, &kept, 100);
+    // Capture a real old projection request, then let inventory omit the still
+    // active room while its in-flight UpdateRoomMetadata remains delayed.
+    h.livekit.set_metadata(&room, json!({"other":"retained"}));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *h.livekit.metadata_gate.lock() = Some(gate.clone());
+    let state = h.state.clone();
+    let target = room.clone();
+    let stale = tokio::spawn(async move { metadata::project(&state, &target, None).await });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        h.livekit.metadata_started.notified(),
+    )
+    .await
+    .unwrap();
+    h.livekit.rooms.lock().remove(&room);
+    evict_revoked_publishers(&h.state, &room, revoked)
+        .await
+        .unwrap();
+    assert!(
+        !metadata::is_presenter(&pool, &room, "RM_cast", &old)
+            .await
+            .unwrap()
+    );
+    assert!(
+        metadata::is_presenter(&pool, &room, "RM_cast", &kept)
+            .await
+            .unwrap()
+    );
+    assert!(
+        metadata::is_presenter(&pool, &room, "RM_cast", &moderator)
+            .await
+            .unwrap()
+    );
+    assert_eq!(h.livekit.connected(&room), vec![kept.clone()]);
+    let pending: bool = sqlx::query_scalar(
+        "SELECT revision>applied_revision FROM social.room_metadata_projection WHERE room_name=$1",
+    )
+    .bind(&room)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        pending,
+        "derived repair is retained independently of credential cleanup"
+    );
+    gate.notify_one();
+    stale.await.unwrap().unwrap();
+    assert!(
+        h.livekit.metadata(&room)["presenters"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(old))
+    );
+    assert!(
+        !metadata::is_presenter(&pool, &room, "RM_cast", &old)
+            .await
+            .unwrap(),
+        "stale metadata cannot restore SQL authority"
+    );
+    let jobs = crate::jobs::Jobs::new()
+        .with_fleet_jobs(false)
+        .with_first_pass_now(true);
+    metadata::spawn_recovery(&h.state, &jobs);
+    tokio::time::timeout(std::time::Duration::from_secs(4), async {
+        loop {
+            let projected = h.livekit.metadata(&room);
+            let complete: bool = sqlx::query_scalar("SELECT revision=applied_revision AND claim_id IS NULL FROM social.room_metadata_projection WHERE room_name=$1")
+                .bind(&room).fetch_one(&pool).await.unwrap();
+            if complete && projected["presenters"] == json!([kept,moderator]) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+    assert_eq!(h.livekit.metadata(&room)["other"], "retained");
+    assert!(
+        jobs.shutdown(std::time::Duration::from_secs(2))
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_new_credential_grant_survives_an_older_cleanup_observation() {
+    use crate::gatekeeper::{room_metadata as metadata, streaming::cast::evict_revoked_publishers};
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let h = harness(pool.clone(), None, PermissionDecision::Allowed, None).await;
+    let room = format!("scene:preview:{}", tag());
+    let old_id = Uuid::new_v4();
+    let old = format!("stream:place:{old_id}:{}", Uuid::new_v4());
+    let new_id = Uuid::new_v4();
+    let new = format!("stream:place:{new_id}:{}", Uuid::new_v4());
+    seed_presenter_credential(&pool, &room, old_id).await;
+    h.livekit.set_metadata(&room, json!({"presenters":[old]}));
+    metadata::observe(&h.state, &room, None, true)
+        .await
+        .unwrap();
+    h.livekit.join(&room, &old, 100);
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *h.livekit.participants_gate.lock() = Some(gate.clone());
+    let state = h.state.clone();
+    let target = room.clone();
+    let cleanup =
+        tokio::spawn(async move { evict_revoked_publishers(&state, &target, old_id).await });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        h.livekit.participants_started.notified(),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE social.scene_stream_access SET active=false WHERE id=$1")
+        .bind(old_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    seed_presenter_credential(&pool, &room, new_id).await;
+    metadata::edit(&h.state, &room, &new, true).await.unwrap();
+    h.livekit.join(&room, &new, 101);
+    gate.notify_one();
+    cleanup.await.unwrap().unwrap();
+    assert!(
+        !metadata::is_presenter(&pool, &room, "RM_cast", &old)
+            .await
+            .unwrap()
+    );
+    assert!(
+        metadata::is_presenter(&pool, &room, "RM_cast", &new)
+            .await
+            .unwrap()
+    );
+    assert_eq!(h.livekit.connected(&room), vec![new.clone()]);
+    assert_eq!(h.livekit.metadata(&room)["presenters"], json!([new]));
+
+    // A failed physical kick must still close SQL authority and report failure
+    // so the durable credential cleanup retries the remaining safety work.
+    h.livekit.fail_participants.store(true, Ordering::SeqCst);
+    assert!(
+        evict_revoked_publishers(&h.state, &room, new_id)
+            .await
+            .is_err()
+    );
+    assert!(
+        !metadata::is_presenter(&pool, &room, "RM_cast", &new)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn an_unconfigured_removal_worker_prunes_known_grants_but_retains_physical_cleanup() {
+    use crate::gatekeeper::{room_metadata as metadata, streaming};
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let h = harness(pool.clone(), None, PermissionDecision::Allowed, None).await;
+    let room = format!("scene:preview:{}", tag());
+    let place = format!("removed-{}", tag());
+    let key = seed_access(&pool, &place, Some(&room), chrono::Duration::hours(1)).await;
+    let access: Uuid = sqlx::query_scalar(
+        "UPDATE social.scene_stream_access SET ingress_id=NULL WHERE streaming_key=$1 RETURNING id",
+    )
+    .bind(&key)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let publisher = format!("stream:{place}:{access}:{}", Uuid::new_v4());
+    h.livekit
+        .set_metadata(&room, json!({"presenters":[publisher]}));
+    metadata::observe(&h.state, &room, None, true)
+        .await
+        .unwrap();
+    h.livekit.join(&room, &publisher, 100);
+    let mut tx = pool.begin().await.unwrap();
+    let ended = streaming::end_removed_place(&mut tx, &place, None, chrono::Utc::now().naive_utc())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(ended, vec![access]);
+    let mut disabled = comms_state(pool.clone(), Settings::for_tests());
+    disabled.livekit.configured = false;
+    // Keep the real fixture URL so an accidental provider call would alter its
+    // physical participant or metadata and be visible below.
+    disabled.livekit.api_url = h.state.livekit.api_url.clone();
+    streaming::settle_cleanup(&Arc::new(disabled), access, &place);
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let retried: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM social.scene_stream_cleanup WHERE access_id=$1 AND attempts>0 AND claim_token IS NULL)")
+                .bind(access).fetch_one(&pool).await.unwrap();
+            if retried { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+    assert!(
+        !metadata::is_presenter(&pool, &room, "RM_cast", &publisher)
+            .await
+            .unwrap()
+    );
+    assert_eq!(h.livekit.connected(&room), vec![publisher.clone()]);
+    assert_eq!(h.livekit.metadata(&room)["presenters"], json!([publisher]));
+    let pending: bool = sqlx::query_scalar(
+        "SELECT revision>applied_revision FROM social.room_metadata_projection WHERE room_name=$1",
+    )
+    .bind(&room)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(pending);
+}
+
+#[tokio::test]
+async fn missing_inventory_cannot_complete_never_adopted_presenter_cleanup() {
+    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+        return;
+    };
+    let h = harness(pool.clone(), None, PermissionDecision::Allowed, None).await;
+    let room = format!("scene:preview:{}", tag());
+    let error = crate::gatekeeper::streaming::cast::evict_revoked_publishers(
+        &h.state,
+        &room,
+        Uuid::new_v4(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, 503);
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM social.room_metadata_projection WHERE room_name=$1)",
+    )
+    .bind(&room)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        !exists,
+        "missing inventory supplies no initial presenter scope"
+    );
+}
+
+#[tokio::test]
+async fn a_paused_publisher_join_cannot_restore_authority_after_cleanup_completes() {
+    use crate::gatekeeper::{room_metadata as metadata, streaming};
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let h = harness(pool.clone(), None, PermissionDecision::Allowed, None).await;
+    let room = format!("scene:preview:{}", tag());
+    let access = Uuid::new_v4();
+    let place = format!("presenter-{access}");
+    seed_presenter_credential(&pool, &room, access).await;
+    let identity = format!("stream:{place}:{access}:{}", Uuid::new_v4());
+    h.livekit.set_metadata(&room, json!({"presenters":[]}));
+    metadata::observe(&h.state, &room, None, true)
+        .await
+        .unwrap();
+    h.livekit.join_session(&room, &identity, 100, "PA_delayed");
+    let (receipt, attempt) = presenter_join_receipt(
+        &h.state,
+        &room,
+        &identity,
+        "PA_delayed",
+        Some("RM_cast"),
+        100,
+    )
+    .await;
+    let proof = receipt.session.unwrap();
+    let event_id = proof.event_id.clone();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *h.livekit.participants_gate.lock() = Some(gate.clone());
+    let state = h.state.clone();
+    let target = room.clone();
+    let publisher = identity.clone();
+    let joined = tokio::spawn(async move {
+        streaming::cast::on_publisher_joined(&state, &target, &publisher, None, &proof, attempt)
+            .await
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        h.livekit.participants_started.notified(),
+    )
+    .await
+    .unwrap();
+    // The publisher already passed the early active-key check. Its provider
+    // response remains paused while the real deactivation and cleanup finish.
+    let mut tx = pool.begin().await.unwrap();
+    assert_eq!(
+        streaming::end_removed_place(&mut tx, &place, None, chrono::Utc::now().naive_utc())
+            .await
+            .unwrap(),
+        vec![access]
+    );
+    tx.commit().await.unwrap();
+    streaming::drain_cleanup_for_test(&h.state, access).await;
+    let pending: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM social.scene_stream_cleanup WHERE access_id=$1)",
+    )
+    .bind(access)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        !pending,
+        "the cleanup actually completed before the old join resumes"
+    );
+    let still_current: String = sqlx::query_scalar(
+        "SELECT event_id FROM social.livekit_webhook_sessions WHERE identity_key=$1",
+    )
+    .bind(crate::gatekeeper::webhook::identity_key(&room, &identity))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        still_current, event_id,
+        "no leave event fences this delayed join"
+    );
+    gate.notify_one();
+    joined.await.unwrap().unwrap();
+    assert!(
+        !metadata::is_presenter(&pool, &room, "RM_cast", &identity)
+            .await
+            .unwrap()
+    );
+    assert_eq!(h.livekit.metadata(&room)["presenters"], json!([]));
+    let terminal: bool = sqlx::query_scalar("SELECT completed AND superseded FROM social.livekit_webhook_effects WHERE event_id=$1 AND effect='cast_join' AND attempt=$2")
+        .bind(&event_id).bind(attempt).fetch_one(&pool).await.unwrap();
+    assert!(terminal);
+    assert_eq!(
+        metadata::edit(&h.state, &room, &identity, true)
+            .await
+            .unwrap_err()
+            .code,
+        403
+    );
+    assert_eq!(
+        metadata::rewrite(&h.state, &room, None, |mut current| {
+            current.push(identity.clone());
+            current
+        })
+        .await
+        .unwrap_err()
+        .code,
+        403,
+        "the shared token-mint addition boundary refuses the same revoked credential"
+    );
+}
+
+#[tokio::test]
+async fn initial_presenter_adoption_rejects_revoked_expired_and_wrong_room_credentials() {
+    use crate::gatekeeper::room_metadata as metadata;
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let h = harness(pool.clone(), None, PermissionDecision::Allowed, None).await;
+    let room = format!("scene:preview:{}", tag());
+    let revoked = Uuid::new_v4();
+    let expired = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let valid = Uuid::new_v4();
+    seed_presenter_credential(&pool, &room, revoked).await;
+    sqlx::query("UPDATE social.scene_stream_access SET active=false WHERE id=$1")
+        .bind(revoked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    seed_presenter_credential(&pool, &room, expired).await;
+    sqlx::query("UPDATE social.scene_stream_access SET expiration_time=timezone('UTC',now())-interval '1 second' WHERE id=$1").bind(expired).execute(&pool).await.unwrap();
+    seed_presenter_credential(&pool, &format!("{room}-other"), other).await;
+    seed_presenter_credential(&pool, &room, valid).await;
+    let identities: Vec<String> = [revoked, expired, other, valid]
+        .into_iter()
+        .map(|id| format!("stream:place:{id}:{}", Uuid::new_v4()))
+        .collect();
+    let mut seeds = identities.clone();
+    seeds.insert(0, "moderator".into());
+    h.livekit.set_metadata(&room, json!({"presenters":seeds}));
+    metadata::observe(&h.state, &room, None, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        metadata::list(&pool, &room, "RM_cast").await.unwrap(),
+        vec!["moderator".to_owned(), identities.last().unwrap().clone()]
+    );
+    for denied in identities.iter().take(3) {
+        assert_eq!(
+            metadata::edit(&h.state, &room, denied, true)
+                .await
+                .unwrap_err()
+                .code,
+            403
+        );
+    }
 }

@@ -616,6 +616,40 @@ fn classify_publisher(identity: &str, room: &str) -> Publisher {
     }
 }
 
+/// Fence presenter additions against credential deactivation. The caller holds
+/// the room lock and keeps this share lock until its presenter write commits.
+/// Bulk credential locks follow UUID order, matching place-removal deactivation.
+pub(crate) async fn presenter_grants_on(
+    conn: &mut sqlx::PgConnection,
+    room: &str,
+    identities: &[String],
+) -> Result<std::collections::HashSet<String>, sqlx::Error> {
+    let mut ids = Vec::new();
+    let mut legacy = false;
+    for identity in identities {
+        match classify_publisher(identity, room) {
+            Publisher::Tagged(id) => ids.push(id),
+            Publisher::Untagged => legacy = true,
+            Publisher::Other => {}
+        }
+    }
+    let active: Vec<Uuid> = if ids.is_empty() && !legacy {
+        Vec::new()
+    } else {
+        sqlx::query_scalar("SELECT id FROM social.scene_stream_access WHERE (id=ANY($1::uuid[]) OR $3) AND room_id=$2 AND active AND COALESCE(expiration_time,created_at+interval '4 days')>timezone('UTC',now()) ORDER BY id FOR SHARE")
+            .bind(&ids).bind(room).bind(legacy).fetch_all(conn).await?
+    };
+    Ok(identities
+        .iter()
+        .filter(|identity| match classify_publisher(identity, room) {
+            Publisher::Other => true,
+            Publisher::Untagged => !active.is_empty(),
+            Publisher::Tagged(id) => active.contains(&id),
+        })
+        .cloned()
+        .collect())
+}
+
 /// The credential a publisher identity names, wherever it joins:
 /// `stream:<place>:<access>:<uuid>` or `presentation-bot:<room>:<access>:<uuid>`.
 /// `None` for any other identity, untagged ones included.
@@ -1757,46 +1791,64 @@ pub(crate) fn watcher_wallet(
 
 // ── revoking a credential ──
 
-/// The Cast publishers a revoked or replaced credential admitted, removed
-/// from the room and from its `presenters`. The streaming key mints WebRTC
-/// publishers, which deleting the RTMP ingress does not stop. Each publisher
-/// identity names the credential that minted it (`publisher_identity`), so
-/// only `keep`'s publishers stay (the credential that replaced the revoked
-/// one in this room, if any), however late they connect. Untagged
-/// publishers, minted before identities carried the credential, always go.
-/// Idempotent; the durable cleanup retries it, and `refuse_revoked_publisher`
-/// removes a revoked publisher that connects later.
+/// Remove the exact credential's publishers and untagged legacy publishers.
+/// A later replacement keeps its grants, even if it was minted after cleanup
+/// began. Physical eviction and SQL revocation are independent retry obligations;
+/// committed metadata repair can proceed after the cleanup receipt is delivered.
 pub(crate) async fn evict_revoked_publishers(
     state: &CommsState,
     room: &str,
-    keep: Option<Uuid>,
+    revoked_access: Uuid,
 ) -> Result<(), ApiError> {
-    if !state.livekit.configured {
-        return Ok(());
-    }
     let rooms = state.room_service();
     let revoked = |identity: &str| match classify_publisher(identity, room) {
         Publisher::Other => false,
         Publisher::Untagged => true,
-        Publisher::Tagged(access) => Some(access) != keep,
+        Publisher::Tagged(access) => access == revoked_access,
     };
-    let participants = match rooms.list_participants(room).await {
-        Ok(participants) => participants,
-        Err(crate::shared::livekit::RoomServiceError::NotFound) => Vec::new(),
-        Err(e) => return Err(ApiError::internal(format!("cast eviction: {e}"))),
+    let evicted = async {
+        if !state.livekit.configured {
+            return Err(ApiError::http(503, "Publisher eviction requires LiveKit"));
+        }
+        let participants = match rooms.list_participants(room).await {
+            Ok(participants) => participants,
+            Err(crate::shared::livekit::RoomServiceError::NotFound) => Vec::new(),
+            Err(e) => return Err(ApiError::internal(format!("cast eviction: {e}"))),
+        };
+        for p in participants.iter().filter(|p| revoked(&p.identity)) {
+            rooms.remove_participant(room, &p.identity).await
+                .map_err(|e| ApiError::internal(format!("cast eviction: {e}")))?;
+            tracing::info!(room, identity = %p.identity, "cast publisher of a revoked credential removed");
+        }
+        Ok(())
+    }.await;
+    let sid = match room_metadata::remove_matching(state, room, revoked).await? {
+        Some(sid) => sid,
+        None => {
+            if !state.livekit.configured {
+                return Err(ApiError::http(
+                    503,
+                    "Legacy presenter cleanup requires LiveKit",
+                ));
+            }
+            // Initial legacy adoption remains explicit. Missing inventory cannot
+            // claim that a never-adopted provider presenter list was cleaned.
+            room_metadata::observe(state, room, None, true)
+                .await?
+                .ok_or_else(|| {
+                    ApiError::http(503, "Legacy presenter cleanup remains unobserved")
+                })?;
+            room_metadata::remove_matching(state, room, revoked)
+                .await?
+                .ok_or_else(|| ApiError::http(503, "Presenter cleanup scope changed"))?
+        }
     };
-    for p in participants.iter().filter(|p| revoked(&p.identity)) {
-        rooms
-            .remove_participant(room, &p.identity)
-            .await
-            .map_err(|e| ApiError::internal(format!("cast eviction: {e}")))?;
-        tracing::info!(room, identity = %p.identity, "cast publisher of a revoked credential removed");
+    if state.livekit.configured
+        && let Err(error) = room_metadata::project(state, room, Some(&sid)).await
+    {
+        tracing::warn!(room, error = %error.message, "revoked presenter metadata retained for repair");
     }
-    room_metadata::rewrite(state, room, None, |current| {
-        current.into_iter().filter(|id| !revoked(id)).collect()
-    })
-    .await?;
-    Ok(())
+    evicted
 }
 
 /// The `participant_joined` guard: a Cast publisher whose credential is no

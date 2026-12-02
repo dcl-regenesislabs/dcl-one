@@ -210,9 +210,12 @@ export type FakeWallet = Eip1193Provider & {
   requests: { method: string; params?: unknown[] }[];
   /**
    * What the next signature/transaction request does. `lost` is for the next transaction (signatures pass it by): sent (it
-   * is in `sent`), then failing without its hash, as a wallet that disconnects after broadcasting (4900).
+   * is in `sent`), then failing without its hash, as a wallet that disconnects after broadcasting (4900). `hold` keeps the
+   * prompt open until `release()`, then answers it as `ok`: a buyer still looking at the wallet.
    */
-  next: "ok" | "reject" | "fail" | "lost";
+  next: "ok" | "reject" | "fail" | "lost" | "hold";
+  /** Answers the prompt `hold` keeps open. */
+  release(): void;
   sent: { to: string; data: Hex }[];
   emit(event: string, ...args: unknown[]): void;
 };
@@ -221,6 +224,7 @@ export type FakeWallet = Eip1193Provider & {
 export function createFakeWallet(opts: { chainId?: number; account?: string; onSend?: (tx: { to: string; data: Hex }) => Hex } = {}): FakeWallet {
   const handlers = new Map<string, Set<(...a: unknown[]) => void>>();
   let n = 0;
+  let held: (() => void) | null = null;
   const wallet: FakeWallet = {
     chainId: opts.chainId ?? CHAIN.POLYGON,
     account: opts.account ?? BOOK.buyer,
@@ -237,7 +241,12 @@ export function createFakeWallet(opts: { chainId?: number; account?: string; onS
         return null;
       }
       if (method === "eth_signTypedData_v4" || method === "eth_sendTransaction") {
-        const mode = wallet.next;
+        let mode = wallet.next;
+        if (mode === "hold") {
+          wallet.next = "ok";
+          await new Promise<void>((r) => (held = r));
+          mode = "ok";
+        }
         if (mode === "lost" && method === "eth_signTypedData_v4") return `0x${"11".repeat(64)}1b`;
         wallet.next = "ok";
         if (mode === "reject") throw Object.assign(new Error("User rejected the request."), { code: 4001 });
@@ -250,6 +259,11 @@ export function createFakeWallet(opts: { chainId?: number; account?: string; onS
         return hash;
       }
       throw Object.assign(new Error(`unsupported ${method}`), { code: 4200 });
+    },
+    release() {
+      const answer = held;
+      held = null;
+      answer?.();
     },
     on(event, handler) {
       if (!handlers.has(event)) handlers.set(event, new Set());

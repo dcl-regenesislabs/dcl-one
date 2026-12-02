@@ -6,6 +6,7 @@
 // (or the legacy alias in legacy mode). Money arrives as integer cents and leaves as whole credits:
 // a balance rounds down (model/money creditsFloor), never up.
 
+import { assertReviewLive, type ReviewToken } from "../model/review";
 import { isShopApiError, type ShopApiError } from "../api/client";
 import { type ShopClient } from "../api/shop";
 import type { CreditAuthorization, CreditBatchAuthorization, CreditLineRequest } from "../api/types";
@@ -135,8 +136,11 @@ export async function authorizeUsdCreditGroup(
   lines: CheckoutLine[],
   source: "website" | "client",
   client: ShopClient,
+  /** The buyer's confirmation these credits are for: read right before the node is asked; ended, nothing is reserved. */
+  review: ReviewToken,
   session?: SignedSession,
 ): Promise<CreditBatchAuthorization> {
+  assertReviewLive(review);
   return client.authorizations.authorizeGroup({ items: lines, source }, session ? { metadata: session } : undefined);
 }
 
@@ -157,7 +161,10 @@ export async function authorizeUsdCredit(
     source?: "website" | "client";
   } = {},
   client: ShopClient,
+  /** The buyer's confirmation this credit is for: read right before the node is asked; ended, nothing is reserved. */
+  review: ReviewToken,
 ): Promise<CreditAuthorization> {
+  assertReviewLive(review);
   const signed = opts.session ? { metadata: opts.session } : undefined;
   return client.authorizations.authorize({
     usdPriceCents,

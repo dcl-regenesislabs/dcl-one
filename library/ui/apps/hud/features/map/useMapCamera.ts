@@ -36,7 +36,7 @@ export interface MapCamera {
   viewportRef: (el: HTMLDivElement | null) => void
   /** What the satellite detail layer must cover, as an external store: it changes when the view
    *  leaves the rectangle last reported or crosses into another detail level, not on every frame. */
-  detail: { subscribe: (listener: () => void) => () => void; getSnapshot: () => DetailView }
+  detail: { subscribe: (listener: () => void) => () => void; getSnapshot: () => DetailView | null }
   level: number
   /** The map-unit rectangle in view, refreshed when it moves by a meaningful amount. */
   visible: { xMin: number; yMin: number; xMax: number; yMax: number }
@@ -82,7 +82,8 @@ export function useMapCamera(): MapCamera {
   const velocity = useRef({ x: 0, y: 0 })
   // client px per layout px (the page sits in a scaled overlay), refreshed when the viewport resizes
   const pageScale = useRef(1)
-  const detailView = useRef<DetailView>({ rect: { xMin: 0, yMin: 0, xMax: 0, yMax: 0 }, pxPerParcel: 0 })
+  // null until the camera first measures its view, so the layer asks for no tile before then
+  const detailView = useRef<DetailView | null>(null)
   const detailListeners = useRef(new Set<() => void>())
   const detail = useMemo(
     () => ({
@@ -92,7 +93,7 @@ export function useMapCamera(): MapCamera {
           detailListeners.current.delete(listener)
         }
       },
-      getSnapshot: (): DetailView => detailView.current
+      getSnapshot: (): DetailView | null => detailView.current
     }),
     []
   )
@@ -121,7 +122,7 @@ export function useMapCamera(): MapCamera {
     const exact = { xMin: (v.x - halfWUnits) / PARCEL_UNITS, xMax: (v.x + halfWUnits) / PARCEL_UNITS, yMin: (v.y - v.ortho) / PARCEL_UNITS, yMax: (v.y + v.ortho) / PARCEL_UNITS }
     const pxPerParcel = PARCEL_UNITS * k * pageScale.current * (typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1)
     const reported = detailView.current
-    if (!rectContains(reported.rect, exact) || levelFor(pxPerParcel) !== levelFor(reported.pxPerParcel)) {
+    if (reported == null || !rectContains(reported.rect, exact) || levelFor(pxPerParcel) !== levelFor(reported.pxPerParcel)) {
       detailView.current = { rect: growRect(exact, DETAIL_MARGIN), pxPerParcel }
       for (const listener of [...detailListeners.current]) listener()
     }

@@ -35,7 +35,8 @@ import { requireContracts } from "../chain/contracts";
 import { checkoutLineFor, purchaseTargetFor, toUnits, tradeManaPrice, type ResolvedLine } from "./cart";
 import { buyManyWithCredits, CallNotKeptError, groupPurchases, type AnyPurchase, type BuiltUseCredits } from "./credits";
 import { buyManyGasless, isSettlementPending, waitForSettlement } from "./gasless";
-import { acceptPayingMana, manaSpenderFor, mintPayingMana, purchaseFor, splitTerms, type MintToBuy } from "./mana";
+import { acceptPayingMana, manaSpenderFor, mintPayingMana, purchaseFor, SaleCancelledError, splitTerms, type MintToBuy } from "./mana";
+import { ReviewEndedError } from "@shop/model/review";
 import type { RailContext } from "./rail";
 import { createSpendGuard, type SpendGuard } from "@shop/checkout/purchase/spend-guard";
 import { isMetaTxPending, isMetaTxReverted } from "./tx-confirm";
@@ -153,6 +154,8 @@ async function accountKind(ctx: RailContext, chainId: number): Promise<"eoa" | "
 
 function failureFor(e: unknown, kind?: GroupFailure["kind"]): GroupFailure {
   if (kind) return { kind, message: friendlyError(e, FALLBACK, { sale: true }) };
+  // The purchase stopped being its caller's (`RailContext.review` ended) before anything of it was sent.
+  if (e instanceof ReviewEndedError) return { kind: "refused", message: e.message };
   if (isRejection(e) || isSignatureDeclined(e)) return { kind: "rejected", message: friendlyError(e, FALLBACK) };
   if (isShopApiError(e)) return { kind: "refused", message: friendlyError(e, FALLBACK, { sale: true }) };
   return { kind: "error", message: friendlyError(e, FALLBACK, { sale: true }) };
@@ -193,11 +196,17 @@ async function runCreditsGroup(deps: CheckoutDeps, group: CartGroup, lines: Reso
     dispatchSafe(store, keyId, { type: "failed", failure });
     return { status: "failed", failure, released: [] };
   }
+  // Still its caller's purchase (`RailContext.review`: the listing the buyer reviewed): else no credit is asked for.
+  if (!ctx.review.live()) {
+    const failure = failureFor(new SaleCancelledError());
+    dispatchSafe(store, keyId, { type: "failed", failure });
+    return { status: "failed", failure, released: [] };
+  }
   let auth: CreditBatchAuthorization;
   try {
     auth = split
-      ? await authorizeUsdCreditGroup([{ ...checkoutLineFor(units[0]!), creditsCents: split.creditsCents }], "website", ctx.client, split.session)
-      : await authorizeUsdCreditGroup(units.map(checkoutLineFor), "website", ctx.client);
+      ? await authorizeUsdCreditGroup([{ ...checkoutLineFor(units[0]!), creditsCents: split.creditsCents }], "website", ctx.client, ctx.review, split.session)
+      : await authorizeUsdCreditGroup(units.map(checkoutLineFor), "website", ctx.client, ctx.review);
   } catch (e) {
     const short = insufficientCredits(e);
     const message = short
@@ -243,8 +252,11 @@ async function runCreditsGroup(deps: CheckoutDeps, group: CartGroup, lines: Reso
 
   let handedOff = false;
   let txHash: Hex | null = null;
+  // The hand-off: after the relayed signature and before the relay is called, or right before the wallet is asked to send.
+  // A purchase no longer its caller's by then (the wallet's wait included) sends nothing, and its credit goes back.
   const handoff = () => {
     if (handedOff) return;
+    if (!ctx.review.live()) throw new SaleCancelledError();
     handedOff = true;
     guard.submitStarted(creditId);
     dispatchSafe(store, keyId, { type: "submit" });
@@ -326,6 +338,8 @@ async function runCreditsGroup(deps: CheckoutDeps, group: CartGroup, lines: Reso
         onBuilt,
         ...(kept && deps.onCreditsEnvelope ? { onDispatch: keepEnvelope } : {}),
         onHandoff: () => {
+          // Checked before the wallet counts as handed the call: one refused here was never passed on.
+          if (!ctx.review.live()) throw new SaleCancelledError();
           walletHandedOff = true;
           handoff();
         },
@@ -337,9 +351,10 @@ async function runCreditsGroup(deps: CheckoutDeps, group: CartGroup, lines: Reso
     return { status: "confirmed", txHash };
   } catch (e) {
     guard.submitFinished(creditId);
-    // Stopped before anything went: the caller couldn't keep the call or its bytes (refused), or what the account is couldn't
-    // be read (an error, which trying again reads anew). Nothing was sent, and the credit goes back.
-    if ((e instanceof CallNotKeptError || e instanceof AccountUnreadError) && txHash === null) {
+    // Stopped before anything went: the caller couldn't keep the call or its bytes (refused), what the account is couldn't
+    // be read (an error, which trying again reads anew), or the purchase stopped being its caller's. Nothing was sent, and
+    // the credit goes back.
+    if ((e instanceof CallNotKeptError || e instanceof AccountUnreadError || e instanceof ReviewEndedError) && txHash === null) {
       const failure: GroupFailure = { kind: e instanceof AccountUnreadError ? "error" : "refused", message: e.message };
       dispatchSafe(store, keyId, { type: "failed", failure });
       return { status: "failed", failure, released: await release(deps, [creditId]) };
@@ -408,6 +423,8 @@ async function runManaGroup(deps: CheckoutDeps, group: CartGroup, lines: Resolve
       if (!authorized) pending.push({ auth, requiredWei });
     }
     for (const [i, { auth, requiredWei }] of pending.entries()) {
+      // Each approval starts only while the purchase is still its caller's: the one before may have waited on the wallet.
+      if (!ctx.review.live()) throw new SaleCancelledError();
       if (needsApprovalStep(ctx.walletKind, false)) {
         const granted = deps.requestApproval ? await deps.requestApproval({ auth, index: i + 1, total: pending.length, requiredWei, keyId }) : false;
         if (!granted) {
@@ -416,9 +433,12 @@ async function runManaGroup(deps: CheckoutDeps, group: CartGroup, lines: Resolve
           return { status: "failed", failure, released: [] };
         }
       } else {
-        await ensureAuthorization({ auth, provider: ctx.provider, account: ctx.buyer, walletKind: ctx.walletKind, reader: ctx.reader, relayerUrl: ctx.relayerUrl, fetchImpl: ctx.fetchImpl, requiredWei });
+        // A managed wallet signs it without a step of ours: the review is read before the signature and once it is back.
+        await ensureAuthorization({ auth, provider: ctx.provider, account: ctx.buyer, walletKind: ctx.walletKind, reader: ctx.reader, relayerUrl: ctx.relayerUrl, fetchImpl: ctx.fetchImpl, requiredWei, review: ctx.review });
       }
     }
+    // The approvals waited on the wallet: a purchase no longer its caller's by now sends nothing.
+    if (!ctx.review.live()) throw new SaleCancelledError();
   } catch (e) {
     const failure = failureFor(e);
     dispatchSafe(store, keyId, { type: "failed", failure });

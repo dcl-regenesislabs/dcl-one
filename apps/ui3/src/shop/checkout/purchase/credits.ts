@@ -158,6 +158,7 @@ export async function sendUseCredits(
     from: ctx.buyer,
     to: opts.manager.address,
     data: opts.data,
+    review: ctx.review,
     onHandoff: opts.onHandoff,
     onBroadcast: opts.onBroadcast,
     wait: ctx.wait,

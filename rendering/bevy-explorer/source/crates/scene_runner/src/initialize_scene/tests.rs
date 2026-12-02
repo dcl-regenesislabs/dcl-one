@@ -27,6 +27,7 @@ fn lifecycle_world() -> World {
 fn setup_lifecycle(world: &mut World) {
     world.init_resource::<PortableScenes>();
     world.init_resource::<LiveScenes>();
+    world.init_resource::<RequiredScenes>();
     world.init_resource::<Events<LoadSceneEvent>>();
     world.init_resource::<CurrentImposterScene>();
     world.init_resource::<PreviewMode>();
@@ -378,6 +379,10 @@ fn loading_current_scene_defers_other_scenes() {
 
     assert!(world.resource::<CurrentSceneLoading>().0);
     assert!(spawned_hashes(&world).is_empty());
+    // the deferred neighbour is still one the lifecycle loads around the player
+    let required = world.resource::<RequiredScenes>();
+    assert_eq!(required.around, Some(IVec2::ZERO));
+    assert!(required.hashes.contains("neighbour"));
 }
 
 #[test]
@@ -399,6 +404,7 @@ fn a_smart_wearable_loads_from_its_content_file_while_the_current_scene_loads() 
                 name: "wearable".to_owned(),
                 location: location.clone(),
             },
+            realm_name: None,
         },
     );
 
@@ -441,6 +447,10 @@ fn scene_ban_unloads_only_the_matching_scene_until_admitted() {
     assert!(world.get_entity(current).is_err());
     assert!(!world.resource::<CurrentSceneLoading>().0);
     assert_eq!(spawned_hashes(&world), vec!["neighbour"]);
+    // the banned scene is not one the lifecycle loads
+    let required = &world.resource::<RequiredScenes>().hashes;
+    assert!(!required.contains("current"));
+    assert!(required.contains("neighbour"));
 
     world.run_system_once(process_scene_lifecycle).unwrap();
     assert!(!world
@@ -1686,4 +1696,38 @@ fn the_scene_list_does_not_overwrite_a_parcel_resolved_before_it() {
     assert_eq!(pointer(&app, IVec2::ZERO), Some(newer.clone()));
     assert_eq!(pointer(&app, IVec2::new(0, 1)), Some(newer));
     assert_eq!(pointer(&app, IVec2::X), Some(PointerResult::Nothing));
+}
+
+#[test]
+fn a_system_scene_keeps_its_storage_by_realm_and_other_scenes_keep_theirs() {
+    let source = |pid: &str, super_user: bool, realm: Option<&str>| PortableSource {
+        realm_name: realm.map(str::to_owned),
+        ..PortableSource::new(pid.to_owned(), None, None, super_user)
+    };
+    let root = |source: &PortableSource| storage_root(Some(source), || unreachable!());
+
+    let bridge = root(&source("urn:one", true, Some("BevyExplorerUI")));
+    assert_eq!(bridge, "system-scene.BevyExplorerUI");
+    assert_eq!(
+        bridge,
+        root(&source("urn:two", true, Some("BevyExplorerUI")))
+    );
+    assert_eq!(
+        root(&source("urn:one", true, Some("tortilla.dcl.eth"))),
+        "system-scene.tortilla.dcl.eth"
+    );
+    assert_eq!(
+        root(&source("urn:one", true, Some("ui/next"))),
+        "system-scene.ui%2Fnext"
+    );
+    assert_eq!(root(&source("urn:one", true, None)), "urn:one");
+    assert_eq!(root(&source("urn:one", true, Some(""))), "urn:one");
+    assert_eq!(
+        root(&source("urn:one", false, Some("BevyExplorerUI"))),
+        "urn:one"
+    );
+    assert_eq!(
+        storage_root(None, || "https://realm/about:1:2".to_owned()),
+        "https://realm/about:1:2"
+    );
 }

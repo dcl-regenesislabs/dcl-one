@@ -30,12 +30,12 @@ export function RemoveListing({ token }: { token: TokenRecord }) {
   const tradeId = token.listing?.tradeId ?? null;
 
   const cancel = (mode: CancelMode) =>
-    write.run(mode === "direct" ? "Confirm the cancellation in your wallet (you pay the gas)…" : "Confirm in your wallet (no gas needed)…", "Removed from sale.", async () => {
+    write.run(mode === "direct" ? "Confirm the cancellation in your wallet (you pay the gas)…" : "Confirm in your wallet (no gas needed)…", "Removed from sale.", async (_progress, review) => {
       let hash: string;
       if (tradeId) {
         const trade = await fetchTrade(tradeId);
         try {
-          hash = await cancelTrade({ provider: provider!, trade, mode });
+          hash = await cancelTrade({ provider: provider!, review, trade, mode });
         } catch (e) {
           if (e instanceof GaslessCancelFailedError) setGaslessFailed(true);
           throw e;
@@ -44,7 +44,7 @@ export function RemoveListing({ token }: { token: TokenRecord }) {
       } else {
         const [order] = await fetchLegacyOrders({ contractAddress: token.contractAddress, tokenId: token.tokenId, owner: token.owner });
         if (!order) throw new Error("This listing is already gone.");
-        hash = await cancelLegacyOrder({ provider: provider!, order });
+        hash = await cancelLegacyOrder({ provider: provider!, review, order });
       }
       patchManageCaches(qc, { address: account ?? undefined, contractAddress: token.contractAddress, tokenId: token.tokenId }, { kind: "removed" });
       await qc.invalidateQueries({ queryKey: ["token", token.contractAddress, token.tokenId] });

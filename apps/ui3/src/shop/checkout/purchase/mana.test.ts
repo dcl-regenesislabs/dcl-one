@@ -2,6 +2,7 @@
 // full as before; the CreditsManager a credits + MANA split pays through is approved exactly the gap, or nothing when its
 // allowance already covers it; and the split encodes the credit's value and the gap apart.
 
+import { reviewAttempt } from "@shop/model/review";
 import { decodeFunctionData, maxUint256, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
 
@@ -38,6 +39,7 @@ function rail() {
     reader: chain,
     client: shop.client,
     walletKind: "web3",
+    review: reviewAttempt(),
     relayerUrl: "https://node.test/transactions-api/v1",
     fetchImpl: relay.fetchImpl,
     // One browser's Web Locks: an exact grant runs under its own.
@@ -130,7 +132,7 @@ describe("a split's dispatch, and the bytes it leaves as", () => {
   });
 
   it("a purchase no longer its caller's once its allowance is in place (its terms changed, say) is neither kept, signed nor sent", async () => {
-    const { relay, seen, outcome, asked } = await split({ live: () => false });
+    const { relay, seen, outcome, asked } = await split({ review: { live: () => false } });
     expect(outcome).toBeInstanceOf(SaleCancelledError);
     expect(seen.order).toEqual([]);
     expect(asked("eth_signTypedData_v4") + asked("eth_sendTransaction")).toBe(0);
@@ -138,17 +140,18 @@ describe("a split's dispatch, and the bytes it leaves as", () => {
   });
 
   it("a purchase gone while its sale's signature is asked sends nothing: relayed, signed but never posted; from the wallet, never handed over", async () => {
-    // Still the caller's once its allowance is in place; gone by the time its sale would leave.
+    // Still the caller's once its allowance is in place and when the wallet is asked; gone by the time its sale would leave.
+    // Read twice before the prompt (after the allowance, and by the send itself), then again once the wallet answers.
     const liveOnce = () => {
       let calls = 0;
-      return () => calls++ === 0;
+      return () => calls++ < 2;
     };
-    const relayed = await split({ live: liveOnce() });
+    const relayed = await split({ review: { live: liveOnce() } });
     expect(relayed.outcome).toBeInstanceOf(SaleCancelledError);
     expect(relayed.seen.order).toEqual(["dispatch"]);
     expect(relayed.asked("eth_signTypedData_v4")).toBe(1);
     expect(relayed.relay.posts).toHaveLength(0);
-    const direct = await split({ gasless: false, live: liveOnce() });
+    const direct = await split({ gasless: false, review: { live: liveOnce() } });
     expect(direct.outcome).toBeInstanceOf(SaleCancelledError);
     expect(direct.asked("eth_sendTransaction")).toBe(0);
   });

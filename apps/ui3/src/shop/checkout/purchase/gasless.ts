@@ -103,6 +103,7 @@ export async function sendUseCreditsGasless(
     functionData: encodeUseCredits(opts.args),
     relayerUrl: ctx.relayerUrl,
     fetchImpl: ctx.fetchImpl,
+    review: ctx.review,
     onSigned: opts.onSigned,
     onSignedCall: opts.onSignedCall,
   });
@@ -162,6 +163,7 @@ export async function buyManyGasless(
       functionData: built.data,
       relayerUrl: ctx.relayerUrl,
       fetchImpl: ctx.fetchImpl,
+      review: ctx.review,
       minNonce: seen,
       onSigned: opts.onSigned,
       onSignedCall: opts.onSignedCall,

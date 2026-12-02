@@ -17,8 +17,8 @@ Normative standards for tests of UI code in every current and future app under `
 ## Tooling
 
 - **Decision:** tests run on Vitest, and components are tested with Testing Library in jsdom. Do not add Jest, Enzyme or `redux-saga-test-plan`.
-- `apps/ui3/vitest.config.ts` and `rendering/bevy-explorer/source/react-web/vitest.config.ts` set jsdom for the whole app they configure. `apps/sites` runs Vitest in node by default and opts into jsdom per test file with the `@vitest-environment jsdom` comment.
-- Current: `apps/ui3` configures its runner in `apps/ui3/vitest.config.ts` (setup `src/test/setup.ts`, and `src/play/test/setup.ts` for `/play`); `react-web` has its own config and setup. `apps/sites` merges its own config over the Vite config (`apps/sites/vitest.config.ts`). End-to-end route tests for Sites run through `apps/sites/vitest.e2e.config.ts` (`pnpm test:e2e`).
+- `apps/ui3/vitest.config.ts`, `apps/bevy-explorer/src/play/vitest.config.ts` and `rendering/bevy-explorer/source/react-web/vitest.config.ts` set jsdom for the whole package they configure. `apps/sites` runs Vitest in node by default and opts into jsdom per test file with the `@vitest-environment jsdom` comment.
+- Current: `apps/ui3` configures its runner in `apps/ui3/vitest.config.ts` (setup `src/test/setup.ts`); the Sites `/play` host in `apps/bevy-explorer/src/play/vitest.config.ts` (setup `test/setup.ts`, with its `play` and `play-shared` projects); `react-web` has its own config and setup. `apps/sites` merges its own config over the Vite config (`apps/sites/vitest.config.ts`). End-to-end route tests for Sites run through `apps/sites/vitest.e2e.config.ts` (`pnpm test:e2e`).
 - Mock with `vi.fn`, `vi.spyOn` and `vi.stubGlobal`, and restore in `afterEach`.
 
 ## Layout and naming

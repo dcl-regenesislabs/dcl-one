@@ -48,9 +48,12 @@ impl TrialBuyers {
     }
 }
 
-/// Under a trial the revoker and the relay never sign with one key: two direct signers, each with
-/// its own send lock, would race for one `pending` nonce. Compared by the address each key derives
-/// (as text when one doesn't parse); never echoed.
+/// Under a trial the revoker and the relay never sign with one key. The relayer nonce lock
+/// (`DirectSigner::with_nonce_lock`) would serialize their sends, but each reads `pending` from
+/// its own endpoint (the usage index's RPC and `RPC_ENDPOINT_POLYGON`), which need not agree on a
+/// transaction the other just sent, and a revocation stuck at a low fee would hold up every relayed
+/// transaction behind its nonce. Compared by the address each key derives (as text when one
+/// doesn't parse); never echoed.
 pub fn refuse_a_shared_key(revoker: Option<&str>, relayer: Option<&str>) -> anyhow::Result<()> {
     let (Some(revoker), Some(relayer)) = (revoker, relayer) else {
         return Ok(());

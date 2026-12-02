@@ -61,8 +61,8 @@ function AcceptConfirm({ token, bid, onDone, onBack }: { token: TokenRecord; bid
         }
         onCancel={onBack}
         onConfirm={() =>
-          void write.run("Confirm in your wallet…", "Bid accepted. The MANA is on its way to your wallet.", async (progress) => {
-            const hash = await acceptBid({ provider: provider!, bid, onSubmitted: () => progress("Waiting for the network to confirm…") });
+          void write.run("Confirm in your wallet…", "Bid accepted. The MANA is on its way to your wallet.", async (progress, review) => {
+            const hash = await acceptBid({ provider: provider!, review, bid, onSubmitted: () => progress("Waiting for the network to confirm…") });
             patchManageCaches(qc, { address: account ?? undefined, contractAddress: token.contractAddress, tokenId: token.tokenId }, { kind: "gone" });
             await qc.invalidateQueries({ queryKey: ["bids-by-asset"] });
             await qc.invalidateQueries({ queryKey: ["token", token.contractAddress, token.tokenId] });
@@ -128,8 +128,8 @@ function BidRow({ bid, canAccept, isMine, onAccept }: { bid: Bid; canAccept: boo
                   className="shop-ta-btn--small"
                   disabled={!provider || write.busy || write.state.kind === "done"}
                   onClick={() =>
-                    void write.run("Cancelling your bid…", "Bid cancelled.", async () => {
-                      const hash = await cancelBid({ provider: provider!, bid });
+                    void write.run("Cancelling your bid…", "Bid cancelled.", async (_progress, review) => {
+                      const hash = await cancelBid({ provider: provider!, review, bid });
                       await qc.invalidateQueries({ queryKey: ["bids-by-asset"] });
                       return hash;
                     })

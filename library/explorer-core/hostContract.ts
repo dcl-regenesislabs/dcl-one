@@ -54,14 +54,14 @@ export interface EngineLaunch {
   pageSwitches?(): void
 }
 
-/** A place to tip: a Genesis City parcel (any of the place's), or a World by its name. */
-export type DonatePlace = { parcel: { x: number; y: number } } | { world: string }
+/** A place to tip: a Genesis City parcel (any of the place's), or a World by its name, with the parcel of the scene when one is known. */
+export type DonatePlace = { parcel: { x: number; y: number } } | { world: string; parcel?: { x: number; y: number } }
 
 /** Tipping a place's creator in MANA, where the host's page holds a wallet that can sign (Sites /play). */
 export interface HostDonations {
   /** Whether this session may tip here at all (the feature on, a web3 wallet sign-in); false on any failure. */
   available(): Promise<boolean>
-  /** Whether `place` has a creator to tip; false on any failure. */
+  /** Whether `place`'s scene names a creator to tip, other than the player; false on any failure. */
   tippable(place: DonatePlace): Promise<boolean>
   /** Opens the host's Donate panel for `place`; the host resolves the creator and takes the amount itself. */
   open(place: DonatePlace, input?: 'pointer' | 'keyboard'): Promise<void>

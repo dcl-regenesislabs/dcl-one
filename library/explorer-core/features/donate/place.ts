@@ -1,6 +1,6 @@
-// The place Donate names for where the player stands, from the engine's `sceneInfo`: a Genesis City parcel (the
-// places service finds the place covering it), or a World by its name. A preview, a local realm or no scene
-// gives none, so Donate doesn't show there.
+// The place Donate names for where the player stands, from the engine's `sceneInfo`: a Genesis City parcel, or a
+// World by its name and the parcel stood on (a World can hold several scenes). The host finds the scene there and
+// the creator it names. A preview, a local realm or no scene gives none, so Donate doesn't show there.
 import type { DonatePlace } from '../../hostContract'
 import { parseParcel } from '../map/mapCoords'
 
@@ -11,10 +11,14 @@ export function donatePlaceOf(info: { parcel?: { x: number; y: number }; realm?:
   if (info.preview) return null
   if (info.genesis) return info.parcel ? { parcel: { x: info.parcel.x, y: info.parcel.y } } : null
   const world = info.realm?.match(WORLD)?.[1]
-  return world ? { world: world.toLowerCase() } : null
+  if (!world) return null
+  return { world: world.toLowerCase(), ...(info.parcel ? { parcel: { x: info.parcel.x, y: info.parcel.y } } : {}) }
 }
 
-/** The place Donate names for a place picked on the map: a World by its name, any other by the parcel it is based at. */
+/**
+ * The place Donate names for a place picked on the map: a World by its name alone (the listing names no scene of
+ * it), any other by the parcel it is based at.
+ */
 export function donatePlaceOfListing(place: { world_name?: string | null; base_position?: string | null }): DonatePlace | null {
   if (place.world_name) return { world: place.world_name.toLowerCase() }
   const base = parseParcel(place.base_position)

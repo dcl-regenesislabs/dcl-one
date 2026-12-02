@@ -32,7 +32,7 @@ jobs:
         with:
           token: ${{ steps.app.outputs.token }}
           lfs: true
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - uses: ./.github/actions/install-nix
       - name: Move the nixpkgs pin to the nixos-unstable tip
         id: update
         run: python3 tooling/nixpkgs-update.py

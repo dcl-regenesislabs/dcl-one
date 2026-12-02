@@ -1093,7 +1093,7 @@ async fn sales_accounting_keeps_unallocated_evidence_out_of_public_totals() {
     assert_eq!(counts, (7, 0, 9, 0, 0, 0));
     sqlx::query(
         "INSERT INTO shop.mirror_state(mirror,network,source_url,last_complete_pass_at)
-        VALUES('items','ethereum','test',timezone('UTC',now()))",
+        VALUES('items','ethereum','test',timezone('UTC',now())),('collections','ethereum','test',timezone('UTC',now()))",
     )
     .execute(&db.pool)
     .await
@@ -1159,6 +1159,37 @@ async fn sales_accounting_keeps_unallocated_evidence_out_of_public_totals() {
     assert_eq!(code, StatusCode::OK, "{proceeds}");
     assert_eq!(proceeds["total"], 1);
     assert_eq!(proceeds["data"][0]["netWei"], "25");
+    // A v4 publication recorded the raw caller as the first seller. The
+    // upgrade refolds this day even though the input cursors did not advance.
+    sqlx::query("UPDATE shop.sale_first_purchase SET seller=$1 WHERE seller=$2")
+        .bind(ALICE)
+        .bind(DAVE)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let old = sqlx::query_scalar::<_, uuid::Uuid>(
+        "UPDATE shop.sale_publication SET input_version=4
+        WHERE network='ethereum' RETURNING generation",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    crate::market::sale_fold::pass(&db.pool, &rpc, net)
+        .await
+        .unwrap();
+    let firsts: Vec<String> = sqlx::query_scalar("SELECT seller FROM shop.sale_first_purchase")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(firsts, [DAVE]);
+    let (version, generation): (i32, uuid::Uuid) = sqlx::query_as(
+        "SELECT input_version,generation FROM shop.sale_publication WHERE network='ethereum'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(version, crate::market::sale_fold::PUBLICATION_VERSION);
+    assert_ne!(generation, old);
     db.drop().await;
 }
 
@@ -2717,7 +2748,7 @@ async fn forward_sales_commit_lands_between_resumable_bid_pages() {
         .await
         .unwrap();
     assert!(
-        chain_walk::mark_folded(pool, &ix, &successor, tip + 1, chrono::Utc::now())
+        chain_walk::mark_folded(pool, &ix, &successor, tip + 1)
             .await
             .unwrap()
     );

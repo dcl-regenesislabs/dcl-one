@@ -43,14 +43,16 @@ function defaultStorage(): CartStorage | null {
 
 /** A cart on this page's storage, events and locks; a test passes its own. */
 export function createInWorldCart(
-  opts: { storage?: () => CartStorage | null; now?: () => number; watch?: StorageWatch; lock?: CartLock; newId?: () => string } = {}
+  opts: { storage?: () => CartStorage | null; now?: () => number; watch?: StorageWatch; lock?: CartLock; newId?: () => string; crossTab?: () => boolean } = {}
 ): InWorldCart {
   return createCart({
     storage: opts.storage ?? defaultStorage,
     watch: opts.watch ?? windowStorageEvents,
     lock: opts.lock ?? cartLock(),
     newId: opts.newId ?? (() => crypto.randomUUID()),
-    now: opts.now
+    now: opts.now,
+    // The default lock holds across the origin's tabs exactly when Web Locks are there; a test's own lock says so itself.
+    crossTab: opts.crossTab ?? (opts.lock ? () => false : () => typeof navigator !== 'undefined' && navigator.locks != null)
   })
 }
 

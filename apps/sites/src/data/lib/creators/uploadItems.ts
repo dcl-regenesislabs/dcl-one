@@ -4,9 +4,11 @@
 import {
   ALREADY_PUBLISHED_STATUS,
   BuilderServerError,
+  boundRefusal,
   COLLECTION_LOCKED_STATUS,
   fetchContentSize,
-  saveItem
+  saveItem,
+  type BoundRefusal
 } from './builder'
 import { ItemFileError, THUMBNAIL_PATH } from './itemFiles'
 import {
@@ -38,6 +40,8 @@ export type UploadResult = {
   savedDraftIds: string[]
   failedDraftIds: string[]
   failureReason: UploadFailureReason | null
+  /** The node's own words for the failure `failureReason` names, when it refused at one of its bounds. */
+  refusal: BoundRefusal | null
 }
 
 /** Drafts whose linked URN an earlier draft of the batch already takes: uploading both would overwrite or fail one. */
@@ -151,7 +155,8 @@ async function checkOperationSize(operation: UploadOperation, measure: MeasureDe
 
 /**
  * Uploads the operations sequentially. A locked/published collection aborts the rest (retrying
- * can never succeed); any other failure moves on to the next operation.
+ * can never succeed); any other failure moves on to the next operation. The reason and the
+ * refusal reported are the one failure shown, so its words never describe another operation's.
  */
 export async function executeUpload(
   address: string,
@@ -161,6 +166,7 @@ export async function executeUpload(
   const savedDraftIds: string[] = []
   const failedDraftIds: string[] = []
   let failureReason: UploadFailureReason | null = null
+  let refusal: BoundRefusal | null = null
 
   for (let i = 0; i < operations.length; i++) {
     const operation = operations[i]
@@ -170,7 +176,12 @@ export async function executeUpload(
       savedDraftIds.push(...operation.draftIds)
     } catch (error) {
       const reason = toFailureReason(error)
-      failureReason = failureReason === null || reason !== 'generic' ? reason : failureReason
+      const bound = boundRefusal(error)
+      const shown = failureReason === null || reason !== 'generic' || (bound !== null && refusal === null)
+      if (shown) {
+        failureReason = reason
+        refusal = bound
+      }
       failedDraftIds.push(...operation.draftIds)
       if (ABORTING_REASONS.includes(reason)) {
         for (const remaining of operations.slice(i + 1)) {
@@ -181,5 +192,5 @@ export async function executeUpload(
     }
   }
 
-  return { savedDraftIds, failedDraftIds, failureReason }
+  return { savedDraftIds, failedDraftIds, failureReason, refusal }
 }

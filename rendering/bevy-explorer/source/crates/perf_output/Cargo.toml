@@ -1,6 +1,9 @@
 # A crate of its own for a build reason: its end-to-end test (tests/run.rs) installs a process-wide
 # logger and panic hook, and it needs only `bevy` (with the `wgpu` it renders with) and `common`, so
-# it builds and runs without linking V8, CEF or ffmpeg. The app is its only consumer.
+# it builds and runs without linking V8, CEF or ffmpeg. The app consumes it, and so does `console`,
+# whose client log ring (`/scene_logs --client`) reads events with its `Fields` and scrubs them with
+# its `scrub::credentials`: so the avatar preview and the browser relay wake job, which build
+# `console`, build it too.
 [package]
 name = "perf_output"
 version = "0.1.0"

@@ -209,43 +209,56 @@ export function useInfiniteShopQuery<T, M = undefined>(
 ): InfiniteResult<T, M> {
   const first = useShopQuery<Page<T> & { meta?: M }>(key, (signal) => fetchPage(0, signal), { enabled, staleMs, keepPrevious: true });
   const id = key && enabled ? keyOf(key) : null;
-  const [more, setMore] = useState<{ id: string | null; pages: T[][]; loading: boolean; failed: boolean }>({
+  // The later pages belong to the first page they extend: a new first page (another key, or a fresh read of this one)
+  // drops them. Derived during render rather than reset by an effect, so a page asked for between the first page's
+  // commit and that effect is not cancelled.
+  const base = first.isPlaceholder ? undefined : first.data;
+  const [more, setMore] = useState<{ id: string | null; base: unknown; pages: T[][]; loading: boolean; failed: boolean }>({
     id,
+    base,
     pages: [],
     loading: false,
     failed: false,
   });
   const fetchRef = useRef(fetchPage);
   fetchRef.current = fetchPage;
-  const pending = useRef<AbortController | null>(null);
+  const pending = useRef<{ controller: AbortController; id: string; base: unknown } | null>(null);
 
   useEffect(() => {
-    pending.current?.abort();
-    setMore({ id, pages: [], loading: false, failed: false });
-  }, [id, first.data]);
+    const p = pending.current;
+    if (p && (p.id !== id || p.base !== base)) {
+      p.controller.abort();
+      pending.current = null;
+    }
+  }, [id, base]);
+  useEffect(() => () => pending.current?.controller.abort(), []);
 
+  const current = more.id === id && more.base === base;
   const firstItems = first.isPlaceholder ? [] : (first.data?.items ?? []);
-  const extra = more.id === id ? more.pages.flat() : [];
+  const extra = current ? more.pages.flat() : [];
   const items = useMemo(() => [...firstItems, ...extra], [firstItems, extra]);
   const total = first.data?.total ?? 0;
-  const hasNextPage = !first.isLoading && !first.error && items.length < total && (more.pages.at(-1)?.length ?? 1) > 0;
+  const loading = current && more.loading;
+  const failed = current && more.failed;
+  const hasNextPage = !first.isLoading && !first.error && items.length < total && ((current ? more.pages.at(-1)?.length : undefined) ?? 1) > 0;
 
   const fetchNextPage = useCallback(() => {
-    if (!id || more.loading || !hasNextPage) return;
+    if (!id || loading || !hasNextPage) return;
     const controller = new AbortController();
-    pending.current = controller;
-    setMore((m) => ({ ...m, loading: true, failed: false }));
+    pending.current = { controller, id, base };
+    const owns = (m: typeof more) => m.id === id && m.base === base;
+    setMore((m) => (owns(m) ? { ...m, loading: true, failed: false } : { id, base, pages: [], loading: true, failed: false }));
     fetchRef.current(items.length, controller.signal).then(
       (page) => {
         if (controller.signal.aborted) return;
-        setMore((m) => (m.id === id ? { id, pages: [...m.pages, page.items], loading: false, failed: false } : m));
+        setMore((m) => (owns(m) ? { ...m, pages: [...m.pages, page.items], loading: false, failed: false } : m));
       },
       (e) => {
         if (controller.signal.aborted || (e as { name?: string } | null)?.name === "AbortError") return;
-        setMore((m) => ({ ...m, loading: false, failed: true }));
+        setMore((m) => (owns(m) ? { ...m, loading: false, failed: true } : m));
       },
     );
-  }, [id, more.loading, hasNextPage, items.length]);
+  }, [id, base, loading, hasNextPage, items.length]);
 
   return {
     items,
@@ -255,8 +268,8 @@ export function useInfiniteShopQuery<T, M = undefined>(
     isPlaceholder: first.isPlaceholder,
     error: first.error,
     hasNextPage,
-    isFetchingNextPage: more.loading,
-    isFetchNextPageError: more.failed,
+    isFetchingNextPage: loading,
+    isFetchNextPageError: failed,
     fetchNextPage,
     refetch: first.refetch,
   };

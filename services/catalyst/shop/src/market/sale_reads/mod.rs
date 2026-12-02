@@ -301,6 +301,16 @@ impl MetadataProofs {
     }
 }
 
+// A wallet can be linked to an unresolved sale by either its item or its collection.
+async fn require_wallet_metadata(
+    snap: &mut sale_fold::SalesSnapshot,
+    nets: &[ChainNet],
+) -> Result<(), Response> {
+    require_metadata(snap, nets, "items", Source::ItemsMirror).await?;
+    require_metadata(snap, nets, "collections", Source::CollectionsMirror).await?;
+    Ok(())
+}
+
 pub(crate) async fn require_metadata(
     snap: &mut sale_fold::SalesSnapshot,
     nets: &[ChainNet],
@@ -523,7 +533,10 @@ pub(super) async fn list(
     }
     let _slot = read_slot(&state.sales_pages_slots)?;
     let (mut snap, nets) = snapshot(state, f.network).await?;
-    if f.categories
+    if f.seller.is_some() {
+        require_wallet_metadata(&mut snap, nets).await?;
+    } else if f
+        .categories
         .iter()
         .any(|c| matches!(c.as_str(), "wearable" | "emote"))
     {
@@ -705,23 +718,12 @@ pub(super) async fn volume(
         key,
         snap.expires_at,
         async {
-            let (sales, volume, creators_earnings, dao_earnings, incomplete): (
-                i64,
-                String,
-                String,
-                String,
-                bool,
-            ) = sales_query!(nets, "volume.sql")
-                .bind(from_ms / 1000)
-                .fetch_one(&mut *snap.transaction)
-                .await
-                .map_err(db_error)?;
-            if incomplete {
-                return Err(unavailable(
-                    Source::SalesIndex,
-                    "the requested volume contains an unresolved payment split",
-                ));
-            }
+            let (sales, volume, creators_earnings, dao_earnings): (i64, String, String, String) =
+                sales_query!(nets, "volume.sql")
+                    .bind(from_ms / 1000)
+                    .fetch_one(&mut *snap.transaction)
+                    .await
+                    .map_err(db_error)?;
             Ok(super::rankings::VolumeData {
                 sales,
                 volume,

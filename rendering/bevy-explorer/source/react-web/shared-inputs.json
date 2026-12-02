@@ -11419,7 +11419,7 @@
     },
     {
       "path": "library/explorer-core/hostContract.ts",
-      "sha256": "c7d57ee252547b5db8094ffdcfd9d2f563c9538f9b1345e7192441c7f5c6e624"
+      "sha256": "fe0bd8caa1e549e6282ef20cb90c180fc99676f2965df4f0699d4286dff47b70"
     },
     {
       "path": "library/explorer-core/lib/analytics.ts",
@@ -13775,7 +13775,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/engine/EngineHost.tsx",
-      "sha256": "f2b0bd34cc3d47940d8487fb7b7792c9bbd24679bac5547ccc8cba4b90fdda2b"
+      "sha256": "a3fd0f57effb5086c8ce68582d0b6f70dfda26ae715222fce5415cd07b24fb96"
     },
     {
       "path": "library/ui/apps/hud/features/engine/EngineViewport.module.css",

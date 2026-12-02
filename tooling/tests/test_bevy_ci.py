@@ -393,7 +393,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_pure_nix_hud_corpus_runs_after_nix_install_and_before_heavy_builds(self):
         workflow = (ci.ROOT / '.github/workflows/apis-sites-images.yml').read_text()
-        install = workflow.index('cachix/install-nix-action@')
+        install = workflow.index('uses: ./.github/actions/install-nix\n')
         corpus = workflow.index('run: python3 tooling/tests/check_hud_manifest_nix.py')
         build = workflow.index('run: nix build')
         self.assertLess(install, corpus)

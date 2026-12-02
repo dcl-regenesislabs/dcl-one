@@ -121,6 +121,38 @@
   justify-content: center;
   min-width: 0;
 }
+/* The device row's tooltip (the markup's u-tip classes), shown while the row is hovered. */
+.stcast__devrow.u-tip {
+  cursor: default;
+}
+.stcast__devrow > .u-tip__bubble {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  background: var(--dcl-neutrals-black);
+  color: var(--dcl-neutrals-white);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 9px;
+  border-radius: 7px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+}
+.stcast__devrow > .u-tip__bubble::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top-color: var(--dcl-neutrals-black);
+}
+.stcast__devrow.u-tip:hover > .u-tip__bubble {
+  opacity: 1;
+}
 .stcast__devrow > svg {
   color: rgba(255, 255, 255, 0.85);
   flex-shrink: 0;

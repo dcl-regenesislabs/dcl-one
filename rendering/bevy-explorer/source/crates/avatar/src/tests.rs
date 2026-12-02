@@ -229,6 +229,16 @@ fn register_test_emote(world: &mut World, urn: &str, loaded: bool) {
 
 /// Register `urn` as a built-in emote for the test body shape, its clip in `gltf`.
 fn register_test_emote_gltf(world: &mut World, urn: &str, gltf: Handle<Gltf>) {
+    let emote = Emote {
+        gltf,
+        default_repeat: false,
+        sound: Vec::new(),
+    };
+    register_test_emote_repr(world, urn, emote);
+}
+
+/// Register `urn` as a built-in emote for the test body shape, as `emote`.
+fn register_test_emote_repr(world: &mut World, urn: &str, emote: Emote) {
     let urn = EmoteUrn::new(urn).unwrap();
     world
         .run_system_once(move |mut emotes: CollectibleManager<Emote>| {
@@ -237,11 +247,7 @@ fn register_test_emote_gltf(world: &mut World, urn: &str, gltf: Handle<Gltf>) {
                 Collectible {
                     representations: HashMap::from_iter([(
                         TEST_BODY_SHAPE.to_owned(),
-                        Emote {
-                            gltf: gltf.clone(),
-                            default_repeat: false,
-                            sound: Vec::new(),
-                        },
+                        emote.clone(),
                     )]),
                     data: CollectibleData {
                         hash: String::new(),
@@ -1793,4 +1799,192 @@ fn a_wearable_opts_out_of_the_hover_glow() {
             0
         );
     }
+}
+
+/// An emote GLB that carries a prop, as the loader gives it: the avatar's clip named
+/// `avatar_clip`, the prop's clip, and a default scene with the prop's animation player at a root
+/// and the avatar's armature beside it.
+fn prop_emote_gltf(world: &mut World, avatar_clip: &str) -> Gltf {
+    let mut clip = AnimationClip::default();
+    clip.set_duration(1.0);
+    let mut clips = world.resource_mut::<Assets<AnimationClip>>();
+    let avatar = clips.add(clip.clone());
+    let prop = clips.add(clip);
+    let mut scene = World::new();
+    scene.spawn((
+        Name::new("Glider"),
+        Transform::default(),
+        Visibility::default(),
+        AnimationPlayer::default(),
+    ));
+    scene.spawn((
+        Name::new("Avatar_Hips"),
+        Transform::default(),
+        Visibility::default(),
+    ));
+    let scene = world.resource_mut::<Assets<Scene>>().add(Scene::new(scene));
+    let mut gltf = gltf_with_scene(Some(scene));
+    gltf.meshes.push(Handle::default());
+    gltf.animations = vec![avatar.clone(), prop.clone()];
+    gltf.named_animations.insert(avatar_clip.into(), avatar);
+    gltf.named_animations.insert("Glider_Prop".into(), prop);
+    gltf
+}
+
+/// A sound with nothing in it, loaded.
+fn silent_sound() -> bevy_kira_audio::AudioSource {
+    use bevy_kira_audio::prelude::{StaticSoundData, StaticSoundSettings};
+
+    bevy_kira_audio::AudioSource {
+        sound: StaticSoundData {
+            sample_rate: 1,
+            frames: Vec::new().into(),
+            settings: StaticSoundSettings::default(),
+            slice: None,
+        },
+    }
+}
+
+/// The play systems.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct Play;
+
+/// The play systems in their frame order, and the player with a body animation player and no
+/// emote yet.
+fn app_with_emote_player() -> (App, Entity, Entity) {
+    let mut app = app_with_avatar_scenes();
+    app.init_asset::<AnimationClip>()
+        .init_asset::<bevy_kira_audio::AudioSource>()
+        .init_resource::<common::structs::SceneDrivenAnimationFeedback>()
+        .register_type::<AnimationPlayer>()
+        .add_systems(Update, animate::play_systems().in_set(Play));
+    let world = app.world_mut();
+    let player = spawn_preloading_player(world, &[], TEST_BODY_SHAPE);
+    let graph = world
+        .resource_mut::<Assets<AnimationGraph>>()
+        .add(AnimationGraph::new());
+    let body = world
+        .spawn((
+            AnimationPlayer::default(),
+            AnimationTransitions::new(),
+            common::structs::Clips::default(),
+            AnimationGraphHandle(graph),
+            ChildOf(player),
+        ))
+        .id();
+    world
+        .entity_mut(player)
+        .insert((Transform::default(), AvatarAnimPlayer(body)));
+    (app, player, body)
+}
+
+/// Ask the player for `urn` from the top on the next frame.
+fn request_emote(app: &mut App, player: Entity, urn: &EmoteUrn) {
+    let mut request = crate::animate::ActiveEmote::default();
+    request.urn = urn.clone();
+    request.restart = true;
+    app.world_mut().entity_mut(player).insert(request);
+}
+
+/// The wrappers under the player, and their visibility.
+fn prop_wrappers(world: &mut World, player: Entity) -> Vec<(Entity, Visibility)> {
+    world
+        .query::<(Entity, &Visibility, &ChildOf)>()
+        .iter(world)
+        .filter(|(_, _, parent)| parent.parent() == player)
+        .map(|(wrapper, visibility, _)| (wrapper, *visibility))
+        .collect()
+}
+
+/// The wrappers of the props that play a clip, and their visibility.
+fn playing_props(world: &mut World, body: Entity) -> Vec<(Entity, Visibility)> {
+    let wrappers: Vec<Entity> = world
+        .query::<(Entity, &AnimationPlayer, &ChildOf)>()
+        .iter(world)
+        .filter(|(entity, player, _)| *entity != body && player.playing_animations().count() > 0)
+        .map(|(_, _, wrapper)| wrapper.parent())
+        .collect();
+    wrappers
+        .into_iter()
+        .map(|wrapper| (wrapper, *world.get::<Visibility>(wrapper).unwrap()))
+        .collect()
+}
+
+/// Whether the body runs `urn`'s clip as its main animation.
+fn body_plays(world: &World, body: Entity, urn: &EmoteUrn) -> bool {
+    let node = world
+        .get::<common::structs::Clips>(body)
+        .and_then(|clips| clips.named.get(urn.as_str()))
+        .map(|(node, _)| *node);
+    let main = world
+        .get::<AnimationTransitions>(body)
+        .and_then(AnimationTransitions::get_main_animation);
+    node.is_some() && main == node
+}
+
+/// a prop whose clip waits for its sound stays hidden until the clip starts, and the prop of the
+/// clip before it goes when it does
+#[test]
+fn a_prop_shows_on_the_frame_its_clip_starts() {
+    let (mut app, player, body) = app_with_emote_player();
+    let world = app.world_mut();
+    let wave = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:2").unwrap();
+    let gltf = prop_emote_gltf(world, "Wave_Avatar");
+    let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
+    register_test_emote_gltf(world, wave.as_str(), gltf);
+    let dance = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:3").unwrap();
+    let gltf = prop_emote_gltf(world, "Dance_Avatar");
+    let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
+    // its sound is still loading
+    let sound = world
+        .resource::<Assets<bevy_kira_audio::AudioSource>>()
+        .reserve_handle();
+    let emote = Emote {
+        gltf,
+        default_repeat: false,
+        sound: vec![(0.0, vec![sound.clone()])],
+    };
+    register_test_emote_repr(world, dance.as_str(), emote);
+
+    request_emote(&mut app, player, &wave);
+    for _ in 0..3 {
+        app.update();
+    }
+    let wave_prop = playing_props(app.world_mut(), body)[0].0;
+
+    request_emote(&mut app, player, &dance);
+    for _ in 0..3 {
+        app.update();
+    }
+    let world = app.world_mut();
+    assert!(
+        !body_plays(world, body, &dance),
+        "the clip waits for its sound"
+    );
+    let (dance_prop, visibility) = prop_wrappers(world, player)
+        .into_iter()
+        .find(|(wrapper, _)| *wrapper != wave_prop && *wrapper != body)
+        .expect("the prop is up");
+    assert_eq!(
+        visibility,
+        Visibility::Hidden,
+        "the prop waits for its clip"
+    );
+
+    world
+        .resource_mut::<Assets<bevy_kira_audio::AudioSource>>()
+        .insert(sound.id(), silent_sound());
+    app.update();
+
+    let world = app.world_mut();
+    assert!(body_plays(world, body, &dance), "the clip starts");
+    assert_eq!(
+        world.get::<Visibility>(dance_prop),
+        Some(&Visibility::Inherited),
+        "the prop shows with its clip"
+    );
+    assert!(
+        world.get_entity(wave_prop).is_err(),
+        "the prop of the clip before goes"
+    );
 }

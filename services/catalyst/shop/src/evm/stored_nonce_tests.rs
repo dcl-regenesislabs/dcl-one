@@ -86,10 +86,7 @@ async fn spawn_node() -> (String, Arc<Node>) {
                 if !node.lose.load(SeqCst) {
                     node.accepted.lock().unwrap().insert(nonce);
                 }
-                ok(json!(format!(
-                    "{:#x}",
-                    alloy_primitives::keccak256(&bytes)
-                )))
+                ok(json!(format!("{:#x}", alloy_primitives::keccak256(&bytes))))
             }
             _ => Json(json!({
                 "jsonrpc": "2.0",
@@ -214,7 +211,11 @@ async fn a_lost_send_leaves_a_gap_that_is_filled_after_the_window() {
     a.send_direct_call(TO, Bytes::new()).await.unwrap();
     node.lose.store(false, SeqCst);
     b.send_direct_call(TO, Bytes::new()).await.unwrap();
-    assert_eq!(node.signed(), vec![0, 1], "within the window, past the stored nonce");
+    assert_eq!(
+        node.signed(),
+        vec![0, 1],
+        "within the window, past the stored nonce"
+    );
     assert_eq!(node.pending(), 0, "nonce 1 waits behind the gap");
 
     age_past_the_window(&pool_a, &a).await;

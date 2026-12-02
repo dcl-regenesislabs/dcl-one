@@ -52,7 +52,7 @@ in runCommand "foundation-built-play-web" {
   python ${contract}/tooling/play-artifact.py verify "$src" --root ${contract} \
     ${if builtins.getEnv "PLAY_ALLOW_UNOPTIMIZED" == "1" then "--trust-inputs" else "--production"}
   mkdir -p "$out"
-  for part in engine bridge-scene service_worker.js preview_realm.js avatar-preview sites-play.json; do
+  for part in engine bridge-scene movement-scene service_worker.js preview_realm.js avatar-preview sites-play.json; do
     cp -r "$src/$part" "$out/$part"
   done
 ''

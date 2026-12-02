@@ -65,13 +65,12 @@ just wasm     # builds the wasm into deploy/web/engine/pkg, then serves react-we
 
 With Nix, `nix develop .#wasm` from the repository root replaces the two installs: the shell carries the pinned nightly with the wasm target, `just`, `wasm-pack`, `wasm-bindgen` at the `Cargo.lock` version, `wasm-opt`, node, pnpm and protoc.
 
-`just wasm` is the whole loop: `just ts-bindings` (the HUD imports the generated types), `wasm-pack build` on the pinned nightly for the engine and for the scene runtime (`crates/dcl_scene_wasm`, into `pkg-scene`), re-bundle the sandbox worker (it inlines the wasm glue, so it must be rebuilt with the wasm), a frozen pnpm install in `react-web` and in `react-web/bridge-scene`, then `pnpm run dev`.
+`just wasm` is the whole loop: `just ts-bindings` (the HUD imports the generated types), `wasm-pack build` on the pinned nightly for the engine and for the scene runtime (`crates/dcl_scene_wasm`, into `pkg-scene`), re-bundle the sandbox worker (it inlines the wasm glue, so it must be rebuilt with the wasm), a frozen pnpm install in `react-web`, `react-web/bridge-scene` and `movement-scene`, then `pnpm run dev`, which starts both scenes' live previews beside vite (`react-web/vite.config.ts`; `BRIDGE_SCENE_PREVIEW=0` leaves them to you). The page runs the bridge scene's as its system scene and the movement scene's as its default portable; builds ship both scenes' exports instead, with no switch between them.
 
 Useful URLs once the dev server is up:
 
-- `http://localhost:5173/` — real engine + live bridge-scene preview on :8100
+- `http://localhost:5173/` — real engine + the live bridge-scene preview on :8100 and movement-scene preview on :8101
 - `http://localhost:5173/?mock=1` — full HUD on a fake bridge, **no engine build needed**
-- `http://localhost:5173/?bundled=1` — engine loads the exported static bridge scene, i.e. exactly what ships
 
 Requires a WebGPU-capable browser. Deployment topology (versioned CDN base, same-origin rules, COEP service worker) is documented in [`react-web/README.md`](react-web/README.md).
 
@@ -119,6 +118,7 @@ Doing it by hand instead of via `just`:
 cd react-web && corepack pnpm@12.21.0 install --frozen-lockfile --ignore-scripts
 (cd bridge-scene && corepack pnpm@12.21.0 install --frozen-lockfile --ignore-scripts && corepack pnpm@12.21.0 --filter @dcl/hashing build)
 corepack pnpm@12.21.0 run bundle:native && cd ..
+(cd movement-scene && corepack pnpm@12.21.0 install --frozen-lockfile --ignore-scripts && corepack pnpm@12.21.0 run export-native)
 cargo build --release --package dcl_deno_ipc     # scene runtime sidecar
 cargo build --release                            # decentra-bevy + decentra-bevy-cef
 cargo run --release

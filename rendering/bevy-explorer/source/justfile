@@ -17,8 +17,8 @@ pnpm := env_var_or_default("PNPM", "corepack pnpm@12.21.0")
 # nixos: cef's bundled libvulkan.so.1 can't find the system's vulkan drivers without this
 nixos_vulkan := if path_exists("/run/opengl-driver/share") == "true" { 'XDG_DATA_DIRS="/run/opengl-driver/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"' } else { "" }
 
-# build the wasm engine into deploy/web/engine/pkg, then serve the react-web page (which hosts
-# the engine + live bridge-scene preview) and open a browser at the vite dev server.
+# build the wasm engine into deploy/web/engine/pkg, then serve the react-web page (which hosts the
+# engine + the bridge and movement scenes' live previews) and open a browser at the vite dev server.
 wasm: ts-bindings
     RUSTUP_TOOLCHAIN={{wasm_toolchain}} wasm-pack build --target web --out-dir ./deploy/web/engine/pkg --no-default-features --features="{{wasm_features}}"
     rm -f ./deploy/web/engine/pkg/.gitignore
@@ -30,6 +30,8 @@ wasm: ts-bindings
     cd react-web && {{pnpm}} install --frozen-lockfile --ignore-scripts
     node ./react-web/node_modules/esbuild/bin/esbuild ./deploy/web/engine/sandbox_worker.js --bundle --format=esm --log-level=error --outfile=./deploy/web/engine/pkg/sandbox_worker.bundle.js
     cd react-web/bridge-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts && {{pnpm}} --filter @dcl/hashing build
+    # the dev server runs the movement scene's live preview beside the bridge scene's
+    cd movement-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts
     cd react-web && {{pnpm}} run dev --open
 
 # regenerate the TypeScript bindings for the ~system/BevyExplorerApi boundary from the Rust
@@ -37,16 +39,19 @@ wasm: ts-bindings
 ts-bindings:
     ./scripts/gen-ts-bindings.sh
 
-# bundle the react HUD page + bridge scene into assets/ (the files native runs from).
+# bundle the react HUD page + bridge scene + movement scene into assets/ (the files native runs from).
 # ts-bindings first so the TS the page + bridge scene import is regenerated from the Rust structs.
 bundle-native: ts-bindings
     cd react-web && {{pnpm}} install --frozen-lockfile --ignore-scripts
     cd react-web/bridge-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts && {{pnpm}} --filter @dcl/hashing build
     cd react-web && {{pnpm}} run bundle:native
+    cd movement-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts && {{pnpm}} run export-native
     mkdir -p target && touch target/.bundle-native-stamp
 
-# bundle only if react-web, its checked shared dependency graph,
-# or the Rust structs behind its generated types changed since the last successful bundle
+# bundle only if react-web, its checked shared dependency graph, the movement scene (its
+# directories too: a deleted file changes only its directory; not main.crdt, which its build
+# writes), its export script or the Rust structs behind its generated types changed since the
+# last successful bundle. A missing movement scene export is made again.
 _bundle-native-if-stale:
     #!/usr/bin/env sh
     set -eu
@@ -60,7 +65,9 @@ _bundle-native-if-stale:
     if [ "$status" -eq 0 ] \
        && [ -f "$stamp" ] && [ -f assets/react-hud/app.html ] \
        && [ -f assets/bridge-scene/BevyExplorerUI/about ] \
-       && [ -z "$(find react-web crates/system_api_types -name node_modules -prune -o -type f -newer "$stamp" -print | head -n 1)" ]; then
+       && [ -f assets/movement-scene/MovementScene/about ] \
+       && [ -z "$(find react-web crates/system_api_types -name node_modules -prune -o -type f -newer "$stamp" -print | head -n 1)" ] \
+       && [ -z "$(find movement-scene scripts/scene-export.mjs \( -name node_modules -o -name bin -o -name main.crdt \) -prune -o -newer "$stamp" -print | head -n 1)" ]; then
         echo "HUD sources unchanged; skipping bundle (just bundle-native to force)"
     else
         just bundle-native

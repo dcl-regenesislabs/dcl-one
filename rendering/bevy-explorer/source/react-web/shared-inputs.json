@@ -10290,7 +10290,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/package.json",
-      "sha256": "82e486933057ff16606cdc07695d41d793d31f40d6d2530d7b32625d9820bd55"
+      "sha256": "a9fe41e0273c6351a30e4932ec44e6faeb23f185790e596f07ea333ed7b7c7c3"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/bevy-api.ts",
@@ -10546,11 +10546,11 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/engineLaunch.ts",
-      "sha256": "7506c23063ec342e3c3bbd65ad615649f7a653fabbf039127bdc21c9a0f2a8a7"
+      "sha256": "cbe91da627c7526dc97672e1c043677cc0afa78f261ea0d27c488ac908878e6d"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/entryParams.ts",
-      "sha256": "87fc68b55efbbabab2111cbbb2e1b05e7709ddc588ac6df22571340c3c90d61f"
+      "sha256": "50c0d29fad71406aed9690c15af727200cc9ca64eb36ca67529faf3ec577068d"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/hudMainThreadCost.ts",
@@ -10578,7 +10578,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/systemScene.ts",
-      "sha256": "2b0ec03ef4f09f35b9e9b2433a37f283d354a889b668b09f2974edfe0774ebd2"
+      "sha256": "874ebcedafbee4572e3e7c9b39065a00fdf3b2a7b5373e63e8106ffdabc228ec"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/main.tsx",
@@ -10806,7 +10806,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/entryParams.test.ts",
-      "sha256": "1394235b1267847a7502c7dc940e089152912ce3095797e83c8faa81d430bf64"
+      "sha256": "83abed654898c7fd107e1b4801274552181c7d1ce34ccf837c21d11236c7c1f7"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/entryUrl.ts",
@@ -10847,6 +10847,10 @@
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/recoverSigner.ts",
       "sha256": "e2175a622126524f5ba4d702d392896cfd08d17d802b53807c08618d76ad3206"
+    },
+    {
+      "path": "rendering/bevy-explorer/source/react-web/src/test/scenePreviews.test.ts",
+      "sha256": "fdb8faf035f38d898535175d38711bd03af4caeb7926afe6ed87f0ac20cee824"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/serviceWorkerCache.test.ts",
@@ -10902,7 +10906,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/webParams.test.ts",
-      "sha256": "0734ddfb7636964352f62b8e41fb9e0f2b000fbd999cfd322c34ffc68cafbf35"
+      "sha256": "e9bb190d15c723b735ae90c9c75d19283cc032f91501fbf3969672ec6f30244a"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/world.test.tsx",
@@ -10918,7 +10922,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/vite.config.ts",
-      "sha256": "f04acd6ec732421f79e69f73444f0ae83f48b7c01a398b04ad0d64f5d8b9b96f"
+      "sha256": "321f2e1534b1f400cd716782dc1f109ddda7969d0082e526a52b7ff80f6458e2"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/vite.shared.ts",
@@ -11014,6 +11018,7 @@
     "rendering/bevy-explorer/source/react-web/src/test/previewRealm.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/realmTravel.test.tsx",
     "rendering/bevy-explorer/source/react-web/src/test/recoverSigner.ts",
+    "rendering/bevy-explorer/source/react-web/src/test/scenePreviews.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/serviceWorkerCache.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/serviceWorkerContentCache.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/session.test.tsx",

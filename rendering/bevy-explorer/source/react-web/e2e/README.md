@@ -60,9 +60,9 @@ pnpm exec playwright install chromium      # once
 pnpm run test:e2e
 ```
 
-In that test workspace, the supplied `playwright.config.ts` must start both servers automatically (Vite dev on :5173 + the
-bridge scene on :8100, with `BRIDGE_SCENE_PREVIEW=0` so Vite doesn't also start its
-own) and reuses them if already running. To point at an already-running app, set
+In that test workspace, the supplied `playwright.config.ts` must start the servers automatically (Vite dev on :5173 + the
+bridge scene on :8100 + the movement scene on :8101, with `BRIDGE_SCENE_PREVIEW=0` so Vite doesn't also start
+its own) and reuses them if already running. To point at an already-running app, set
 `E2E_URL=http://localhost:5173`.
 
 List the tests without launching the engine:
@@ -126,9 +126,9 @@ WEB_EDITOR_DIR=/path/to/dcl-editor pnpm exec playwright test --config playwright
 ```
 
 It starts its own Vite server on `GATE_PORT` (`e2e/vite.gate.config.ts`: the app's config plus the
-scene-compiler files under `/scene-compiler/`) and a bridge scene of its own on `GATE_BRIDGE_PORT` (never
-reused, so a dev server's :8100 is left alone); every spec loads the page with `?bridgePort=`
-pointing at it (`e2e/gate.ts`).
+scene-compiler files under `/scene-compiler/`), a bridge scene of its own on `GATE_BRIDGE_PORT` and a movement
+scene on `GATE_MOVEMENT_PORT` (never reused, so a dev server's :8100 and :8101 are left alone); every spec
+loads the page with `?bridgePort=` and `?movementPort=` pointing at them (`e2e/gate.ts`).
 `pnpm run test:e2e` skips it.
 
 ## Editor gates (real engine, same config)
@@ -146,7 +146,7 @@ WEB_EDITOR_DIR=/path/to/dcl-editor pnpm exec playwright test --config playwright
 ```
 
 `editor.gate.spec.ts` also runs against a production build: `GATE_ENTRY=/bevy-web` loads the
-page at that no-slash entry with the bundled bridge scene (no `?bridgePort`), and
+page at that no-slash entry with the bundled scenes (no `?bridgePort` or `?movementPort`), and
 `GATE_EDITOR_BASE=<url>/` is where the pinned package is served from (README "Releasing the
 editor"). The servers are then yours to start.
 
@@ -157,22 +157,23 @@ pointed at the service with `?editor-projects=` (`e2e/gate.ts`).
 
 ### Running gates side by side
 
-In the supplied gate suite, ports come from `e2e/ports.ts`; all three below must be free, and none is ever
+In the supplied gate suite, ports come from `e2e/ports.ts`; all four below must be free, and none is ever
 reused:
 
 | Variable | Default | Serves |
 |---|---|---|
 | `GATE_PORT` | 5230 | the page (Vite) |
 | `GATE_BRIDGE_PORT` | 8110 | the bridge scene (`?bridgePort=`) |
+| `GATE_MOVEMENT_PORT` | 8111 | the movement scene (`?movementPort=`) |
 | `GATE_SERVICE_PORT` | 8787 | the project storage service (`?editor-projects=`) |
 
 Two runs at once each take their own set. In the same checkout they also keep their own Vite
-cache, project data and `test-results/gate-<page port>/`, but build the same `bridge-scene/bin`,
-so start the second once the first's bridge scene is up, or use another checkout:
+cache, project data and `test-results/gate-<page port>/`, but build the same `bridge-scene/bin` and
+`movement-scene/bin`, so start the second once the first's scenes are up, or use another checkout:
 
 ```bash
 WEB_EDITOR_DIR=/path/to/dcl-editor pnpm exec playwright test --config playwright.gate.config.ts e2e/editor.gate
-WEB_EDITOR_DIR=/path/to/dcl-editor GATE_PORT=5330 GATE_BRIDGE_PORT=8210 GATE_SERVICE_PORT=8887 \
+WEB_EDITOR_DIR=/path/to/dcl-editor GATE_PORT=5330 GATE_BRIDGE_PORT=8210 GATE_MOVEMENT_PORT=8211 GATE_SERVICE_PORT=8887 \
   pnpm exec playwright test --config playwright.gate.config.ts e2e/editor.gate
 ```
 

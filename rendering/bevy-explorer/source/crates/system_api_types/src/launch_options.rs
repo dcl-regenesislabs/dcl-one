@@ -63,10 +63,17 @@ pub struct LaunchOptions {
     #[arg(long, value_name = "true|false", help_heading = SETTINGS)]
     pub log_fps: Option<bool>,
 
-    /// `;`-separated portable/startup scene sources; absent = `movecontroller.dcl.eth`
-    /// (DEFAULT_PORTABLES)
+    /// `;`-separated portable/startup scene sources; absent = the movement scene the host ships
+    /// (`bundledPortables`: the web pages and the desktop client), else `movecontroller.dcl.eth`
+    /// (DEFAULT_PORTABLES: the headless binaries, the npm engine, a build without the export)
     #[arg(long, value_name = "a;b", help_heading = SYSTEM_SCENES)]
     pub portables: Option<String>,
+
+    /// The movement scene the build ships, run when `portables` is absent. The web pages pass
+    /// it; the desktop client finds the export in `assets/movement-scene` itself, and this flag
+    /// replaces what it finds. The headless binaries look for none
+    #[arg(long, value_name = "a;b", help_heading = SYSTEM_SCENES)]
+    pub bundled_portables: Option<String>,
 
     /// Override the content server only (normally a function of the realm)
     #[arg(long, value_name = "url", help_heading = DEBUG)]
@@ -88,14 +95,38 @@ pub struct LaunchOptions {
 }
 
 impl LaunchOptions {
-    /// The startup portable sources: `portables`, else [`DEFAULT_PORTABLES`].
+    /// The startup portable sources: `portables`, else `bundled_portables`, else
+    /// [`DEFAULT_PORTABLES`].
     ///
     /// [`DEFAULT_PORTABLES`]: crate::web_params::DEFAULT_PORTABLES
     pub fn portable_sources(&self) -> impl Iterator<Item = &str> {
         self.portables
             .as_deref()
+            .or(self.bundled_portables.as_deref())
             .unwrap_or(crate::web_params::DEFAULT_PORTABLES)
             .split(';')
+    }
+
+    /// The `portables` a page url keeps for the running set: none when a reload would run that
+    /// set anyway, so the canonical url stays clean and a reload follows the host again.
+    pub fn url_portables(&self, running: Option<String>) -> Option<String> {
+        let reloaded = self
+            .bundled_portables
+            .as_deref()
+            .unwrap_or(crate::web_params::DEFAULT_PORTABLES);
+        running.filter(|p| p != reloaded)
+    }
+
+    /// The flag of a startup scene set this run was given, if any: a server runs no startup
+    /// scenes, so the headless `--server-mode` refuses a run that names one.
+    pub fn startup_scenes_flag(&self) -> Option<&'static str> {
+        if self.portables.is_some() {
+            Some("--portables")
+        } else if self.bundled_portables.is_some() {
+            Some("--bundled-portables")
+        } else {
+            None
+        }
     }
 }
 
@@ -258,6 +289,7 @@ impl EngineRunOptions {
             &mut self.launch.base_domain,
             &mut self.launch.gateway,
             &mut self.launch.portables,
+            &mut self.launch.bundled_portables,
             &mut self.client.system_scene,
             &mut self.client.autopilot_walk_to,
             &mut self.client.imposter_source,
@@ -316,6 +348,78 @@ mod tests {
         // the pre-table spellings are gone, not aliased
         assert!(Cli::try_parse_from(["x", "--server", "r"]).is_err());
         assert!(Cli::try_parse_from(["x", "--ui", "none"]).is_err());
+    }
+
+    /// The set the host ships runs unless the link names its own; with neither, the default set.
+    #[test]
+    fn the_shipped_portables_run_unless_the_link_names_its_own() {
+        let sources = |json: &str| {
+            EngineRunOptions::from_json(json)
+                .unwrap()
+                .without_empty_strings()
+                .launch
+                .portable_sources()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let shipped =
+            r#""bundledPortables":"https://cdn.example/movement-scene/static/MovementScene""#;
+        assert_eq!(
+            sources(&format!("{{{shipped}}}")),
+            ["https://cdn.example/movement-scene/static/MovementScene"]
+        );
+        assert_eq!(
+            sources(&format!(
+                r#"{{{shipped},"portables":"a.dcl.eth;b.dcl.eth"}}"#
+            )),
+            ["a.dcl.eth", "b.dcl.eth"]
+        );
+        assert_eq!(
+            sources(r#"{"bundledPortables":""}"#),
+            [crate::web_params::DEFAULT_PORTABLES]
+        );
+    }
+
+    #[test]
+    fn the_url_drops_only_the_portables_a_reload_would_run() {
+        let shipped = "https://cdn.example/movement-scene/static/MovementScene";
+        let host = LaunchOptions {
+            bundled_portables: Some(shipped.to_owned()),
+            ..Default::default()
+        };
+        let world = crate::web_params::DEFAULT_PORTABLES.to_owned();
+        // the host ships its scene: a link that asked for the world keeps it across a reload
+        assert_eq!(host.url_portables(Some(world.clone())), Some(world.clone()));
+        assert_eq!(host.url_portables(Some(shipped.to_owned())), None);
+        assert_eq!(host.url_portables(None), None);
+        // no shipped scene: the world is what a reload runs
+        let bare = LaunchOptions::default();
+        assert_eq!(bare.url_portables(Some(world)), None);
+        assert_eq!(
+            bare.url_portables(Some("a.dcl.eth".to_owned())),
+            Some("a.dcl.eth".to_owned())
+        );
+    }
+
+    /// Headless flattens these options, so a server is handed both startup scene flags; each
+    /// one names itself for the refusal.
+    #[test]
+    fn both_startup_scene_flags_name_themselves() {
+        let flag = |args: &[&str]| {
+            Cli::try_parse_from(args)
+                .unwrap()
+                .launch
+                .startup_scenes_flag()
+        };
+        assert_eq!(flag(&["x"]), None);
+        assert_eq!(
+            flag(&["x", "--portables", "a.dcl.eth"]),
+            Some("--portables")
+        );
+        assert_eq!(
+            flag(&["x", "--bundled-portables", "a.dcl.eth"]),
+            Some("--bundled-portables")
+        );
     }
 
     #[test]

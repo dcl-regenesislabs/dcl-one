@@ -43,6 +43,10 @@ describe('unrecognisedEntryParams', () => {
     expect(unrecognisedEntryParams(new URLSearchParams('?autopilot=&perfStream=/__perf/b&perfCsv'))).toEqual(['autopilot', 'perfStream', 'perfCsv'])
   })
 
+  it('calls out `bundled`: the page always runs the scenes Sites serves, with no switch', () => {
+    expect(unrecognisedEntryParams(new URLSearchParams('?bundled=1&realm=x'))).toEqual(['bundled'])
+  })
+
   it('names each unknown key once, including the host-only editor flag', () => {
     const q = new URLSearchParams('?realm=x&reaml=y&editor&reaml=z&initialRealm=w')
     expect(unrecognisedEntryParams(q)).toEqual(['reaml', 'editor', 'initialRealm'])

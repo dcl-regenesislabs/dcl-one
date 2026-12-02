@@ -68,6 +68,7 @@ pub fn apply(app: &mut App, launch: &LaunchOptions, config: &AppConfig, boot_ser
         content_server: _,
         // the startup scenes are the binary's
         portables: _,
+        bundled_portables: _,
         // latch
         base_domain: _,
         gateway: _,

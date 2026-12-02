@@ -206,6 +206,9 @@ gh workflow run bevy-explorer-ci.yml --ref main   # no matching or expired artif
 ```
 
 See [production rules](../infra/containers/README.md#sites-explorer-build-input).
+`/play` runs the movement scene the imported build carries (`/play/movement-scene/`), with no
+fallback to the world: if the imported build has no `movement-scene/`, that path answers 404 and
+the player cannot move. Import a current build again with either command above.
 `/play/app.html?mock=1` runs the HUD without the WebGPU engine.
 
 ### A scene as its owner

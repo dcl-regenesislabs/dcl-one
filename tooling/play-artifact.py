@@ -37,7 +37,7 @@ _SPEC.loader.exec_module(shared_inputs)
 
 
 MANIFEST = 'sites-play.json'
-PARTS = ('engine', 'bridge-scene', 'service_worker.js', 'preview_realm.js', 'avatar-preview')
+PARTS = ('engine', 'bridge-scene', 'movement-scene', 'service_worker.js', 'preview_realm.js', 'avatar-preview')
 # Source is maintained here. Hash its tracked files directly, alongside the build tools and
 # configuration (the flake lock and package set pin the protoc and wasm-pack the web job
 # builds with); generated outputs and local overrides are excluded.
@@ -54,6 +54,7 @@ BUILD_ENV = ('BEVY_SEGMENT_WRITE_KEY', 'BEVY_ANALYTICS_DEV')
 REQUIRED = ('engine/pkg/webgpu_build_bg.wasm', 'engine/pkg/webgpu_build.js',
             'engine/pkg/manifest.json', 'engine/pkg-scene/dcl_scene_wasm_bg.wasm',
             'engine/headless.html', 'bridge-scene/static/BevyExplorerUI/about',
+            'movement-scene/static/MovementScene/about',
             'service_worker.js', 'preview_realm.js', 'avatar-preview/index.html')
 ENGINE_PARTS = {
     'pkg': SOURCE + 'deploy/web/engine/pkg',
@@ -78,6 +79,17 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+LFS_POINTER = re.compile(rb'version https://git-lfs.github.com/spec/v1\noid sha256:([0-9a-f]{64})\nsize [0-9]+\n?')
+
+
+def input_digest(data):
+    """A source input's identity: a Git LFS file is its object id whether the bytes or only the
+    pointer are at hand (the web build pulls the movement scene's files, Sites and a commit's blobs
+    have the pointers), like the shared UI's (hud_shared_inputs.py)."""
+    pointer = LFS_POINTER.fullmatch(data)
+    return pointer[1].decode() if pointer else digest(data)
+
+
 def read_json(path):
     return json.loads(path.read_text())
 
@@ -90,8 +102,11 @@ def input_files(root=ROOT, revision=None, engine_only=False, preview=False):
         # tracked copy with the ones it built.
         if path.startswith((SOURCE + 'deploy/headless/', BINDINGS + '/')):
             return False
-        if engine_only and (path.startswith(SOURCE + 'react-web/') or path in (
-                SOURCE + 'deploy/web/package.json', SOURCE + 'deploy/web/package-lock.json')):
+        # The movement scene is a scene the engine loads, exported beside it (by the scenes' export
+        # script), not compiled into it.
+        if engine_only and (path.startswith((SOURCE + 'react-web/', SOURCE + 'movement-scene/')) or path in (
+                SOURCE + 'deploy/web/package.json', SOURCE + 'deploy/web/package-lock.json',
+                SOURCE + 'scripts/scene-export.mjs')):
             # Web npm metadata still invalidates the assembled artifact, not WASM.
             return False
         if path.startswith(PREVIEW):
@@ -131,7 +146,7 @@ def input_files(root=ROOT, revision=None, engine_only=False, preview=False):
             actual, kind, size = stream.readline().decode().split()
             if actual != oid or kind != 'blob':
                 raise ValueError(f'Invalid Explorer source blob: {path}')
-            hashes[path] = digest(stream.read(int(size)))
+            hashes[path] = input_digest(stream.read(int(size)))
             if stream.read(1) != b'\n':
                 raise ValueError(f'Invalid Explorer source blob framing: {path}')
     else:
@@ -156,7 +171,7 @@ def input_files(root=ROOT, revision=None, engine_only=False, preview=False):
             source = root / path
             if source.is_symlink() or not source.is_file():
                 raise ValueError(f'Missing or linked Explorer source input: {path}')
-            hashes[path] = digest(source.read_bytes())
+            hashes[path] = input_digest(source.read_bytes())
     if not any(path.startswith(SOURCE) for path in hashes) or any(
             path not in hashes for path in INPUTS):
         raise ValueError('Incomplete Explorer source inputs')

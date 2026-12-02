@@ -7,75 +7,96 @@ import { defineConfig, searchForWorkspaceRoot, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { INTER_FILES, SHARED_ALIASES, SHARED_DEDUPE, SHARED_SOURCES, SHARED_TREES } from './vite.shared'
 
-// Dev-only: run the bridge scene's live preview (`sdk-commands start` on :8100 — the engine's
-// default systemScene in dev, with scene hot-reload) alongside vite, so `pnpm run dev` is the ONE
-// command. If :8100 is already serving (your own terminal, or Playwright's webServer), leave it
-// alone. The child outlives vite's restarts and is stopped when the dev server's process ends, with
-// sdk-commands' own children (a detached group on POSIX, taskkill's tree on Windows), so none
-// survive as orphans. BRIDGE_SCENE_PREVIEW=0 disables the auto-start entirely — Playwright
-// sets it because it runs :8100 as its own webServer, and a child spawned from here would outlive
-// its SIGKILL of the vite process group (own group, inherited stdio) and hang the test run's exit.
-function bridgeScenePreview(): Plugin {
+// Dev-only: run the in-tree scenes' live previews (`sdk-commands start`, each hot-reloading) alongside
+// vite, so `pnpm run dev` is the ONE command: the bridge scene on :8100, the engine's systemScene in
+// dev (lib/systemScene.ts), and the movement scene on :8101, its default portable in dev
+// (lib/engineLaunch.ts). A build ships their exports instead. A port already serving (your own
+// terminal, or Playwright's webServer) is left alone: that preview is reused. Each child outlives
+// vite's restarts and is stopped when the dev server's process ends, with sdk-commands' own
+// children (a detached group on POSIX, taskkill's tree on Windows), so none survive as orphans.
+// BRIDGE_SCENE_PREVIEW=0 disables both auto-starts — Playwright sets it because it runs the
+// previews as its own webServers, and a child spawned from here would outlive its SIGKILL of the
+// vite process group (own group, inherited stdio) and hang the test run's exit.
+export const SCENE_PREVIEWS = [
+  { scene: 'bridge-scene', dir: './bridge-scene', port: 8100, unserved: '' },
+  {
+    scene: 'movement-scene',
+    dir: '../movement-scene',
+    port: 8101,
+    // the engine has no other movement scene in dev: a preview that does not run leaves it none
+    unserved:
+      ' The player will not move in dev until this preview runs: the engine loads its movement scene from' +
+      ' :8101 only. Run pnpm install there, and git lfs pull for its animations.'
+  }
+] as const
+
+export function scenePreviews(): Plugin {
   return {
-    name: 'bridge-scene-preview',
+    name: 'scene-previews',
     apply: 'serve',
     configureServer() {
       if (process.env.BRIDGE_SCENE_PREVIEW === '0') return
-      const probe = createConnection({ port: 8100, host: '127.0.0.1' })
-      probe.once('connect', () => probe.destroy()) // already running — reuse it
-      probe.once('error', () => {
-        console.log('[bridge-scene] starting live preview on :8100')
-        // Run the locally-installed @dcl/sdk-commands bin with this node, not through npx: npx would
-        // fetch the UNRELATED registry package "sdk-commands" when bridge-scene/node_modules is stale,
-        // and on Windows npx is npx.cmd, which Node starts only through a shell.
-        const cwd = fileURLToPath(new URL('./bridge-scene', import.meta.url))
-        // A throw here would stop vite: this runs in the probe's error handler.
-        const pkgDir = join(cwd, 'node_modules/@dcl/sdk-commands')
-        let script: string
-        try {
-          const { bin } = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')) as {
-            bin?: string | Record<string, string>
-          }
-          const path = typeof bin === 'string' ? bin : bin?.['sdk-commands']
-          if (!path) throw new Error('package.json names no sdk-commands bin')
-          script = join(pkgDir, path)
-        } catch (error) {
-          console.warn(`[bridge-scene] cannot start @dcl/sdk-commands (run pnpm install in react-web/bridge-scene): ${error}`)
-          return
-        }
-        // Windows has no process group to signal, so the tree is stopped with taskkill.
-        const windows = process.platform === 'win32'
-        const child = spawn(process.execPath, [script, 'start', '--no-client', '--port', '8100'], {
-          cwd,
-          stdio: ['ignore', 'inherit', 'inherit'],
-          detached: !windows
-        })
-        // Runs at process exit, not at the server's close: a restart (an edit to this file, `r`)
-        // builds the new server before it closes this one, so the new server's probe finds this
-        // preview on :8100 and reuses it, and stopping it at close would leave the dev loop without
-        // one. On Windows, once the child is gone its pid may belong to another process, which
-        // taskkill /T /F would kill with its tree. A POSIX process group is not reused while a
-        // member lives, so its survivors are still stopped.
-        let stopped = false
-        const stop = (): void => {
-          if (stopped || child.pid == null) return
-          if (windows && (child.exitCode !== null || child.signalCode !== null)) return
-          stopped = true
-          try {
-            if (windows) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
-            else process.kill(-child.pid, 'SIGTERM')
-          } catch {
-            /* already gone */
-          }
-        }
-        process.once('exit', stop)
-        // Node runs no exit listener when SIGINT or SIGHUP ends it, and vite handles only SIGTERM.
-        // Ctrl+C would then leave the POSIX child running: its own group is out of the terminal's reach.
-        process.once('SIGINT', () => process.exit(130))
-        process.once('SIGHUP', () => process.exit(129))
-      })
+      for (const preview of SCENE_PREVIEWS) startScenePreview(preview)
     }
   }
+}
+
+function startScenePreview({ scene, dir, port, unserved }: (typeof SCENE_PREVIEWS)[number]): void {
+  const probe = createConnection({ port, host: '127.0.0.1' })
+  probe.once('connect', () => probe.destroy()) // already running — reuse it
+  probe.once('error', () => {
+    console.log(`[${scene}] starting live preview on :${port}`)
+    // Run the locally-installed @dcl/sdk-commands bin with this node, not through npx: npx would
+    // fetch the UNRELATED registry package "sdk-commands" when the scene's node_modules is stale,
+    // and on Windows npx is npx.cmd, which Node starts only through a shell.
+    const cwd = fileURLToPath(new URL(dir, import.meta.url))
+    // A throw here would stop vite: this runs in the probe's error handler.
+    const pkgDir = join(cwd, 'node_modules/@dcl/sdk-commands')
+    let script: string
+    try {
+      const { bin } = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')) as {
+        bin?: string | Record<string, string>
+      }
+      const path = typeof bin === 'string' ? bin : bin?.['sdk-commands']
+      if (!path) throw new Error('package.json names no sdk-commands bin')
+      script = join(pkgDir, path)
+    } catch (error) {
+      console.warn(
+        `[${scene}] cannot start @dcl/sdk-commands (run pnpm install in ${relative(process.cwd(), cwd) || '.'}): ${error}.${unserved}`
+      )
+      return
+    }
+    // Windows has no process group to signal, so the tree is stopped with taskkill.
+    const windows = process.platform === 'win32'
+    const child = spawn(process.execPath, [script, 'start', '--no-client', '--port', String(port)], {
+      cwd,
+      stdio: ['ignore', 'inherit', 'inherit'],
+      detached: !windows
+    })
+    // Runs at process exit, not at the server's close: a restart (an edit to this file, `r`)
+    // builds the new server before it closes this one, so the new server's probe finds this
+    // preview on its port and reuses it, and stopping it at close would leave the dev loop without
+    // one. On Windows, once the child is gone its pid may belong to another process, which
+    // taskkill /T /F would kill with its tree. A POSIX process group is not reused while a
+    // member lives, so its survivors are still stopped.
+    let stopped = false
+    const stop = (): void => {
+      if (stopped || child.pid == null) return
+      if (windows && (child.exitCode !== null || child.signalCode !== null)) return
+      stopped = true
+      try {
+        if (windows) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+        else process.kill(-child.pid, 'SIGTERM')
+      } catch {
+        /* already gone */
+      }
+    }
+    process.once('exit', stop)
+    // Node runs no exit listener when SIGINT or SIGHUP ends it, and vite handles only SIGTERM.
+    // Ctrl+C would then leave the POSIX child running: its own group is out of the terminal's reach.
+    process.once('SIGINT', () => process.exit(130))
+    process.once('SIGHUP', () => process.exit(129))
+  })
 }
 
 // Cross-origin isolation is REQUIRED by the engine (SharedArrayBuffer + WebGPU).
@@ -400,7 +421,7 @@ export default defineConfig(({ command, mode }) => ({
   plugins: [
     react(),
     ...(HUD_REACT_PROFILING && mode !== 'native' ? [reactProfilingBuild()] : []),
-    bridgeScenePreview(),
+    scenePreviews(),
     showcaseStaysLazy(),
     dropUnusedSharedAssets(),
     coiHeadersExceptAuth(),
@@ -411,9 +432,6 @@ export default defineConfig(({ command, mode }) => ({
     serveStatic('/service_worker.js', '../deploy/web/service_worker.js'),
     // importScripts'd by the service worker (the editor's preview realm), so it sits beside it.
     serveStatic('/preview_realm.js', '../deploy/web/preview_realm.js'),
-    // Our headless super-user bridge scene (exported deployable). Pointed at by
-    // the engine's systemScene so it loads as the trusted --system-scene scene.
-    serveStatic('/bridge-scene/static/', './bridge-scene/static'),
     ...editorPackage()
   ],
   build: {

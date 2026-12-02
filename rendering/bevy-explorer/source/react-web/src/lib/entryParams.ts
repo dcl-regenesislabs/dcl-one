@@ -52,7 +52,6 @@ const INTERNAL_PARAMS = [
   'nogate',
   // forces the integrated-GPU guide (features/gate/IntegratedGpuGuide.tsx) for a look at it
   'gpuGuide',
-  'bundled',
   'simerror',
   'simhover',
   // the engine's scene loop scheduling mode (deploy/web/engine/boot.js)
@@ -65,8 +64,8 @@ const INTERNAL_PARAMS = [
   AUTH_RETURN_PARAM,
   // the shell's choice of guest wallet (features/auth/guest.ts)
   THIRDWEB_GUEST_PARAM,
-  // dev only (lib/systemScene.ts)
-  ...(import.meta.env.PROD ? [] : ['bridgePort'])
+  // dev only: the scene previews' ports (lib/systemScene.ts, lib/engineLaunch.ts)
+  ...(import.meta.env.PROD ? [] : ['bridgePort', 'movementPort'])
 ]
 
 /** Where the entry url asks the page to stream the engine's log (`?perfStream=/path`), for the

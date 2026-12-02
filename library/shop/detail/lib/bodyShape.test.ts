@@ -32,6 +32,9 @@ describe("bodyShape helpers", () => {
     expect(avatarShape({ avatar: { bodyShape: BASE_MALE } })).toBe(BASE_MALE)
     expect(avatarShape({ avatar: {} })).toBeNull()
     expect(avatarShape(undefined)).toBeNull()
+    expect(avatarShape({ avatar: { bodyShape: null } })).toBeNull()
+    expect(avatarShape({ avatar: null })).toBeNull()
+    expect(avatarShape(null)).toBeNull()
   })
 
   it("isCompatible: a gendered item only fits its shape; null shape is unconstrained", () => {

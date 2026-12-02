@@ -32,6 +32,7 @@ import { emitFriendEvent } from '@explorer-core/features/friends/friendEvents'
 import { toastFriendOnline, toastFriendResult } from '../friends/friendToasts'
 import { clearNotificationToasts, queueNotificationToasts } from '../notifications/NotificationToast'
 import { clearRewardPopups, queueRewardPopups } from '../rewards/RewardPopup'
+import { clearGiftPopups, queueGiftPopups } from '../gifting/GiftReceivedPopup'
 import { portableKey, toastPortableChanges } from '../portables/portableToasts'
 import { showTextureOptimization } from '../preview/textureOptimizationToast'
 import { bootMode, IN_WORLD_SHOP, unattendedRun } from '@hud-host'
@@ -2350,11 +2351,14 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
               driverRef.current?.send({ kind: 'getCommunityDetail', id: open })
             }
           }
-          // Newest first in the list; toasts and reward popups play in arrival order.
+          // Newest first in the list; toasts, reward popups and gift popups play in arrival order.
           const arrived = [...fresh].reverse()
           queueNotificationToasts(arrived)
           // A popup, unlike the toasts, would still render with the HUD hidden (?hud=0).
-          if (!bootMode().hideHud) queueRewardPopups(arrived)
+          if (!bootMode().hideHud) {
+            queueRewardPopups(arrived)
+            queueGiftPopups(arrived)
+          }
           break
         }
         case 'emotes':
@@ -4775,6 +4779,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     setNotifications([])
     clearNotificationToasts()
     clearRewardPopups()
+    clearGiftPopups()
     // the engine sends its state again after an account change
     setVoiceChatState(null)
     // the live streams are per account (`isMember`)

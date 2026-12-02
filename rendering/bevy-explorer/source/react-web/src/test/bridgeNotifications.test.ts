@@ -7,10 +7,12 @@ vi.mock('../../bridge-scene/node_modules/@dcl/sdk/players/index.js', () => ({ ge
 const { signed } = vi.hoisted(() => ({ signed: vi.fn() }))
 vi.mock('../../bridge-scene/src/http', () => ({ serviceBase: async () => 'https://notifications.decentraland.org', signed }))
 
-const { registerNotifications, POLL_INTERVAL_S, POLL_BACKOFF_MAX_S } = await import('../../bridge-scene/src/domains/notifications')
+const { registerNotifications, POLL_INTERVAL_S, POLL_BACKOFF_MAX_S, POLL_LOOKBACK_MS } = await import('../../bridge-scene/src/domains/notifications')
 const { identity } = await import('../../bridge-scene/src/identity')
 
-const raw = (id: string, timestamp: string, read = false) => ({ id, type: 'item_sold', timestamp, read, metadata: {} })
+const raw = (id: string, timestamp: string | number, read = false) => ({ id, type: 'item_sold', timestamp: String(timestamp), read, metadata: {} })
+/** A time late enough that the look-back before it is still a positive `from`. */
+const T = 1_800_000_000_000
 
 function fakeCtx(): { sent: SceneToPage[]; req: (msg: PageToScene) => Promise<void>; tick: (dt: number) => Promise<void> } {
   const sent: SceneToPage[] = []
@@ -46,33 +48,60 @@ beforeEach(() => {
 })
 
 describe('bridge notifications poll', () => {
-  it('waits for the page to fetch the list, then polls every interval from the newest timestamp', async () => {
+  it('waits for the page to fetch the list, then polls every interval from the look-back before the newest timestamp', async () => {
     const h = fakeCtx()
     await h.tick(POLL_INTERVAL_S * 3)
     expect(polls()).toHaveLength(0)
 
-    signed.mockResolvedValueOnce({ notifications: [raw('a', '1000'), raw('b', '3000', true)] })
+    signed.mockResolvedValueOnce({ notifications: [raw('a', T - 2000), raw('b', T, true)] })
     await h.req({ kind: 'getNotifications' })
     signed.mockResolvedValue({ notifications: [] })
     await h.tick(POLL_INTERVAL_S - 1)
     expect(polls()).toHaveLength(0)
     await h.tick(1)
-    expect(polls()).toEqual(['https://notifications.decentraland.org/notifications?onlyUnread=true&limit=50&from=3000'])
+    expect(polls()).toEqual([`https://notifications.decentraland.org/notifications?onlyUnread=true&limit=50&from=${T - POLL_LOOKBACK_MS}`])
   })
 
-  it('pushes unread new ones and moves the cursor past them', async () => {
+  it('pushes unread new ones and moves the cursor to the newest', async () => {
     const h = fakeCtx()
     signed.mockResolvedValueOnce({ notifications: [] })
     await h.req({ kind: 'getNotifications' })
-    signed.mockResolvedValueOnce({ notifications: [raw('c', '5000'), raw('d', '4000')] })
+    signed.mockResolvedValueOnce({ notifications: [raw('c', T + 5000), raw('d', T + 4000)] })
     await h.tick(POLL_INTERVAL_S)
     expect(news(h.sent)).toEqual([['c', 'd']])
     expect(polls()[0]).not.toContain('from=')
 
     signed.mockResolvedValueOnce({ notifications: [] })
     await h.tick(POLL_INTERVAL_S)
-    expect(polls()[1]).toContain('from=5000')
+    expect(polls()[1]).toContain(`from=${T + 5000 - POLL_LOOKBACK_MS}`)
     expect(news(h.sent)).toHaveLength(1)
+  })
+
+  it('pushes one stored after a newer one though stamped before it, and only once', async () => {
+    const h = fakeCtx()
+    signed.mockResolvedValueOnce({ notifications: [raw('newest', T)] })
+    await h.req({ kind: 'getNotifications' })
+    // A gift's notification carries its block's time and is stored minutes later.
+    const answer = { notifications: [raw('newest', T), raw('gift', T - 4 * 60_000)] }
+    signed.mockResolvedValue(answer)
+    await h.tick(POLL_INTERVAL_S)
+    expect(news(h.sent)).toEqual([['gift']])
+    await h.tick(POLL_INTERVAL_S)
+    expect(news(h.sent)).toEqual([['gift']])
+    expect(polls()[1]).toContain(`from=${T - POLL_LOOKBACK_MS}`)
+  })
+
+  it('an account switch forgets what the previous account was sent', async () => {
+    const h = fakeCtx()
+    identity.observe('0xa')
+    signed.mockResolvedValueOnce({ notifications: [raw('n', T)] })
+    await h.req({ kind: 'getNotifications' })
+    identity.observe('0xb')
+    signed.mockResolvedValueOnce({ notifications: [] })
+    await h.req({ kind: 'getNotifications' })
+    signed.mockResolvedValueOnce({ notifications: [raw('n', T)] })
+    await h.tick(POLL_INTERVAL_S)
+    expect(news(h.sent)).toEqual([['n']])
   })
 
   it('polls for a guest, as unity-explorer does: a guest account has notifications', async () => {

@@ -59,7 +59,8 @@ Gift runs in the `/play` web shell, the way Donate does.
 - **Switched by the Explorer's flags file.** `explorer-alfa-gifting` turns Gift on, read from the flags service the
   Shop reads.
 - **The recipient is told by the catalyst.** It indexes the transfer and sends `transfer_received` with the token's
-  metadata URI; the HUD's notification opens the gift-received popup. Nothing is forwarded.
+  metadata URI; the HUD opens the gift-received popup as the notification arrives, and again from the notification.
+  Nothing is forwarded.
 
 ## Consequences
 

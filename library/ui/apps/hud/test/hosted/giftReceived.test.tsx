@@ -4,7 +4,7 @@ import type { AppNotification } from '@explorer-core/engine/protocol'
 import type { GiftItem } from '@explorer-core/features/gifting/giftItem'
 import { PopupHost, resetPopups } from '../../design'
 import { setBackpackOpener } from '../../features/backpack/backpackOpener'
-import { GiftReceivedPopup, giftOf, openGiftReceived } from '../../features/gifting/GiftReceivedPopup'
+import { GiftReceivedPopup, clearGiftPopups, giftOf, openGiftReceived, queueGiftPopups } from '../../features/gifting/GiftReceivedPopup'
 import { giftTarget, summarize } from '../../features/notifications/summary'
 import { SessionProvider } from '../../features/session/SessionContext'
 import { fakeSession } from '../harness'
@@ -23,7 +23,10 @@ const gift = (metadata: Record<string, unknown> = {}): AppNotification => ({
 const ITEM: GiftItem = { name: 'Cool Hat', description: '', imageUrl: 'https://example.com/t.png', rarity: 'epic', category: 'hat', kind: 'wearable' }
 
 afterEach(() => {
-  act(() => resetPopups())
+  act(() => {
+    clearGiftPopups()
+    resetPopups()
+  })
   setBackpackOpener(null)
 })
 
@@ -32,8 +35,8 @@ describe('a gift notification', () => {
     expect(summarize(gift())).toMatchObject({ title: 'Gift received', body: "0x1234…5678 sent you something! It's on its way to your Backpack." })
   })
 
-  it('carries the sender and the token uri; other types and senders that are not addresses carry nothing', () => {
-    expect(giftOf(gift())).toEqual({ senderAddress: SENDER, tokenUri: URI })
+  it('carries its id, the sender and the token uri; other types and senders that are not addresses carry nothing', () => {
+    expect(giftOf(gift())).toEqual({ id: 'g1', senderAddress: SENDER, tokenUri: URI })
     expect(giftOf(gift({ senderAddress: 'nope' }))).toBeNull()
     expect(giftOf({ ...gift(), type: 'tip_received' })).toBeNull()
     expect(giftTarget({ ...gift(), type: 'tip_received' })).toBeUndefined()
@@ -94,5 +97,54 @@ describe('the gift-received popup', () => {
     act(() => screen.getByRole('button', { name: 'CLOSE' }).click())
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(opener).not.toHaveBeenCalled()
+  })
+})
+
+describe('gift popups', () => {
+  const close = (): void => act(() => screen.getByRole('button', { name: 'CLOSE' }).click())
+  const named = (id: string, name: string): AppNotification => ({ ...gift({ tokenUri: `https://peer.example.com/${name}` }), id })
+  const other: AppNotification = { id: 'x', type: 'item_sold', timestamp: String(Date.now()), read: false, metadata: { title: 'Sold' } }
+
+  it('open one at a time, in the order given, and closing one shows the next', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => new Response(JSON.stringify({ name: String(url).split('/').pop() }), { status: 200 }))
+    render(<PopupHost />)
+    act(() => queueGiftPopups([named('a', 'First'), other, named('b', 'Second')]))
+    expect(await screen.findByText('First')).toBeTruthy()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    close()
+    expect(await screen.findByText('Second')).toBeTruthy()
+    close()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    fetchSpy.mockRestore()
+  })
+
+  it('a gift on screen or waiting is not opened again by its notification', () => {
+    render(<PopupHost />)
+    act(() => queueGiftPopups([named('a', 'First'), named('b', 'Second')]))
+    act(() => giftTarget(named('a', 'First'))?.())
+    act(() => giftTarget(named('b', 'Second'))?.())
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    close()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    close()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('a closed gift opens again from its notification', () => {
+    render(<PopupHost />)
+    act(() => queueGiftPopups([gift()]))
+    close()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    act(() => giftTarget(gift())?.())
+    expect(screen.getByRole('dialog')).toBeTruthy()
+  })
+
+  it('clear closes the popup on screen and drops the ones waiting', () => {
+    render(<PopupHost />)
+    act(() => queueGiftPopups([named('a', 'First'), named('b', 'Second')]))
+    act(() => clearGiftPopups())
+    expect(screen.queryByRole('dialog')).toBeNull()
+    act(() => queueGiftPopups([named('c', 'Third')]))
+    expect(screen.getByRole('dialog')).toBeTruthy()
   })
 })

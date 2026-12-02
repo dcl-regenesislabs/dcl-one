@@ -701,6 +701,94 @@ async fn a_send_failure_retries_under_the_lease_and_a_dead_worker_never_loses_th
     );
 }
 
+/// A batch's sends can outlast the claim's lease. The row is then claimed
+/// again, and the first claim neither sends for it nor records over it.
+#[tokio::test]
+async fn a_claim_whose_lease_ended_neither_sends_nor_records_over_the_next_claim() {
+    let Some(r) = rig(true).await else { return };
+    let c = contract();
+    subscribe(&r, &r.buyer, &c, "1", "one@example.com").await;
+    let item = OnSaleItem {
+        contract_address: c.clone(),
+        item_id: "1".into(),
+        item_name: None,
+    };
+    assert_eq!(item_on_sale(&r.pool, &item, "test").await.unwrap(), 1);
+    let now = crate::shared::now_utc();
+    let first = claim(&r.pool, now, BATCH).await.unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(
+        claim_at_dispatch(&r.pool, &first[0]).await.unwrap(),
+        Some(true)
+    );
+    sqlx::query("UPDATE shop.item_notify_outbox SET next_attempt_at = $2 WHERE id = $1")
+        .bind(first[0].id)
+        .bind(now)
+        .execute(&r.pool)
+        .await
+        .unwrap();
+    let second = claim(&r.pool, now, BATCH).await.unwrap();
+    assert_eq!(second[0].attempts, 2);
+
+    assert_eq!(claim_at_dispatch(&r.pool, &first[0]).await.unwrap(), None);
+    for stale in [
+        Outcome::Sent(Some("stale".into())),
+        Outcome::Failed("stale".into()),
+        Outcome::Skipped("stale".into()),
+        Outcome::Retry {
+            after: std::time::Duration::from_secs(30),
+            error: "stale".into(),
+        },
+    ] {
+        assert!(!record(&r.pool, &first[0], now, &stale).await.unwrap());
+    }
+    assert_eq!(
+        outbox_rows(&r.pool, &c).await,
+        vec![("pending".to_string(), 2)]
+    );
+    let (error, request): (Option<String>, String) = sqlx::query_as(
+        "SELECT o.last_error, r.status FROM shop.item_notify_outbox o \
+         JOIN shop.item_notify_requests r ON r.id = o.request_id WHERE o.id = $1",
+    )
+    .bind(first[0].id)
+    .fetch_one(&r.pool)
+    .await
+    .unwrap();
+    assert_eq!((error, request.as_str()), (None, "pending"));
+
+    assert!(
+        record(
+            &r.pool,
+            &second[0],
+            now,
+            &Outcome::Sent(Some("fresh".into()))
+        )
+        .await
+        .unwrap()
+    );
+    assert_eq!(
+        outbox_rows(&r.pool, &c).await,
+        vec![("sent".to_string(), 2)]
+    );
+    let (message, request): (Option<String>, String) = sqlx::query_as(
+        "SELECT o.provider_message_id, r.status FROM shop.item_notify_outbox o \
+         JOIN shop.item_notify_requests r ON r.id = o.request_id WHERE o.id = $1",
+    )
+    .bind(first[0].id)
+    .fetch_one(&r.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (message.as_deref(), request.as_str()),
+        (Some("fresh"), "notified")
+    );
+    assert_eq!(
+        claim_at_dispatch(&r.pool, &second[0]).await.unwrap(),
+        None,
+        "ended"
+    );
+}
+
 #[tokio::test]
 async fn without_a_sender_every_claimed_row_ends_skipped_never_notified() {
     let Some(r) = rig(false).await else { return };

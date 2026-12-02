@@ -5153,6 +5153,11 @@ async fn an_item_listing_requires_creator_and_minter_rows_on_its_chain() {
     };
     // A second item under the same contract must never inherit the first listing.
     seed_item_row(&pool, &contract, "1234", CREATOR).await;
+    sqlx::query("UPDATE shop.items SET search_is_collection_approved = true WHERE network = 'matic' AND contract_address = $1 AND item_id = 1234")
+        .bind(&contract)
+        .execute(&pool)
+        .await
+        .unwrap();
     let (id, _) = insert_trade(
         &pool,
         "public_item_order",

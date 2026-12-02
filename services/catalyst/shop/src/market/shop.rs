@@ -2671,7 +2671,12 @@ mod tests {
             &parse_shop_filters(&pairs(&[("creator", "0xabc")])),
             FeedClock::unbounded(),
         );
-        assert!(creator.sql.contains("JOIN shop.items i ON i.contract_address = u.contract_address_sent AND i.item_id = u.item_id"));
+        assert!(
+            creator.sql.contains("JOIN shop.items i ON i.contract_address = u.contract_address_sent AND i.item_id = u.item_id AND i.network = lower(u.network)")
+                && !creator.sql.contains("OFFSET 0) i ON TRUE"),
+            "creator-filtered items keep the ordinary full-key join: {}",
+            creator.sql
+        );
         for feed in [&shop, &legacy, &related, &importable] {
             assert!(
                 feed.sql.contains(

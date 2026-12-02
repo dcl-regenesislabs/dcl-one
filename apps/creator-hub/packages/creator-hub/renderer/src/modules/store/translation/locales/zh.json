@@ -2010,7 +2010,7 @@
           "paid": "已支付",
           "processing": "处理中",
           "not_eligible": "不符合条件",
-          "not_eligible_tooltip": "本周期活跃度不足，未达到 {amount} USDC 的最低付款额。",
+          "not_eligible_tooltip": "本周期活跃度不足，无法获得奖励资格。",
           "usdc": "{amount} USDC",
           "view_transaction": "查看交易",
           "cycle_error": "无法加载此周期。"

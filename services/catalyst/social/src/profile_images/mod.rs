@@ -71,7 +71,8 @@ const RETAIN_PASSES: usize = 1000;
 pub struct RawSettings {
     /// `PROFILE_IMAGES_CACHE_DIR` (empty: [`DEFAULT_CACHE_DIR`]): render scratch only.
     pub cache_dir: String,
-    /// `PROFILE_IMAGES_CACHE_TTL_SECONDS` (86400; 0 = never expires).
+    /// `PROFILE_IMAGES_CACHE_TTL_SECONDS` (86400; 0 = never expires): how long a
+    /// copy of the origin's picture is served. A picture drawn here does not age.
     pub cache_ttl_seconds: u64,
     /// `PROFILE_IMAGES_CACHE_MAX_BYTES` (0 = unbounded): the images' blob budget.
     pub cache_max_bytes: u64,
@@ -104,7 +105,7 @@ pub struct RawSettings {
     /// `PROFILE_IMAGES_RENDER_TIMEOUT_SECONDS` (120).
     pub render_timeout_seconds: u64,
     /// `PROFILE_IMAGES_RENDER_MAX_CONCURRENT` (0: a quarter of the cores,
-    /// between 1 and 4): the most renderer processes one worker runs at once.
+    /// between 2 and 4): the most renderer processes one worker runs at once.
     pub render_max_concurrent: u64,
     /// `PROFILE_IMAGES_RENDER_BATCH` (8): the most avatars in one renderer run.
     pub render_batch: u64,
@@ -181,11 +182,12 @@ impl Settings {
 }
 
 /// The most renderer processes at once when the setting leaves it to the
-/// host: a quarter of its cores, between 1 and 4. Each renderer sizes its own
+/// host: a quarter of its cores, between 2 and 4. Each renderer sizes its own
 /// thread pools to every core, and four side by side is the most measured.
+/// Never one: with a single slot a reader waits behind a whole batch.
 fn default_render_ceiling() -> usize {
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-    (cores / 4).clamp(1, 4)
+    (cores / 4).clamp(2, 4)
 }
 
 impl RenderSettings {

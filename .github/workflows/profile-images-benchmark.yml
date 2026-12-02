@@ -20,8 +20,10 @@ on:
         default: '1,3,5'
 permissions:
   contents: read
+# One run for each pull request and label: the workflow starts for every label a pull request gets,
+# and a run started for another label must not cancel a benchmark that takes hours.
 concurrency:
-  group: profile-images-benchmark-${{ github.ref }}
+  group: profile-images-benchmark-${{ github.ref }}-${{ github.event.label.name || 'manual' }}
   cancel-in-progress: true
 jobs:
   benchmark:

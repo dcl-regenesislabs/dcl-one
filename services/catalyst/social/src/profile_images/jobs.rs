@@ -39,6 +39,9 @@ pub const UNDRAWN_RETENTION: Duration = Duration::from_secs(86_400);
 /// A deployment or backfill job nobody drew in this time is dropped: the
 /// profile is drawn when it is first asked for.
 pub const OPEN_RETENTION: Duration = Duration::from_secs(7 * 86_400);
+/// A reader's job nobody drew in this time is dropped: the reader left long
+/// ago, and the next one queues it again.
+pub const READER_RETENTION: Duration = Duration::from_secs(86_400);
 /// The first retry waits this long; each later one twice the one before, up
 /// to [`RETRY_DOUBLINGS`] times.
 const RETRY_BASE_SECONDS: f64 = 60.0;
@@ -227,6 +230,7 @@ pub async fn fail(
     sqlx::query(
         "UPDATE social.profile_image_jobs \
          SET status = CASE WHEN attempts >= $3 THEN 'failed' ELSE 'queued' END, alone = true, \
+             attempts = LEAST(attempts, $3), \
              next_attempt_at = $4 + make_interval( \
                  secs => $6 * power(2, LEAST(GREATEST(attempts, 1) - 1, $7))), \
              last_error = $5, updated_at = $4 \
@@ -323,10 +327,11 @@ pub async fn backlog(pool: &PgPool, now: NaiveDateTime) -> Result<([i64; 3], f64
 
 /// One retention pass: drops up to `limit` jobs of each kind that is past
 /// its time. Jobs closed with nothing drawn go after [`UNDRAWN_RETENTION`],
-/// drawn and failed ones after [`DRAWN_RETENTION`], and deployment and
-/// backfill jobs nobody claimed after [`OPEN_RETENTION`]; a reader's job is
-/// kept. Answers the most rows one kind lost: a caller repeats the pass
-/// while that reaches `limit`.
+/// drawn and failed ones after [`DRAWN_RETENTION`], deployment and backfill
+/// jobs nobody claimed after [`OPEN_RETENTION`] and readers' jobs nobody
+/// claimed after [`READER_RETENTION`]. Each delete checks the row again as
+/// it takes it, so a job a reader reopened meanwhile stays. Answers the most
+/// rows one kind lost: a caller repeats the pass while that reaches `limit`.
 pub async fn retain(pool: &PgPool, now: NaiveDateTime, limit: i64) -> Result<u64, sqlx::Error> {
     let mut most = 0;
     for (statuses, kept) in [
@@ -334,10 +339,11 @@ pub async fn retain(pool: &PgPool, now: NaiveDateTime, limit: i64) -> Result<u64
         (&["done", "reused", "failed"][..], DRAWN_RETENTION),
     ] {
         let dropped = sqlx::query(
-            "DELETE FROM social.profile_image_jobs WHERE entity_id IN ( \
+            "DELETE FROM social.profile_image_jobs j WHERE j.entity_id IN ( \
                  SELECT entity_id FROM social.profile_image_jobs \
                  WHERE status = ANY($1) AND updated_at < $2 - make_interval(secs => $3) \
-                 LIMIT $4)",
+                 LIMIT $4) \
+               AND j.status = ANY($1) AND j.updated_at < $2 - make_interval(secs => $3)",
         )
         .bind(statuses)
         .bind(now)
@@ -349,13 +355,19 @@ pub async fn retain(pool: &PgPool, now: NaiveDateTime, limit: i64) -> Result<u64
         most = most.max(dropped);
     }
     let unclaimed = sqlx::query(
-        "DELETE FROM social.profile_image_jobs WHERE entity_id IN ( \
+        "DELETE FROM social.profile_image_jobs j WHERE j.entity_id IN ( \
              SELECT entity_id FROM social.profile_image_jobs \
-             WHERE status = 'queued' AND priority > 0 AND created_at < $1 - make_interval(secs => $2) \
-             LIMIT $3)",
+             WHERE status = 'queued' \
+               AND ((priority > 0 AND created_at < $1 - make_interval(secs => $2)) \
+                 OR (priority = 0 AND updated_at < $1 - make_interval(secs => $3))) \
+             LIMIT $4) \
+           AND j.status = 'queued' \
+           AND ((j.priority > 0 AND j.created_at < $1 - make_interval(secs => $2)) \
+             OR (j.priority = 0 AND j.updated_at < $1 - make_interval(secs => $3)))",
     )
     .bind(now)
     .bind(OPEN_RETENTION.as_secs_f64())
+    .bind(READER_RETENTION.as_secs_f64())
     .bind(limit)
     .execute(pool)
     .await?
@@ -825,13 +837,14 @@ mod tests {
     #[tokio::test]
     async fn retention_bounds_the_table_where_no_worker_runs() {
         let Some(pool) = pool().await else { return };
-        let (fresh, stale, asked, drawn, undrawn, recent) = (
+        let (fresh, stale, asked, drawn, undrawn, recent, left) = (
             entity("f"),
             entity("s"),
             entity("a"),
             entity("d"),
             entity("u"),
             entity("r"),
+            entity("l"),
         );
         for (e, pointer) in [
             (&fresh, "0x1"),
@@ -840,12 +853,25 @@ mod tests {
             (&drawn, "0x4"),
             (&undrawn, "0x5"),
             (&recent, "0x6"),
+            (&left, "0x7"),
         ] {
             deploy(&pool, e, "profile", pointer, 1_700_000_000).await;
         }
         enqueue(&pool, &asked, "0x3", now(), PRIORITY_READER)
             .await
             .unwrap();
+        // A reader asked two days ago and nobody drew it.
+        enqueue(&pool, &left, "0x7", now(), PRIORITY_READER)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE social.profile_image_jobs SET updated_at = updated_at - interval '2 days' \
+             WHERE entity_id = $1",
+        )
+        .bind(&left)
+        .execute(&pool)
+        .await
+        .unwrap();
         sqlx::query(
             "UPDATE social.profile_image_jobs SET created_at = created_at - interval '8 days' \
              WHERE entity_id = ANY($1)",
@@ -871,9 +897,13 @@ mod tests {
             .unwrap();
         }
 
-        assert_eq!(retain(&pool, now(), 100).await.unwrap(), 1);
+        assert_eq!(retain(&pool, now(), 100).await.unwrap(), 2);
         assert!(row(&pool, &fresh).await.is_some());
-        assert!(row(&pool, &asked).await.is_some(), "a reader's job is kept");
+        assert!(
+            row(&pool, &asked).await.is_some(),
+            "a reader's job is kept a day"
+        );
+        assert!(row(&pool, &left).await.is_none(), "and no longer");
         assert!(
             row(&pool, &recent).await.is_some(),
             "a drawn job is kept a month"

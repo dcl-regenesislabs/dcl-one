@@ -216,29 +216,38 @@ impl AvatarRenderer {
         tracing::debug!(entries = entries.len(), backend = self.cfg.backend.label(), bin = %bin.display(), args = ?args, "spawning the avatar renderer");
 
         let child = cmd.spawn().map_err(|e| RenderError::Spawn(e.to_string()))?;
-        let pgid = child.id();
+        // Until the process has ended by itself, leaving this function kills
+        // everything it started (godot's X server, the engine's sidecar): at
+        // the time limit, on an error, and when the worker stops and drops
+        // this future, where kill_on_drop reaches the process alone.
+        let mut group = Group(child.id());
 
         let limit = self.time_limit(entries.len());
         let output = match tokio::time::timeout(limit, child.wait_with_output()).await {
-            Ok(Ok(o)) => o,
-            Ok(Err(e)) => return Err(RenderError::Spawn(e.to_string())),
-            Err(_) => {
-                if let Some(pgid) = pgid {
-                    kill_process_group(pgid);
-                }
-                return Ok(Run {
-                    error: Some(format!("avatar render timed out after {limit:?}")),
-                    ..Run::default()
-                });
+            Ok(Ok(output)) => {
+                group.0 = None;
+                Some(output)
             }
+            Ok(Err(e)) => return Err(RenderError::Spawn(e.to_string())),
+            Err(_) => None,
         };
+        drop(group);
 
+        // What a run wrote before its time limit is kept: only the avatars
+        // it did not reach are drawn again.
         let mut pictures = HashMap::new();
         for (entry, (body, face)) in entries.iter().zip(&paths) {
             if let (Some(body), Some(face)) = (picture(body).await, picture(face).await) {
                 pictures.insert(entry.entity.clone(), Pictures { body, face });
             }
         }
+        let Some(output) = output else {
+            return Ok(Run {
+                pictures,
+                error: Some(format!("avatar render timed out after {limit:?}")),
+                fault: None,
+            });
+        };
         let complete = pictures.len() == entries.len();
         if complete && !output.status.success() {
             tracing::warn!(status = %output.status, backend = self.cfg.backend.label(), "the renderer exited non-zero after writing every picture; keeping them");
@@ -261,6 +270,27 @@ impl AvatarRenderer {
     }
 }
 
+/// The process group of a running renderer, killed when this is dropped
+/// while it still names one.
+struct Group(Option<u32>);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(pgid) = self.0 {
+            kill_process_group(pgid);
+        }
+    }
+}
+
+/// A run's work directory, removed when the run is over, however it ends.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 impl Draw for AvatarRenderer {
     fn draw(&self, entries: Vec<Entry>) -> BoxFuture<'_, Run> {
         Box::pin(async move {
@@ -269,13 +299,13 @@ impl Draw for AvatarRenderer {
                 std::process::id(),
                 uuid::Uuid::new_v4().simple()
             ));
+            let _scratch = Scratch(workdir.clone());
             let started = Instant::now();
             let run = self.run(&entries, &workdir).await.unwrap_or_else(|e| Run {
                 error: Some(e.to_string()),
                 fault: Some(Fault::NotStarted),
                 ..Run::default()
             });
-            let _ = tokio::fs::remove_dir_all(&workdir).await;
             tracing::debug!(entries = entries.len(), drawn = run.pictures.len(), elapsed = ?started.elapsed(), "avatar renderer run ended");
             run
         })
@@ -325,14 +355,24 @@ fn kill_process_group(_pgid: u32) {}
 /// A picture smaller than this is a blank frame, not an avatar.
 const BLANK_BYTES_THRESHOLD: u64 = 3000;
 
-/// The picture at `path`, when the renderer wrote one that is not blank.
+const PNG_START: &[u8] = b"\x89PNG\r\n\x1a\n";
+/// The `IEND` chunk every PNG file ends with.
+const PNG_END: &[u8] = b"\x00\x00\x00\x00IEND\xaeB`\x82";
+
+/// The picture at `path`, when the renderer wrote one that is not blank and
+/// is a whole PNG file: a run stopped at its time limit can leave half of one.
 async fn picture(path: &Path) -> Option<Bytes> {
     match tokio::fs::metadata(path).await {
         Ok(m) if m.is_file() && m.len() >= BLANK_BYTES_THRESHOLD => {
-            tokio::fs::read(path).await.ok().map(Bytes::from)
+            let bytes = tokio::fs::read(path).await.ok()?;
+            whole_png(&bytes).then(|| Bytes::from(bytes))
         }
         _ => None,
     }
+}
+
+fn whole_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(PNG_START) && bytes.ends_with(PNG_END)
 }
 
 fn tail_of(stderr: &[u8], stdout: &[u8]) -> String {
@@ -343,7 +383,16 @@ fn tail_of(stderr: &[u8], stdout: &[u8]) -> String {
 
 #[cfg(test)]
 mod peer_base_tests {
-    use super::peer_base_of;
+    use super::{peer_base_of, whole_png};
+
+    #[test]
+    fn a_png_cut_short_is_not_a_picture() {
+        let whole = [super::PNG_START, &[0_u8; 64][..], super::PNG_END].concat();
+        assert!(whole_png(&whole));
+        assert!(!whole_png(&whole[..whole.len() - 4]));
+        assert!(!whole_png(&whole[1..]));
+        assert!(!whole_png(b""));
+    }
 
     #[test]
     fn the_content_endpoint_is_reduced_to_its_catalyst_root() {

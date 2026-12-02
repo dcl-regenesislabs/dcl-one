@@ -503,10 +503,54 @@ async fn a_job_claimed_past_its_attempts_with_no_outcome_fails_undrawn() {
 
     drain(&f, 2).await;
 
-    let (state, _, _, error) = job(&f.pool, &lost).await;
-    assert_eq!(state, "failed");
+    let (state, attempts, _, error) = job(&f.pool, &lost).await;
+    assert_eq!((state.as_str(), attempts), ("failed", 3));
     assert!(error.unwrap().contains("without an outcome"));
     assert!(f.stub.runs.lock().is_empty());
+
+    // A reader who asks an hour later gets it one real attempt.
+    sqlx::query(
+        "UPDATE social.profile_image_jobs SET updated_at = updated_at - interval '2 hours' \
+         WHERE entity_id = $1",
+    )
+    .bind(&lost)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    ask(&f.pool, &lost).await;
+    drain(&f, 2).await;
+    assert_eq!(status(&f.pool, &lost).await, "done");
+    assert_eq!(*f.stub.runs.lock(), vec![vec![lost.clone()]]);
+}
+
+#[tokio::test]
+async fn a_retry_is_claimed_before_new_work() {
+    let Some(f) = fixture(Stub::held(), 2, 8).await else {
+        return;
+    };
+    let retry = entity("r");
+    deploy(&f.pool, &retry, Some(&avatar()), 1).await;
+    for at in 10..14 {
+        deploy(&f.pool, &entity("p"), Some(&avatar()), at).await;
+    }
+    // As after a shared run that wrote nothing for it.
+    sqlx::query("UPDATE social.profile_image_jobs SET alone = true WHERE entity_id = $1")
+        .bind(&retry)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+
+    let mut runs = JoinSet::new();
+    let mut slots = HashMap::new();
+    f.worker.fill(&mut runs, &mut slots, 2).await.unwrap();
+    started(&f.stub, 1).await;
+    assert_eq!(
+        *f.stub.runs.lock(),
+        vec![vec![retry]],
+        "older than every new job, and first"
+    );
+    f.stub.release(1);
+    while runs.join_next().await.is_some() {}
 }
 
 #[tokio::test]
@@ -543,7 +587,7 @@ async fn what_needs_no_render_is_closed_without_one() {
             .unwrap();
     }
     deploy(&f.pool, &bare, None, 3).await;
-    // A replaced profile a reader waits for is still drawn.
+    // A replaced profile is not drawn for a reader either.
     let asked_row = deploy(&f.pool, &asked, Some(&avatar()), 4).await;
     sqlx::query("UPDATE content.deployments SET deleter_deployment = $2 WHERE id = $1")
         .bind(asked_row)
@@ -584,12 +628,12 @@ async fn what_needs_no_render_is_closed_without_one() {
     assert_eq!(status(&f.pool, &pruned).await, "superseded");
     assert_eq!(status(&f.pool, &stored).await, "skipped");
     assert_eq!(status(&f.pool, &bare).await, "skipped");
-    assert_eq!(status(&f.pool, &asked).await, "done");
+    assert_eq!(status(&f.pool, &asked).await, "superseded");
     assert_eq!(status(&f.pool, &drawn).await, "done");
     assert_eq!(status(&f.pool, &unreadable).await, "done");
     assert!(f.cache.get(&unreadable, ImageKind::Face).await.is_some());
     let rendered: HashSet<String> = f.stub.runs.lock().iter().flatten().cloned().collect();
-    assert_eq!(rendered, HashSet::from([asked, drawn, unreadable]));
+    assert_eq!(rendered, HashSet::from([drawn, unreadable]));
     assert_eq!(
         f.cache.get(&stored, ImageKind::Face).await.unwrap(),
         "from the origin"
@@ -684,17 +728,20 @@ fn a_fault_lowers_the_ceiling_for_a_while_and_a_second_does_not_extend_it() {
     ceiling.lower(3);
     assert_eq!(ceiling.now(), 2, "a later fault never raises it");
     ceiling.lower(0);
-    assert_eq!(ceiling.now(), 1, "one renderer is always tried");
+    assert_eq!(ceiling.now(), 2, "never below two: the readers' slot stays");
     assert_eq!(
         ceiling.lowered.unwrap().1,
         until,
         "nor keeps it down longer"
     );
-    ceiling.lowered = Some((1, Instant::now() - Duration::from_secs(1)));
+    ceiling.lowered = Some((2, Instant::now() - Duration::from_secs(1)));
     assert_eq!(ceiling.now(), 4);
     ceiling.lower(9);
     assert_eq!(ceiling.now(), 4, "never above the configured ceiling");
     assert_eq!(Ceiling::new(0).now(), 1);
+    let mut single = Ceiling::new(1);
+    single.lower(0);
+    assert_eq!(single.now(), 1, "one renderer is always tried");
 }
 
 #[tokio::test]
@@ -782,4 +829,8 @@ fn the_avatar_hash_covers_what_a_picture_shows() {
         avatar_hash(&json!({})),
         avatar_hash(&json!({ "name": "x" }))
     );
+    // No hair colour is the renderer's default hair, not black hair.
+    let mut black = base.clone();
+    black["hair"] = json!({ "color": { "r": 0, "g": 0, "b": 0 } });
+    assert_ne!(avatar_hash(&base), avatar_hash(&black));
 }

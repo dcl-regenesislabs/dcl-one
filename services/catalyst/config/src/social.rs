@@ -900,6 +900,8 @@ pub struct SocialConfig {
     )]
     pub profile_images_cache_dir: String,
 
+    /// How long a copy of the upstream service's picture is served; 0 = never
+    /// expires. A picture the node's worker drew does not age.
     #[arg(
         long,
         env = "PROFILE_IMAGES_CACHE_TTL_SECONDS",
@@ -970,7 +972,7 @@ pub struct SocialConfig {
 
     /// The most renderer processes one `catalyst profile-images` worker runs
     /// at once; their number follows the job backlog up to it. 0 = a quarter
-    /// of the host's cores, between 1 and 4.
+    /// of the host's cores, between 2 and 4.
     #[arg(
         long,
         env = "PROFILE_IMAGES_RENDER_MAX_CONCURRENT",

@@ -1282,9 +1282,10 @@ CREATE TABLE social.translation_cache (
 -- for a profile entity whose own snapshot files this node does not hold: a
 -- keyed index into the ONE blob store (blob_cid, the bytes' CIDv1, which
 -- storage::gc counts as a reference). A profile entity never changes, so a
--- row is current until PROFILE_IMAGES_CACHE_TTL_SECONDS ages it or the
--- PROFILE_IMAGES_CACHE_MAX_BYTES sweep drops it, oldest first; either way the
--- next request derives it again. entity_id names the profile, not a blob.
+-- rendered row is current until the PROFILE_IMAGES_CACHE_MAX_BYTES sweep
+-- drops it, oldest first; a copy of the origin's picture also ages out after
+-- PROFILE_IMAGES_CACHE_TTL_SECONDS. Either way the next request derives it
+-- again. entity_id names the profile, not a blob.
 CREATE TABLE social.profile_images (
     entity_id text NOT NULL,
     kind text NOT NULL,

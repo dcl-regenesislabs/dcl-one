@@ -486,7 +486,7 @@ async fn an_entity_not_held_is_filled_only_when_the_origin_has_no_image() {
 
 /// A row past the TTL is a miss; with no TTL it never ages.
 #[tokio::test]
-async fn a_stored_image_past_its_ttl_is_a_miss() {
+async fn a_copy_of_the_origins_picture_ages_out_and_a_drawn_one_does_not() {
     let scratch = Scratch::default();
     let Some(pool) = crate::db::scratch::pool(2).await else {
         return;
@@ -498,19 +498,34 @@ async fn a_stored_image_past_its_ttl_is_a_miss() {
     );
     let entity = fake_cid();
     let png = Bytes::from_static(PNG_BODY);
+    let drawn = fake_cid();
     aging
-        .put(&entity, ImageKind::Body, ImageSource::Render, &png)
+        .put(&entity, ImageKind::Body, ImageSource::Origin, &png)
+        .await
+        .unwrap();
+    aging
+        .put(&drawn, ImageKind::Body, ImageSource::Render, &png)
         .await
         .unwrap();
     assert_eq!(aging.get(&entity, ImageKind::Body).await, Some(png.clone()));
     assert_eq!(aging.get(&entity, ImageKind::Face).await, None);
-    sqlx::query("UPDATE social.profile_images SET stored_at = stored_at - interval '2 hours' WHERE entity_id = $1")
-        .bind(&entity)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE social.profile_images SET stored_at = stored_at - interval '2 hours' WHERE entity_id = ANY($1)",
+    )
+    .bind(vec![entity.clone(), drawn.clone()])
+    .execute(&pool)
+    .await
+    .unwrap();
+    // The origin may have drawn its picture again since: the copy is a miss.
     assert_eq!(aging.get(&entity, ImageKind::Body).await, None);
-    assert_eq!(forever.get(&entity, ImageKind::Body).await, Some(png));
+    assert_eq!(
+        forever.get(&entity, ImageKind::Body).await,
+        Some(png.clone())
+    );
+    // A picture drawn here is the picture of an entity that never changes.
+    assert_eq!(aging.get(&drawn, ImageKind::Body).await, Some(png));
+    assert!(aging.holds(&drawn, ImageKind::Body).await);
+    assert!(!aging.holds(&entity, ImageKind::Body).await);
 }
 
 /// Over the budget, the sweep keeps the newest rows that fit 90% of it and
@@ -1239,4 +1254,38 @@ async fn a_profile_with_nothing_to_draw_is_a_404_and_a_refused_avatar_a_503() {
 
     cancel.cancel();
     running.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_replaced_profile_is_no_image_for_a_reader_and_queues_nothing() {
+    let Some(f) = drawing::fixture(Stub::default(), 2, 8).await else {
+        return;
+    };
+    let scratch = Scratch::default();
+    let (old, current) = (drawing::entity("o"), drawing::entity("c"));
+    let old_row = drawing::deploy(&f.pool, &old, Some(&drawing::avatar()), 1).await;
+    let current_row = drawing::deploy(&f.pool, &current, Some(&drawing::avatar()), 2).await;
+    sqlx::query("UPDATE content.deployments SET deleter_deployment = $2 WHERE id = $1")
+        .bind(old_row)
+        .bind(current_row)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let (app, _) = app_state(
+        f.pool.clone(),
+        f.storage.clone(),
+        worker_settings(&scratch, 20),
+    );
+
+    // Anyone can name an old entity id: it costs no render and no wait.
+    let started = std::time::Instant::now();
+    let (status, ..) = get_image(&app, &format!("/entities/{old}/face.png")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(
+        job_of(&f.pool, &old).await,
+        Some(("queued".into(), jobs::PRIORITY_DEPLOYMENT)),
+        "its deployment's job is left as it was, not raised to a reader's"
+    );
+    assert!(f.stub.runs.lock().is_empty());
 }

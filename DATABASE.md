@@ -1412,8 +1412,11 @@ Writers, all through `social.enqueue_profile_image_job`:
   row trigger. Sync also inserts profiles that are replaced already; the worker closes their
   jobs `superseded` without a render;
 - `serve`, for a `/profile-images` request that found nothing stored while
-  `PROFILE_IMAGES_RENDER_ENABLED` is set, priority 0. It raises a queued job's priority and
-  reopens a closed one (a `failed` one only after an hour, and for one more attempt);
+  `PROFILE_IMAGES_RENDER_ENABLED` is set, priority 0, and only for the profile its address has
+  now (`deleter_deployment IS NULL`): anyone can name the entity id of a replaced profile, so
+  one is served while its pictures are stored or the origin has them and queues nothing after
+  that. It raises a queued job's priority and reopens a closed one (a `failed` one only after
+  an hour, and for one more attempt);
 - `catalyst profile-images-backfill`, priority 2: it pages `content.active_pointers` by `pointer`
   (its primary key) for `entity_type = 'profile'`, joined to `content.deployments` on
   `entity_id`. A profile that has a job keeps it, so the command can be stopped and run again.
@@ -1426,8 +1429,9 @@ The worker's statements:
   `claim` and moves `next_attempt_at` to the end of the lease (the run's time limit plus 60 s),
   so a job whose worker died is claimed again after it, and several workers never hold one job.
   What ends a claim (close, fail, give back) matches the token, so a worker past its lease
-  changes nothing of a job another has taken since. A reader's job is claimed on its own, never
-  with others. A job is due by the later of the worker's clock and the database's;
+  changes nothing of a job another has taken since. A slot takes a reader's job first, on its
+  own and never with others, then a job that retries alone, then shared work. A job is due by
+  the later of the worker's clock and the database's;
 - per claim, one read of `content.deployments` by `entity_id` (`entity_type`,
   `deleter_deployment`, the first avatar of `entity_metadata`) with the keys of the entity's
   `content.content_files`, and per entity a read of its stored pictures, rows and blobs;
@@ -1451,9 +1455,14 @@ Invariants:
 - the table stays bounded: with no worker seen the trigger queues nothing, and once an hour,
   fleet-wide, `serve` (`profile-image-jobs-retention`) deletes jobs closed with nothing drawn a
   day after they closed, drawn and failed ones after 30 days (`profile_image_jobs_closed_idx`,
-  `(status, updated_at)`) and deployment and backfill jobs nobody claimed within 7 days, 5000
-  rows a statement until a statement finds fewer. A reader's job is kept. A worker that
-  stopped therefore leaves at most seven days of deployments queued, for seven more days;
+  `(status, updated_at)`), deployment and backfill jobs nobody claimed within 7 days and
+  readers' jobs nobody claimed within a day, 5000 rows a statement until a statement finds
+  fewer. Each delete checks the row again as it takes it, so a job a reader reopened meanwhile
+  stays. A worker that stopped therefore leaves at most seven days of deployments queued, for
+  seven more days;
+- a picture drawn here does not age out: `PROFILE_IMAGES_CACHE_TTL_SECONDS` applies to copies
+  of the origin's pictures (`source = 'origin'`), which the origin may have drawn again. The
+  byte budget `PROFILE_IMAGES_CACHE_MAX_BYTES` bounds both, oldest first;
 - the pictures of a job commit with its `done` or `reused` status, never after it;
 - the workload reads `content.deployments`, `content.content_files` and
   `content.active_pointers` and writes none of them. The trigger is the one object it adds to

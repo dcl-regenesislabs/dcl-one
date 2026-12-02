@@ -173,7 +173,8 @@ impl Ceiling {
     /// time, so an avatar that keeps crashing the renderer cannot hold the
     /// ceiling down.
     fn lower(&mut self, still_running: usize) {
-        let limit = still_running.clamp(1, self.configured);
+        // Not below two where two are allowed: the readers' slot stays.
+        let limit = still_running.clamp(self.configured.min(2), self.configured);
         self.lowered = Some(match self.lowered {
             Some((current, until)) if Instant::now() < until => (current.min(limit), until),
             _ => (limit, Instant::now() + LOWERED_FOR),
@@ -349,12 +350,14 @@ impl Worker {
             .div_ceil(free)
             .clamp(1, batch);
         for _ in 0..free {
+            // A retry before new work: it has waited once already, and
+            // behind a long backfill it would wait until retention drops it.
             let mut claimed = self.claim(Take::Reader, 1).await?;
             if claimed.is_empty() {
-                claimed = self.claim(Take::Shared, per_run).await?;
+                claimed = self.claim(Take::Alone, 1).await?;
             }
             if claimed.is_empty() {
-                claimed = self.claim(Take::Alone, 1).await?;
+                claimed = self.claim(Take::Shared, per_run).await?;
             }
             if claimed.is_empty() {
                 break;
@@ -594,7 +597,7 @@ impl Worker {
         let Some(seen) = seen.filter(|s| s.entity_type == "profile") else {
             return Ok(Verdict::Close(Closed::Superseded));
         };
-        if seen.replaced && job.priority != jobs::PRIORITY_READER {
+        if seen.replaced {
             return Ok(Verdict::Close(Closed::Superseded));
         }
         if self.storage.withholds(entity) {
@@ -739,16 +742,17 @@ pub fn avatar_hash(avatar: &Value) -> String {
         items.sort();
         items.join(",")
     }
+    // A colour the avatar does not carry is drawn with the renderer's own
+    // default, which is not black: it hashes as missing, never as 0,0,0.
     fn colour(v: Option<&Value>) -> String {
-        let colour = v.and_then(|v| v.get("color"));
+        let Some(colour) = v.and_then(|v| v.get("color")) else {
+            return "-".to_string();
+        };
         ["r", "g", "b"]
             .iter()
-            .map(|c| {
-                let x = colour
-                    .and_then(|colour| colour.get(*c))
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0);
-                format!("{x:.4}")
+            .map(|c| match colour.get(*c).and_then(Value::as_f64) {
+                Some(x) => format!("{x:.4}"),
+                None => "-".to_string(),
             })
             .collect::<Vec<_>>()
             .join(",")

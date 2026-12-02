@@ -42,7 +42,9 @@ event bus and no separate service for social events.
   so it runs where it can open the node's `STORAGE_ROOT_FOLDER`.
 - **`serve` never starts a renderer.** With `PROFILE_IMAGES_RENDER_ENABLED`, a request that
   finds nothing stored queues a job at the readers' priority and waits for the stored
-  picture within its budget. The two routes, their status codes and the URLs that profile
+  picture within its budget. It queues only for the profile an address has now: a replaced
+  profile is served while its pictures are stored or the origin has them, and is a 404
+  after that, since anyone can name an old entity id. The two routes, their status codes and the URLs that profile
   `snapshots` name are unchanged.
 - **Renderer processes follow the backlog.** Avatars inside one renderer process are drawn
   one after another, while separate processes run side by side. The worker starts a run
@@ -50,7 +52,8 @@ event bus and no separate service for social events.
   spreads the due jobs evenly over the free slots (at most `PROFILE_IMAGES_RENDER_BATCH`
   avatars to a run). A run ends when its avatars are drawn, so an idle worker runs no
   renderer. A reader's job always runs alone and first, on whichever slot is free, and with
-  a ceiling of two or more one slot takes nothing else.
+  a ceiling of two or more one slot takes nothing else. After readers a slot takes a job
+  that retries alone, then shared work.
 - **Nothing is drawn twice.** The worker closes a job without a render when the profile was
   replaced and nobody waits for it, when its pictures are stored already, when it carries
   its own snapshot files, when it has no avatar, and when another entity was drawn with the
@@ -63,7 +66,8 @@ event bus and no separate service for social events.
   runs again alone, uncounted. Alone, a job is retried after 60 s, then 120 s, and ends
   `failed` after the third claim; a reader reopens a failed job after an hour, for one more
   attempt. Only a renderer that could not start gives its jobs back uncounted. A read or a
-  store that fails for one job fails that job, not the others of its run.
+  store that fails for one job fails that job, not the others of its run. What a run wrote
+  before its time limit is kept; stopping the worker kills every process a run started.
 
 ## Rejected options
 
@@ -103,10 +107,15 @@ event bus and no separate service for social events.
 - The worker loads no content denylist. It can draw a profile the store withholds; `serve`
   still refuses to serve it.
 - `PROFILE_IMAGES_RENDER_MAX_CONCURRENT=0`, the default, means a quarter of the host's
-  cores, between 1 and 4. Nothing limits a renderer's memory, so the ceiling is the bound;
-  after a renderer that could not run, the worker starts fewer for ten minutes.
-- Stored pictures keep their `PROFILE_IMAGES_CACHE_TTL_SECONDS` lifetime: one older than
-  that is drawn again when it is next asked for.
+  cores, between 2 and 4, so a readers' slot always exists. Nothing limits a renderer's
+  memory, so the ceiling is the bound; after a renderer that could not run or crashed, the
+  worker starts fewer for ten minutes, but not fewer than two where two are allowed. With a
+  configured ceiling of 1 a reader can wait behind a whole batch.
+- A picture drawn here does not age out: `PROFILE_IMAGES_CACHE_TTL_SECONDS` now applies to
+  copies of the origin's pictures only. `PROFILE_IMAGES_CACHE_MAX_BYTES` still bounds both
+  kinds, oldest first, and a picture it drops is drawn again when it is next asked for.
+- A request for the pictures of a replaced profile that are neither stored nor at the
+  origin answers 404, where `serve` used to render them.
 - This is a second process of the `catalyst` binary, as `index` and `pulse` are, with one
   table and one consumer, as the content forwarding outbox has. It adds no event bus and no
   service API, so the native social events decision stands.

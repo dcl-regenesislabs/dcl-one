@@ -103,13 +103,17 @@ impl ImageCache {
         }
     }
 
-    /// The image stored for (`entity`, `kind`) within the TTL, when the store
-    /// still holds its blob. A row or blob that cannot be read is a miss: the
+    /// The image stored for (`entity`, `kind`), when the store still holds
+    /// its blob. The TTL ages only a copy of the origin's picture, which the
+    /// origin may have drawn again since; a picture drawn here is the
+    /// picture of an entity that never changes, and stays until the byte
+    /// budget drops it. A row or blob that cannot be read is a miss: the
     /// image is derived again. One probe on `profile_images_pkey`.
     pub async fn get(&self, entity: &str, kind: ImageKind) -> Option<Bytes> {
         let cid: String = sqlx::query_scalar(
             "SELECT blob_cid FROM social.profile_images \
-             WHERE entity_id = $1 AND kind = $2 AND ($3::timestamp IS NULL OR stored_at > $3)",
+             WHERE entity_id = $1 AND kind = $2 \
+               AND ($3::timestamp IS NULL OR source = 'render' OR stored_at > $3)",
         )
         .bind(entity)
         .bind(kind.label())
@@ -126,7 +130,8 @@ impl ImageCache {
     pub async fn holds(&self, entity: &str, kind: ImageKind) -> bool {
         sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM social.profile_images \
-             WHERE entity_id = $1 AND kind = $2 AND ($3::timestamp IS NULL OR stored_at > $3))",
+             WHERE entity_id = $1 AND kind = $2 \
+               AND ($3::timestamp IS NULL OR source = 'render' OR stored_at > $3))",
         )
         .bind(entity)
         .bind(kind.label())

@@ -172,6 +172,8 @@ struct Held {
     timestamp: NaiveDateTime,
     /// The profile's address, lower-cased.
     pointer: String,
+    /// A newer profile of the address replaced it.
+    replaced: bool,
 }
 
 /// What waiting for the worker came to.
@@ -337,7 +339,14 @@ impl ProfileImagesState {
             }
             Some(OriginResult::NotFound) | None => {}
         }
-        if let (true, Some(held)) = (self.settings.render_enabled, profile) {
+        // Only the profile an address has now is drawn for a reader. A
+        // replaced one is served while its pictures are stored or the origin
+        // has them, and is no image after that: anyone can name any of the
+        // old entity ids, and each would cost a render nobody looks at.
+        if let (true, Some(held)) = (
+            self.settings.render_enabled,
+            profile.filter(|held| !held.replaced),
+        ) {
             match self.drawn_by_the_worker(entity, kind, held).await {
                 Drawn::Image(bytes) => {
                     bump(&counters.render);
@@ -401,17 +410,19 @@ impl ProfileImagesState {
 
     /// The type and timestamp of the entity's deployment here, if any.
     async fn held_here(&self, entity: &str) -> Result<Option<Held>, sqlx::Error> {
-        let row: Option<(String, NaiveDateTime, String)> = sqlx::query_as(
-            "SELECT entity_type, entity_timestamp, lower(COALESCE(entity_pointers[1], '')) \
+        let row: Option<(String, NaiveDateTime, String, bool)> = sqlx::query_as(
+            "SELECT entity_type, entity_timestamp, lower(COALESCE(entity_pointers[1], '')), \
+                    deleter_deployment IS NOT NULL \
              FROM content.deployments WHERE entity_id = $1 LIMIT 1",
         )
         .bind(entity)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(entity_type, timestamp, pointer)| Held {
+        Ok(row.map(|(entity_type, timestamp, pointer, replaced)| Held {
             entity_type,
             timestamp,
             pointer,
+            replaced,
         }))
     }
 

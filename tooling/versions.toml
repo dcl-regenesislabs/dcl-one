@@ -156,7 +156,7 @@ env = "LIBCLANG_PATH"
 file = "libclang.dll"
 default_dir = "C:\\Program Files\\LLVM\\bin"
 install = "winget install --source winget --id LLVM.LLVM -e"
-hint = "then set LIBCLANG_PATH to the LLVM bin directory (C:\\Program Files\\LLVM\\bin by default)"
+hint = "set LIBCLANG_PATH to the LLVM bin directory (C:\\Program Files\\LLVM\\bin by default)"
 
 # The shared build the Explorer's video crates link: FFMPEG_DIR names it, its bin is on PATH.
 [tools.ffmpeg]

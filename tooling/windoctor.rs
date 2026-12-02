@@ -857,7 +857,7 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
             }
             Err(error) => {
                 return ProbeResult::Unconfigured(format!(
-                    "{} cannot be read: {error}",
+                    "{} cannot be read ({error}); fix its permissions or point CEF_PATH elsewhere",
                     dir.display()
                 ));
             }

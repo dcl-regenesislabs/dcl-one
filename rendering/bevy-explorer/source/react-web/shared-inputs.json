@@ -6231,6 +6231,10 @@
           "kind": "regular"
         },
         {
+          "name": "ShopCartSummary.test.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "ShopCartSummary.tsx",
           "kind": "regular"
         },
@@ -6467,11 +6471,19 @@
           "kind": "regular"
         },
         {
+          "name": "ShopPaymentCtas.test.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "ShopPaymentCtas.tsx",
           "kind": "regular"
         },
         {
           "name": "ShopPaymentMethodStep.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopPaymentMethodStep.test.tsx",
           "kind": "regular"
         },
         {
@@ -16573,7 +16585,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopCartSummary.module.css",
-      "sha256": "c3aa5ed26abd1e74c4a7e4494fa8d9fbfe0248cc82621fd60a6df6664b25d6e5"
+      "sha256": "9c7d3701318428539344297ff5132686e6c56f8f753cfbb358680589341c9873"
     },
     {
       "path": "library/ui/apps/shop/ShopCartSummary.tsx",
@@ -16593,7 +16605,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopCataloguePrice.tsx",
-      "sha256": "ae18992009d8e83cc126801d35b794a003ef5987503ef32fd05f1f4524e41397"
+      "sha256": "66ad934628f2bdc8426b760fc97fd8ba967b3d60c935e94172e423c92fe843d7"
     },
     {
       "path": "library/ui/apps/shop/ShopCategoryFilter.tsx",
@@ -16657,7 +16669,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopFittingRoom.tsx",
-      "sha256": "6b836003dd0e229597df85734d7b2e0367b5efda80e2913e65cfd0f81849dc70"
+      "sha256": "857005f3af4cd9581e25ec65b21dc25683ee6336e166a90517340c9a38544bc0"
     },
     {
       "path": "library/ui/apps/shop/ShopFlowBanner.module.css",
@@ -16773,7 +16785,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopPaymentCtas.module.css",
-      "sha256": "53b996d2da6c8d8cc3c509cd0f26173d325b7547f63666da7d83fbb7f755024a"
+      "sha256": "2d4e43bf07dfd127c5bf340453483ce4b4db473d9bf38d5df4a9afb6edd2d562"
     },
     {
       "path": "library/ui/apps/shop/ShopPaymentCtas.tsx",
@@ -16781,7 +16793,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopPaymentMethodStep.module.css",
-      "sha256": "23077db3bc643e9eb470ca8202671de1f3707f942db097114ed712c2d34cfd97"
+      "sha256": "ca5c055d79ea8fcaa12b695ef9bf3ebcf810b931b8e5fa41482691ade3f6a8bb"
     },
     {
       "path": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",

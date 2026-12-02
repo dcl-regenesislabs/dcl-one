@@ -38,6 +38,7 @@ import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import { sameOriginContentUrl } from "@web-core/catalyst/profile";
 import coin from "./assets/credits-coin.svg?url";
 import "./assetcard.css";
+import accessibility from "../../accessibility.module.css";
 
 export type CardSource =
   "grid" | "trending" | "deals" | "new_creations" | "suggested" | "related" | "recently_viewed" | "collection" | "creator" | "search";
@@ -207,11 +208,11 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
           <span className="shop-card__pricenow" data-testid="card-price-now" title={formatCreditsFull(price.credits)}>
             <img className="shop-card__coin" src={coin} alt="" aria-hidden />
             <span aria-hidden>{formatCredits(price.credits)}</span>
-            <span className="shop-sr">{t("assetCard.credits", { count: price.credits })}</span>
+            <span className={accessibility.visuallyHidden}>{t("assetCard.credits", { count: price.credits })}</span>
           </span>
           <span className="shop-card__pricewas" data-testid="card-price-was" title={formatCreditsFull(price.compareAt)}>
             <span aria-hidden>{formatCredits(price.compareAt)}</span>
-            <span className="shop-sr">{t("assetCard.wasCredits", { count: price.compareAt })}</span>
+            <span className={accessibility.visuallyHidden}>{t("assetCard.wasCredits", { count: price.compareAt })}</span>
           </span>
           {manaLine}
         </span>
@@ -219,7 +220,7 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
         <span className="shop-card__price" data-testid="card-price" title={formatCreditsFull(price.credits)}>
           <img className="shop-card__coin" src={coin} alt="" aria-hidden />
           <span aria-hidden>{formatCredits(price.credits)}</span>
-          <span className="shop-sr">{t("assetCard.credits", { count: price.credits })}</span>
+          <span className={accessibility.visuallyHidden}>{t("assetCard.credits", { count: price.credits })}</span>
           {manaLine}
         </span>
       )

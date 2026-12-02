@@ -20,7 +20,7 @@
     flex-wrap: wrap;
     padding: 0 12px;
     border: 0;
-    border-radius: 12px;
+    border-radius: var(--dcl-radius-md);
     cursor: pointer;
     transition: background 0.15s ease;
     font-family:
@@ -37,11 +37,12 @@
     line-height: 24px;
     letter-spacing: 0.46px;
     text-transform: uppercase;
-    color: #fcfcfc;
+    color: var(--dcl-neutrals-snow);
   }
 
+  /* Light on both rails: Brand/Purple measured 1.8:1 against the dark MANA rail, under WCAG's 3:1 for focus. */
   .btn:focus-visible {
-    outline: 2px solid #691fa9;
+    outline: 2px solid var(--dcl-neutrals-snow);
     outline-offset: 2px;
   }
 
@@ -53,17 +54,26 @@
   /* The primary rail: the buy gradient, solid red on hover (on background-image: a gradient cannot
      interpolate to a plain colour). */
   .btn[data-variant='credits'] {
-    background: var(--shop-buy-btn, linear-gradient(180.93deg, #ff7439 2.82%, #ff2d55 97.47%));
+    background: var(
+      --shop-buy-btn,
+      linear-gradient(180.93deg, var(--dcl-brand-orange) 2.82%, var(--dcl-brand-ruby) 97.47%)
+    );
   }
 
   @media (hover: hover) {
     .btn[data-variant='credits']:hover:not(:disabled) {
-      background-image: linear-gradient(var(--shop-dcl-red, #ff2d55), var(--shop-dcl-red, #ff2d55));
+      background-image: linear-gradient(
+        var(--shop-dcl-red, var(--dcl-brand-ruby)),
+        var(--shop-dcl-red, var(--dcl-brand-ruby))
+      );
     }
   }
 
   .btn[data-variant='credits']:active:not(:disabled) {
-    background-image: linear-gradient(var(--shop-dcl-red, #ff2d55), var(--shop-dcl-red, #ff2d55));
+    background-image: linear-gradient(
+      var(--shop-dcl-red, var(--dcl-brand-ruby)),
+      var(--shop-dcl-red, var(--dcl-brand-ruby))
+    );
   }
 
   /* The dark rail: soft black 2, gray 0 on hover. */
@@ -72,7 +82,7 @@
   }
 
   .btn[data-variant='mana']:hover:not(:disabled) {
-    background: #43404a;
+    background: var(--dcl-neutrals-pale-black);
   }
 
   /* The amount inside a button: mark + number at 20px, apart from the 15px label. */
@@ -121,7 +131,7 @@
     font-weight: 400;
     font-size: 12px;
     line-height: 1.4;
-    color: #716b7c;
+    color: var(--dcl-neutrals-cloudy-sky);
     text-align: center;
   }
 }

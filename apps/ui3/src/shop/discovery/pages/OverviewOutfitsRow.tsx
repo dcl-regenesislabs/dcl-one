@@ -24,6 +24,7 @@ import { shopClient } from "../../api/host";
 import "../components/rail.css";
 import "./overviewoutfits.css";
 import { shopReads } from "../reads";
+import accessibility from "../../accessibility.module.css";
 
 const MAX_DOTS = 6;
 const DEFAULT_GRADIENT = { from: "#c640cd", to: "#691fa9" } as const;
@@ -150,7 +151,7 @@ function OutfitCard({ outfit, byKey, resolving }: { outfit: OutfitSummary; byKey
             <span className="shop-outfit-card__price">
               <img className="shop-outfit-card__coin" src={creditsCoin} alt="" width={16} height={16} />
               <span title={formatCreditsFull(credits)} aria-hidden>{formatCredits(credits)}</span>
-              <span className="shop-sr">{t("assetCard.credits", { count: credits })}</span>
+              <span className={accessibility.visuallyHidden}>{t("assetCard.credits", { count: credits })}</span>
             </span>
           ) : null}
         </span>

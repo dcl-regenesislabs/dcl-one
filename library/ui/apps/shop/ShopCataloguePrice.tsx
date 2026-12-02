@@ -8,7 +8,8 @@ import { t } from '../../../shop/discovery/intl'
 import { ShopManaMark } from './ShopManaMark'
 import styles from './ShopCataloguePrice.module.css'
 
-// Existing cart, outfit and checkout styles still target the shared price hooks on these elements.
+// Existing cart, outfit and checkout styles still target the shared price hooks on these elements (`shop-price` on
+// every root, `shop-price__*` inside it).
 /**
  * A credit amount: the coin, the compact figure, and "N Credits" for screen readers. `className` adds the
  * caller's styles to the wrapper; `coinClassName` sizes the coin from CSS instead of the default 15px.
@@ -84,7 +85,7 @@ export function ShopCataloguePrice({
     case 'credits':
       return (
         <span
-          className={styles.price}
+          className={`${styles.price} shop-price`}
           data-kind="credits"
           data-sale={price.compareAt ? '' : undefined}
           data-testid="card-price"
@@ -103,7 +104,7 @@ export function ShopCataloguePrice({
     case 'creditsUnavailable':
       return (
         <span
-          className={styles.price}
+          className={`${styles.price} shop-price`}
           data-kind="credits-unavailable"
           data-testid="card-price-unavailable"
         >
@@ -113,14 +114,14 @@ export function ShopCataloguePrice({
       )
     case 'mana':
       return (
-        <span className={styles.price} data-kind="mana" data-testid="card-price">
+        <span className={`${styles.price} shop-price`} data-kind="mana" data-testid="card-price">
           <ShopCatalogueManaAmount wei={price.mana} network={network} />
         </span>
       )
     case 'manaAtCheckout':
       return (
         <span
-          className={styles.price}
+          className={`${styles.price} shop-price`}
           data-kind="mana-at-checkout"
           data-testid="card-price"
           title={t('assetCard.manaPriceOnPage')}
@@ -131,13 +132,21 @@ export function ShopCataloguePrice({
       )
     case 'soldOut':
       return (
-        <span className={styles.price} data-kind="sold-out" data-testid="card-sold-out">
+        <span
+          className={`${styles.price} shop-price`}
+          data-kind="sold-out"
+          data-testid="card-sold-out"
+        >
           {t('assetCard.soldOut')}
         </span>
       )
     case 'notForSale':
       return (
-        <span className={styles.price} data-kind="not-for-sale" data-testid="card-nfs">
+        <span
+          className={`${styles.price} shop-price`}
+          data-kind="not-for-sale"
+          data-testid="card-nfs"
+        >
           {t('assetCard.notForSale')}
         </span>
       )

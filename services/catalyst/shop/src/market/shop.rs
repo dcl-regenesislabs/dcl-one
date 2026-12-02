@@ -2667,6 +2667,20 @@ mod tests {
             ManaUsdRate::parse_usd_per_mana("0.5").unwrap(),
             FeedClock::unbounded(),
         );
+        let creator = build_shop_listings_sql(
+            &parse_shop_filters(&pairs(&[("creator", "0xabc")])),
+            FeedClock::unbounded(),
+        );
+        assert!(creator.sql.contains("JOIN shop.items i ON i.contract_address = u.contract_address_sent AND i.item_id = u.item_id"));
+        for feed in [&shop, &legacy, &related, &importable] {
+            assert!(
+                feed.sql.contains(
+                    "i.item_id = u.item_id AND i.network = lower(u.network) OFFSET 0) i ON TRUE"
+                ),
+                "keep the full item key inside the per-trade lookup: {}",
+                feed.sql
+            );
+        }
         assert!(
             related.sql.contains("CASE lower(d.rarity)")
                 && related.sql.contains("NOT ILIKE 'emote%'"),

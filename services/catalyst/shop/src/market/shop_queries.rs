@@ -9,7 +9,7 @@ use crate::market::trending_sales::ItemKey;
 fn branch_base(
     source: UnifiedSource,
     acquisition: UnifiedAcquisition,
-    primary_only: bool,
+    filters: &UnifiedCatalogFilters,
 ) -> String {
     match acquisition {
         UnifiedAcquisition::Trade => {
@@ -17,13 +17,22 @@ fn branch_base(
                 UnifiedSource::Native => ASSET_TYPE_USD_PEGGED_MANA,
                 UnifiedSource::Legacy => ASSET_TYPE_ERC20,
             };
-            let primary = if primary_only {
+            let primary = if source == UnifiedSource::Legacy && !filters.include_legacy_secondary {
                 " AND u.type = 'public_item_order'"
             } else {
                 ""
             };
-            // Keep the decoded item id inside the per-trade primary-key lookup.
-            // OFFSET 0 prevents flattening that can join every item of a collection.
+            const ITEM_KEY: &str = "i.contract_address = u.contract_address_sent AND i.item_id = u.item_id AND i.network = lower(u.network)";
+            // A creator filter can discard the item within its index scan.
+            // Otherwise keep the decoded ID inside the per-trade lookup:
+            // OFFSET 0 prevents flattening it into a collection-wide join.
+            let item_join = if filters.base.creator.is_empty() {
+                format!(
+                    "JOIN LATERAL (SELECT i.* FROM shop.items i WHERE {ITEM_KEY} OFFSET 0) i ON TRUE"
+                )
+            } else {
+                format!("JOIN shop.items i ON {ITEM_KEY}")
+            };
             format!(
                 "SELECT '{source}'::text AS source, 'trade'::text AS acquisition, u.id::text AS trade_id, u.type AS trade_type, u.signer, \
                         i.contract_address, i.item_id::text AS item_id, u.token_id::text AS token_id, i.name, i.image, i.rarity, i.item_type, \
@@ -34,7 +43,7 @@ fn branch_base(
                         CASE WHEN u.type = 'public_nft_order' THEN u.signer END AS seller, \
                         CASE WHEN u.token_id IS NOT NULL THEN mod(u.token_id::numeric, {shift}::numeric)::text END AS issued_id \
                  FROM unified_trades u \
-                 JOIN LATERAL (SELECT i.* FROM shop.items i WHERE i.contract_address = u.contract_address_sent AND i.item_id = u.item_id AND i.network = lower(u.network) OFFSET 0) i ON TRUE \
+                 {item_join} \
                  WHERE u.received_asset_type = {asset_type} AND (u.type <> 'public_item_order' OR i.available > 0){primary}",
                 source = source.as_str(),
                 shift = ITEM_ID_SHIFT,
@@ -313,10 +322,7 @@ pub(super) fn unified_branch(
     filters: &UnifiedCatalogFilters,
     now_p: &str,
 ) -> String {
-    let primary_only = source == UnifiedSource::Legacy
-        && acquisition == UnifiedAcquisition::Trade
-        && !filters.include_legacy_secondary;
-    let base = branch_base(source, acquisition, primary_only);
+    let base = branch_base(source, acquisition, filters);
     // Creator coupons discount native primaries only: the coupon contract
     // mints collection items and settles in USD-pegged MANA.
     let with_coupons = source == UnifiedSource::Native && acquisition == UnifiedAcquisition::Trade;

@@ -18,7 +18,10 @@ use common::{
 use scene_runner::SceneLoopTiming;
 use serde_json::json;
 
-use super::{frame_inputs::FrameInputs, populating_sample::PerformancePopulatingSample};
+use super::{
+    frame_inputs::FrameInputs, performance_issue::PerformanceIssueDetector,
+    populating_sample::PerformancePopulatingSample,
+};
 
 const BYTES_PER_MIB: u64 = 1 << 20;
 const WAITING_FOR_FIRST_SNAPSHOT: &str = "Waiting for the first 15 s of sampled time.";
@@ -41,6 +44,7 @@ pub(super) fn performance_state(
     inputs: Res<FrameInputs>,
     snapshot: Option<Res<PerformanceSnapshot>>,
     breakdown: Res<FrameTimeBreakdown>,
+    issue_detector: Res<PerformanceIssueDetector>,
     scene_loop: Option<Res<SceneLoopTiming>>,
     gpu_frame_time_unreliable: Option<Res<GpuFrameTimeUnreliable>>,
     #[cfg(all(feature = "performance-profiler", any(windows, target_os = "linux")))]
@@ -155,6 +159,7 @@ pub(super) fn performance_state(
             "entityCount": inputs.entity_count,
             "system": system,
             "engineMemoryMiB": memory.reading().map(|reading| reading.used_bytes / BYTES_PER_MIB),
+            "performanceIssue": issue_detector.debug_summary(),
             "unavailable": {
                 "fps": "Waiting for a frame.",
                 "sampling.pausedReason": "Sampling.",

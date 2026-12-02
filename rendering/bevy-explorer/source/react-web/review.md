@@ -124,6 +124,9 @@ Not yet baselined: the integrated-GPU guide (`features/gate/IntegratedGpuGuide.t
 lobby or world when the pre-boot probe sees an Intel adapter on Windows; `?mock=1&gpuGuide=1` forces
 it). Its contract is tier-1: `library/ui/apps/hud/test/integratedGpuGuide.test.tsx`, `library/explorer-core/lib/integratedGpu.test.ts`.
 
+Not yet baselined: the performance issue report offer (`features/performance/performanceIssueToast.tsx`,
+a toast; `?mock=1&perfissue=1` shows it). Its contract is tier-1: `library/ui/apps/hud/test/performanceIssueToast.test.tsx`.
+
 **Updating baselines** (only when the change is intentional):
 ```bash
 pnpm run test:visual:update      # regenerates the PNGs
@@ -645,24 +648,27 @@ preview socket; the engine relays it (`textureOptimization`, from `getTextureOpt
 
 ## Performance issue report offer
 
-The engine detects a freeze (one sampled frame of 1 s or more) or a low frame rate (10 s of sampled
-frames under 15 FPS) and relays it (`performanceIssue`, from `getPerformanceIssueStream`,
-`bridge-scene/src/domains/performanceIssue.ts`); the shared HUD's
-`library/ui/apps/hud/features/performance/performanceIssueToast.tsx` offers to report it. Expectations:
+The engine decides once that a freeze (one sampled frame of 1 s or more, under a minute) or a low
+frame rate (10 s of sampled frames under 15 FPS) happened, logs it under `perf` and relays it
+(`performanceIssue`, from `getPerformanceIssueStream`, `bridge-scene/src/domains/performanceIssue.ts`);
+the shared HUD's `library/ui/apps/hud/features/performance/performanceIssueToast.tsx` offers to report
+it. Expectations:
 
+- One issue per episode: after one, the engine stays quiet until 10 s pass at 15 FPS or more.
 - One persistent toast under its own key: title, the request to report, what was measured ("The
   client froze for 2.5 seconds.", "The frame rate averaged 9 FPS."), "Don't show this again", Dismiss
-  and **Report** (accessible name "Report the performance issue"). Issues while it is up are
-  dropped; the next one after it goes offers again.
-- **Report** opens the bug report entry: the help page on the web, the engine's `support` action on
-  the native HUD.
+  (accessible name "Dismiss the performance issue offer") and **Report** (accessible name "Report the
+  performance issue"). Issues while it is up are dropped.
+- **Report** opens the bug report entry (`lib/openBugReport.ts`): the help page on the web, the
+  engine's `support` action on the native HUD.
 - Nothing while a popup is open, on an unattended run, or once "Don't show this again" is ticked
-  (`hud.performanceIssuePromptDismissed`).
+  (`hud.performanceIssuePromptDismissed`). A popup opening, or the account signing out, takes it down.
 - **Simulate a freeze** in the debug panel's Performance section (`/simulate_freeze`) shows it in a
-  running client; `?mock=1&perfissue=1` shows it without an engine.
-- Tests: `library/ui/apps/hud/test/performanceIssueToast.test.tsx` (copy, Report on web and native
-  through the session, the held offer, the popup, unattended and opt-out gates), `src/test/bridgePerformanceIssue.test.ts` (the relay), the detector's
-  unit tests in `src/perf/performance_issue_prompt.rs` and the debug-panel e2e scenario.
+  running client, beside the detector's state; `?mock=1&perfissue=1` shows it without an engine.
+- Tests: `library/ui/apps/hud/test/performanceIssueToast.test.tsx` (copy, the pref, Report on web and
+  native through the session, the held offer, the popup, unattended and sign-out rules),
+  `src/test/bridgePerformanceIssue.test.ts` (the relay), the detector's unit tests in
+  `src/perf/performance_issue.rs` and the debug-panel e2e scenario.
 
 ## Rewards
 

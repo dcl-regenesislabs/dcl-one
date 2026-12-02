@@ -7,8 +7,8 @@
 //!   `PerformanceSnapshot` every 15 s of sampled time;
 //! - [`frame_time_breakdown`]: where the previous frame's wall time went;
 //! - [`profiled_scopes`]: the in-app scope profiler over Bevy's tracing spans;
-//! - [`performance_issue_log`]: the warn-level signal for a long frame or a slow sample;
-//! - [`performance_issue_prompt`]: the freeze or low frame rate the HUD offers to report;
+//! - [`performance_issue`]: the decision that a freeze or a low frame rate happened, logged at
+//!   warn level and offered to the player to report;
 //! - [`benchmark_summary`]: the autopilot run's `perf_summary` log lines, from the same inputs;
 //! - [`allocation_counter`]: allocations per frame;
 //! - [`debug_panel`], [`profiler_debug_panel`]: the Performance section, and the Render and
@@ -24,8 +24,7 @@ pub mod benchmark_summary;
 mod debug_panel;
 pub mod frame_inputs;
 pub mod frame_time_breakdown;
-pub mod performance_issue_log;
-pub mod performance_issue_prompt;
+pub(crate) mod performance_issue;
 pub mod populating_sample;
 #[cfg(feature = "performance-profiler")]
 pub mod profiled_scopes;
@@ -50,17 +49,11 @@ pub struct PerformanceMonitoringPlugin;
 impl Plugin for PerformanceMonitoringPlugin {
     fn build(&self, app: &mut App) {
         use debug_panel::{performance_state, PerformanceStateCommand};
-        use performance_issue_prompt::{
-            publish_performance_issue_system, simulate_freeze, PerformanceIssueDetector,
-            SimulateFreezeCommand,
+        use performance_issue::{
+            publish_performance_issue_system, simulate_freeze, SimulateFreezeCommand,
         };
         app.add_plugins(PerformanceMeasurementPlugin);
-        app.init_resource::<PerformanceIssueDetector>()
-            .add_systems(
-                Update,
-                publish_performance_issue_system
-                    .after(populating_sample::advance_populating_sample_system),
-            )
+        app.add_systems(Update, publish_performance_issue_system)
             .add_console_command::<SimulateFreezeCommand, _>(simulate_freeze);
         app.add_console_command::<PerformanceStateCommand, _>(performance_state)
             .add_debug_section(DebugSection {
@@ -116,6 +109,10 @@ impl Plugin for PerformanceMonitoringPlugin {
                     ("CPU usage (system % / process %)", "system.cpuUsage"),
                     ("System (OS / CPU / cores / RAM)", "system.info"),
                     ("Engine memory (MiB)", "engineMemoryMiB"),
+                    (
+                        "Performance issue detector (window s / frames / episode, simulation / last issue)",
+                        "performanceIssue",
+                    ),
                 ],
                 actions: &[("Simulate a freeze", "/simulate_freeze")],
             });
@@ -190,6 +187,8 @@ impl Plugin for PerformanceMeasurementPlugin {
                 bottleneck: None,
             })
             .add_event::<PerformanceSnapshot>()
+            .init_resource::<performance_issue::PerformanceIssueDetector>()
+            .add_event::<performance_issue::PerformanceIssueDetected>()
             .register_diagnostic(Diagnostic::new(PERF_MAIN_WORLD_SCHEDULES_MS).with_suffix("ms"))
             .register_diagnostic(Diagnostic::new(PERF_SCENE_RUNTIME_LOOP_MS).with_suffix("ms"))
             .register_diagnostic(Diagnostic::new(PERF_FRAME_LIMITER_SLEEP_MS).with_suffix("ms"))
@@ -212,7 +211,7 @@ impl Plugin for PerformanceMeasurementPlugin {
                 Update,
                 (
                     populating_sample::advance_populating_sample_system,
-                    performance_issue_log::log_performance_issue_system,
+                    performance_issue::detect_performance_issue_system,
                 )
                     .chain(),
             )

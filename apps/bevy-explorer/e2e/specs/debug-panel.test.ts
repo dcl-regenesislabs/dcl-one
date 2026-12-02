@@ -114,7 +114,7 @@ scenario('the debug panel shows live plugin data and can play an avatar emote', 
     // the freeze report offer, fed by the engine's detector (/simulate_freeze)
     await explorer.hud.click(button('Simulate a freeze'))
     await explorer.hud.wait(button('Report the performance issue'), { timeoutMs: 10_000 })
-    await explorer.hud.click(button('Dismiss'))
+    await explorer.hud.click(button('Dismiss the performance issue offer'))
     await explorer.hud.wait(button('Report the performance issue'), { state: 'hidden' })
     if (profilerBuild) {
       await expand('Profiler')

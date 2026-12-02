@@ -146,17 +146,17 @@ current use so the pressure tiers and the cache trimming they drive can be exerc
 
 ## The issue signal
 
-While sampling, a frame of a second or more, or a completed sample whose mean frame rate is under
-15 FPS, logs one line at warn level under the target `perf`, with the frame-time breakdown and the
-bottleneck. One per sample. A warning is not a benchmark exception; an e2e run greps its log for
-`[perf]` to catch a regression.
+While sampling, one frame of a second or more (a freeze), or 10 s of sampled frames whose mean frame
+rate is under 15 FPS, is a performance issue (`src/perf/performance_issue.rs`). Frames outside
+sampling and frames of a minute or more (a suspend) discard the window. One issue per episode: after
+an issue nothing is reported until a whole window passes at 15 FPS or more. Each issue logs one line
+at warn level under the target `perf`, with the frame-time breakdown and the bottleneck, and the HUD
+offers the player to report it: a toast with **Report** and "Don't show this again", not shown while
+a popup is open or on an unattended run. A warning is not a benchmark exception; an e2e run greps its
+log for `[perf]` to catch a regression.
 
-The HUD offers the player to report the same two issues, measured over a shorter window: one
-sampled frame of a second or more, or 10 s of sampled frames whose mean frame
-rate is under 15 FPS (`src/perf/performance_issue_prompt.rs`). Frames outside sampling discard the
-window. The offer is a toast with **Report** and "Don't show this again"; it is not shown while a
-popup is open or on an unattended run. **Simulate a freeze** in the Performance section
-(`/simulate_freeze`) feeds the detector a 2.5 s frame.
+The Performance section shows the detector's window, its episode latch and the last issue.
+**Simulate a freeze** (`/simulate_freeze`) feeds it a 2.5 s frame, whatever the latch.
 
 ## Tracy
 

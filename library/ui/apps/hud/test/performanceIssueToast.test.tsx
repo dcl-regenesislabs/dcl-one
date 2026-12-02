@@ -52,9 +52,32 @@ describe('performance issue report offer', () => {
     act(() => offerPerformanceIssueReport({ type: 'lowFrameRate', fps: 9 }, { popupOpen: false, report: () => undefined }))
     expect(screen.getAllByText('Performance issue detected')).toHaveLength(1)
     expect(screen.getByText('The client froze for 2.5 seconds.')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss the performance issue offer' }))
     act(() => offerPerformanceIssueReport({ type: 'lowFrameRate', fps: 9 }, { popupOpen: false, report: () => undefined }))
     expect(screen.getByText('The frame rate averaged 9 FPS.')).toBeTruthy()
+  })
+
+  it('unticking writes the choice back, and Report keeps a ticked one', async () => {
+    const report = vi.fn()
+    render(<ToastHost />)
+    act(() => offerPerformanceIssueReport(freeze, { popupOpen: false, report }))
+    const box = screen.getByRole('checkbox', { name: "Don't show this again" })
+    await userEvent.click(box)
+    await userEvent.click(box)
+    expect(getPref(PREF.performanceIssuePromptDismissed)).toBe('0')
+    await userEvent.click(box)
+    await userEvent.click(screen.getByRole('button', { name: 'Report the performance issue' }))
+    expect(report).toHaveBeenCalledOnce()
+    expect(getPref(PREF.performanceIssuePromptDismissed)).toBe('1')
+  })
+
+  it('a popup opening takes the offer down', () => {
+    render(<ToastHost />)
+    act(() => offerPerformanceIssueReport(freeze, { popupOpen: false, report: () => undefined }))
+    act(() => {
+      openPopup(() => null)
+    })
+    expect(screen.queryByText('Performance issue detected')).toBeNull()
   })
 
   it('offers nothing while a popup is open', () => {
@@ -68,7 +91,7 @@ describe('performance issue report offer', () => {
     act(() => offerPerformanceIssueReport(freeze, { popupOpen: false, report: () => undefined }))
     await userEvent.click(screen.getByRole('checkbox', { name: "Don't show this again" }))
     expect(getPref(PREF.performanceIssuePromptDismissed)).toBe('1')
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss the performance issue offer' }))
     act(() => offerPerformanceIssueReport(freeze, { popupOpen: false, report: () => undefined }))
     expect(screen.queryByText('Performance issue detected')).toBeNull()
   })
@@ -96,6 +119,14 @@ describe('performance issue report offer in the session', () => {
     act(() => h.driver.emit(issue))
     await userEvent.click(report()!)
     expect(h.driver.last('navAction')).toEqual({ kind: 'navAction', action: 'support' })
+  })
+
+  it('offers a low frame rate through the session', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    render(<ToastHost />)
+    act(() => h.driver.emit({ kind: 'performanceIssue', issue: { type: 'lowFrameRate', fps: 9 } }))
+    expect(screen.getByText('The frame rate averaged 9 FPS.')).toBeTruthy()
   })
 
   it('offers nothing on an unattended run', async () => {

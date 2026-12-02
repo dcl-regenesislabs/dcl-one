@@ -18296,6 +18296,34 @@ CREATE TABLE shop.curation_disagreement (
         REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
 );
 
+-- The curation repair's status, as `/v1/indexes` serves it: one row per
+-- network, written by the collections gate (at most every 30 seconds, after
+-- its curation stage) from one snapshot of everything it counts, with the
+-- walk it counted (`walk_owner`, `walk_epoch`) and when (`computed_at`), so
+-- the public route reads one row instead of the candidates' whole history.
+-- A row older than five minutes, or of another walk, reads as unknown; a
+-- node with no row reads the history itself, within two seconds. `through`
+-- is the collections cursor counted to (NULL with no cursor, when every
+-- count is NULL too); `reasons` and `recheck` are the gate's check of
+-- curations resolved before the strict rule, and `scan` the repair's scan.
+CREATE TABLE shop.curation_status (
+    network text PRIMARY KEY,
+    walk_owner bigint NOT NULL,
+    walk_epoch bigint NOT NULL,
+    computed_at timestamp without time zone NOT NULL,
+    through bigint,
+    rowless bigint,
+    unresolved bigint,
+    unchecked bigint,
+    unknown_collections bigint,
+    disagreed bigint,
+    deferred bigint,
+    reasons jsonb,
+    recheck jsonb,
+    scan jsonb,
+    CONSTRAINT curation_status_network CHECK (network = 'matic')
+);
+
 -- The collections each factory lists (`collections(i)` at index `idx`), read
 -- by the collections index's gate before each attempt: the walk's address
 -- filter, a superset of the collections a window can create (a hint is not

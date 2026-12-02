@@ -253,6 +253,7 @@ describe("CLAIM_NAME: register with MANA on Ethereum", () => {
       [MAINNET.mana, "approve"],
       [MAINNET.nameController, "register"],
     ]);
+    expect(wallet.sent[0]!.args).toEqual([MAINNET.nameController, NAME_PRICE_WEI]);
     expect(wallet.sent[1]!.args).toEqual(["Nacho", BUYER]);
   });
 
@@ -263,6 +264,18 @@ describe("CLAIM_NAME: register with MANA on Ethereum", () => {
     await expect(registerNameWithEthereumMana({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, provider: fakeWallet({ account: BUYER, chainId: 1, reads: controllerReads({ available: false }) }), sessionKind: "web3", chainId: 1 })).rejects.toBeInstanceOf(NameTakenError);
     await expect(registerNameWithEthereumMana({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, provider: fakeWallet({ account: BUYER, chainId: 1, reads: controllerReads({ balance: 99n }) }), sessionKind: "web3", chainId: 1 })).rejects.toBeInstanceOf(InsufficientManaError);
     await expect(registerNameWithEthereumMana({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, provider: fakeWallet({ account: BUYER, chainId: 1, reads: controllerReads({ price: 1n }) }), sessionKind: "web3", chainId: 1 })).rejects.toThrow("configuration has changed");
+  });
+
+  it("keeps the approved grant but sends no registration after the buyer closes the review", async () => {
+    sessionStorage.clear();
+    const review = reviewAttempt();
+    const wallet = fakeWallet({ account: BUYER, chainId: 1, reads: controllerReads(), writes: [controllerAbi] });
+    await expect(registerNameWithEthereumMana({
+      name: "Nacho", buyer: BUYER, provider: wallet, sessionKind: "web3", chainId: 1, review,
+      wait: pollCountedWait(20),
+      onProgress: (stage) => { if (stage === "approving") review.revoke(); },
+    })).rejects.toMatchObject({ name: "ReviewEndedError" });
+    expect(wallet.sent.map((tx) => tx.fn)).toEqual(["approve"]);
   });
 
   it("follows the same registration on a retry instead of paying twice", async () => {

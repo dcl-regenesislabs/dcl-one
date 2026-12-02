@@ -14,7 +14,8 @@
 //! (12) of the catalyst at `PROFILE_IMAGES_LIVE_CONTENT_URL` are taken and
 //! their ids printed, so a run elsewhere can draw the same ones.
 //! `PROFILE_IMAGES_BENCH_CEILINGS` (`1,3,5`) lists the ceilings to compare,
-//! `PROFILE_IMAGES_BENCH_BATCH` (8) is the most avatars in a run, and
+//! `PROFILE_IMAGES_BENCH_BATCHES` (`8`) lists the most avatars in a run, each
+//! compared at every ceiling, and
 //! `PROFILE_IMAGES_BENCH_REPORT` names a file the Markdown report is appended
 //! to. Every phase has a database and a blob store of its own; all share one
 //! engine data directory, empty when the first phase starts.
@@ -35,8 +36,9 @@ use crate::profile_images::{RawSettings, Settings};
 /// One renderer run: avatars asked, avatars drawn, seconds.
 type RunTime = (usize, usize, f64);
 
-/// One phase to run: its name, its profiles, its ceiling and what draws.
-type Step<'a> = (String, &'a [(String, Value)], usize, Arc<dyn Draw>);
+/// One phase to run: its name, its profiles, its ceiling, the most avatars
+/// to a run and what draws.
+type Step<'a> = (String, &'a [(String, Value)], usize, usize, Arc<dyn Draw>);
 
 /// The renderer, with every run timed.
 struct Timed {
@@ -315,9 +317,13 @@ async fn a_backlog_of_real_profiles_is_drawn_at_each_ceiling() {
     };
     let render = RenderSettings::parse(&raw).unwrap();
     let settings = Settings::parse(raw).unwrap();
-    let batch: usize = variable("PROFILE_IMAGES_BENCH_BATCH")
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(8);
+    let batches: Vec<usize> = variable("PROFILE_IMAGES_BENCH_BATCHES")
+        .unwrap_or_else(|| "8".to_string())
+        .split(',')
+        .filter_map(|n| n.trim().parse().ok())
+        .filter(|n| *n > 0)
+        .collect();
+    let batch = batches.first().copied().unwrap_or(8);
     let ceilings: Vec<usize> = variable("PROFILE_IMAGES_BENCH_CEILINGS")
         .unwrap_or_else(|| "1,3,5".to_string())
         .split(',')
@@ -351,23 +357,37 @@ async fn a_backlog_of_real_profiles_is_drawn_at_each_ceiling() {
             "One profile, empty engine data".into(),
             one,
             1,
+            batch,
             renderer.clone(),
         ),
         (
             "One profile, kept engine data".into(),
             one,
             1,
+            batch,
             renderer.clone(),
         ),
         (
             "Backlog, first pass (wearables downloaded)".into(),
             &drawn,
             most,
+            batch,
             renderer.clone(),
         ),
     ];
-    for ceiling in &ceilings {
-        plan.push(("Backlog".into(), &drawn, *ceiling, renderer.clone()));
+    // Every batch size at every ceiling, over the same profiles and kept
+    // engine data: where an avatar costs more in a batch than alone, small
+    // runs draw a backlog faster.
+    for batch in &batches {
+        for ceiling in &ceilings {
+            plan.push((
+                format!("Backlog, at most {batch} to a run"),
+                &drawn,
+                *ceiling,
+                *batch,
+                renderer.clone(),
+            ));
+        }
     }
     // The worker and the stores alone: a stand-in renderer that answers at once.
     let instant: Vec<(String, Value)> = (0..200)
@@ -382,9 +402,10 @@ async fn a_backlog_of_real_profiles_is_drawn_at_each_ceiling() {
         "No renderer: the worker and the stores alone".into(),
         &instant,
         most,
+        batch,
         Arc::new(Stub::default()),
     ));
-    for (name, profiles, ceiling, renderer) in plan {
+    for (name, profiles, ceiling, batch, renderer) in plan {
         let Some(done) = phase(&name, profiles, ceiling, batch, renderer).await else {
             eprintln!("skipping: CATALYST_TEST_DATABASE_URL not set");
             return;
@@ -399,8 +420,9 @@ async fn a_backlog_of_real_profiles_is_drawn_at_each_ceiling() {
     let _ = writeln!(report, "### Profile images worker benchmark\n");
     let _ = writeln!(
         report,
-        "Renderer `{renderer_name}`, {} on {} with {cores} cores; {} profiles; at most {batch} avatars to a run. \
-         A ceiling of two or more keeps one slot for readers, so `ceiling - 1` runs draw the backlog.\n",
+        "Renderer `{renderer_name}`, {} on {} with {cores} cores; {} profiles; at most {batch} avatars to a run \
+         unless a phase says otherwise. A ceiling of two or more keeps one slot for readers, so \
+         `ceiling - 1` runs draw the backlog.\n",
         std::env::consts::OS,
         std::env::consts::ARCH,
         drawn.len(),

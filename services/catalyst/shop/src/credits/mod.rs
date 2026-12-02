@@ -135,6 +135,8 @@ mod receipts_tests;
 #[cfg(test)]
 mod reports_tests;
 #[cfg(test)]
+mod revocation_tests;
+#[cfg(test)]
 mod studio_grants_tests;
 #[cfg(test)]
 mod tests;

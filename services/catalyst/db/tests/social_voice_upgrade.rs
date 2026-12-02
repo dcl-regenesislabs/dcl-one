@@ -258,6 +258,9 @@ async fn populated_voice_notification_upgrade_preserves_facts_and_replays_its_le
             "0078_shop_nft_last_sale",
             "0079_credits_seasonal_visit_goals",
             "0094_shop_historical_holdings",
+            "0096_credits_revocation_recorded_sends",
+            "0098_shop_curation_strict",
+            "0101_shop_escrow_name_recorded_sends",
             "0102_explore_place_ranking_highlighted_image",
         ])
         .collect();

@@ -658,6 +658,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             content::create_entity::reclaim_stale_spool(&spool_root, stale_after).await;
         });
     }
+    spawn_staging_sweep(&jobs, storage.clone());
     // Expired partial uploads (content::partial_deployments) are reclaimed
     // only where they can be made: a node taking local writes.
     if config.writes.content_writes() {
@@ -1566,6 +1567,51 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         },
     );
     run_http(addr, app, connector_lifecycle, &jobs).await
+}
+
+/// Staging files of blob writers that died before their rename, swept by one
+/// process per store: every pod sharing the store would otherwise list all
+/// of its shards.
+fn spawn_staging_sweep(jobs: &jobs::Jobs, storage: Arc<storage::Storage>) {
+    jobs.spawn_periodic_leased(
+        storage::STAGING_SWEEP_JOB,
+        jobs::PeriodicCfg::every(storage::STAGING_SWEEP_INTERVAL),
+        move |_ctx| {
+            let storage = storage.clone();
+            async move {
+                storage.sweep_stale_staging().await;
+                Ok(())
+            }
+        },
+    );
+}
+
+#[cfg(test)]
+mod staging_sweep_tests {
+    use super::*;
+
+    /// `serve` registers the sweep under its lease name, and without leases
+    /// (a single-process setup) the job runs a pass at once.
+    #[tokio::test]
+    async fn serve_registers_the_leased_staging_sweep() {
+        let dir = std::env::temp_dir().join(format!(
+            "catalyst-staging-sweep-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let storage = Arc::new(storage::Storage::from_config(&dir).await.unwrap());
+        let jobs = jobs::Jobs::new();
+        spawn_staging_sweep(&jobs, storage);
+
+        let report = jobs.report();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].name, "storage-staging-sweep");
+        assert!(
+            crate::shared::test_wait::until(async || jobs.report()[0].passes >= 1).await,
+            "the sweep never ran a pass"
+        );
+        jobs.shutdown(Duration::from_secs(1)).await;
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
 }
 
 /// The base of `/hot-scenes` thumbnails, the server the scenes are read from, as

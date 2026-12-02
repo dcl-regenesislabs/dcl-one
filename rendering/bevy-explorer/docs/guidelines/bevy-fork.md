@@ -377,6 +377,8 @@ repository root.
   dependency after every checkout, since a checkout makes every file new.
   `tooling/bevy-mtimes.py` records the engine, in-tree crate and protocol files' blob ids and
   times with the cache and gives unchanged files, and directories that hold the same names, their
-  times back; every job that caches the explorer's target runs it.
+  times back; every job that caches the explorer's target runs it. A job that builds several
+  targets restores them in one call, or an older manifest can give a changed input a time older
+  than the other target's build.
 - The lockfile is edited by hand, never with `cargo update`: see the dependencies section of
   [contributing](contributing.md).

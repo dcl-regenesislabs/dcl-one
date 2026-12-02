@@ -56,8 +56,9 @@
 //!   once proven). A query of several heights the subgraph refuses proves
 //!   none: the round is halved, and kept so, until a refused height is asked
 //!   alone, and that height's events wait their own backoff, unknown, while
-//!   the rest go on (unless every height an attempt asked alone was refused,
-//!   an outage, which backs the repair off). The event and its transaction are then confirmed as
+//!   the rest go on (unless every height an attempt asked alone was refused
+//!   and the subgraph has proven none of the scan's, an outage, which backs
+//!   the repair off). The event and its transaction are then confirmed as
 //!   above. Only a well-formed transaction calling no committee function is
 //!   resolved with no curator; a committee call, whether the rule can read
 //!   its curator or not, contradicts the subgraph, and an answer not
@@ -70,7 +71,11 @@
 //! - **Missing evidence is no disagreement.** An event whose evidence a
 //!   request did not give (no log at all for its block included) is
 //!   deferred on its own backoff
-//!   (`shop.curation_attestation_retry`), so it holds back no other.
+//!   (`shop.curation_attestation_retry`), so it holds back no other. A
+//!   block the chain answers with no log at all [`ABSENT_AFTER`] reads in a
+//!   row (a run of empty answers alone, `shop.curation_attestation_absent`:
+//!   any other outcome of a read ends it) is a `missing:` disagreement, read
+//!   again by the next scan.
 //! - **Atomic and fenced.** An attempt reads its candidates and the walk on
 //!   one snapshot, and pins only on that walk. A scan belongs to the walk it
 //!   was pinned on (its owner generation and epoch): once the walk moves, a
@@ -157,6 +162,14 @@ const META_BATCH: usize = 50;
 /// its end while some negative was never proven, so a disputed event is
 /// always read again.
 const RESCAN_AFTER: Duration = Duration::from_secs(24 * 3600);
+
+/// Reads in a row after which an event whose block the chain answers with no
+/// log at all is a `missing:` disagreement, not evidence missing: with the
+/// deferral's backoff between them (30 seconds, doubling, at most an hour),
+/// about three hours of the chain not having it. A backend that lags that
+/// long, or has pruned the block, is reported too; the next scan reads the
+/// event again.
+const ABSENT_AFTER: i32 = 10;
 
 /// One page of the pinned view, with its `_meta`.
 const PAGE_QUERY: &str = "query($h: Bytes!, $last: ID!, $n: Int!) { \
@@ -284,6 +297,13 @@ enum Verdict {
     /// Evidence missing: a request failed, or answered without what the
     /// check needs. The event is deferred on its own backoff.
     Unsettled,
+    /// The chain answered no log at all for the event's block (its
+    /// collections). A backend that lags or has pruned the block answers so
+    /// too, so it is evidence missing, deferred as [`Verdict::Unsettled`] is,
+    /// and counted in a run of its own (`shop.curation_attestation_absent`),
+    /// until the [`ABSENT_AFTER`]th in a row, which [`save`] records as a
+    /// disagreement instead, from the count it writes.
+    Absent,
     /// Not read: the attempt's budget ran out first.
     Untried,
 }
@@ -971,8 +991,9 @@ async fn set_pin_below(db: Db<'_>, seen: Seen, below: Option<i64>) -> anyhow::Re
 
 /// Writes the pin `scan`, in one transaction fenced by what the attempt
 /// `seen` ([`scheduling`]), under a new scan id, with the old scan's
-/// staging, deferrals, proven heights, log evidence and coverage dropped,
-/// the search mark cleared and no failures counted: the failures that led
+/// staging, deferrals, absent runs, proven heights, log evidence and
+/// coverage dropped, the search mark cleared and no failures counted: the
+/// failures that led
 /// to a new pin were the old one's, so a new pin is not pinned again while
 /// an attempt cut by its budget reads its first pages. The new scan covers
 /// the candidates `owed`, as they are ([`checked_identity`]), every one at
@@ -1030,6 +1051,10 @@ async fn write_pin(
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM shop.curation_attestation_log WHERE network = $1")
+        .bind(net)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM shop.curation_attestation_absent WHERE network = $1")
         .bind(net)
         .execute(&mut *tx)
         .await?;
@@ -1092,17 +1117,14 @@ async fn covered(
     .bind(&digests)
     .execute(&mut *tx)
     .await?;
+    // What is left is owed by this attempt as it was pinned, each at its
+    // position.
     let covered: BTreeSet<(i64, i32)> = sqlx::query_as::<_, (i64, i32)>(
-        "SELECT v.block_number, v.log_index FROM shop.curation_attestation_covered v \
-         JOIN UNNEST($3::bigint[], $4::int[], $5::text[]) AS o(b, l, d) \
-           ON v.block_number = o.b AND v.log_index = o.l AND v.event_digest = o.d \
-         WHERE v.network = $1 AND v.scan_id = $2",
+        "SELECT block_number, log_index FROM shop.curation_attestation_covered \
+         WHERE network = $1 AND scan_id = $2",
     )
     .bind(net)
     .bind(scan.id)
-    .bind(&positions)
-    .bind(&indexes)
-    .bind(&digests)
     .fetch_all(&mut *tx)
     .await?
     .into_iter()
@@ -1856,7 +1878,7 @@ async fn confirm<'c>(
             // or has pruned the block gives this too, so evidence missing,
             // not a contradiction (a block whose logs come without this one
             // is a `missing:` disagreement).
-            Some(Reply::Answer(Value::Array(list))) if list.is_empty() => Err(Verdict::Unsettled),
+            Some(Reply::Answer(Value::Array(list))) if list.is_empty() => Err(Verdict::Absent),
             Some(Reply::Answer(Value::Array(list))) => {
                 match log_of_candidate(c, list, *block_hash) {
                     Ok(log) => {
@@ -1885,7 +1907,7 @@ async fn confirm<'c>(
                 }
             }
             Some(Reply::Untried) => Err(Verdict::Untried),
-            Some(Reply::Answer(_) | Reply::Failed) | None => Err(Verdict::Unsettled),
+            Some(Reply::Answer(_) | Reply::Malformed | Reply::Failed) | None => Err(Verdict::Unsettled),
         });
     }
     let positions: BTreeSet<(i64, i32)> = wanted
@@ -2045,12 +2067,15 @@ async fn negatives(
     let mut at = 0;
     // Heights refused alone, and heights proven, this attempt: a subgraph
     // that refuses every height it is asked alone is down (a gateway
-    // outage answers errors too), not missing those heights.
+    // outage answers errors too), not missing those heights, unless it has
+    // proven heights of this scan before (kept, `proven` as read): then the
+    // refused ones are its own, each waiting its events' backoff.
+    let proven_before = proven.len();
     let (mut refused_alone, mut proven_now) = (0, 0);
     let outage = |refused_alone: usize, proven_now: usize| {
         anyhow::ensure!(
-            refused_alone < 2 || proven_now > 0,
-            "the subgraph refused all {refused_alone} heights it was asked alone"
+            refused_alone < 2 || proven_now > 0 || proven_before > 0,
+            "the subgraph refused all {refused_alone} heights it was asked alone, and has proven none for this scan"
         );
         Ok(())
     };
@@ -2188,7 +2213,7 @@ async fn negatives(
             .iter()
             .filter(|(_, v)| matches!(v, Verdict::Confirmed { .. }))
             .count();
-        if saved.written < confirmed {
+        if saved.written < confirmed || saved.still_absent > 0 {
             settled = false;
         }
         remember(&mut kept, &verdicts, evidence);
@@ -2431,7 +2456,9 @@ fn by_event<'c>(
 /// Records each disagreement of `verdicts` under `scan`, one row per event
 /// (an event seen again keeps one, with its latest reason and scan), and
 /// drops its deferral: only for a candidate the scan still covers as it was
-/// judged ([`covered`]). The disagreements recorded.
+/// judged ([`covered`]), and not for one that has its row (written by
+/// another attempt meanwhile): a row stands, as a dispute does. The
+/// disagreements recorded.
 async fn record_disagreements<'c>(
     tx: &mut PgConnection,
     scan: &Scan,
@@ -2448,6 +2475,8 @@ async fn record_disagreements<'c>(
              WHERE EXISTS (SELECT 1 FROM shop.curation_attestation_covered v \
                            WHERE v.network = $1 AND v.scan_id = $5 AND v.block_number = u.b \
                              AND v.log_index = u.l AND v.event_digest = u.d) \
+               AND NOT EXISTS (SELECT 1 FROM shop.collection_event_tx x \
+                               WHERE x.network = $1 AND x.block_number = u.b AND x.log_index = u.l) \
              ON CONFLICT (network, block_number, log_index) DO UPDATE SET reason = EXCLUDED.reason, \
                  scan_id = EXCLUDED.scan_id, seen_at = timezone('UTC', now()) \
              RETURNING block_number, log_index), \
@@ -2484,22 +2513,30 @@ fn log_disagreements(disagreed: &[(&Candidate, String)]) {
     }
 }
 
-/// What one save settled.
+/// What one save settled: rows written, disagreements recorded, and
+/// absent events still deferred (their run short of [`ABSENT_AFTER`]).
 struct Saved {
     written: usize,
     disputed: usize,
+    still_absent: usize,
 }
 
 /// Settles `verdicts` in one transaction fenced by the scan and the walk
 /// ([`fenced`]): each confirmed row written, resolved, if its stored event
 /// is still the one confirmed (every field the confirmation compared, and
 /// its block time), if the scan still covers that candidate ([`covered`]),
+/// if this scan has not disputed it (a dispute is final within its scan; a
+/// later scan's confirmation clears an earlier scan's dispute),
 /// and, when its log came from kept evidence, if that kept row is still
 /// there for this candidate (its position, transaction and checked
 /// identity), with that event's disagreement and deferral cleared in the
 /// same statement; each disagreement recorded, and each event whose
 /// evidence was missing deferred (30 seconds, doubling, at most an hour),
-/// for a covered candidate only;
+/// for a covered candidate only, and not for one another attempt settled
+/// meanwhile (disputed by this scan, or given its row); the run of empty
+/// log answers extended for an absent one, with the same exceptions (a
+/// disagreement instead, once the count written reaches [`ABSENT_AFTER`]),
+/// and ended for any other read, fresh log evidence included;
 /// the next round's size, `chunk`; and the log `evidence`: kept, or
 /// forgotten along with that of every event settled. `None`, with nothing
 /// written, when the scan or the walk moved.
@@ -2523,6 +2560,66 @@ async fn save(
     .bind(scan.id)
     .execute(&mut *tx)
     .await?;
+    // The run of empty answers ([`Verdict::Absent`]) is extended first, under
+    // the scan's lock: an absent event whose run, as written, reaches
+    // [`ABSENT_AFTER`] is a `missing:` disagreement in this same transaction;
+    // any other stays absent, deferred. Two attempts saving at once
+    // serialize on the lock, so each decides on the count the other left.
+    let absent: BTreeMap<(i64, i32), String> = verdicts
+        .iter()
+        .filter(|(_, v)| matches!(v, Verdict::Absent))
+        .map(|(c, _)| ((c.block_number, c.log_index), checked_identity(c)))
+        .collect();
+    // An event another attempt settled meanwhile (disputed by this scan, or
+    // given its row) is left out: its run and its deferral are over.
+    let mut reached: BTreeSet<(i64, i32)> = BTreeSet::new();
+    let mut pending: BTreeSet<(i64, i32)> = BTreeSet::new();
+    if !absent.is_empty() {
+        let runs: Vec<(i64, i32, i32)> = sqlx::query_as(
+            "INSERT INTO shop.curation_attestation_absent AS a (network, block_number, log_index, reads) \
+             SELECT $1, u.b, u.l, 1 FROM UNNEST($2::bigint[], $3::int[], $4::text[]) AS u(b, l, d) \
+             WHERE EXISTS (SELECT 1 FROM shop.curation_attestation_covered v \
+                           WHERE v.network = $1 AND v.scan_id = $5 AND v.block_number = u.b \
+                             AND v.log_index = u.l AND v.event_digest = u.d) \
+               AND NOT EXISTS (SELECT 1 FROM shop.curation_disagreement s \
+                               WHERE s.network = $1 AND s.scan_id = $5 AND s.block_number = u.b \
+                                 AND s.log_index = u.l) \
+               AND NOT EXISTS (SELECT 1 FROM shop.collection_event_tx x \
+                               WHERE x.network = $1 AND x.block_number = u.b AND x.log_index = u.l) \
+             ON CONFLICT (network, block_number, log_index) DO UPDATE SET reads = a.reads + 1 \
+             RETURNING block_number, log_index, reads",
+        )
+        .bind(net)
+        .bind(absent.keys().map(|(b, _)| *b).collect::<Vec<_>>())
+        .bind(absent.keys().map(|(_, l)| *l).collect::<Vec<_>>())
+        .bind(absent.values().collect::<Vec<_>>())
+        .bind(scan.id)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (b, l, reads) in runs {
+            if reads >= ABSENT_AFTER {
+                reached.insert((b, l));
+            } else {
+                pending.insert((b, l));
+            }
+        }
+    }
+    let verdicts: Vec<(&Candidate, Verdict)> = verdicts
+        .iter()
+        .map(|(c, v)| match v {
+            Verdict::Absent if reached.contains(&(c.block_number, c.log_index)) => (
+                *c,
+                Verdict::Disagreed(format!(
+                    "missing: the chain answered no log for block {}'s collections in {ABSENT_AFTER} reads in a row; the event is not on the chain as stored, or the backend lacks the block",
+                    c.block_number
+                )),
+            ),
+            other => (*c, other.clone()),
+        })
+        .collect();
+    // Only the absent events whose run was written, short of the threshold,
+    // stay deferred.
+    let still_absent = pending.len();
     let confirmed: Vec<(&Candidate, &str, i32, Option<&str>, bool)> = verdicts
         .iter()
         .filter_map(|(c, v)| match v {
@@ -2543,10 +2640,13 @@ async fn save(
         .collect();
     let mut written = 0;
     if !confirmed.is_empty() {
+        // Confirmed under the strict rule (`committee_call`), a negative's NULL
+        // curator included: `strict`, so the gate's check of NULL curators
+        // resolved before that rule never reads them.
         let count: i64 = sqlx::query_scalar(concat!(
             "WITH written AS ( \
-                 INSERT INTO shop.collection_event_tx (network, block_number, log_index, tx_hash, tx_index, resolved, curator) \
-                 SELECT $1, u.b, u.l, u.h, u.t, true, u.cur \
+                 INSERT INTO shop.collection_event_tx (network, block_number, log_index, tx_hash, tx_index, resolved, curator, strict) \
+                 SELECT $1, u.b, u.l, u.h, u.t, true, u.cur, true \
                  FROM UNNEST($2::bigint[], $3::int[], $4::text[], $5::int[], $6::text[], $7::text[], $8::text[], \
                              $9::text[], $10::bool[], $11::text[], $12::text[], $13::bigint[], $14::bool[], $15::text[]) \
                       AS u(b, l, h, t, cur, k, c, i, f, ch, m, bt, kept, d) \
@@ -2558,6 +2658,9 @@ async fn save(
                    AND EXISTS (SELECT 1 FROM shop.curation_attestation_covered v \
                                WHERE v.network = $1 AND v.scan_id = $16 AND v.block_number = u.b \
                                  AND v.log_index = u.l AND v.event_digest = u.d) \
+                   AND NOT EXISTS (SELECT 1 FROM shop.curation_disagreement s \
+                                   WHERE s.network = $1 AND s.scan_id = $16 AND s.block_number = u.b \
+                                     AND s.log_index = u.l) \
                  ON CONFLICT (network, block_number, log_index) DO NOTHING \
                  RETURNING block_number, log_index), \
              cleared AS ( \
@@ -2588,10 +2691,14 @@ async fn save(
         .await?;
         written = usize::try_from(count)?;
     }
-    let disputed = record_disagreements(&mut tx, scan, verdicts).await?;
+    let disputed = record_disagreements(&mut tx, scan, &verdicts).await?;
     let deferred: BTreeMap<(i64, i32), String> = verdicts
         .iter()
-        .filter(|(_, v)| matches!(v, Verdict::Unsettled))
+        .filter(|(c, v)| match v {
+            Verdict::Unsettled => true,
+            Verdict::Absent => pending.contains(&(c.block_number, c.log_index)),
+            _ => false,
+        })
         .map(|(c, _)| ((c.block_number, c.log_index), checked_identity(c)))
         .collect();
     if !deferred.is_empty() {
@@ -2602,6 +2709,11 @@ async fn save(
              WHERE EXISTS (SELECT 1 FROM shop.curation_attestation_covered v \
                            WHERE v.network = $1 AND v.scan_id = $5 AND v.block_number = u.b \
                              AND v.log_index = u.l AND v.event_digest = u.d) \
+               AND NOT EXISTS (SELECT 1 FROM shop.curation_disagreement s \
+                               WHERE s.network = $1 AND s.scan_id = $5 AND s.block_number = u.b \
+                                 AND s.log_index = u.l) \
+               AND NOT EXISTS (SELECT 1 FROM shop.collection_event_tx x \
+                               WHERE x.network = $1 AND x.block_number = u.b AND x.log_index = u.l) \
              ON CONFLICT (network, block_number, log_index) DO UPDATE SET attempts = r.attempts + 1, \
                  retry_after = timezone('UTC', now()) + least(interval '30 seconds' * power(2, least(r.attempts, 10)), interval '1 hour')",
         )
@@ -2610,6 +2722,27 @@ async fn save(
         .bind(deferred.keys().map(|(_, l)| *l).collect::<Vec<_>>())
         .bind(deferred.values().collect::<Vec<_>>())
         .bind(scan.id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    // A read with any other outcome ends the run: a verdict other than
+    // absent or not read ([`Verdict::Untried`]), and a log read this attempt,
+    // forgotten here or kept below (in the statement that keeps it), whatever
+    // its transaction read gave. One not read at all leaves it.
+    let ended: Vec<(i64, i32)> = verdicts
+        .iter()
+        .filter(|(_, v)| !matches!(v, Verdict::Absent | Verdict::Untried))
+        .map(|(c, _)| (c.block_number, c.log_index))
+        .chain(evidence.forget.iter().copied())
+        .collect();
+    if !ended.is_empty() {
+        sqlx::query(
+            "DELETE FROM shop.curation_attestation_absent a USING UNNEST($2::bigint[], $3::int[]) AS u(b, l) \
+             WHERE a.network = $1 AND a.block_number = u.b AND a.log_index = u.l",
+        )
+        .bind(net)
+        .bind(ended.iter().map(|(b, _)| *b).collect::<Vec<_>>())
+        .bind(ended.iter().map(|(_, l)| *l).collect::<Vec<_>>())
         .execute(&mut *tx)
         .await?;
     }
@@ -2633,10 +2766,12 @@ async fn save(
     if !evidence.keep.is_empty() {
         // Kept only while the stored event is still the candidate its log
         // was checked against, with that candidate's checked identity, and
-        // the scan still covers it.
+        // the scan still covers it; the log found ends the event's run of
+        // empty answers in the same statement.
         let keep = &evidence.keep;
         sqlx::query(concat!(
-            "INSERT INTO shop.curation_attestation_log (network, block_number, log_index, tx_hash, tx_index, event_digest) \
+            "WITH kept AS ( \
+             INSERT INTO shop.curation_attestation_log (network, block_number, log_index, tx_hash, tx_index, event_digest) \
              SELECT $1, u.b, u.l, u.h, u.t, u.d \
              FROM UNNEST($2::bigint[], $3::int[], $4::text[], $5::int[], $6::text[], $7::text[], $8::text[], \
                          $9::bool[], $10::text[], $11::text[], $12::bigint[], $13::text[]) \
@@ -2647,7 +2782,10 @@ async fn save(
                            WHERE v.network = $1 AND v.scan_id = $14 AND v.block_number = u.b \
                              AND v.log_index = u.l AND v.event_digest = u.d) \
              ON CONFLICT (network, block_number, log_index) DO UPDATE \
-             SET tx_hash = EXCLUDED.tx_hash, tx_index = EXCLUDED.tx_index, event_digest = EXCLUDED.event_digest"
+             SET tx_hash = EXCLUDED.tx_hash, tx_index = EXCLUDED.tx_index, event_digest = EXCLUDED.event_digest \
+             RETURNING block_number, log_index) \
+             DELETE FROM shop.curation_attestation_absent a USING kept k \
+             WHERE a.network = $1 AND a.block_number = k.block_number AND a.log_index = k.log_index"
         ))
         .bind(net)
         .bind(keep.iter().map(|(c, _)| c.block_number).collect::<Vec<_>>())
@@ -2671,6 +2809,7 @@ async fn save(
     Ok(Some(Saved {
         written,
         disputed: disputed.len(),
+        still_absent,
     }))
 }
 
@@ -2766,7 +2905,8 @@ async fn read_status_or_unknown(pool: &PgPool) -> (Value, bool) {
                 "collections matic: the curation repair's status could not be read"
             );
             let unknown = json!({
-                "through": null, "rowless": null, "unresolved": null, "unknownCollections": null,
+                "through": null, "rowless": null, "unresolved": null, "unchecked": null,
+                "unknownCollections": null, "reasons": null, "recheck": null,
                 "disagreed": null, "deferred": null, "scan": null,
             });
             (unknown, false)
@@ -2796,17 +2936,23 @@ async fn status_snapshot(pool: &PgPool) -> anyhow::Result<Value> {
     };
     let (disagreed, deferred): (i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM shop.curation_disagreement WHERE network = 'matic'), \
-                (SELECT count(*) FROM shop.curation_attestation_retry WHERE network = 'matic')",
+                (SELECT count(*) FROM shop.curation_attestation_retry r WHERE r.network = 'matic' \
+                    AND NOT EXISTS (SELECT 1 FROM shop.curation_disagreement d WHERE d.network = r.network \
+                                    AND d.block_number = r.block_number AND d.log_index = r.log_index))",
     )
     .fetch_one(&mut *tx)
     .await?;
     let scan = load_scan(&mut tx).await?;
+    let settlement = super::collections_index::curation_settlement(&mut tx).await?;
     tx.commit().await?;
     Ok(json!({
         "through": through,
         "rowless": counts.map(|c| c.rowless),
         "unresolved": counts.map(|c| c.unresolved),
+        "unchecked": counts.map(|c| c.unchecked),
         "unknownCollections": counts.map(|c| c.unknown_collections),
+        "reasons": through.map(|_| settlement["reasons"].clone()),
+        "recheck": through.map(|_| settlement["recheck"].clone()),
         "disagreed": through.map(|_| disagreed),
         "deferred": through.map(|_| deferred),
         "scan": scan.map(|s| json!({
@@ -2824,9 +2970,10 @@ pub fn source_warning_due(owns_polygon: bool, subgraph_url: Option<&str>) -> boo
 
 /// At startup, on a node [`source_warning_due`] picks: an error-level line
 /// while row-less candidates remain, since nothing here can repair them
-/// (the resolver repairs unresolved rows over the RPC alone, so their count
-/// is named only as context; the posture change that drops the subgraph
-/// URLs must wait for both to reach 0). The counts it logged.
+/// (the resolver repairs unresolved rows, and the gate checks unchecked ones,
+/// over the RPC alone, so their counts are named only as context; the
+/// posture change that drops the subgraph URLs must wait for
+/// [`curations::RepairCounts::complete`]). The counts it logged.
 pub async fn warn_without_source(pool: &PgPool) -> Option<curations::RepairCounts> {
     let mut conn = pool.acquire().await.ok()?;
     let counts = curations::repair_counts(&mut conn, ChainNet::Matic.chain_id(), i64::MAX)
@@ -2838,6 +2985,7 @@ pub async fn warn_without_source(pool: &PgPool) -> Option<curations::RepairCount
         tracing::error!(
             rowless = counts.rowless,
             unresolved = counts.unresolved,
+            unchecked = counts.unchecked,
             collections = counts.unknown_collections,
             "collections matic: curations stay unknown and no collections subgraph is configured to repair them"
         );

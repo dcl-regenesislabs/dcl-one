@@ -29,9 +29,16 @@ gives an unchanged file its recorded time, so Cargo compiles only what a change 
                       state, reports) goes, and so does every unit that no message in
                       <target-dir>/cargo-messages names: the generations a dependency change left
                       behind. The artifacts, build script outputs and fingerprints of the named
-                      units stay, with the bevy-mtimes manifest. Without messages every generation
-                      stays. It removes nothing outside <target-dir>: the save step names the
-                      Cargo home paths it stores, and the rest of the Cargo home is not in the cache
+                      units stay, with the bevy-mtimes manifest and v8's <profile>/gn_out. Without
+                      messages every generation stays. It removes nothing outside <target-dir>: the
+                      save step names the Cargo home paths it stores, and the rest of the Cargo home
+                      is not in the cache
+  v8-guard <target-dir>
+                      after a restore that is not an exact hit: in each profile with a v8 build
+                      script output whose gn_out lacks the library, or whose output links from
+                      another directory, remove gn_out and v8's build records so the script runs
+                      and fetches the library again. A fresh script never recreates gn_out, and a
+                      v8 recompile then fails to find rusty_v8. It warns instead of failing
 
 Run `key` after the tool steps, so it sees their environment, and before the first Cargo
 invocation; run `prune` after the last upload that reads the target directory. Every Cargo call of
@@ -68,6 +75,8 @@ KEEP_IN_PROFILE = ('build', 'deps', '.fingerprint')
 KEEP_IN_TARGET = ('CACHEDIR.TAG', '.rustc_info.json')
 MESSAGES = 'cargo-messages'
 UNIT_HASH = re.compile(r'-([0-9a-f]{16})(?=\.|$)')
+V8_LIBRARIES = ('librusty_v8.a', 'rusty_v8.lib')
+V8_SEARCH = re.compile(r'^cargo::?rustc-link-search=(?:native=)?(.+?)\s*$', re.M)
 
 
 def digest(*parts):
@@ -132,7 +141,7 @@ def is_profile(directory):
 
 def prune_profile(profile, removed):
     for entry in profile.iterdir():
-        if entry.name not in KEEP_IN_PROFILE:
+        if entry.name not in KEEP_IN_PROFILE and entry.name != 'gn_out':
             remove(entry, removed)
 
 
@@ -237,6 +246,51 @@ def prune_generations(target, live, removed):
     return freed, failed
 
 
+def v8_library_problem(profile, outputs):
+    """Why <profile>/gn_out cannot serve these v8 build script outputs, or None when it can."""
+    obj = profile / 'gn_out' / 'obj'
+    if not any((obj / name).is_file() for name in V8_LIBRARIES):
+        return 'no library in gn_out'
+    searches = [search for output in outputs for search in V8_SEARCH.findall(output.read_text(encoding='utf-8', errors='replace'))]
+    if not searches:
+        return 'no link search path in the build script output'
+    if any(Path(search).resolve() != obj.resolve() for search in searches):
+        return 'the build script output links from another directory'
+    return None
+
+
+def v8_entries(folder):
+    """v8's entries in a profile folder; a linked folder is never walked."""
+    return sorted(folder.glob('v8-*')) if folder.is_dir() and not folder.is_symlink() else []
+
+
+def guard_v8(target):
+    """Remove gn_out and v8's build records from each profile whose v8 build script output gn_out cannot serve; one line per such profile."""
+    if not target.is_dir():
+        return []
+    lines = []
+    # With --target the host profile holds only the script's compile records; gn_out lies beside the run output.
+    for profile in profiles(target):
+        build = v8_entries(profile / 'build')
+        outputs = [entry / 'output' for entry in build if (entry / 'output').is_file()]
+        if not outputs:
+            continue
+        try:
+            problem = v8_library_problem(profile, outputs)
+            if problem is None:
+                lines.append(f'{profile}: v8 library present, records kept')
+                continue
+            removed = []
+            # Fingerprints first: once they are gone the script reruns, whatever a failed removal leaves.
+            for entry in [*v8_entries(profile / '.fingerprint'), *build, profile / 'gn_out']:
+                if entry.exists() or entry.is_symlink():
+                    remove(entry, removed)
+            lines.append(f'{profile}: {problem}; removed gn_out and the v8 script, run and library records ({len(removed)} entries)')
+        except OSError as error:
+            lines.append(f'::warning::could not repair the v8 build records in {profile}: {error}')
+    return lines
+
+
 def size(directory):
     """Bytes of the files below directory. A symbolic link is not followed; an entry that cannot be read counts as 0."""
     total = 0
@@ -254,7 +308,16 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('key').add_argument('--lane', required=True, help='the job: test, headless, clippy or relay-wake')
     commands.add_parser('prune').add_argument('target', type=Path, help="the explorer's Cargo target directory")
+    commands.add_parser('v8-guard').add_argument('target', type=Path, help="the explorer's Cargo target directory")
     args = parser.parse_args()
+    if args.command == 'v8-guard':
+        try:
+            lines = guard_v8(args.target.resolve())
+        except OSError as error:
+            lines = [f'::warning::could not check the v8 build records in {args.target}: {error}']
+        for line in lines or [f'no v8 build script output in {args.target}']:
+            print(line)
+        return 0
     if args.command == 'key':
         exact, fallbacks = key(args.lane, os.environ, ROOT, SOURCE)
         lines = [f'key={exact}', f'dependencies={fallbacks[0]}', 'restore-keys<<KEYS', *fallbacks, 'KEYS']

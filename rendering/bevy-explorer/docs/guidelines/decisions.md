@@ -910,8 +910,8 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   prompt, which shows what is being done (the URL to open, the realm to change to). So
   `requiredPermissions` is ignored, and nothing is asked before the scene starts. On native,
   `fetch` and WebSocket are asked per use like the rest (`dcl_deno`); on web they are not
-  permission-gated for any scene (scene code can reach the page's raw `fetch`), so a
-  declared-permission check on them would be bypassable.
+  permission-gated for any scene. WebSocket handshakes use the browser's WebSocket transport.
+  The sandbox's Content Security Policy blocks module loads.
 - **`portableExperiences: disabled` pauses every listed portable.** unity-explorer unloads smart
   wearables while the player stands in a scene that disables portable experiences and loads them
   again on leaving. Here every portable the player can see (not startup ones, not the HUD's scene)

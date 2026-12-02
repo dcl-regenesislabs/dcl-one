@@ -105,8 +105,9 @@ event bus and no separate service for social events.
   `catalyst profile-images-backfill` queues them or a reader asks.
 - The worker needs the node's blob store directory and a Vulkan device, hardware or
   software. Software Vulkan works and is slow: about 10,000 profiles a day on a 16-core host
-  with one avatar to a run (`PROFILE_IMAGES_RENDER_BATCH=1`; about 5,000 with the default of
-  eight), against about 230,000 on a laptop GPU (see "Measured throughput"). The `apis` image does
+  with one avatar to a run (`PROFILE_IMAGES_RENDER_BATCH=1`; with the default of eight under
+  half of that, and only with a raised run time limit), against about 230,000 on a laptop GPU
+  (see "Measured throughput"). The `apis` image does
   not carry `avatar_render`; packaging the renderer with the binary is separate work.
 - The worker loads no content denylist. It can draw a profile the store withholds; `serve`
   still refuses to serve it.
@@ -211,8 +212,8 @@ One profile alone took 14.8 s with empty engine data and 8.1 s with kept data.
 
 - Without a GPU one avatar to a run draws a backlog 2.4 to 3.6 times faster than batches do: a run of
   one takes 10 s, where a run of eight and a run of four took 433 s together, 36 s an avatar.
-- That is 0.10 to 0.12 avatars a second, about 10,000 profiles a day against about 5,000 with batches.
-  Set `PROFILE_IMAGES_RENDER_BATCH=1` on a host without a GPU.
+- That is 0.10 to 0.12 avatars a second, about 10,000 profiles a day, against 2,400 to 4,400 with this
+  run's batches under the 900 s limit. Set `PROFILE_IMAGES_RENDER_BATCH=1` on a host without a GPU.
 - More renderer processes add little there: four side by side take 31 s a run against 10 s for one
   alone, so ceiling 5 drains the backlog 18% sooner than ceiling 1.
 - Runs of one avatar, 10 to 31 s, fit the default time limit of 120 s; the batched runs do not.

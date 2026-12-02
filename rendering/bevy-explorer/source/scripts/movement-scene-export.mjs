@@ -63,7 +63,8 @@ function sdk(...args) {
   const script = join(commands, typeof bin === 'string' ? bin : bin['sdk-commands'])
   const run = spawnSync(process.execPath, [script, ...args], { cwd: scene, stdio: 'inherit' })
   if (run.error) throw run.error
-  if (run.status !== 0) process.exit(run.status ?? 1)
+  // LFS_MISSING is this script's own answer, never a failed command's
+  if (run.status !== 0) process.exit(run.status === LFS_MISSING ? 1 : (run.status ?? 1))
 }
 
 const target = process.argv.includes('--web')
@@ -88,4 +89,10 @@ if (pointers.length > 0) {
 }
 sdk('build', '--production', '--skip-install')
 sdk('export-static', '--destination', destination, '--realmName', REALM, '--baseUrl', '../')
-console.log(relativeSceneUrn(readFileSync(join(destination, REALM, 'about'), 'utf8')))
+try {
+  console.log(relativeSceneUrn(readFileSync(join(destination, REALM, 'about'), 'utf8')))
+} catch (error) {
+  // a refused export goes too: the native file-realm loader ignores its baseUrl and would load it
+  rmSync(destination, { recursive: true, force: true })
+  throw error
+}

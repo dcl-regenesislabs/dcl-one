@@ -18,7 +18,7 @@ import { config } from './config'
 import { toBytes32 } from './bytes32'
 import { erc721BaseUri } from './catalyst'
 import { serverNow, type ContractCall } from './auth'
-import { BuilderServerError, COLLECTION_LOCKED_STATUS, isRefusedRequest } from './builder'
+import { BuilderServerError, COLLECTION_LOCKED_STATUS, isRefusedRequest, servedByUpstream } from './builder'
 import { isCollectionLocked, type Collection } from './collections'
 import type { CollectionCuration } from './curation'
 import { CreditsServerError, type ExternalCall, type PublicationAuthorization } from './credits'
@@ -422,10 +422,16 @@ export type ConsolidateDeps = SyncDeps & {
 const CONSOLIDATE_RETRY_DELAY_MS = 5000
 const CONSOLIDATE_RETRIES = (60 * 60 * 1000) / CONSOLIDATE_RETRY_DELAY_MS
 
-/**
- * Asks builder-server to sync a published collection with the chain (item token ids). The server
- * answers 401 until the subgraph indexes the block, so that status is retried.
- */
+const NOT_PUBLISHED = 'The collection is not published.'
+const CHAIN_UNKNOWN = "The collection's chain state is not available. Try again later."
+
+const isNotIndexedYet = (error: unknown): boolean =>
+  error instanceof BuilderServerError &&
+  ((error.status === 401 && servedByUpstream()) ||
+    (error.status === 503 && error.message === CHAIN_UNKNOWN) ||
+    (error.status === 409 && error.message === NOT_PUBLISHED))
+
+/** Syncs a published collection's item token ids, polling `POST /collections/:id/publish` while `isNotIndexedYet`. */
 export async function syncPublishedItems(
   collectionId: string,
   deps: SyncDeps,
@@ -437,8 +443,7 @@ export async function syncPublishedItems(
       await deps.publishCollectionItems(collectionId)
       return
     } catch (error) {
-      const notIndexedYet = error instanceof BuilderServerError && error.status === 401
-      if (!notIndexedYet || attempt >= retries) throw error
+      if (!isNotIndexedYet(error) || attempt >= retries) throw error
       await new Promise(resolve => setTimeout(resolve, retryDelayMs))
     }
   }

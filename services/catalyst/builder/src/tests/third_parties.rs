@@ -39,8 +39,10 @@ async fn app() -> Option<App> {
             temp_storage().await,
             Arc::default(),
             dcl_http::Outbound::for_tests(),
+            dcl_http::Outbound::for_tests(),
             Some(registry_index(&FakeCommittee::with(&[]), &registry).await),
             None,
+            Arc::default(),
             crate::Settings {
                 writes_enabled: true,
                 ..crate::Settings::default()
@@ -178,7 +180,7 @@ async fn a_providers_manager_reads_its_free_slots_and_anyone_else_is_refused() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["data"], 7);
     let (status, body) = send(&app, STRANGER_KEY, "GET", &path("/slots"), "").await;
-    assert_eq!(status, 401, "{body}");
+    assert_eq!(status, 403, "{body}");
 }
 
 #[tokio::test]
@@ -210,7 +212,7 @@ async fn a_virtual_third_party_the_registry_lacks_is_kept_for_its_manager_and_re
         "The Third Party can only be deleted if it's already on the graph."
     );
     let (status, body) = send(&app, STRANGER_KEY, "DELETE", &path(""), "").await;
-    assert_eq!(status, 401, "{body}");
+    assert_eq!(status, 403, "{body}");
     assert_eq!(row(&app).await, Some(false));
 }
 
@@ -221,7 +223,7 @@ async fn a_registered_providers_manager_deletes_its_virtual_third_party_even_unl
     app.registry
         .put(PROVIDER, &[&address(REGISTRY_KEY)], true, false);
     let (status, body) = send(&app, STRANGER_KEY, "DELETE", &path(""), "").await;
-    assert_eq!(status, 401, "{body}");
+    assert_eq!(status, 403, "{body}");
     assert_eq!(row(&app).await, Some(false));
     let (status, body) = send(&app, REGISTRY_KEY, "DELETE", &path(""), "").await;
     assert_eq!(status, 200, "{body}");
@@ -244,7 +246,7 @@ async fn an_unapproved_records_unlisted_manager_removes_no_virtual_third_party()
         false,
     );
     let (status, body) = send(&app, REGISTRY_KEY, "DELETE", &path(""), "").await;
-    assert_eq!(status, 401, "{body}");
+    assert_eq!(status, 403, "{body}");
     assert_eq!(row(&app).await, Some(false), "the row survives");
     let (status, body) = send(&app, OWNER_KEY, "DELETE", &path(""), "").await;
     assert_eq!(status, 200, "{body}");
@@ -285,9 +287,9 @@ async fn only_a_listed_wallet_that_manages_the_provider_flags_it() {
         .put(PROVIDER, &[&address(OWNER_KEY)], true, false);
     let flag = r#"{"isProgrammatic":true}"#;
     let (status, body) = send(&app, STRANGER_KEY, "PATCH", &path(""), flag).await;
-    assert_eq!(status, 401, "{body}");
+    assert_eq!(status, 403, "{body}");
     let (status, body) = send(&app, REGISTRY_KEY, "PATCH", &path(""), flag).await;
-    assert_eq!(status, 401, "{body}");
+    assert_eq!(status, 403, "{body}");
     assert_eq!(row(&app).await, Some(false));
     let (status, body) = send(&app, OWNER_KEY, "PATCH", &path(""), flag).await;
     assert_eq!(status, 200, "{body}");

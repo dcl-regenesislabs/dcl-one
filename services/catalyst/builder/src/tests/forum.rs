@@ -24,7 +24,6 @@ const OWNER_KEY: &str = super::support::OWNER_KEY;
 const STRANGER_KEY: &str = "0x2222222222222222222222222222222222222222222222222222222222222222";
 const COMMITTEE_KEY: &str = "0x3333333333333333333333333333333333333333333333333333333333333333";
 const NAMED_KEY: &str = "0x7777777777777777777777777777777777777777777777777777777777777777";
-const PROVIDER: &str = "urn:decentraland:matic:collections-thirdparty:forum";
 
 struct Env {
     pool: PgPool,
@@ -32,14 +31,17 @@ struct Env {
     state: crate::SharedState,
     forum: FakeForum,
     origin: String,
+    /// The third-party provider of this environment's own.
+    provider: String,
 }
 
 async fn env_with(pool: PgPool, forum_on: bool) -> Env {
     let committee = FakeCommittee::with(&[&address(COMMITTEE_KEY)]);
     let forum = FakeForum::default();
     let origin = forum.start().await;
-    let mut state = super::support::state(
-        pool.clone(),
+    let super::support::Node { pool, app, state } = super::support::node_over(
+        pool,
+        super::support::temp_storage().await,
         Some(committee_index(&committee).await),
         crate::Settings {
             writes_enabled: true,
@@ -51,17 +53,19 @@ async fn env_with(pool: PgPool, forum_on: bool) -> Env {
             builder_server_url: "https://builder-api.example.org".into(),
             ..crate::Settings::default()
         },
+        |_| {},
     )
     .await;
-    state.guarded = dcl_http::Outbound::for_tests();
-    let state = Arc::new(state);
-    let app = super::support::mounted(&state);
     Env {
         pool,
         app,
         state,
         forum,
         origin,
+        provider: format!(
+            "urn:decentraland:matic:collections-thirdparty:forum-{}",
+            Uuid::new_v4().simple()
+        ),
     }
 }
 
@@ -126,24 +130,25 @@ async fn standard_of(
     (id, contract)
 }
 
-async fn third_party(pool: &PgPool, published: bool) -> Uuid {
+async fn third_party(e: &Env, published: bool) -> Uuid {
+    let pool = &e.pool;
     sqlx::query(
         "INSERT INTO builder.virtual_third_parties (id, managers, raw_metadata) VALUES ($1, $2, 'tp:1:Forum:') \
          ON CONFLICT (id) DO NOTHING",
     )
-    .bind(PROVIDER)
+    .bind(&e.provider)
     .bind(vec![address(OWNER_KEY)])
     .execute(pool)
     .await
     .unwrap();
     let id = Uuid::new_v4();
-    let urn = format!("{PROVIDER}:forum-{}", id.simple());
+    let urn = format!("{}:forum-{}", e.provider, id.simple());
     sqlx::query(
         "INSERT INTO builder.collections (id, name, eth_address, third_party_id, urn_suffix) VALUES ($1, 'Linked hats', $2, $3, $4)",
     )
     .bind(id)
     .bind(address(OWNER_KEY))
-    .bind(PROVIDER)
+    .bind(&e.provider)
     .bind(&urn)
     .execute(pool)
     .await
@@ -376,7 +381,7 @@ async fn a_third_party_collection_gets_its_topic_only_once_its_items_are_publish
     let Some(e) = env().await else {
         return;
     };
-    let draft = third_party(&e.pool, false).await;
+    let draft = third_party(&e, false).await;
     let (status, body) = send(
         &e.app,
         Some(OWNER_KEY),
@@ -392,7 +397,7 @@ async fn a_third_party_collection_gets_its_topic_only_once_its_items_are_publish
     );
     assert_eq!(stored(&e.pool, draft).await, (None, None, false));
 
-    let id = third_party(&e.pool, true).await;
+    let id = third_party(&e, true).await;
     let (status, body) = send(
         &e.app,
         Some(OWNER_KEY),
@@ -405,12 +410,15 @@ async fn a_third_party_collection_gets_its_topic_only_once_its_items_are_publish
     assert_eq!(calls.len(), 1, "{calls:#?}");
     assert_eq!(
         calls[0]["body"]["title"],
-        format!("Third Party collection Linked hats with URN: {PROVIDER}")
+        format!(
+            "Third Party collection Linked hats with URN: {}",
+            e.provider
+        )
     );
     let (link, post, claimed) = stored(&e.pool, id).await;
     assert_eq!(link.as_deref(), body["data"].as_str());
     assert!(post.is_some() && !claimed);
-    let draft = third_party(&e.pool, false).await;
+    let draft = third_party(&e, false).await;
     let (status, body) = send(
         &e.app,
         Some(STRANGER_KEY),
@@ -418,7 +426,7 @@ async fn a_third_party_collection_gets_its_topic_only_once_its_items_are_publish
         json!({}),
     )
     .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(e.forum.calls().is_empty());
 }
 
@@ -453,7 +461,7 @@ async fn without_a_forum_an_admitted_post_or_reply_is_unavailable_and_nothing_is
     .await;
     assert_eq!(
         status,
-        StatusCode::UNAUTHORIZED,
+        StatusCode::FORBIDDEN,
         "a refusal comes before the forum"
     );
     sqlx::query("UPDATE builder.collections SET forum_link = 'https://forum.example.test/t/x/1', forum_id = 1 WHERE id = $1")
@@ -542,7 +550,7 @@ async fn a_forum_claim_rechecks_the_managers_current_access() {
     let error = crate::curation::forum_posts::post(&e.state, &grant)
         .await
         .unwrap_err();
-    assert_eq!(error.status(), 401);
+    assert_eq!(error.status(), 403);
     assert!(e.forum.calls().is_empty());
 }
 
@@ -583,7 +591,7 @@ async fn a_third_party_topic_the_node_never_stored_is_found_by_its_title_and_kep
     let Some(e) = env().await else {
         return;
     };
-    let id = third_party(&e.pool, true).await;
+    let id = third_party(&e, true).await;
     let path = format!("/v1/collections/{id}/post");
     e.forum.lose(1);
     let (status, _) = send(&e.app, Some(OWNER_KEY), &path, json!({})).await;
@@ -602,8 +610,8 @@ async fn another_collections_topic_with_the_same_title_is_never_taken() {
     let Some(e) = env().await else {
         return;
     };
-    let first = third_party(&e.pool, true).await;
-    let second = third_party(&e.pool, true).await;
+    let first = third_party(&e, true).await;
+    let second = third_party(&e, true).await;
     for id in [first, second] {
         let (status, body) = send(
             &e.app,
@@ -818,7 +826,7 @@ async fn a_reply_is_refused_in_builder_servers_order_before_the_forum_is_asked()
             Some(OWNER_KEY),
             id.to_string(),
             reply(json!("x")),
-            401,
+            403,
             "Unauthorized",
             Some(json!({ "id": id, "ethAddress": address(OWNER_KEY) })),
         ),
@@ -826,7 +834,7 @@ async fn a_reply_is_refused_in_builder_servers_order_before_the_forum_is_asked()
             Some(STRANGER_KEY),
             "not-a-uuid".into(),
             reply(json!("x")),
-            401,
+            403,
             "Unauthorized",
             Some(json!({ "id": "not-a-uuid", "ethAddress": stranger })),
         ),

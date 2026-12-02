@@ -39,7 +39,7 @@ import { captureError } from '@/data/lib/creators/monitoring'
 import { springBonesFetcher } from '../../hooks/useSpringBones'
 import { useTranslation } from '@/data/lib/creators/intl'
 import type { AvatarAttributes } from '@/data/lib/creators/avatar'
-import { BuilderServerError, boundRefusal, COLLECTION_LOCKED_STATUS } from '@/data/lib/creators/builder'
+import { BuilderServerError, boundRefusal, COLLECTION_LOCKED_STATUS, isOutOfReach } from '@/data/lib/creators/builder'
 import {
   canManageCollectionItems,
   canViewCollection,
@@ -97,7 +97,6 @@ import styles from './ItemEditorPage.module.css'
 import type { WearablePreviewController } from '../WearablePreview'
 
 const PREVIEW_ID = 'item-editor-preview'
-const NOT_FOUND_STATUSES = [401, 403, 404]
 const EMPTY_ITEMS: Item[] = []
 const SPRING_BONES_PUSH_DELAY_MS = 500
 
@@ -628,16 +627,11 @@ const ItemEditorPage = () => {
     (!!address && !!collectionId && (collectionQuery.isLoading || itemsQuery.isLoading || thirdParty.isLoading)) ||
     // Whether a viewer without a role gets a back link depends on the committee, so wait for it.
     (mode === 'edit' && !!collection && !hasRole && committee.isLoading)
-  const isThirdPartyNotFound =
-    thirdParty.isError &&
-    thirdParty.error instanceof BuilderServerError &&
-    NOT_FOUND_STATUSES.includes(thirdParty.error.status)
+  const isThirdPartyNotFound = thirdParty.isError && isOutOfReach(thirdParty.error)
   const isNotFound =
     (!!collectionParam && !collectionId) ||
     (!!collectionId &&
-      ((collectionQuery.isError &&
-        collectionQuery.error instanceof BuilderServerError &&
-        NOT_FOUND_STATUSES.includes(collectionQuery.error.status)) ||
+      ((collectionQuery.isError && isOutOfReach(collectionQuery.error)) ||
         // Drafts are private to their roles; published collections, linked ones included, open read-only here to any
         // signer, the editor being their only public view (curators review through mode === 'review', which skips
         // the gate).

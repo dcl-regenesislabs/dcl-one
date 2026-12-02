@@ -860,18 +860,20 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         );
     }
 
-    let mut builder_state = builder::State::new(
-        pool.clone(),
-        storage.clone(),
-        content.denylist.clone(),
-        http_client.clone(),
-        Some(market.index.clone()),
-        eip1654.clone(),
-        builder_settings(&config)?,
-    )
-    .context("builder state")?;
-    builder_state.content_sync = sync_status.clone();
-    let builder = Arc::new(builder_state);
+    let builder = Arc::new(
+        builder::State::new(
+            pool.clone(),
+            storage.clone(),
+            content.denylist.clone(),
+            http_client.clone(),
+            builder::guarded_client()?,
+            Some(market.index.clone()),
+            eip1654.clone(),
+            sync_status.clone(),
+            builder_settings(&config)?,
+        )
+        .context("builder state")?,
+    );
     let public_url = config
         .node
         .public_url
@@ -899,31 +901,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         .await
         .context("loading camera_reel.withheld_blobs")?;
     camera_reel.spawn_ranking_job(&jobs);
-    {
-        let builder = builder.clone();
-        jobs.spawn_periodic_leased(
-            "builder-terms-forward",
-            jobs::PeriodicCfg::every(Duration::from_secs(60)),
-            move |_ctx| {
-                let builder = builder.clone();
-                async move {
-                    builder::terms::forward_due(&builder).await?;
-                    Ok(())
-                }
-            },
-        );
-    }
-    {
-        let builder = builder.clone();
-        jobs.spawn_periodic_leased(
-            "builder-validation-requests",
-            jobs::PeriodicCfg::every(Duration::from_secs(600)),
-            move |_ctx| {
-                let builder = builder.clone();
-                async move { builder::validator::sweep(&builder).await }
-            },
-        );
-    }
+    builder.spawn_jobs(&jobs);
     camera_reel::events::spawn_retention_job(&camera_reel, &jobs);
     tracing::info!(
         builder = %builder.sources_label(),

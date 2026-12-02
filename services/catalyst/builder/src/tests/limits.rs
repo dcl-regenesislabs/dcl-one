@@ -12,7 +12,6 @@
     reason = "test fixtures use small literal values"
 )]
 
-use std::sync::Arc;
 use std::time::Duration as Window;
 
 use axum::Router;
@@ -43,19 +42,20 @@ pub(super) async fn node_over(
     set_clock(
         chrono::DateTime::from_timestamp_millis(chrono::Utc::now().timestamp_millis()).unwrap(),
     );
-    let mut state = super::support::state(
+    let super::support::Node { app, state, .. } = super::support::node_over(
         pool,
+        super::support::temp_storage().await,
         None,
         crate::Settings {
             writes_enabled: true,
             ..crate::Settings::default()
         },
+        |state| {
+            state.items.clock.now = clock;
+            tune(state);
+        },
     )
     .await;
-    state.now = clock;
-    tune(&mut state);
-    let state = Arc::new(state);
-    let app = super::support::mounted(&state);
     (app, state)
 }
 
@@ -1445,6 +1445,10 @@ fn the_builder_doc_states_each_bound_the_code_enforces() {
         (
             "handlers::curation::MAX_BULK_ITEMS",
             count(hc::MAX_BULK_ITEMS as u64),
+        ),
+        (
+            "handlers::publication::MAX_REVISION",
+            count(crate::handlers::publication::MAX_REVISION as u64),
         ),
         (
             "handlers::newsletter::MAX_BODY",

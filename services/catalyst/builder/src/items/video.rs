@@ -258,8 +258,8 @@ impl Videos {
                 .and_then(|m| m.modified().ok())
                 .and_then(|m| now.duration_since(m).ok())
                 .is_some_and(|age| age >= SPOOL_ORPHAN_AGE);
-            if orphan {
-                let _ = tokio::fs::remove_file(entry.path()).await;
+            if orphan && let Err(error) = tokio::fs::remove_file(entry.path()).await {
+                tracing::warn!(path = %entry.path().display(), %error, "an orphan video spool file stays");
             }
         }
     }
@@ -516,7 +516,8 @@ impl ItemsComponent {
         let id = change.id();
         {
             let mut conn = self.pool.acquire().await?;
-            let view = chain_state::for_decision(&mut conn, self.network.chain_id).await?;
+            let view =
+                chain_state::for_decision(&mut conn, &self.clock, self.network.chain_id).await?;
             access::confirm_item_change(&mut conn, &view, change).await?;
             named_video(&mut conn, id, &video.hash).await?;
         }
@@ -527,7 +528,7 @@ impl ItemsComponent {
                 .map_err(|e| ApiError::internal(format!("storing {}: {e}", video.hash)))?;
         }
         let mut tx = self.pool.begin().await?;
-        let view = chain_state::for_decision(&mut tx, self.network.chain_id).await?;
+        let view = chain_state::for_decision(&mut tx, &self.clock, self.network.chain_id).await?;
         lock_item(&mut tx, id, None).await?;
         access::confirm_item_change(&mut tx, &view, change).await?;
         named_video(&mut tx, id, &video.hash).await?;
@@ -540,7 +541,7 @@ impl ItemsComponent {
              ON CONFLICT (hash, uploaded_by) DO UPDATE SET video = true RETURNING xmax = 0",
         )
         .bind(&video.hash)
-        .bind(crate::shared::casts::saturating_i64(video.size))
+        .bind(i64::try_from(video.size).map_err(|_| ApiError::internal("a video size past i64"))?)
         .bind(change.signer())
         .fetch_one(&mut *tx)
         .await?;

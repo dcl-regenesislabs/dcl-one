@@ -102,7 +102,9 @@ async fn the_copy_answers_approval_and_roles_of_a_polygon_collection() {
     .await;
     copy_row(&mut tx, "matic", &unapproved, false, &[]).await;
     copy_row(&mut tx, "ethereum", &ethereum, true, &[]).await;
-    let view = chain_state::for_decision(&mut tx, CHAIN).await.unwrap();
+    let view = chain_state::for_decision(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
+        .await
+        .unwrap();
     let facts =
         chain_state::collection(&mut tx, &view, &approved.to_uppercase().replace("0X", "0x"))
             .await
@@ -145,6 +147,36 @@ async fn the_copy_answers_approval_and_roles_of_a_polygon_collection() {
     tx.rollback().await.unwrap();
 }
 
+fn past_the_bound() -> chrono::DateTime<Utc> {
+    Utc::now() + STALE_AFTER + TimeDelta::minutes(1)
+}
+
+/// The copy's age is read by the node's clock, not the wall clock: a pass
+/// that just ended is too old for a decision once the node's clock is past
+/// the bound.
+#[tokio::test]
+async fn a_decision_reads_the_copys_age_by_the_nodes_clock() {
+    let Some(pool) = pool().await else {
+        return;
+    };
+    let mut tx = pool.begin().await.unwrap();
+    fresh_pass(&mut tx).await;
+    let wall = crate::chain_state::Clock::default();
+    let mut late = crate::chain_state::Clock::default();
+    late.now = past_the_bound;
+    let decided = (
+        chain_state::for_decision(&mut tx, &wall, CHAIN)
+            .await
+            .is_ok(),
+        chain_state::for_decision(&mut tx, &late, CHAIN)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.status()),
+    );
+    tx.rollback().await.unwrap();
+    assert_eq!(decided, (true, Err(503)));
+}
+
 #[tokio::test]
 async fn the_copy_cannot_tell_without_a_complete_pass_and_a_decision_needs_a_fresh_one() {
     let Some(pool) = pool().await else {
@@ -153,7 +185,7 @@ async fn the_copy_cannot_tell_without_a_complete_pass_and_a_decision_needs_a_fre
     let mut tx = pool.begin().await.unwrap();
     set_pass(&mut tx, None).await;
     assert_eq!(
-        chain_state::for_read(&mut tx, CHAIN)
+        chain_state::for_read(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
             .await
             .unwrap_err()
             .status(),
@@ -161,7 +193,7 @@ async fn the_copy_cannot_tell_without_a_complete_pass_and_a_decision_needs_a_fre
         "a pass that never completed"
     );
     assert_eq!(
-        chain_state::for_decision(&mut tx, CHAIN)
+        chain_state::for_decision(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
             .await
             .unwrap_err()
             .status(),
@@ -172,7 +204,7 @@ async fn the_copy_cannot_tell_without_a_complete_pass_and_a_decision_needs_a_fre
         .await
         .unwrap();
     assert_eq!(
-        chain_state::for_read(&mut tx, CHAIN)
+        chain_state::for_read(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
             .await
             .unwrap_err()
             .status(),
@@ -189,7 +221,7 @@ async fn the_copy_cannot_tell_without_a_complete_pass_and_a_decision_needs_a_fre
     .await
     .unwrap();
     assert_eq!(
-        chain_state::for_read(&mut tx, CHAIN)
+        chain_state::for_read(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
             .await
             .unwrap_err()
             .status(),
@@ -198,12 +230,12 @@ async fn the_copy_cannot_tell_without_a_complete_pass_and_a_decision_needs_a_fre
     );
     let stale = (Utc::now().naive_utc() - STALE_AFTER - TimeDelta::minutes(1)).trunc_subsecs(6);
     set_pass(&mut tx, Some(stale)).await;
-    let view = chain_state::for_read(&mut tx, CHAIN)
+    let view = chain_state::for_read(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
         .await
         .expect("a stale copy still serves reads");
     assert_eq!(view.as_of().naive_utc(), stale);
     assert_eq!(
-        chain_state::for_decision(&mut tx, CHAIN)
+        chain_state::for_decision(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
             .await
             .unwrap_err()
             .status(),
@@ -215,7 +247,7 @@ async fn the_copy_cannot_tell_without_a_complete_pass_and_a_decision_needs_a_fre
         Some(Utc::now().naive_utc() - STALE_AFTER + TimeDelta::minutes(1)),
     )
     .await;
-    chain_state::for_decision(&mut tx, CHAIN)
+    chain_state::for_decision(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
         .await
         .expect("a pass inside the bound decides");
     tx.rollback().await.unwrap();
@@ -302,7 +334,9 @@ async fn submitted(conn: &mut PgConnection, c: &Collection) {
 }
 
 async fn derived(conn: &mut PgConnection, id: Uuid) -> (bool, bool) {
-    let view = chain_state::for_read(&mut *conn, CHAIN).await.unwrap();
+    let view = chain_state::for_read(&mut *conn, &crate::chain_state::Clock::default(), CHAIN)
+        .await
+        .unwrap();
     let listed: (bool, bool) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {}, {} FROM {} WHERE c.id = $1",
         view.published(),
@@ -313,7 +347,10 @@ async fn derived(conn: &mut PgConnection, id: Uuid) -> (bool, bool) {
     .fetch_one(&mut *conn)
     .await
     .unwrap();
-    let decision = chain_state::for_decision(&mut *conn, CHAIN).await.unwrap();
+    let decision =
+        chain_state::for_decision(&mut *conn, &crate::chain_state::Clock::default(), CHAIN)
+            .await
+            .unwrap();
     assert_eq!(
         chain_state::published(&mut *conn, &decision, id)
             .await
@@ -635,7 +672,9 @@ async fn a_decision_needs_the_row_or_the_absence_it_read_to_be_recent() {
     let published_by_old_row = builder_collection(&mut tx, false, Some(&old_row)).await;
 
     set_window(&mut tx, Some(ago(0)), Some(ago(1)), None).await;
-    let view = chain_state::for_decision(&mut tx, CHAIN).await.unwrap();
+    let view = chain_state::for_decision(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
+        .await
+        .unwrap();
     assert_eq!(
         chain_state::collection(&mut tx, &view, &old_row)
             .await
@@ -663,7 +702,9 @@ async fn a_decision_needs_the_row_or_the_absence_it_read_to_be_recent() {
     );
 
     set_window(&mut tx, Some(ago(0)), Some(ago(31)), None).await;
-    let view = chain_state::for_decision(&mut tx, CHAIN).await.unwrap();
+    let view = chain_state::for_decision(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
+        .await
+        .unwrap();
     assert_eq!(
         chain_state::collection(&mut tx, &view, &absent)
             .await
@@ -694,7 +735,9 @@ async fn a_decision_needs_the_row_or_the_absence_it_read_to_be_recent() {
     );
     let cursor = format!("0x8{}", &absent[3..]);
     set_window(&mut tx, Some(ago(20)), Some(ago(1)), Some(&cursor)).await;
-    let view = chain_state::for_decision(&mut tx, CHAIN).await.unwrap();
+    let view = chain_state::for_decision(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
+        .await
+        .unwrap();
     assert_eq!(
         chain_state::collection(&mut tx, &view, &below)
             .await
@@ -712,7 +755,9 @@ async fn a_decision_needs_the_row_or_the_absence_it_read_to_be_recent() {
     );
 
     set_window(&mut tx, Some(ago(0)), None, None).await;
-    let view = chain_state::for_decision(&mut tx, CHAIN).await.unwrap();
+    let view = chain_state::for_decision(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
+        .await
+        .unwrap();
     assert_eq!(
         chain_state::collection(&mut tx, &view, &absent)
             .await
@@ -740,7 +785,9 @@ async fn facts_and_guards_need_a_decision_view_and_listings_a_read_view() {
     let collection = builder_collection(&mut tx, false, Some(&contract)).await;
 
     set_pass(&mut tx, Some(ago(0))).await;
-    let decision = chain_state::for_decision(&mut tx, CHAIN).await.unwrap();
+    let decision = chain_state::for_decision(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
+        .await
+        .unwrap();
     assert!(
         chain_state::collection(&mut tx, &decision, &contract)
             .await
@@ -755,14 +802,16 @@ async fn facts_and_guards_need_a_decision_view_and_listings_a_read_view() {
 
     set_pass(&mut tx, Some(ago(31))).await;
     assert_eq!(
-        chain_state::for_decision(&mut tx, CHAIN)
+        chain_state::for_decision(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
             .await
             .unwrap_err()
             .status(),
         503,
         "no decision view, so neither the facts nor the guard answer"
     );
-    let read = chain_state::for_read(&mut tx, CHAIN).await.unwrap();
+    let read = chain_state::for_read(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
+        .await
+        .unwrap();
     let listed: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT {} FROM {} WHERE c.id = $1",
         read.published(),
@@ -832,7 +881,7 @@ async fn the_collections_index_serves_the_catalogue_with_no_mirror_pass() {
     let mut tx = pool.begin().await.unwrap();
     no_mirror_state(&mut tx).await;
     assert_eq!(
-        chain_state::for_read(&mut tx, CHAIN)
+        chain_state::for_read(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
             .await
             .unwrap_err()
             .status(),
@@ -854,12 +903,16 @@ async fn the_collections_index_serves_the_catalogue_with_no_mirror_pass() {
     let draft = builder_collection(&mut tx, false, Some(&absent)).await;
     index_owns(&mut tx, CHAIN, 100, 0).await;
 
-    let read = chain_state::for_read(&mut tx, CHAIN).await.unwrap();
+    let read = chain_state::for_read(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
+        .await
+        .unwrap();
     assert!(
         Utc::now() - read.as_of() < TimeDelta::minutes(1),
         "the view dates from the index's published fold"
     );
-    let view = chain_state::for_decision(&mut tx, CHAIN).await.unwrap();
+    let view = chain_state::for_decision(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
+        .await
+        .unwrap();
     let facts = chain_state::collection(&mut tx, &view, &held)
         .await
         .unwrap()
@@ -951,14 +1004,15 @@ async fn an_index_that_cannot_tell_refuses_every_derived_answer() {
             _ => {}
         }
         assert_eq!(
-            chain_state::for_decision(&mut tx, CHAIN)
+            chain_state::for_decision(&mut tx, &crate::chain_state::Clock::default(), CHAIN)
                 .await
                 .unwrap_err()
                 .status(),
             503,
             "{why}: a fresh collections pass never decides for an index-owned network"
         );
-        let read = chain_state::for_read(&mut tx, CHAIN).await;
+        let read =
+            chain_state::for_read(&mut tx, &crate::chain_state::Clock::default(), CHAIN).await;
         assert_eq!(
             read.is_err(),
             refuse_reads,

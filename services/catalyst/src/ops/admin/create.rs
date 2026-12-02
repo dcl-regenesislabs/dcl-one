@@ -193,7 +193,7 @@ pub async fn builder_item_status(
         Err(resp) => return resp,
     };
     let path = format!("/v1/collections/{collection_id}/items/{item_id}/status");
-    let answer = match crate::builder::auth::Admin::check(
+    let mut answer = match crate::builder::auth::Admin::check(
         &bs,
         &headers,
         "patch",
@@ -211,6 +211,11 @@ pub async fn builder_item_status(
         .into_response(),
         Err(refusal) => refusal.into_response(),
     };
+    crate::builder::http::log_failure(
+        "PATCH",
+        "/v1/collections/{id}/items/{item}/status",
+        &mut answer,
+    );
     finish(
         &state,
         Call::new(&session, "create", "builder.item.status")
@@ -275,7 +280,7 @@ pub async fn builder_items_status(
             Err(resp) => return resp,
         };
     let path = format!("/v1/collections/{collection_id}/items/status");
-    let answer = match crate::builder::auth::Admin::check(
+    let mut answer = match crate::builder::auth::Admin::check(
         &bs,
         &headers,
         "patch",
@@ -293,6 +298,7 @@ pub async fn builder_items_status(
         .into_response(),
         Err(refusal) => refusal.into_response(),
     };
+    crate::builder::http::log_failure("PATCH", "/v1/collections/{id}/items/status", &mut answer);
     finish(
         &state,
         Call::new(&session, "create", "builder.items.status")

@@ -1370,7 +1370,7 @@ database without step 0090, one that still holds the linked forum column or
 the builder collection flags (whose release reads this table), and one with a
 submitted row whose cheque a cheque row can't keep, a missing field included.
 A second run notes the table is gone. Until it runs,
-`approvalData` answers 401 for a collection whose only cheque is in that
+`approvalData` answers 409 for a collection whose only cheque is in that
 table.
 
 ## Builder chain state workload
@@ -1754,7 +1754,7 @@ Invariants:
   entity ("Builder collection listings workload"). A signer with no role
   reads an uncurated item of a published third-party collection by id only
   when an active entity holds its URN; when none does, the same coverage
-  rule answers 503 before the refusal (401). The builder never writes
+  rule answers 503 before the refusal (403). The builder never writes
   these tables.
 - Bounds. A collection's or an address's items answer at most 20,000 rows
   per response, `GET /v1/items` 1,000; an upload carries at most 256 parts,
@@ -2196,7 +2196,8 @@ Invariants:
   provider's lock, so concurrent publishes of one provider spend each slot
   once and no publish locks another collection's item.
 - The forward is at least once: at most six attempts, the wait doubling from
-  a minute; a row the warehouse took is never claimed again.
+  a minute; a row the warehouse took is never claimed again, and one whose
+  body it refused (400, 413, 422) gets no attempt left.
 
 Upgrade: step `0087_builder_collection_lock` adds `collections.lock`; the
 schema's object pass creates `builder.terms_acceptances` and its indexes.
@@ -5565,8 +5566,9 @@ marks `isCommitteeMember`), not from a table.
 requests, like the curation console's bearer, open only the operator's item
 status routes and `GET /v1/collections/curation`). A curation write reads the
 committee again inside its transaction, after its row locks: a curator the
-committee admitted and the assignee it names must still be members (401
-otherwise).
+committee admitted must still be a member (403 otherwise), and so must the
+assignee it names, which is the body being refused rather than the signer
+(400).
 
 Shop's mainnet `committee` index (`MARKETPLACE_COMMITTEE_INDEX_ENABLED`) walks
 the two Committee contracts' `MemberSet` logs from the first one's deployment

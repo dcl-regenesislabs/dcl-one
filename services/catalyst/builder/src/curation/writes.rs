@@ -169,10 +169,10 @@ fn refused(refusal: Refusal, id: Uuid) -> ApiError {
     let data = json!({ "id": id });
     match refusal {
         Refusal::StatusIsCommittees => {
-            ApiError::unauthorized("Only committee members can approve or reject a curation")
+            ApiError::forbidden("Only committee members can approve or reject a curation")
         }
         Refusal::AssigneeIsCommittees => {
-            ApiError::unauthorized("Only committee members can modify the assignee")
+            ApiError::forbidden("Only committee members can modify the assignee")
         }
         Refusal::NoCuration => ApiError::not_found("Curation does not exist"),
         Refusal::Ongoing => ApiError::bad_request("There is already an ongoing review request"),
@@ -248,8 +248,9 @@ async fn newest_status(state: &SharedState, curator: &Curator) -> Result<Option<
     .and_then(Status::parse))
 }
 
-/// 401 when a committee read that started after the decision no longer
-/// lists `assignee`.
+/// 400 when the committee doesn't list the `assignee` the body names. It is
+/// the body that is refused, not the signer, who is a committee member
+/// already; the same read decides again after the decision.
 async fn unassignable(
     state: &crate::State,
     assignee: Option<&str>,
@@ -259,7 +260,7 @@ async fn unassignable(
         && !access::assignable(state, assignee).await?
     {
         return Err(
-            ApiError::unauthorized("The assignee must be a committee member")
+            ApiError::bad_request("The assignee must be a committee member")
                 .with_data(json!({ "id": id })),
         );
     }
@@ -408,17 +409,12 @@ pub async fn update_collection(
     }
     let assignee_of = update.assignee.clone().flatten();
     let assignee_of = assignee_of.as_deref();
-    if let Some(assignee) = assignee_of
-        && !access::assignable(state, assignee).await?
-    {
-        return Err(
-            ApiError::unauthorized("The assignee must be a committee member")
-                .with_data(json!({ "id": id })),
-        );
-    }
+    unassignable(state, assignee_of, id).await?;
     let mut tx = state.items.pool().begin().await?;
     lock(&mut tx, id).await?;
-    let view = chain_state::for_decision(&mut tx, state.settings.network.chain_id).await?;
+    let view =
+        chain_state::for_decision(&mut tx, &state.items.clock, state.settings.network.chain_id)
+            .await?;
     let previous = rows::newest_of_collection(&mut tx, id).await?;
     let from = previous.as_ref().and_then(|k| Status::parse(&k.status));
     let curator = admitted(state, curator, Curation::Collection, from, request).await?;
@@ -568,18 +564,13 @@ pub async fn open_collection(
         return Err(refused(refusal, id));
     }
     let assignee_of = open.assignee.as_deref();
-    if let Some(assignee) = assignee_of
-        && !access::assignable(state, assignee).await?
-    {
-        return Err(
-            ApiError::unauthorized("The assignee must be a committee member")
-                .with_data(json!({ "id": id })),
-        );
-    }
+    unassignable(state, assignee_of, id).await?;
     let known_committee = access::known_curator(state, &curator).await;
     let mut tx = state.items.pool().begin().await?;
     lock(&mut tx, id).await?;
-    let view = chain_state::for_decision(&mut tx, state.settings.network.chain_id).await?;
+    let view =
+        chain_state::for_decision(&mut tx, &state.items.clock, state.settings.network.chain_id)
+            .await?;
     let previous = rows::newest_of_collection(&mut tx, id).await?;
     let from = previous.as_ref().and_then(|k| Status::parse(&k.status));
     let curator = admitted(state, curator, Curation::Collection, from, request).await?;
@@ -731,7 +722,9 @@ pub async fn update_item(
     let approved = update.status == Some(Status::Approved);
     let mut tx = state.items.pool().begin().await?;
     lock(&mut tx, curator.collection()).await?;
-    let view = chain_state::for_decision(&mut tx, state.settings.network.chain_id).await?;
+    let view =
+        chain_state::for_decision(&mut tx, &state.items.clock, state.settings.network.chain_id)
+            .await?;
     let previous = rows::newest_of_item(&mut tx, item).await?;
     let from = previous.as_ref().and_then(|k| Status::parse(&k.status));
     let curator = admitted(state, curator, Curation::Item, from, request).await?;
@@ -825,7 +818,9 @@ pub async fn operate_items(
     let collection = operator.collection();
     let mut tx = state.items.pool().begin().await?;
     lock(&mut tx, collection).await?;
-    let view = chain_state::for_decision(&mut tx, state.settings.network.chain_id).await?;
+    let view =
+        chain_state::for_decision(&mut tx, &state.items.clock, state.settings.network.chain_id)
+            .await?;
     access::confirm_operator(&mut tx, &view, &operator).await?;
     let members: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM builder.items WHERE collection_id = $1 AND id = ANY($2) ORDER BY id",
@@ -942,7 +937,9 @@ pub async fn open_item(
         .map_err(|r| refused(r, item))?;
     let mut tx = state.items.pool().begin().await?;
     lock(&mut tx, curator.collection()).await?;
-    let view = chain_state::for_decision(&mut tx, state.settings.network.chain_id).await?;
+    let view =
+        chain_state::for_decision(&mut tx, &state.items.clock, state.settings.network.chain_id)
+            .await?;
     access::confirm_curator(&mut tx, &view, state, &curator).await?;
     let previous = rows::newest_of_item(&mut tx, item).await?;
     let from = previous.as_ref().and_then(|k| Status::parse(&k.status));
@@ -1008,7 +1005,7 @@ mod tests {
             json!({ "status": "rejected", "rejectionReasons": ["<script>"] }),
             json!({ "status": "rejected", "rejectionMessage": "" }),
             json!({ "status": "rejected", "rejectionMessage": "x".repeat(MAX_MESSAGE + 1) }),
-            json!({ "status": "approved", "note": "x".repeat(MAX_NOTE + 1) }),
+            json!({ "status": "approved", "note": "x".repeat(2001) }),
             json!([]),
             json!("approved"),
         ] {
@@ -1020,6 +1017,7 @@ mod tests {
             )
             .is_ok()
         );
+        assert!(parse_update(&json!({ "status": "approved", "note": "é".repeat(2000) })).is_ok());
     }
 
     #[test]
@@ -1038,12 +1036,13 @@ mod tests {
             None
         );
         for refused in [
-            json!({ "note": "x".repeat(MAX_NOTE + 1) }),
+            json!({ "note": "x".repeat(2001) }),
             json!({ "assignee": 1 }),
             json!({ "status": "approved" }),
             json!(null),
         ] {
             assert!(parse_open(Some(&refused)).is_err(), "{refused}");
         }
+        assert!(parse_open(Some(&json!({ "note": "é".repeat(2000) }))).is_ok());
     }
 }

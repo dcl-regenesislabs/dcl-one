@@ -2,7 +2,7 @@
 import '../test/setup'
 import { rejection } from '../test/rejection'
 import { describe, it, expect, afterEach, beforeEach, vi, type Mock } from 'vitest'
-import { BuilderServerError, baseUrl, boundRefusal, isRefusedRequest, request } from './transport'
+import { BuilderServerError, baseUrl, boundRefusal, isOutOfReach, isRefusedRequest, request } from './transport'
 
 vi.mock('../auth', () => ({
   signedFetch: vi.fn()
@@ -50,7 +50,7 @@ describe('request', () => {
   })
 })
 
-describe('boundRefusal', () => {
+describe('when the node refuses a request at one of its bounds', () => {
   async function refused(
     status: number,
     body: unknown,
@@ -124,8 +124,35 @@ describe('isRefusedRequest', () => {
   })
 })
 
-describe('baseUrl', () => {
-  describe('when the page is served by this deployment, as on localhost or its own domain', () => {
+describe('isOutOfReach', () => {
+  describe.each([
+    ['the node refuses a known signer', 403],
+    ['upstream builder-server refuses the same signer', 401],
+    ['the resource is gone', 404]
+  ])('when %s', (_case, status) => {
+    it('should read as hidden from the signer', () => {
+      expect(isOutOfReach(new BuilderServerError('no', status))).toBe(true)
+    })
+  })
+
+  describe.each([
+    ['the node is unavailable', 503],
+    ['the request conflicts with the collection state', 409]
+  ])('when %s', (_case, status) => {
+    it('should read as a failure to show, not a missing resource', () => {
+      expect(isOutOfReach(new BuilderServerError('no', status))).toBe(false)
+    })
+  })
+
+  describe('when the request never reached the server', () => {
+    it('should read as a failure to show, not a missing resource', () => {
+      expect(isOutOfReach(new Error('offline'))).toBe(false)
+    })
+  })
+})
+
+describe('when choosing the builder API', () => {
+  describe('and the page is served by this deployment, as on localhost or its own domain', () => {
     afterEach(() => {
       delete (window as Window & { __CATALYST_BASE__?: string }).__CATALYST_BASE__
     })
@@ -135,13 +162,13 @@ describe('baseUrl', () => {
       expect(baseUrl('dcl.example')).toBe(`${window.location.origin}/builder-api/v1`)
     })
 
-    it('should be the builder-api of the public node base when the page names one', () => {
+    it('should be the builder-api of the public node base the page names', () => {
       ;(window as Window & { __CATALYST_BASE__?: string }).__CATALYST_BASE__ = 'https://node.example/'
       expect(baseUrl()).toBe('https://node.example/builder-api/v1')
     })
   })
 
-  describe('when the page is on a Decentraland host', () => {
+  describe('and the page is on a Decentraland host', () => {
     it("should be that environment's builder-api", () => {
       expect(baseUrl('decentraland.zone')).toBe('https://builder-api.decentraland.zone/v1')
     })

@@ -41,7 +41,7 @@ pub async fn claim(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     state: &State,
 ) -> Result<Option<Claimed>, ApiError> {
-    let now = (state.now)();
+    let now = state.now();
     loop {
         let claimable: Option<ClaimableRow> = sqlx::query_as(
             "SELECT r.id, r.collection_id, r.item_ids, c.contract_address \
@@ -125,7 +125,7 @@ pub async fn extend(
     validation: Uuid,
     claim: Uuid,
 ) -> Result<Option<DateTime<Utc>>, ApiError> {
-    let now = (state.now)();
+    let now = state.now();
     let until: Option<chrono::NaiveDateTime> = sqlx::query_scalar(
         "UPDATE builder.validation_requests SET lease_until = LEAST($4, claimed_at + $5) \
          WHERE id = $1 AND claim_id = $2 AND settled_at IS NULL AND lease_until >= $3 AND claimed_at + $5 > $3 \
@@ -366,7 +366,7 @@ pub async fn settle(
     let Ok(validation) = Uuid::parse_str(&verdict.validation_id) else {
         return Err(ApiError::bad_request("Invalid request body"));
     };
-    let now = (state.now)();
+    let now = state.now();
     let named: Option<Uuid> =
         sqlx::query_scalar("SELECT collection_id FROM builder.validation_requests WHERE id = $1")
             .bind(validation)

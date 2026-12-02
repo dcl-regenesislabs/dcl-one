@@ -42,6 +42,9 @@ import {
   type PublishDeps
 } from './publishCollection'
 
+const NOT_PUBLISHED = 'The collection is not published.'
+const CHAIN_UNKNOWN = "The collection's chain state is not available. Try again later."
+
 const CHAIN_ID = 80002
 const ADDRESS = '0x00000000000000000000000000000000000000aa'
 const SALT = '0x' + '11'.repeat(32)
@@ -231,7 +234,7 @@ describe('createCollection encoding', () => {
     expect(args[7][0][0]).toBe('legendary')
   })
 
-  it("carries the base URI the save's initialize data names, which the collection's address is derived from", () => {
+  it("should carry the base URI the save's initialize data names, which the collection's address is derived from", () => {
     const [, , baseUri] = decodeAbiParameters(
       parseAbiParameters('string, string, string'),
       slice(buildCollectionInitializeData(collection, items, ADDRESS) as Hex, 4)
@@ -247,7 +250,7 @@ describe('createCollection encoding', () => {
     )
   })
 
-  it('encodes the external call the credits server co-signs on a Decentraland host', () => {
+  it('should encode the external call the credits server co-signs on a Decentraland host', () => {
     onDecentralandHost()
     const args = buildCreateCollectionArgs(collection, items, ADDRESS, CHAIN_ID)
     const now = 1_700_000_000_000
@@ -321,8 +324,8 @@ describe('createCollection encoding', () => {
   })
 })
 
-describe('getCollectionAddress', () => {
-  describe("when given the initialize data and salt of the node's own derivation", () => {
+describe('when deriving a collection address', () => {
+  describe("and given the initialize data and salt of the node's own derivation", () => {
     let data: string
     let salt: string
 
@@ -409,7 +412,7 @@ describe('publishCollection', () => {
     })
   })
 
-  it('charges the fee in cents and sends the useCredits transaction to the CreditsManager on a Decentraland host', async () => {
+  it('should charge the fee in cents and send the useCredits transaction to the CreditsManager on a Decentraland host', async () => {
     onDecentralandHost()
     vi.useFakeTimers({ now: 1_700_000_000_000, toFake: ['Date'] })
     const authorize = vi.fn().mockResolvedValue(authorization)
@@ -539,7 +542,7 @@ describe('publishCollection', () => {
     })
   })
 
-  it('pays with MANA by calling createCollection directly on a Decentraland host', async () => {
+  it('should pay with MANA by calling createCollection directly on a Decentraland host', async () => {
     onDecentralandHost()
     const send = vi.fn().mockResolvedValue('0xtx')
     const deps = makeDeps({ sendTransaction: send })
@@ -769,13 +772,51 @@ describe('publishCollection', () => {
 describe('syncPublishedItems', () => {
   it('polls for an hour at most while the graph lags, by default', async () => {
     vi.useFakeTimers()
-    const publish = vi.fn().mockRejectedValue(new BuilderServerError('not yet', 401))
+    const publish = vi.fn().mockRejectedValue(new BuilderServerError(NOT_PUBLISHED, 409))
     const run = syncPublishedItems('col-1', { publishCollectionItems: publish })
-    const failure = expect(run).rejects.toThrow('not yet')
+    const failure = expect(run).rejects.toThrow(NOT_PUBLISHED)
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
     await failure
     expect(publish).toHaveBeenCalledTimes(721)
     vi.useRealTimers()
+  })
+
+  it('should retry while the node cannot tell whether the chain holds the collection', async () => {
+    const publish = vi
+      .fn()
+      .mockRejectedValueOnce(new BuilderServerError(CHAIN_UNKNOWN, 503))
+      .mockResolvedValueOnce({})
+    await syncPublishedItems('col-1', { publishCollectionItems: publish }, 3, 0)
+    expect(publish).toHaveBeenCalledTimes(2)
+  })
+
+  describe("when the answer is a 401, which upstream builder-server sends while it hasn't indexed the block", () => {
+    const refusal = new BuilderServerError('Unauthorized', 401)
+
+    it('should stop on a node, whose 401 only means the identity is unknown', async () => {
+      const publish = vi.fn().mockRejectedValue(refusal)
+      await expect(syncPublishedItems('col-1', { publishCollectionItems: publish }, 3, 0)).rejects.toBe(refusal)
+      expect(publish).toHaveBeenCalledTimes(1)
+    })
+
+    it('should retry on a Decentraland host, where upstream serves the page', async () => {
+      onDecentralandHost()
+      const publish = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValueOnce({})
+      await syncPublishedItems('col-1', { publishCollectionItems: publish }, 3, 0)
+      expect(publish).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it.each([
+    [
+      'a node whose creator writes are off',
+      new BuilderServerError('creator writes are disabled on this node (CREATE_WRITES_ENABLED=false)', 503)
+    ],
+    ['an item the chain does not hold', new BuilderServerError('The item is not published.', 409)]
+  ])('should stop at %s', async (_case, refusal) => {
+    const publish = vi.fn().mockRejectedValue(refusal)
+    await expect(syncPublishedItems('col-1', { publishCollectionItems: publish }, 3, 0)).rejects.toBe(refusal)
+    expect(publish).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -872,7 +913,7 @@ describe('consolidatePublishedCollection', () => {
   })
 
   it('waits for the transaction, then retries the server sync while the graph lags', async () => {
-    const publish = vi.fn().mockRejectedValueOnce(new BuilderServerError('not yet', 401)).mockResolvedValueOnce({})
+    const publish = vi.fn().mockRejectedValueOnce(new BuilderServerError(NOT_PUBLISHED, 409)).mockResolvedValueOnce({})
     await consolidatePublishedCollection(
       'col-1',
       '0xtx',
@@ -914,7 +955,7 @@ describe('consolidatePublishedCollection', () => {
     }
   })
 
-  it('gives up on a reverted transaction or a non-401 failure', async () => {
+  it('should give up on a reverted transaction or a failure the graph catching up does not explain', async () => {
     await expect(
       consolidatePublishedCollection(
         'col-1',

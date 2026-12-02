@@ -165,8 +165,10 @@ suite drives these pages with every service faked; see its README.
   retries instead of waiting a day. The retry is read-only and safe: the address is CREATE2-derived from the frozen
   salt, so once one `createCollection` lands any other reverts, and a retry reverted that way counts as published.
 - **The sync after publishing is recoverable.** The page waits for the receipt and calls `POST /collections/:id/publish`,
-  retrying on 401 for up to an hour while the subgraph catches up; the detail page runs it again whenever the
-  collection reads published with an item still lacking a token id.
+  retrying for up to an hour while the subgraph catches up: on the node's 409 "The collection is not published." and
+  its 503 "The collection's chain state is not available.", and on the 401 upstream builder-server answers for that
+  same wait on a Decentraland host. Any other refusal, a node with its creator writes off among them, stops the poll.
+  The detail page runs it again whenever the collection reads published with an item still lacking a token id.
 - **Publishing opens the first review request** once the publication is synced.
 
 ## Sell, edit price, remove from sale

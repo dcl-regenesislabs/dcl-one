@@ -177,7 +177,7 @@ describe('executeUpload', () => {
     expect(result.failureReason).toBe('published')
   })
 
-  it("carries the node's own words, and the wait it asked for, for a refusal at one of its bounds", async () => {
+  it("should carry the node's own words, and the wait it asked for, for a refusal at one of its bounds", async () => {
     const reason = 'Too many file uploads of this wallet in progress'
     saveItemMock.mockRejectedValueOnce(new BuilderServerError(reason, 429, {}, { reason, retryAfterSecs: 30 }))
     const result = await executeUpload('0xowner', await planUpload([draft('a'), draft('b')], []))
@@ -222,7 +222,7 @@ describe('executeUpload', () => {
     })
   })
 
-  it("keeps the node's words of the failure it shows when a later operation fails for another reason", async () => {
+  it("should keep the node's words of the failure it shows if a later operation fails for another reason", async () => {
     const reason = 'The upload is too large'
     saveItemMock
       .mockRejectedValueOnce(new BuilderServerError(reason, 413, {}, { reason }))

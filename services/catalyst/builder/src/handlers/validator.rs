@@ -113,7 +113,7 @@ fn signed(state: &SharedState, called: &Called, body: &[u8]) -> Result<Signed, A
         &called.method,
         &candidate_paths(&called.headers, &called.path),
         body,
-        (state.now)().timestamp_millis(),
+        state.now().timestamp_millis(),
     )
     .ok_or_else(unauthorized)?;
     let expires = timestamp_ms(timestamp)

@@ -11,10 +11,10 @@ import {
   useSaveCollection
 } from '../../hooks/useCollection'
 import {
-  BuilderServerError,
   boundRefusal,
   ValidationLimitError,
   isCollectionBusy,
+  isOutOfReach,
   isValidationRunning
 } from '@/data/lib/creators/builder'
 import { isSocialLogin } from '@/data/lib/creators/auth'
@@ -146,7 +146,6 @@ import styles from './CollectionDetailPage.module.css'
 import row from './ItemListRow/ItemListRow.module.css'
 import shared from '../../styles/shared.module.css'
 
-const NOT_FOUND_STATUSES = [401, 403, 404]
 const NO_ITEMS: Item[] = []
 
 const CollectionDetailPage = () => {
@@ -456,18 +455,13 @@ const CollectionDetailPage = () => {
     !restored ||
     (!!address &&
       (collectionQuery.isLoading || (!isLinked && !!collection && itemsQuery.isLoading) || thirdParty.isLoading))
-  const isThirdPartyNotFound =
-    thirdParty.isError &&
-    thirdParty.error instanceof BuilderServerError &&
-    NOT_FOUND_STATUSES.includes(thirdParty.error.status)
+  const isThirdPartyNotFound = thirdParty.isError && isOutOfReach(thirdParty.error)
   // The detail page is for the collection's roles only (a linked collection's are its third party's managers):
   // anyone else gets the same "not found" as a rejected request, even once published, when only the editor is public.
   // A finished transfer can drop the owner's role at once, so the page holds until its success modal is dismissed.
   const isNotFound =
     !collectionId ||
-    (collectionQuery.isError &&
-      collectionQuery.error instanceof BuilderServerError &&
-      NOT_FOUND_STATUSES.includes(collectionQuery.error.status)) ||
+    (collectionQuery.isError && isOutOfReach(collectionQuery.error)) ||
     (!!collection &&
       (isLinked
         ? // A third-party request that failed otherwise is a retryable error, not a missing role.

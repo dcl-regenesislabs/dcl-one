@@ -12,16 +12,16 @@
 //! answers nothing here.
 //!
 //! Every read starts from a view that only this module builds. [`for_read`]
-//! answers 503 while the serving source can't describe the catalogue at all;
-//! its [`ReadView`] hands out the SQL that fills listings and response
-//! bodies. [`for_decision`] asks the question a write is allowed by
-//! ([`Purpose::Authorize`] under the index, a pass no older than
-//! [`STALE_AFTER`] under the mirror); only its [`DecisionView`] reaches the
-//! facts ([`collection`]) and the write guard ([`published`]), which also
-//! refuse a row, or an absence, older than the bound. Under the index both
-//! date from its published fold, which the rule already held inside
-//! [`READY_WINDOW`](catalogue::READY_WINDOW); under the mirror, from the
-//! row's own `mirrored_at` and the pass that walked past the absence.
+//! answers 503, by the node's [`Clock`], while the serving source can't
+//! describe the catalogue at all; its [`ReadView`] hands out the SQL that
+//! fills listings and response bodies. [`for_decision`] asks the question a
+//! write is allowed by ([`Purpose::Authorize`] under the index, a pass no
+//! older than [`STALE_AFTER`] under the mirror); only its [`DecisionView`]
+//! reaches the facts ([`collection`]) and the write guard ([`published`]),
+//! which also refuse a row, or an absence, older than the bound. Under the
+//! index both date from its published fold, which the rule already held
+//! inside [`READY_WINDOW`](catalogue::READY_WINDOW); under the mirror, from
+//! the row's own `mirrored_at` and the pass that walked past the absence.
 //!
 //! A view can't be built outside this module:
 //!
@@ -33,7 +33,8 @@
 //!
 //! ```no_run
 //! async fn grant(conn: &mut sqlx::PgConnection) {
-//!     let view = catalyst_builder::chain_state::for_decision(conn, 137).await.unwrap();
+//!     let clock = catalyst_builder::chain_state::Clock::default();
+//!     let view = catalyst_builder::chain_state::for_decision(conn, &clock, 137).await.unwrap();
 //!     let _ = catalyst_builder::chain_state::collection(conn, &view, "0x").await;
 //!     let _ = catalyst_builder::chain_state::published(conn, &view, uuid::Uuid::nil()).await;
 //! }
@@ -41,14 +42,16 @@
 //!
 //! ```compile_fail
 //! async fn grant(conn: &mut sqlx::PgConnection) {
-//!     let view = catalyst_builder::chain_state::for_read(conn, 137).await.unwrap();
+//!     let clock = catalyst_builder::chain_state::Clock::default();
+//!     let view = catalyst_builder::chain_state::for_read(conn, &clock, 137).await.unwrap();
 //!     let _ = catalyst_builder::chain_state::collection(conn, &view, "0x").await;
 //! }
 //! ```
 //!
 //! ```compile_fail
 //! async fn guard(conn: &mut sqlx::PgConnection) {
-//!     let view = catalyst_builder::chain_state::for_read(conn, 137).await.unwrap();
+//!     let clock = catalyst_builder::chain_state::Clock::default();
+//!     let view = catalyst_builder::chain_state::for_read(conn, &clock, 137).await.unwrap();
 //!     let _ = catalyst_builder::chain_state::published(conn, &view, uuid::Uuid::nil()).await;
 //! }
 //! ```
@@ -142,6 +145,7 @@ impl Source {
 #[derive(Debug, Clone)]
 pub struct ReadView {
     source: Source,
+    now: DateTime<Utc>,
 }
 
 /// A [`ReadView`] its source also allows a write by: the only view the facts
@@ -298,10 +302,25 @@ impl ConditionLog {
     }
 }
 
-static CONDITION: ConditionLog = ConditionLog(AtomicU8::new(Condition::Fresh.key()));
+/// The node's clock the copy's age is read by, and the condition of the
+/// copy it last logged.
+pub struct Clock {
+    /// The node's clock.
+    pub now: fn() -> DateTime<Utc>,
+    logged: ConditionLog,
+}
 
-fn note(condition: Condition<'_>) {
-    if !CONDITION.changed(condition) {
+impl Default for Clock {
+    fn default() -> Self {
+        Self {
+            now: Utc::now,
+            logged: ConditionLog::default(),
+        }
+    }
+}
+
+fn note(clock: &Clock, condition: Condition<'_>) {
+    if !clock.logged.changed(condition) {
         return;
     }
     match condition {
@@ -334,8 +353,8 @@ fn unavailable() -> ApiError {
     ApiError::service_unavailable("Chain state is not available yet. Try again later.")
 }
 
-fn too_old(at: DateTime<Utc>) -> bool {
-    Utc::now() - at > STALE_AFTER
+fn too_old(now: DateTime<Utc>, at: DateTime<Utc>) -> bool {
+    now - at > STALE_AFTER
 }
 
 /// The shared readiness columns of the builder's network, with the two
@@ -348,11 +367,13 @@ static STATE_SQL: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-/// What serves the catalogue of the builder's Polygon `chain`, for a read
-/// that answers `purpose`; 503 while it can't.
+/// What serves the catalogue of the builder's Polygon `chain` at `now`, for
+/// a read that answers `purpose`; 503 while it can't.
 async fn serving(
     conn: &mut PgConnection,
+    clock: &Clock,
     chain: i64,
+    now: DateTime<Utc>,
     purpose: Purpose,
 ) -> Result<Source, ApiError> {
     let row = sqlx::query(sqlx::AssertSqlSafe(STATE_SQL.as_str()))
@@ -360,18 +381,18 @@ async fn serving(
         .fetch_one(conn)
         .await?;
     let state = NetworkState::from_row(&row)?;
-    match state.owned_verdict(chain, purpose, Utc::now()) {
+    match state.owned_verdict(chain, purpose, now) {
         Some(Ok(published)) => {
-            note(Condition::Published);
+            note(clock, Condition::Published);
             Ok(Source::Index(published))
         }
         Some(Err(why)) => {
-            note(Condition::CannotTell(&why));
+            note(clock, Condition::CannotTell(&why));
             Err(unavailable())
         }
         None => {
             let Some(completed) = state.collections_pass else {
-                note(Condition::NoPass);
+                note(clock, Condition::NoPass);
                 return Err(unavailable());
             };
             let pass = Pass {
@@ -381,11 +402,14 @@ async fn serving(
                     .map(|started| started.and_utc()),
                 cursor: row.try_get("cursor_id")?,
             };
-            note(if too_old(pass.completed_at) {
-                Condition::Stale
-            } else {
-                Condition::Fresh
-            });
+            note(
+                clock,
+                if too_old(now, pass.completed_at) {
+                    Condition::Stale
+                } else {
+                    Condition::Fresh
+                },
+            );
             Ok(Source::Mirror(pass))
         }
     }
@@ -393,9 +417,14 @@ async fn serving(
 
 /// A view for a read; 503 while the serving source can't describe the
 /// catalogue.
-pub async fn for_read(conn: &mut PgConnection, chain: i64) -> Result<ReadView, ApiError> {
-    let source = serving(conn, chain, Purpose::Describe).await?;
-    Ok(ReadView { source })
+pub async fn for_read(
+    conn: &mut PgConnection,
+    clock: &Clock,
+    chain: i64,
+) -> Result<ReadView, ApiError> {
+    let now = (clock.now)();
+    let source = serving(conn, clock, chain, now, Purpose::Describe).await?;
+    Ok(ReadView { source, now })
 }
 
 /// Whether the catalogue holds `contract` on Polygon, by an answer of any
@@ -415,19 +444,24 @@ pub async fn holds(
 
 /// A view for a decision; 503 also while the mirror's last pass is stale or
 /// the index has walked catalogue events past the fold it published.
-pub async fn for_decision(conn: &mut PgConnection, chain: i64) -> Result<DecisionView, ApiError> {
-    let source = serving(conn, chain, Purpose::Authorize).await?;
-    if matches!(&source, Source::Mirror(pass) if too_old(pass.completed_at)) {
+pub async fn for_decision(
+    conn: &mut PgConnection,
+    clock: &Clock,
+    chain: i64,
+) -> Result<DecisionView, ApiError> {
+    let now = (clock.now)();
+    let source = serving(conn, clock, chain, now, Purpose::Authorize).await?;
+    if matches!(&source, Source::Mirror(pass) if too_old(now, pass.completed_at)) {
         return Err(unavailable());
     }
     Ok(DecisionView {
-        read: ReadView { source },
+        read: ReadView { source, now },
     })
 }
 
 fn absence(view: &DecisionView, contract: &str) -> Result<(), ApiError> {
     match view.source.absent_since(contract) {
-        Some(since) if !too_old(since) => Ok(()),
+        Some(since) if !too_old(view.now, since) => Ok(()),
         _ => Err(unavailable()),
     }
 }
@@ -470,7 +504,7 @@ pub async fn collection(
         return Ok(None);
     };
     let mirrored_at = r.mirrored_at.and_utc();
-    if too_old(view.source.row_as_of(mirrored_at)) {
+    if too_old(view.now, view.source.row_as_of(mirrored_at)) {
         return Err(unavailable());
     }
     Ok(Some(CollectionFacts {

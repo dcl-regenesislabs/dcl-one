@@ -5,7 +5,7 @@
 // venue, run one after another as the Credits' checkout runs its groups. It works on ./purchase's operations, through
 // the host that purchase gives it: the dialog, the operation's record and state, the watch, and the shop-wide hold.
 
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import type { ShopClient } from '@shop/api/shop'
 import { partitionCart, type CartGroup } from '@shop/cart/partition'
 import type { CartStore } from '@shop/cart/store'

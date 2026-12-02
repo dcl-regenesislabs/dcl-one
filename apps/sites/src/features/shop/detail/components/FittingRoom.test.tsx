@@ -20,7 +20,7 @@ const device = vi.hoisted(() => ({ webgl: true }));
 vi.mock("@ui/shop/detail/lib/pickRenderer", () => ({
   pickRenderer: () => (device.webgl ? { renderer: "full", reason: "connection-ok" } : { renderer: "lite", reason: "no-webgl" }),
 }));
-vi.mock("@ui/wearable-preview/WearablePreview", () => ({
+vi.mock("@/features/wearable-preview/WearablePreview", () => ({
   default: () => {
     throw new Error("the fitting room must not draw the three.js scene");
   },

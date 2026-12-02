@@ -7,7 +7,7 @@ import SitesLayout from "@/features/components/chrome/SitesLayout";
 import { referralUrl } from "./referral-url";
 
 // @dcl/one-ui has no avatar renderer for the web: the page draws the inviter's avatar into the landing's slot.
-const WearablePreview = lazy(() => import("@ui/wearable-preview/WearablePreview"));
+const WearablePreview = lazy(() => import("@/features/wearable-preview/WearablePreview"));
 
 type InvitePageProps = {
   referrerName: string | null;

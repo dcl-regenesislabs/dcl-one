@@ -14,7 +14,7 @@
 // reloads. Buying an item again while one of it is unresolved shows that one instead.
 
 import { fetchProfile, profileFaceUrl } from '@web-core/catalyst/profile'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { createShopClient, type ShopClient } from '@shop/api/shop'
 import { purchaseOfferSource, type OfferSource } from '@shop/checkout/offer-source'
 import { type ShopSigner } from '@shop/api/signer'

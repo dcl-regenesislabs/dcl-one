@@ -10,7 +10,7 @@ import {
 
 const root = new URL("../../../../../../", import.meta.url);
 const css = [
-  "apps/ui3/src/components/site-navigation.css",
+  "apps/sites/src/features/components/chrome/site-navigation.css",
   "library/ui/components/AppChrome/SiteLayout.module.css",
   "apps/sites/src/routes/shop/frames/shoptheme.css",
 ]

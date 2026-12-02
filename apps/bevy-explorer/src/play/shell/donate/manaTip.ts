@@ -1,7 +1,7 @@
 import { encodeFunctionData, isAddress, parseUnits, toHex } from "viem";
 
-import type { Eip1193Provider } from "@ui/data/auth/wallet";
-import { getJSON, sendSignedJSON, type SendOpts } from "@ui/data/catalyst/client";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
+import { getJSON, sendSignedJSON, type SendOpts } from "../../data/catalyst/client";
 import { forwardUntil, TRANSFER_ABI, type ForwardOutcome } from "@explorer-core/features/donate/tip";
 import type { PaymentsConfig } from "@catalyst-api/economy/PaymentsConfig";
 

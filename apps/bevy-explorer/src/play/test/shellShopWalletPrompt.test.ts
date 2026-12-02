@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { createDialogSlot, promptingWallet, type DialogOwner, type ShellPurchaseView } from '../shell/shop/purchase'
 
 /** A wallet whose every request waits for `answer()` / `refuse()`, as a buyer deciding in their wallet would. */

@@ -2,7 +2,7 @@
 // outcome means. Reads, the relay and the chain are fakes here; the guard is the real one, so a send that reaches the
 // fake wallet is one the guard let through.
 import { describe, expect, it, vi } from 'vitest'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import type { collectionV2 } from '@shop/market/lib/contracts'
 import { metaTransactionTypedData, MetaTransactionError } from '@ui/shop/market/lib/metaTx'
 import { signTypedData } from '@ui/shop/market/lib/tx'

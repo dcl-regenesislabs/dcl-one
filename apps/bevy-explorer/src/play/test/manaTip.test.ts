@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { CatalystError } from "@ui/data/catalyst/client";
+import { CatalystError } from "../data/catalyst/client";
 import {
   chainName,
   deliverTip,

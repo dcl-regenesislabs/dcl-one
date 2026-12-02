@@ -25,7 +25,7 @@ vi.mock("@web-core/connection-speed", () => ({
     return new Promise(() => {});
   },
 }));
-vi.mock("@ui/wearable-preview/WearablePreview", () => ({
+vi.mock("@/features/wearable-preview/WearablePreview", () => ({
   default: () => {
     throw new Error("the promo must not draw the three.js scene");
   },

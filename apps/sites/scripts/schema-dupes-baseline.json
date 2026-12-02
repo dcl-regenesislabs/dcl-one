@@ -10,11 +10,6 @@
     "reason": "library/web-core carries the schema tree ui3 and sites share and has no import path into sites' generated-schemas (it never imports an app)."
   },
   {
-    "file": "../ui3/src/data/catalyst/schemas/notifications.ts",
-    "duplicates": "NotificationItemSchema",
-    "reason": "ui3 carries its own schema tree and has no import path into sites' generated-schemas (the dependency points the other way: sites imports ui3's ts-rs types)."
-  },
-  {
     "file": "../../library/web-core/catalyst/schemas/places.ts",
     "duplicates": "ApiDataTotalSchema",
     "reason": "library/web-core carries the schema tree ui3 and sites share and has no import path into sites' generated-schemas (it never imports an app)."

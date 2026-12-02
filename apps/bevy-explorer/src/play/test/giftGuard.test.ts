@@ -5,7 +5,7 @@ import { encodeFunctionData, parseAbi } from 'viem'
 import { collectionV2, ERC721_ABI } from '@shop/market/lib/contracts'
 import { metaTransactionTypedData } from '@ui/shop/market/lib/metaTx'
 import { signTypedData } from '@ui/shop/market/lib/tx'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { guardedGiftProvider, type GiftIntent } from '../shell/gift/guard'
 
 const FROM = '0x' + 'aa'.repeat(20)

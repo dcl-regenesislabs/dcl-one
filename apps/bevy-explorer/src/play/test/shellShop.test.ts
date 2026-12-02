@@ -3,7 +3,7 @@
 // Shop's reads, the executor and its watcher are fakes here (shellShopRails runs the real ones); the cart
 // partition, review and the per-operation ledger are the real ones.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import type { CartGroup } from '@shop/cart/partition'
 import { createFakeShop, createFakeWallet, creatorTrade, type FakeWallet } from '@ui/shop/checkout/fakes'
 import type { CheckoutDeps, GroupResult } from '@ui/shop/checkout/purchase/executor'

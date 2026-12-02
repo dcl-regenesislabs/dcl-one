@@ -1,5 +1,5 @@
 import { getAddress } from "viem";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   acceptCall,
@@ -312,5 +312,38 @@ describe("checkCreditsMetaTransaction", () => {
     ]) {
       expect(refusal(typedData).kind).toBe("malformed_signature");
     }
+  });
+});
+
+describe("when the build settles credits through its own CreditsManager", () => {
+  const OWN = "0xb65fd692d15c30c3adcacdd5ccf80e1facecfc7c";
+  const aimedAt = (verifyingContract: string) => {
+    const base = creditsTypedData();
+    return { ...base, domain: { ...base.domain, verifyingContract } };
+  };
+
+  beforeEach(() => {
+    vi.stubEnv("VITE_SHOP_CHAIN_ID", "137");
+    vi.stubEnv("VITE_SHOP_CREDITS_MANAGER", OWN);
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("should read the purchase signed for the manager the build names", () => {
+    expect(checkCreditsMetaTransaction(aimedAt(OWN), BUYER, POLYGON, "eth_signTypedData_v4", NOW_SECONDS)?.functionName).toBe("useCredits");
+  });
+
+  it("should refuse a purchase signed for the manager it replaced, never leave it to the generic review", () => {
+    try {
+      checkCreditsMetaTransaction(aimedAt(CREDITS_MANAGER), BUYER, POLYGON, "eth_signTypedData_v4", NOW_SECONDS);
+    } catch (err) {
+      expect((err as RefusedDecentralandCall).rejection).toEqual({
+        code: -32602,
+        kind: "unrelayed_call",
+        message: `The "eth_signTypedData_v4" request is for a Decentraland Credits contract this site does not purchase through`,
+      });
+      return;
+    }
+    throw new Error("expected a refusal");
   });
 });

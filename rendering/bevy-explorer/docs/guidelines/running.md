@@ -165,7 +165,7 @@ For the distributable, run `make web` in repository-root `apps/bevy-explorer`
 does not start a dev server. `make web-dev` skips wasm optimization. Import the artifact
 with `python3 tooling/fetch-play.py --from-build apps/bevy-explorer/dist/web` from the
 repository root, then follow the root README to run Sites. Sites serves it under `/play`
-with its HUD host, `apps/ui3/src/play`, which runs the same shared HUD as `react-web`; see
+with its HUD host, `apps/bevy-explorer/src/play`, which runs the same shared HUD as `react-web`; see
 `rendering/bevy-explorer/README.md` for what each host keeps. Full DevTools logging needs DevTools open before the page loads.
 The engine console lives in the app iframe.
 
@@ -304,6 +304,11 @@ State, in every build:
   `running`, `blocked`, `broken`), `gltf`, `preloads`, `texturePreloads`, `current` and
   `settleWaits` (the `--wait` commands still waiting). The scene's title (`name`), SDK version
   and tick are in `/current_scene_state`, which reads the scene once the player has landed.
+  `firstRing` is the latest arrival (`/world_state`'s `arrivals`) whose first ring, the player's
+  scene and every scene within one parcel of the player, has been ready, and `sinceReadyMs`;
+  `null` before one. A driver timing a teleport from outside waits for `firstRing.arrival` to
+  reach the teleport's arrival and dates it as the reply's time less `sinceReadyMs`. A
+  destination already loaded, or an empty parcel, is ready on its first frame in world.
 - `/avatar_state [all|<address>]`: avatars as selected (body shape, wearables, emotes, forced
   slots), as rendered (built or not, wearables by category, hidden categories), the files it
   could not be built from (`loadFailures`: bodies and wearables its builds leave out, `fetches`
@@ -409,12 +414,16 @@ State, in every build:
   `count`), the `account` and where its saved list stands (`load`: `idle` signed out, `loading`,
   `loaded`, `failed`). `/nearby_mute on|off <address>` mutes or unmutes one, as the profile
   menu's Hush and Hear do, and saves it on the social service.
-- `/connectivity_state`: `connectionLost`, `probing`, `everConnected`, `suppressed` and `rooms`
-  (`scope`, `state`, `retryAt`). Scope names identify realm, scene or private chat rooms without
-  adapter URLs or credentials. `/connectivity_retry` requests immediate recovery and a new
+- `/connectivity_state`: `connectionLost`, `probing`, `everConnected`, `suppressed`,
+  `sessionEnded` (another sign-in of the account ended the session, under
+  `alfa-stop-on-duplicate-identity`) and `rooms` (`scope`, `state`, `retryAt`). Scope names
+  identify realm, scene or private chat rooms, and `pulse` the avatar connection, without adapter
+  URLs or credentials. A Pulse, realm, scene or island row still connecting after 30 s reads
+  `not_connected`, unless the realm has no multiplayer by design or the world is held. `/connectivity_retry` requests immediate recovery and a new
   reachability check; terminal admission failures and intentional pauses stay stopped.
   The Connectivity debug section exposes both. The HUD's Connection Lost alert has Retry and
   Exit Application buttons; recovery dismisses it, while Exit signs out through the existing session flow.
+  `sessionEnded` opens Session Ended.
   Room states share the same calculation as voice and room diagnostics: first admission is
   `connecting`, a refused dial is `failed`, and pauses and terminal refusals retain their
   specific labels. Room diagnostic `attempts` counts failures since the last stable reset.

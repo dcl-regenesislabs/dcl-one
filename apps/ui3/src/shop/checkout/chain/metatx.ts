@@ -6,6 +6,7 @@
 // `executeMetaTransaction` and pays. The nonce is read from the target over our RPC, exactly as the
 // relay re-reads it to recover the signer, so both sides hash the same digest.
 
+import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import { decodeFunctionData, decodeFunctionResult, encodeFunctionData, pad, toHex, type Hex } from "viem";
 
 import type { Eip1193Provider } from "../../../data/auth/wallet";
@@ -176,6 +177,11 @@ export type RelayOptions = NonceChoice & {
   functionData: Hex;
   relayerUrl?: string;
   fetchImpl?: typeof fetch;
+  /**
+   * The buyer's confirmation this call is for: read after the account and nonce reads, before the wallet is asked to sign,
+   * and again once it has signed, before anything goes to the relay. Ended at either point, nothing is signed for or sent.
+   */
+  review: ReviewToken;
   /** Fired once the buyer signed (the prompt is gone), before the relay is called. */
   onSigned?: () => void;
   /**
@@ -218,6 +224,7 @@ export async function relayMetaTransaction(opts: RelayOptions): Promise<Relayed>
   const nonce = exactNonce ?? (minNonce !== undefined && minNonce > read ? minNonce : read);
   const typed = metaTxTypedData(target, from, nonce, functionData);
 
+  assertReviewLive(opts.review);
   let signature: Hex;
   try {
     signature = (await provider.request({ method: "eth_signTypedData_v4", params: [from, JSON.stringify(typed)] })) as Hex;
@@ -226,11 +233,13 @@ export async function relayMetaTransaction(opts: RelayOptions): Promise<Relayed>
     throw new GaslessUnavailableError((e as Error)?.message ?? "The wallet could not sign", "signing-failed");
   }
   signature = normalizeSignature(signature);
+  // The wallet's wait: the review may have ended while it asked.
+  assertReviewLive(opts.review);
   opts.onSigned?.();
 
   const data = encodeExecuteMetaTransaction(target.metaTx, from, functionData, signature);
   opts.onSignedCall?.({ to: target.address, data, nonce });
-  const txHash = await relaySignedMetaTransaction({ from, to: target.address, data, relayerUrl: opts.relayerUrl, fetchImpl: opts.fetchImpl });
+  const txHash = await relaySignedMetaTransaction({ from, to: target.address, data, relayerUrl: opts.relayerUrl, fetchImpl: opts.fetchImpl, review: opts.review });
   return { txHash, nonce };
 }
 
@@ -239,8 +248,10 @@ export async function relayMetaTransaction(opts: RelayOptions): Promise<Relayed>
  * GaslessUnavailableError, "relayer-rejected" only when the relay says nothing was broadcast (refusedBeforeBroadcast).
  * Sending the same signed execution again can run it at most once: its signature names one nonce.
  */
-export async function relaySignedMetaTransaction(opts: { from: string; to: string; data: Hex; relayerUrl?: string; fetchImpl?: typeof fetch }): Promise<Hex> {
+export async function relaySignedMetaTransaction(opts: { from: string; to: string; data: Hex; relayerUrl?: string; fetchImpl?: typeof fetch; review: ReviewToken }): Promise<Hex> {
   const { from, data } = opts;
+  // The buyer's confirmation this call is for, read right before the relay is asked: ended, nothing is sent.
+  assertReviewLive(opts.review);
   const base = (opts.relayerUrl ?? configuredRelayer()).replace(/\/$/, "");
   const fetchImpl = opts.fetchImpl ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   type RelayerBody = { ok?: boolean; txHash?: string; message?: string; code?: unknown; error?: unknown; not_sent?: unknown };

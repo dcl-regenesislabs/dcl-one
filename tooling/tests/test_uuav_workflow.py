@@ -24,11 +24,11 @@ class UuavWorkflowTest(unittest.TestCase):
     def test_the_nix_job_restores_the_store_snapshot_and_saves_it_from_main_only(self):
         nix = jobs()['nix']
         self.assertRegex(nix, r'os: \[ubuntu-26\.04, macos-26\]')
-        install, snapshot = [i for i, s in enumerate(steps(nix)) if s.startswith(('uses: cachix/install-nix-action@', 'uses: nix-community/cache-nix-action@'))]
+        install, snapshot = [i for i, s in enumerate(steps(nix)) if s.startswith(('uses: ./.github/actions/install-nix\n', 'uses: nix-community/cache-nix-action@'))]
         self.assertEqual(snapshot, install + 1)
         snapshot = steps(nix)[snapshot]
         key = 'nix-store-${{ runner.os }}-${{ runner.arch }}-uuav-'
-        self.assertIn('primary-key: ' + key + "${{ hashFiles('flake.nix', 'flake.lock', 'infra/packages/uuav.nix', 'library/uuav/Cargo.lock', 'library/uuav/rust-toolchain.toml', 'tooling/uuav/ffmpeg-windows.json') }}", snapshot)
+        self.assertIn('primary-key: ' + key + "${{ hashFiles('flake.nix', 'flake.lock', 'infra/packages/uuav.nix', 'infra/packages/uuav-ffmpeg-hls-https.patch', 'library/uuav/Cargo.lock', 'library/uuav/rust-toolchain.toml') }}", snapshot)
         self.assertIn('restore-prefixes-first-match: ' + key + '\n', snapshot)
         self.assertIn("save: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' }}", snapshot)
         self.assertIn('gc-max-store-size: 0', snapshot)
@@ -54,13 +54,13 @@ class UuavWorkflowTest(unittest.TestCase):
         policy = (ROOT / 'tooling/repo-actions-policy.sh').read_text()
         allowed = re.findall(r"patterns_allowed\[\]=([^']+)'", policy)
         patterns = [re.escape(p).replace(r'\*', '.*') for p in allowed]
-        for action in re.findall(r'uses: (\S+)', WORKFLOW.read_text()):
+        for action in re.findall(r'uses: (?!\./)(\S+)', WORKFLOW.read_text()):
             self.assertTrue(action.startswith('actions/') or any(re.fullmatch(p, action) for p in patterns), action)
             self.assertRegex(action, r'@[0-9a-f]{40}$')
 
     def test_the_workflow_runs_on_every_input_of_the_runtime_set(self):
         source = WORKFLOW.read_text()
-        for path in ('library/uuav/**', 'tooling/uuav/**', 'infra/packages/uuav.nix', 'flake.lock', '.github/workflows/uuav.yml'):
+        for path in ('library/uuav/**', 'tooling/uuav/**', 'infra/packages/uuav.nix', 'infra/packages/uuav-ffmpeg-hls-https.patch', 'flake.lock', '.github/workflows/uuav.yml'):
             self.assertEqual(source.count(f'      - {path}\n'), 2, path)
 
     def test_the_windows_job_checks_the_crates_and_smokes_the_cross_set(self):
@@ -75,19 +75,27 @@ class UuavWorkflowTest(unittest.TestCase):
         self.assertIn('name: uuav-windows-x86_64\n', windows)
         self.assertIn('--example smoke --target x86_64-pc-windows-gnu', windows)
         self.assertIn('UUAV_FORCE_SW_DECODE=1 timeout 300 ./smoke.exe', windows)
+        # The AV1 clip is a file of this tree, so the smoke needs no other host for it.
+        self.assertIn('UUAV_SMOKE_NO_AUDIO=1 timeout 300 ./smoke.exe "$GITHUB_WORKSPACE/$AV1_SAMPLE"', windows)
+        sample = re.search(r'^  AV1_SAMPLE: (\S+)$', WORKFLOW.read_text(), re.M).group(1)
+        self.assertTrue((ROOT / sample).is_file(), sample)
         # build.sh is the developer path: its set is checked, and the smoke takes the downloaded one.
         developer = next(s for s in steps(windows) if 'bash build.sh' in s)
         self.assertIn('stage-dist.py host "$RUNNER_TEMP/developer-set"', developer)
         smoke = next(s for s in steps(windows) if './smoke.exe' in s)
         self.assertIn('cd "$RUNNER_TEMP/dist" &&', smoke)
         self.assertIn('path: ${{ runner.temp }}/dist\n', windows)
+        # The tests run on the native prefix first, then on the downloaded libraries that ship.
+        shipped = next(s for s in steps(windows) if 'UUAV_EXPECT_TRIMMED_FFMPEG' in s)
+        self.assertIn('PATH="$(cygpath -u "$RUNNER_TEMP/dist"):$PATH" cargo test --workspace --target x86_64-pc-windows-gnu', shipped)
+        self.assertLess(windows.index('name: uuav-windows-x86_64\n'), windows.index('UUAV_EXPECT_TRIMMED_FFMPEG'))
         self.assertEqual(jobs()['nix'].count('name: uuav-windows-x86_64\n'), 1)
 
     def test_the_windows_ffmpeg_pin_is_a_month_end_release_with_a_hash(self):
         pin = json.loads((ROOT / 'tooling/uuav/ffmpeg-windows.json').read_text())
         year, month, day = map(int, re.fullmatch(r'autobuild-(\d{4})-(\d{2})-(\d{2})-\d{2}-\d{2}', pin['release_tag']).groups())
         self.assertEqual(day, calendar.monthrange(year, month)[1])
-        self.assertRegex(pin['asset'], r'^ffmpeg-n8\.1(\.\d+)?(-\d+-g[0-9a-f]+)?-win64-lgpl-shared-8\.1\.zip$')
+        self.assertRegex(pin['asset'], r'^ffmpeg-n9\.1(\.\d+)?(-\d+-g[0-9a-f]+)?-win64-lgpl-shared-9\.1\.zip$')
         self.assertEqual(pin['url'], f"{pin['repo']}/releases/download/{pin['release_tag']}/{pin['asset']}")
         self.assertRegex(pin['sha256'], r'^[0-9a-f]{64}$')
 

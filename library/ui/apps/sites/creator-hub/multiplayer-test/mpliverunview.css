@@ -15,7 +15,7 @@
   font-size: 11px;
   letter-spacing: 0.4px;
   text-transform: uppercase;
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .mp-live__phase {
@@ -26,15 +26,15 @@
 .mp-live__detail {
   font-size: 12px;
   font-weight: 400;
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .mp-live__stop {
   padding: 8px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--fill-2);
-  color: var(--text);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--dcl-neutrals-snow);
   font-size: 13px;
   cursor: pointer;
 }
@@ -42,19 +42,19 @@
 .mp-live__warn {
   margin: 0;
   padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, var(--warning, #c90) 40%, transparent);
-  border-radius: var(--r-control);
-  background: color-mix(in srgb, var(--warning, #c90) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--dcl-system-orange) 40%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--dcl-system-orange) 10%, transparent);
   font-size: 13px;
 }
 
 .mp-live__starting {
   margin: 0;
   padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--fill-1);
-  color: var(--ink-7);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.7);
   font-size: 13px;
 }
 
@@ -71,9 +71,9 @@
 
 .mp-live__panel {
   padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-card);
-  background: var(--panel);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  background: var(--dcl-neutrals-shadow);
   min-width: 0;
 }
 
@@ -83,13 +83,13 @@
   font-weight: 600;
   letter-spacing: 0.3px;
   text-transform: uppercase;
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .mp-live__empty {
   margin: 0;
   font-size: 13px;
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .mp-live__bots {
@@ -101,13 +101,13 @@
 .mp-live__bots td {
   padding: 5px 8px;
   text-align: left;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .mp-live__bots th {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.3px;
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 .mp-live__hash {
   font-family: var(--mono, monospace);
@@ -131,7 +131,7 @@
 .mp-live__time {
   font-family: var(--mono, monospace);
   font-size: 11px;
-  color: var(--ink-45);
+  color: rgba(255, 255, 255, 0.5);
 }
 .mp-live__state {
   font-weight: 600;
@@ -144,8 +144,8 @@
 }
 .mp-live__shots img {
   height: 110px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
 }
 
 .mp-live__logs {

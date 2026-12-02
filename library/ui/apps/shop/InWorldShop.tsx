@@ -723,7 +723,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
                                 <ShopNameCard
                                   key={`${r.contract}:${r.tokenId}`}
                                   name={r.name}
-                                  price={r.priceWei != null ? <PriceTag price={{ kind: 'mana', mana: r.priceWei, reasons: [] }} /> : undefined}
+                                  price={r.priceWei != null ? <PriceTag price={{ kind: 'mana', mana: r.priceWei, reasons: [] }} network="ethereum" /> : undefined}
                                   onSelect={() => openNameResale(r)}
                                 />
                               ))}

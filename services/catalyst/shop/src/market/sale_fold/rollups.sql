@@ -5,7 +5,7 @@
       ON (p.network,p.block_number,p.log_index,p.ordinal)=(po.network,po.block_number,po.log_index,po.payment_ordinal)
 ), seller_money AS (
     SELECT p.network,p.block_number,p.log_index,p.asset_ordinal,
-           bool_and(p.settled) AS settled,(array_agg(p.beneficiary ORDER BY p.ordinal))[1] AS beneficiary,
+           bool_and(p.settled) AS settled,
            coalesce(sum((SELECT sum(po.amount) FROM shop.sale_payout po
                WHERE (po.network,po.block_number,po.log_index,po.payment_ordinal)=(p.network,p.block_number,p.log_index,p.ordinal)
                  AND po.role='seller')),0) AS amount
@@ -41,8 +41,8 @@
     GROUP BY day,currency,contract_address,item_id
 ), first_purchases AS (
     INSERT INTO shop.sale_first_purchase AS f (network,currency,buyer,seller,contract_address,item_id,first_day)
-    SELECT $1,currency,buyer,seller,contract_address,item_id,min(day) FROM priced WHERE seller IS NOT NULL
-    GROUP BY currency,buyer,seller,contract_address,item_id
+    SELECT $1,currency,buyer,public_seller,contract_address,item_id,min(day) FROM priced WHERE public_seller IS NOT NULL
+    GROUP BY currency,buyer,public_seller,contract_address,item_id
     ON CONFLICT(network,currency,buyer,seller,contract_address,item_id) DO UPDATE SET first_day=excluded.first_day
     WHERE excluded.first_day < f.first_day
 ), account_legs AS (
@@ -50,14 +50,12 @@
            0::numeric AS net_sold,0 AS unknown_proceeds,0::numeric AS received,0::numeric AS royalties,0::numeric AS fees_received
     FROM priced
     UNION ALL
-    SELECT a.day,a.currency,s.address,1,0,0,a.price,coalesce(net.amount,0),
+    SELECT a.day,a.currency,a.public_seller,1,0,0,a.price,coalesce(net.amount,0),
            CASE WHEN net.settled THEN 0 ELSE 1 END,0,0,0
     FROM priced a
     LEFT JOIN seller_money net ON
         (net.network,net.block_number,net.log_index,net.asset_ordinal)=(a.network,a.block_number,a.log_index,a.ordinal)
-    CROSS JOIN LATERAL (SELECT CASE WHEN a.venue_kind='trade' AND a.kind='bid'
-        THEN net.beneficiary ELSE a.seller END AS address) s
-    WHERE s.address IS NOT NULL
+    WHERE a.public_seller IS NOT NULL
     UNION ALL SELECT day,currency,recipient,0,0,0,0,0,0,amount,
         CASE WHEN role='royalty' THEN amount ELSE 0 END,
         CASE WHEN role IN ('venue_fee','store_fee') THEN amount ELSE 0 END

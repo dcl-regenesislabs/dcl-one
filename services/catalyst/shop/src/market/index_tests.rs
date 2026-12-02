@@ -33,7 +33,6 @@ use axum::routing::post;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tower::ServiceExt;
 
 use super::chain_walk::{
@@ -98,53 +97,33 @@ async fn stalled_shadow() -> (
     (shadow, stop, accepted)
 }
 
+/// A schema-applied database of its own
+/// ([`crate::db::scratch::OwnedDatabase`], `catalyst_test_lib_<pid>_mkt_*`):
+/// a test that panics or is killed before [`ScratchDb::drop`] leaves it to
+/// the next test process's sweep.
 struct ScratchDb {
-    name: String,
     pool: PgPool,
-    admin: PgPool,
+    db: crate::db::scratch::OwnedDatabase,
 }
 
 impl ScratchDb {
     async fn create() -> Option<Self> {
-        let Ok(base) = std::env::var("CATALYST_TEST_DATABASE_URL") else {
+        let Some(db) =
+            crate::db::scratch::OwnedDatabase::new("mkt", crate::db::scratch::Schema::Full, 4)
+                .await
+        else {
             eprintln!("skipping: CATALYST_TEST_DATABASE_URL not set");
             return None;
         };
-        let opts: PgConnectOptions = base
-            .parse()
-            .expect("CATALYST_TEST_DATABASE_URL must be a postgres DSN");
-        let admin = PgPoolOptions::new()
-            .max_connections(1)
-            .connect_with(opts.clone().database("postgres"))
-            .await
-            .unwrap();
-        let name = format!(
-            "catalyst_z_mkt_{}",
-            &uuid::Uuid::new_v4().simple().to_string()[..12]
-        );
-        crate::db::scratch::create_database_with_schema(&admin, &name).await;
-        let mut url = url::Url::parse(&base).unwrap();
-        url.set_path(&format!("/{name}"));
-        let pool = crate::db::connect_pool(
-            url.as_str(),
-            &crate::db::PoolSettings {
-                max_connections: 4,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        Some(Self { name, pool, admin })
+        Some(Self {
+            pool: db.pool.clone(),
+            db,
+        })
     }
 
+    /// Closes the pool, every clone of it included, and drops the database.
     async fn drop(self) {
-        self.pool.close().await;
-        let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "DROP DATABASE \"{}\" WITH (FORCE)",
-            self.name
-        )))
-        .execute(&self.admin)
-        .await;
+        self.db.drop().await;
     }
 }
 
@@ -4694,7 +4673,7 @@ async fn the_object_pass_installs_nft_order_proof_for_an_existing_cursor() {
         "a committed order fold needs its publication"
     );
     assert!(
-        chain_walk::mark_folded(pool, &index, &owner, block, chrono::Utc::now())
+        chain_walk::mark_folded(pool, &index, &owner, block)
             .await
             .unwrap()
     );
@@ -4832,7 +4811,7 @@ async fn order_filtered_collections_refuse_a_committed_unpublished_nft_fold() {
     );
 
     assert!(
-        chain_walk::mark_folded(pool, &index, &owner, next, chrono::Utc::now())
+        chain_walk::mark_folded(pool, &index, &owner, next)
             .await
             .unwrap()
     );
@@ -9242,7 +9221,7 @@ async fn a_job_that_lost_its_projection_commits_nothing() {
         chain_walk::record_fold(&db.pool, &a, before.0)
             .await
             .unwrap_err(),
-        chain_walk::mark_folded(&db.pool, &ix, &a, before.0, chrono::Utc::now())
+        chain_walk::mark_folded(&db.pool, &ix, &a, before.0)
             .await
             .unwrap_err(),
         chain_walk::unpublish(&db.pool, &a, before.0)

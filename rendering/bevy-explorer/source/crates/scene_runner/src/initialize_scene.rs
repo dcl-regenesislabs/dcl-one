@@ -21,7 +21,7 @@ use common::{
         server_mode, AppConfig, AppError, CurrentRealm, EditorMode, GlobalCrdtStateUpdate,
         IVec2Arg, NearbyVoiceDisabled, PlayerParcelChanged, PreviewMode, PrimaryCamera,
         ReadsMapPins, SceneJsFile, SceneLoadDistance, SceneMeta, SceneTime, StartupScenes,
-        WorldHold,
+        WorldHold, SYSTEM_SCENE_STORAGE_PREFIX,
     },
     terrain::{Occupancy, TerrainChange, TerrainTargets, BORDER_PADDING},
     util::{TaskExt, TryPushChildrenEx},
@@ -97,6 +97,7 @@ impl Plugin for SceneLifecyclePlugin {
         app.init_resource::<CurrentImposterScene>();
         app.init_resource::<CurrentSceneLoading>();
         app.init_resource::<LiveScenes>();
+        app.init_resource::<RequiredScenes>();
         app.init_resource::<ScenePointers>();
         app.init_resource::<SceneList>();
         app.init_resource::<PortableScenes>();
@@ -440,14 +441,10 @@ pub(crate) fn load_scene_javascript(
             .and_then(|display| display.title)
             .unwrap_or("???".to_owned());
 
-        // portable PID, else realm + parcel
-        let storage_root = match &portable {
-            Some(portable) => portable.pid.clone(),
-            None => {
-                let about_url = ipfas.ipfs().about_url().unwrap_or_default();
-                format!("{about_url}:{}:{}", base.x, base.y)
-            }
-        };
+        let storage_root = storage_root(portable, || {
+            let about_url = ipfas.ipfs().about_url().unwrap_or_default();
+            format!("{about_url}:{}:{}", base.x, base.y)
+        });
 
         if let Some(fixed_time) = meta
             .skybox_config
@@ -847,12 +844,51 @@ pub struct LiveScenes {
     pub block_new_scenes: bool,
 }
 
+/// The scene hashes the lifecycle loads around the player, as of its last pass: the load distance
+/// and the live ring, banned scenes left out, before it defers the rest to a loading current
+/// scene. A scene a pointer names but this leaves out is not spawned while the player is at
+/// `around`.
+#[derive(Resource, Default, Debug)]
+pub struct RequiredScenes {
+    /// The player's parcel on that pass; `None` before one.
+    pub(crate) around: Option<IVec2>,
+    pub(crate) hashes: HashSet<String>,
+}
+
 pub struct PortableSource {
     pub pid: String,
     pub parent_scene: Option<String>,
     pub ens: Option<String>,
     pub super_user: bool,
     pub kind: PortableKind,
+    /// The `realmName` of the `about` the portable was looked up from.
+    pub realm_name: Option<String>,
+}
+
+/// What a scene's `localStorage` is kept under. A super-user scene is named by its realm, so its
+/// storage survives a new build of the scene and is apart from another system scene's. A realm
+/// names itself, so any other portable keeps its pid.
+pub fn storage_root(
+    portable: Option<&PortableSource>,
+    parcel_root: impl FnOnce() -> String,
+) -> String {
+    let Some(portable) = portable else {
+        return parcel_root();
+    };
+    match portable
+        .realm_name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+    {
+        // encoded: the web runtime uses the root as a folder name
+        Some(realm) if portable.super_user => {
+            format!(
+                "{SYSTEM_SCENE_STORAGE_PREFIX}{}",
+                urlencoding::encode(realm)
+            )
+        }
+        _ => portable.pid.clone(),
+    }
 }
 
 /// Where a portable came from, which decides who may kill it, whether scenes see it, and how
@@ -892,6 +928,7 @@ impl PortableSource {
             ens,
             super_user,
             kind,
+            realm_name: None,
         }
     }
 
@@ -2040,7 +2077,7 @@ pub fn process_scene_lifecycle(
         Or<(With<SceneLoading>, With<RendererSceneContext>)>,
     >,
     range: Res<SceneLoadDistance>,
-    mut live_scenes: ResMut<LiveScenes>,
+    (mut live_scenes, mut required_scenes): (ResMut<LiveScenes>, ResMut<RequiredScenes>),
     mut spawn: EventWriter<LoadSceneEvent>,
     pointers: Res<ScenePointers>,
     imposter_scene: Res<CurrentImposterScene>,
@@ -2058,6 +2095,7 @@ pub fn process_scene_lifecycle(
     let Ok(focus) = focus.single() else {
         return;
     };
+    let player_parcel = vec3_to_parcel(focus.translation());
 
     let mut pointers_iter = pointers.pointers.iter();
     let head = pointers_iter.next();
@@ -2156,6 +2194,11 @@ pub fn process_scene_lifecycle(
     };
     required_scene_ids.retain(|scene, _| allowed(scene));
     keep_scene_ids.retain(allowed);
+    required_scenes.around = Some(player_parcel);
+    required_scenes.hashes.clear();
+    required_scenes
+        .hashes
+        .extend(required_scene_ids.keys().map(|(hash, _)| hash.clone()));
 
     // record which scene entities we should keep
     let keep_entities: HashMap<_, _> = keep_scene_ids

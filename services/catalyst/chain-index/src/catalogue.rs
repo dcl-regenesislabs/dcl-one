@@ -28,8 +28,8 @@ pub const INDEXER_COLLECTIONS: &str = "collections";
 /// How old a publish may be before readers stop trusting it (a stopped job).
 pub const READY_WINDOW: ChronoDuration = ChronoDuration::minutes(30);
 
-/// How far ahead of the caller's clock the database's `updated_at` may be and
-/// still count as advanced.
+/// How far ahead of the caller's clock the database's `updated_at` and
+/// `folded_at` may be and still count.
 pub const MAX_CLOCK_SKEW: ChronoDuration = ChronoDuration::minutes(10);
 
 /// The publish marker alone as SQL, for the fail-closed readers of an index
@@ -40,7 +40,7 @@ pub const MAX_CLOCK_SKEW: ChronoDuration = ChronoDuration::minutes(10);
 /// quarantine and rebuild) within [`READY_WINDOW`] of the caller's clock,
 /// bound to the expected chain and out of quarantine, without
 /// `folded_block = last_block`, which a pass breaks for as long as it walks
-/// and folds. `folded_at` is the walker's clock: one up to
+/// and folds. `folded_at` is the database's clock: one up to
 /// [`MAX_CLOCK_SKEW`] ahead of the caller's still counts. A reader bounds
 /// every row it reads by that `folded_block`, in the snapshot it read it in:
 /// a walk may already have committed the next window.
@@ -363,12 +363,25 @@ pub async fn read_snapshot(pool: &PgPool) -> sqlx::Result<Transaction<'static, P
     reason = "test fixtures use small literal values"
 )]
 pub mod owning {
-    use sqlx::PgPool;
+    use sqlx::{PgConnection, PgPool};
 
     /// Hands `network` (walked on `chain`) to the collections index,
     /// published at `block` `age_secs` ago. The mirrors' passes stay as a
     /// takeover leaves them: recorded, and no longer written.
     pub async fn own(pool: &PgPool, network: &str, chain: i64, block: i64, age_secs: i64) {
+        let mut conn = pool.acquire().await.unwrap();
+        own_on(&mut conn, network, chain, block, age_secs).await;
+    }
+
+    /// [`own`] in the caller's own transaction, for a test that must leave
+    /// the database it shares as it found it.
+    pub async fn own_on(
+        conn: &mut PgConnection,
+        network: &str,
+        chain: i64,
+        block: i64,
+        age_secs: i64,
+    ) {
         sqlx::query(
             "INSERT INTO shop.chain_cursor (indexer, network, start_block, last_block, last_block_hash, \
                     full_history, chain_id, folded_block, folded_at) \
@@ -382,7 +395,7 @@ pub mod owning {
         .bind(chain)
         .bind(block)
         .bind(age_secs as f64)
-        .execute(pool)
+        .execute(&mut *conn)
         .await
         .unwrap();
         sqlx::query(
@@ -394,7 +407,7 @@ pub mod owning {
         )
         .bind(network)
         .bind(block)
-        .execute(pool)
+        .execute(&mut *conn)
         .await
         .unwrap();
     }

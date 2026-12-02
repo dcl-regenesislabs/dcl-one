@@ -11,9 +11,11 @@ name: UUAV
       - tooling/uuav/**
       - tooling/tests/test_uuav_*.py
       - infra/packages/uuav.nix
+      - infra/packages/uuav-ffmpeg-hls-https.patch
       - flake.nix
       - flake.lock
       - .github/workflows/uuav.yml
+      - .github/actions/install-nix/**
   push:
     branches: [main]
     paths:
@@ -21,11 +23,14 @@ name: UUAV
       - tooling/uuav/**
       - tooling/tests/test_uuav_*.py
       - infra/packages/uuav.nix
+      - infra/packages/uuav-ffmpeg-hls-https.patch
       - flake.nix
       - flake.lock
       - .github/workflows/uuav.yml
 permissions:
   contents: read
+env:
+  AV1_SAMPLE: library/uuav/samples/av1.mp4
 concurrency:
   group: uuav-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -42,10 +47,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - uses: ./.github/actions/install-nix
       - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          primary-key: nix-store-${{ runner.os }}-${{ runner.arch }}-uuav-${{ hashFiles('flake.nix', 'flake.lock', 'infra/packages/uuav.nix', 'library/uuav/Cargo.lock', 'library/uuav/rust-toolchain.toml', 'tooling/uuav/ffmpeg-windows.json') }}
+          primary-key: nix-store-${{ runner.os }}-${{ runner.arch }}-uuav-${{ hashFiles('flake.nix', 'flake.lock', 'infra/packages/uuav.nix', 'infra/packages/uuav-ffmpeg-hls-https.patch', 'library/uuav/Cargo.lock', 'library/uuav/rust-toolchain.toml') }}
           restore-prefixes-first-match: nix-store-${{ runner.os }}-${{ runner.arch }}-uuav-
           save: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
           gc-max-store-size: 0
@@ -75,6 +80,7 @@ jobs:
         run: |
           cp .cache/nix-roots/smoke/bin/smoke "$RUNNER_TEMP/dist/"
           timeout 300 "$RUNNER_TEMP/dist/smoke"
+          UUAV_SMOKE_NO_AUDIO=1 timeout 300 "$RUNNER_TEMP/dist/smoke" "$GITHUB_WORKSPACE/$AV1_SAMPLE"
           rm "$RUNNER_TEMP/dist/smoke"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -136,8 +142,13 @@ jobs:
         with:
           name: uuav-windows-x86_64
           path: ${{ runner.temp }}/dist
+      - name: Run the tests again on the FFmpeg that ships
+        env:
+          UUAV_EXPECT_TRIMMED_FFMPEG: '1'
+        run: PATH="$(cygpath -u "$RUNNER_TEMP/dist"):$PATH" cargo test --workspace --target x86_64-pc-windows-gnu
       - name: Smoke the set with the natively built harness
         run: |
           cargo build --release -p uuav-client --example smoke --target x86_64-pc-windows-gnu
           cp .target/x86_64-pc-windows-gnu/release/examples/smoke.exe "$RUNNER_TEMP/dist/"
           cd "$RUNNER_TEMP/dist" && UUAV_FORCE_SW_DECODE=1 timeout 300 ./smoke.exe
+          cd "$RUNNER_TEMP/dist" && UUAV_FORCE_SW_DECODE=1 UUAV_SMOKE_NO_AUDIO=1 timeout 300 ./smoke.exe "$GITHUB_WORKSPACE/$AV1_SAMPLE"

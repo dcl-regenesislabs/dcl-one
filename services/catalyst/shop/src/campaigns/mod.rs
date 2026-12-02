@@ -4,8 +4,10 @@
 //! services for it: the marketing CMS (Contentful) for the campaign entry
 //! and its banners, and the Builder for the collections carrying the
 //! campaign's tags (`GET /v1/addresses?tag=`). Neither is a Shop authority
-//! v2 has: the Builder here keeps no collection tags, and a CMS is not
-//! configured on every node. So the Shop owns the campaign as data
+//! v2 has: the Builder here answers `GET /v1/addresses?tag=` from the tags
+//! creators write in their items' `data.tags`, which any creator sets, not
+//! from a selection the operator curates, and a CMS is not configured on
+//! every node. So the Shop owns the campaign as data
 //! (`shop.campaigns`: one row per campaign, its window, its tags and the
 //! banner content; `shop.campaign_collections`: the approved collections a
 //! tag selects), written by the operator behind the market's admin bearer
@@ -15,7 +17,7 @@
 //! | --- | --- |
 //! | `GET /v1/campaigns/active` | the campaign whose window contains now (`data: null` when none: an empty campaign is not a filter) |
 //! | `GET /v1/campaigns/{id}` | one campaign, window or not |
-//! | `GET /v1/campaign-collections?tag=` | the Builder's `{ok, data: [address]}`: the collections of every tag named, deduplicated; also served as the Builder alias `GET /builder-api/v1/addresses` |
+//! | `GET /v1/campaign-collections?tag=` | the Builder's `{ok, data: [address]}`: the collections of every tag named, deduplicated |
 //! | `PUT`/`DELETE /admin/campaigns/{id}` | the operator upserts or removes a campaign |
 //! | `PUT /admin/campaigns/{id}/collections` | the operator sets the collections of the campaign's main tag, each an approved collection of the mirror |
 //!
@@ -394,9 +396,8 @@ pub async fn get_one(State(state): State<SharedState>, Path(id): Path<String>) -
     }
 }
 
-/// `GET /v1/campaign-collections?tag=a&tag=b` and the Builder alias
-/// `GET /builder-api/v1/addresses?tag=`: `{ok, data: [address]}`, an empty
-/// list for a tag nobody set (upstream's Builder answered the same).
+/// `GET /v1/campaign-collections?tag=a&tag=b`: `{ok, data: [address]}`, an
+/// empty list for a tag nobody set (upstream's Builder answered the same).
 pub async fn get_collections_by_tag(
     State(state): State<SharedState>,
     Query(pairs): Query<Vec<(String, String)>>,
@@ -507,42 +508,70 @@ pub enum Replace {
 /// [`set_tag_collections`] in a read-write catalogue read that commits. Two
 /// replacements of one tag at once conflict under `SERIALIZABLE` (40001, on a
 /// write or at commit), whether or not the tag held rows: the one that loses
-/// starts again on a new snapshot, up to three attempts, so the stored set is
-/// always one request's whole set.
+/// waits [`retry_pause`] and starts again on a new snapshot, up to
+/// [`TAG_WRITE_ATTEMPTS`] attempts (60 ms of pauses at most in all), so the
+/// stored set is always one request's whole set.
 pub async fn replace_tag_collections(
     state: &MarketplaceState,
     tag: &str,
     contracts: &[String],
     actor: &str,
 ) -> Result<Vec<CampaignCollection>, Replace> {
-    const ATTEMPTS: usize = 3;
-    for attempt in 1..=ATTEMPTS {
-        let mut read = catalogue::begin(
-            state,
-            Purpose::Describe,
-            &[Mirror::Collections],
-            None,
-            Access::ReadWrite,
-        )
-        .await
-        .map_err(Replace::Refused)?;
-        let written = match set_tag_collections(&mut read.tx, tag, contracts, actor).await {
-            Ok(rows) => read
-                .tx
-                .commit()
-                .await
-                .map(|()| rows)
-                .map_err(ApiError::from),
-            Err(e) => Err(e),
+    for attempt in 1..=TAG_WRITE_ATTEMPTS {
+        // The attempt's read ends with this block: a failed transaction rolls
+        // back and its connection returns to the pool before any pause.
+        let written = {
+            let mut read = catalogue::begin(
+                state,
+                Purpose::Describe,
+                &[Mirror::Collections],
+                None,
+                Access::ReadWrite,
+            )
+            .await
+            .map_err(Replace::Refused)?;
+            match set_tag_collections(&mut read.tx, tag, contracts, actor).await {
+                Ok(rows) => read
+                    .tx
+                    .commit()
+                    .await
+                    .map(|()| rows)
+                    .map_err(ApiError::from),
+                Err(e) => Err(e),
+            }
         };
         match written {
-            Err(ApiError::Database(e)) if attempt < ATTEMPTS && serialization_failure(&e) => {
-                tracing::info!(tag, attempt, "campaign tag write conflicted; retrying");
+            Err(ApiError::Database(e))
+                if attempt < TAG_WRITE_ATTEMPTS && serialization_failure(&e) =>
+            {
+                let pause = retry_pause(attempt);
+                tracing::info!(
+                    tag,
+                    attempt,
+                    ?pause,
+                    "campaign tag write conflicted; retrying"
+                );
+                tokio::time::sleep(pause).await;
             }
             written => return written.map_err(Replace::Failed),
         }
     }
     unreachable!("the last attempt returns")
+}
+
+/// Attempts of a tag write that keeps conflicting.
+const TAG_WRITE_ATTEMPTS: u32 = 3;
+
+/// The pause after a conflicting tag write's `attempt`, before the next:
+/// half of 20 ms doubled per attempt, plus a random share of the other half
+/// ("equal jitter"). Two writers that conflicted rarely start again in step
+/// (their windows overlap, so they still can), and the one that lost waits
+/// long enough for the other to commit: 10–20 ms after the first attempt and
+/// 20–40 ms after the second.
+fn retry_pause(attempt: u32) -> std::time::Duration {
+    let full = std::time::Duration::from_millis(20) * 2u32.pow(attempt.saturating_sub(1).min(8));
+    let half = full / 2;
+    half + half.mul_f64(rand::random_range(0.0..1.0))
 }
 
 fn serialization_failure(e: &sqlx::Error) -> bool {
@@ -574,18 +603,20 @@ pub fn admin_router() -> Router<SharedState> {
         .route("/admin/campaigns/{id}/collections", put(put_collections))
 }
 
-/// `GET /builder-api/v1/addresses?tag=`: the Builder path the upstream
-/// campaign code calls, answered by the Shop's campaign collections
-/// (`main.rs` merges it beside the Builder's nest).
-pub fn builder_alias_router(state: SharedState) -> Router {
-    Router::new()
-        .route("/builder-api/v1/addresses", get(get_collections_by_tag))
-        .with_state(state)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A replacement's outcome, for an assertion's message: the rows written,
+    /// the catalogue gate's refusal, or the write's error.
+    fn outcome(r: &Result<Vec<CampaignCollection>, Replace>) -> String {
+        match r {
+            Ok(rows) => format!("ok ({} rows)", rows.len()),
+            Err(Replace::Refused(response)) => format!("refused {}", response.status()),
+            Err(Replace::Failed(ApiError::Database(e))) => format!("failed: {e}"),
+            Err(Replace::Failed(e)) => format!("failed: {e}"),
+        }
+    }
 
     /// Two replacements of an empty tag with disjoint sets: neither deletes a
     /// row, so only `SERIALIZABLE` makes them conflict. The stored set is one
@@ -666,7 +697,12 @@ mod tests {
                 replace_tag_collections(&state, tag, std::slice::from_ref(&a), "x"),
                 replace_tag_collections(&state, tag, std::slice::from_ref(&b), "y"),
             );
-            assert!(x.is_ok() && y.is_ok(), "{tag}: both requests land");
+            assert!(
+                x.is_ok() && y.is_ok(),
+                "{tag}: both requests land: x {}, y {}",
+                outcome(&x),
+                outcome(&y)
+            );
             let set = stored(tag).await;
             assert!(set == [a.clone()] || set == [b.clone()], "{tag}: {set:?}");
         }
@@ -747,6 +783,30 @@ mod tests {
         assert_eq!(by, ["second"]);
         drop(state);
         pool.close().await;
+    }
+
+    /// Each pause is within its attempt's bounds, and a write that conflicts
+    /// on every attempt pauses 60 ms at most in all: the longest pause drawn
+    /// after each of [`TAG_WRITE_ATTEMPTS`]' retries, summed, so more
+    /// attempts or a longer base fail it.
+    #[test]
+    fn a_conflicting_tag_writes_pauses_are_bounded() {
+        use std::time::Duration;
+        let mut longest = Duration::ZERO;
+        for attempt in 1..TAG_WRITE_ATTEMPTS {
+            let full = Duration::from_millis(20 << (attempt - 1));
+            let mut most = Duration::ZERO;
+            for _ in 0..200 {
+                let pause = retry_pause(attempt);
+                assert!(
+                    pause >= full / 2 && pause <= full,
+                    "attempt {attempt}: {pause:?}"
+                );
+                most = most.max(pause);
+            }
+            longest += most;
+        }
+        assert!(longest <= Duration::from_millis(60), "{longest:?}");
     }
 
     #[test]

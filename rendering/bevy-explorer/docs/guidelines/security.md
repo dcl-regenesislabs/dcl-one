@@ -50,6 +50,25 @@ in shell mode; HUD preferences go through `library/explorer-core/lib/prefs.ts` (
 (each host's shell, such as `react-web/src/shell/main.ts`, and the sign-in code it owns) may read it. The same reasoning applies to
 anything secret: it must not be in the app process at all.
 
+**Scenes reach no origin storage**, on native or web, system scenes included: no
+`sessionStorage`, IndexedDB, Cache Storage, OPFS or file system. A scene's `localStorage` is the
+engine's, scoped to the scene and the signed-in player. Before loading modules or scene code,
+`scene_global.js` removes every property outside the worker allow-list from the worker global,
+its prototype chain up to `Object.prototype`, and `navigator`. Startup stops if an unlisted
+property cannot be removed. The sandbox installs the policy-controlled `fetch` as the worker's
+only fetch binding. `createSceneFetch` builds every request it sends, direct or routed through
+the node, with `credentials: "omit"` and `cache: "no-store"`. Native scene fetch also has no
+HTTP cache, and browser scene requests leave the page's cache untouched. The wrapper strips
+the `X-IPFS` header for pages still controlled by an older service worker that uses it for
+content caching. Request routing and the five-send limit use functions captured at load.
+`WebSocket` uses the browser's handshake and can carry the target host's cookies. On native the runtime registers no
+storage extension besides that `localStorage`. Any other state a scene must keep goes through
+an engine API that scopes it, not a browser store.
+
+Web scenes retain the browser globals `URL`, `URLSearchParams`, `Headers`, `Response`,
+`Blob`, `FormData`, `ReadableStream`, `Event`, `EventTarget`, `atob`, and `btoa` for
+compatibility with existing scenes. The native runtime does not install these as globals.
+
 **On native, never `Path::join` or `PathBuf::push` with a component from outside.** Content
 hashes, content-map keys, entity ids, scene file names, URLs, RPC arguments: anything that
 arrived from a content server or a scene. `join` replaces the base when the right side is
@@ -85,8 +104,9 @@ A new kind of scene or portable (a smart wearable, say) resolves there too, with
 answers first from a manifest or an up-front grant; the per-use prompt shows the player what is
 asked each time. Fetch and WebSocket go through that path on native, where `dcl_deno` asks
 `Fetch` and `Websocket` per use (`crates/dcl_deno/src/js/fetch/mod.rs`,
-`crates/dcl_deno/src/js/websocket.rs`); on web they are deliberately ungated, because scene code
-there can always reach the page's raw `fetch`, so a check on them would be bypassable.
+`crates/dcl_deno/src/js/websocket.rs`). Web keeps its existing behavior without these prompts
+for scene compatibility. Changing web permission gating requires a separate policy decision.
+WebSocket handshakes use the browser's WebSocket transport.
 
 ## Network capabilities
 
@@ -96,9 +116,7 @@ addresses selected after a redirect where the transport follows redirects. Keep 
 and metadata addresses blocked. State the scope for each transport and platform in the
 [running guide](running.md).
 
-On web, scene `fetch` uses the sandbox's `createSceneFetch` (`deploy/web/engine/scene_fetch.js`).
-The sandbox removes the browser's `fetch`, `WebTransport`, `FontFace` and `fonts` from the worker
-global's entire prototype chain. The service worker adds a `Content-Security-Policy` to the
+The service worker adds a `Content-Security-Policy` to the
 sandbox script's response that allows `eval` and wasm while blocking script, module, worker and
 font loads. Before taking a scene, the sandbox checks that a `data:` module import fails
 (`deploy/web/engine/sandbox_policy.js`). If the check fails, the host waits briefly for the

@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   GeneralAddToCalendar,
-  GeneralBell,
   GeneralCopy,
   GeneralJumpIn,
   GeneralLive,
   GeneralMapPin,
   GeneralPlayers,
-  GeneralPublic
+  GeneralPublic,
+  GeneralReminderOff,
+  GeneralReminderOn
 } from '../../../foundations/icons'
 import { Button } from '../../../components/Button/Button'
 import { EventCardHost } from '../../../components/EventCard/EventCard'
@@ -83,7 +84,10 @@ function CopyLink({ url, responsive = false }: { url: string; responsive?: boole
         startIcon={<GeneralCopy aria-hidden="true" />}
         onClick={copy}
       />
-      <span role="status" className={state === 'idle' ? styles.visuallyHidden : styles.copyNotice}>
+      <span
+        role="status"
+        className={state === 'idle' ? styles.visuallyHidden : styles.actionNotice}
+      >
         {state === 'copied'
           ? text('Copied!')
           : state === 'failed'
@@ -196,6 +200,8 @@ function EventDetailModal(props: EventDetailModalProps) {
     shareUrl
   } = props
   const reminder = live ? undefined : remind
+  const reminderSet = reminder?.active && !reminder.pending
+  const ReminderIcon = reminderSet ? GeneralReminderOn : GeneralReminderOff
   return (
     <Modal
       layout="detail"
@@ -229,7 +235,7 @@ function EventDetailModal(props: EventDetailModalProps) {
               <Button
                 {...reminderActionSize}
                 variant={reminder.active ? 'primary' : 'secondaryLight'}
-                startIcon={<GeneralBell aria-hidden="true" />}
+                startIcon={<ReminderIcon aria-hidden="true" />}
                 aria-pressed={reminder.active}
                 aria-disabled={reminder.pending}
                 onClick={reminder.onToggle}
@@ -242,6 +248,14 @@ function EventDetailModal(props: EventDetailModalProps) {
             ) : null}
             {shareUrl ? <CopyLink url={shareUrl} responsive={Boolean(reminder)} /> : null}
             {props.actions}
+            {reminder ? (
+              <span
+                role="status"
+                className={reminderSet ? styles.actionNotice : styles.visuallyHidden}
+              >
+                {reminderSet ? text('Reminder set') : ''}
+              </span>
+            ) : null}
           </div>
         </Hero>
       }

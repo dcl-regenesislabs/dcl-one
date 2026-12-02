@@ -16706,11 +16706,11 @@
     },
     {
       "path": "library/ui/apps/sites/events/DetailModal.module.css",
-      "sha256": "86625d64314585999ba039c225c47b154d17e4110f3b2fe6b67d86788dcf6f58"
+      "sha256": "71b4487e09964af7513de21b034d08b4733131f55fbf9600a7566702d710ccc8"
     },
     {
       "path": "library/ui/apps/sites/events/DetailModal.tsx",
-      "sha256": "ba33f75fe43b8f3839ab47e99580ae7c36b25d2e479186a8a1c64780ef843267"
+      "sha256": "e2ca954b0411c7db03f0c0b573acd0fb40f97ff59933c71fe89736bae1a35b5d"
     },
     {
       "path": "library/ui/apps/sites/events/EventsPage.module.css",
@@ -16818,7 +16818,7 @@
     },
     {
       "path": "library/ui/apps/sites/events/messages.ts",
-      "sha256": "4081c847c25ac6251c084d4893a3b48088ba16f0fdfaa2c34abed8b570f4250b"
+      "sha256": "e90ee43e1b9a9012bd037e956c3179d984d8bbdb00e4c281858e8d377e10e044"
     },
     {
       "path": "library/ui/apps/sites/events/types.ts",

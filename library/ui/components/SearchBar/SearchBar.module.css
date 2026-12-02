@@ -25,6 +25,15 @@
     transition: all 200ms ease;
   }
 
+  .root[data-appearance='pill'] .input {
+    border-radius: var(--dcl-radius-full);
+    background: var(--dcl-transparencies-black-20);
+  }
+
+  .root[data-appearance='pill'][data-leading] .input {
+    padding-inline-start: calc(var(--dcl-space-24) + var(--dcl-space-16));
+  }
+
   .input::placeholder {
     color: rgba(255, 255, 255, 0.5);
   }
@@ -58,7 +67,7 @@
     color: rgb(240, 240, 240);
   }
 
-  /* A visual before the field: over its left padding, which the caller widens through `inputClassName`. */
+  /* A visual over the leading padding. The pill reserves the space itself. */
   .leading {
     position: absolute;
     top: 50%;

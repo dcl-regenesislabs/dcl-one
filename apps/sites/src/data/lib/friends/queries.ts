@@ -24,6 +24,7 @@ export const friendsKeys = {
   friendship: (account: string, address: string) =>
     ["private", normalizeAddress(account), "friends", "friendship", normalizeAddress(address)] as const,
   list: (account: string) => ["private", normalizeAddress(account), "friends", "list"] as const,
+  profiles: (account: string) => ["private", normalizeAddress(account), "friends", "profiles"] as const,
   count: (account: string) => ["private", normalizeAddress(account), "friends", "count"] as const,
   mutual: mutualFriendsKey,
   mutualCount: (account: string, address: string) =>
@@ -69,7 +70,7 @@ export const friendsListQuery = (identity: AuthIdentity, mutualOf?: string) =>
 export const friendProfilesQuery = (identity: AuthIdentity, addresses: readonly string[]) => {
   const sorted = [...new Set(addresses.map(normalizeAddress))].sort();
   return queryOptions({
-    queryKey: [...friendsKeys.list(identity.signer), "profiles", sorted] as const,
+    queryKey: [...friendsKeys.profiles(identity.signer), sorted] as const,
     staleTime: FRIENDS_STALE_MS,
     enabled: sorted.length > 0,
     queryFn: ({ signal }) => fetchMemberProfiles(sorted, { signal }),
@@ -99,6 +100,7 @@ export function invalidateFriendship(client: QueryClient, account: string, addre
     client.invalidateQueries({ queryKey: friendsKeys.friendship(account, address) }),
     client.invalidateQueries({ queryKey: friendsKeys.count(account) }),
     client.invalidateQueries({ queryKey: friendsKeys.list(account) }),
+    client.invalidateQueries({ queryKey: friendsKeys.profiles(account) }),
     client.invalidateQueries({ queryKey: friendsKeys.mutual(account) }),
     client.invalidateQueries({ queryKey: friendsKeys.blocking(account) }),
   ]).then(() => undefined);

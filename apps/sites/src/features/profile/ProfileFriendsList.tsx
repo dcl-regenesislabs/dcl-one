@@ -1,4 +1,4 @@
-import { useState, type RefObject } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { useInfiniteQuery, useQueries } from "@tanstack/react-query";
 import { Link } from "react-router";
 
@@ -15,11 +15,15 @@ function ProfileFriendsList({
   mutualOf,
   close,
   count,
+  triggerRef,
+  fallbackFocusRef,
 }: {
   identity: AuthIdentity;
   mutualOf?: string;
   count: number;
   close: () => void;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  fallbackFocusRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const list = useInfiniteQuery(friendsListQuery(identity, mutualOf));
   const addresses = [...new Set(list.data?.pages.flatMap((page) => page.addresses) ?? [])];
@@ -55,6 +59,8 @@ function ProfileFriendsList({
       close={close}
       onRetry={() => void list.refetch()}
       onMore={() => void list.fetchNextPage()}
+      returnFocusRef={triggerRef}
+      returnFocusFallbackRef={fallbackFocusRef}
       linkComponent={Link}
     />
   );
@@ -71,23 +77,29 @@ export function ProfileFriendsAction({
   mutualOf?: string;
   fallbackFocusRef?: RefObject<HTMLButtonElement | null>;
 }) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [openCount, setOpenCount] = useState<number | null>(null);
   const showButton = count !== undefined && (!mutualOf || count > 0);
-  const close = () => {
-    setOpenCount(null);
-    if (!showButton && fallbackFocusRef) {
-      // The list can outlive its trigger if a background refresh returns zero.
-      requestAnimationFrame(() => fallbackFocusRef.current?.focus());
-    }
-  };
 
   return (
     <>
       {showButton ? (
-        <ProfileFriendsButton mutual={Boolean(mutualOf)} count={count} onOpen={() => setOpenCount(count)} />
+        <ProfileFriendsButton
+          mutual={Boolean(mutualOf)}
+          count={count}
+          triggerRef={triggerRef}
+          onOpen={() => setOpenCount(count)}
+        />
       ) : null}
       {openCount !== null ? (
-        <ProfileFriendsList identity={identity} mutualOf={mutualOf} count={openCount} close={close} />
+        <ProfileFriendsList
+          identity={identity}
+          mutualOf={mutualOf}
+          count={openCount}
+          close={() => setOpenCount(null)}
+          triggerRef={triggerRef}
+          fallbackFocusRef={fallbackFocusRef}
+        />
       ) : null}
     </>
   );

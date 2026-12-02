@@ -37,6 +37,7 @@ sessions in `apps/creator-hub/`.
 | [`comms-architect`][arch] | Simple, coherent architecture | Validate pinned source and tracked designs; report proposed decisions |
 | [`comms-ci-engineer`][ci] | Trustworthy gates | Build checks; review installed gates; report proposed CI updates |
 | [Code reviewer][roles] | Correctness | Fresh-context PR review |
+| [`service-reliability-reviewer`][reliability] | Verify availability and recovery across replicas | Trace each issue to service code, compare related implementations and check failover evidence |
 | [`divergence-analyst`][div] | Compatibility | Compare pinned source per client version; report findings and proposed conformance checks |
 | [`comms-security-reviewer`][roles] | Exploitable comms behavior | Review identity, tokens, admission, bans, rate limits |
 | [`dcl-ch-feature-architect`][ch-arch] | Coherent cross-layer Creator Hub changes | Plan a change across asset packs, inspector, app and SDK; dispatch the specialists; verify the layers together |
@@ -50,6 +51,7 @@ sessions in `apps/creator-hub/`.
 [roles]: services/catalyst/docs/comms/implementation-pipeline.md#roles
 [arch]: services/catalyst/.claude/agents/comms-architect.md
 [ci]: services/catalyst/.claude/agents/comms-ci-engineer.md
+[reliability]: services/catalyst/.claude/agents/service-reliability-reviewer.md
 [div]: services/catalyst/.claude/agents/divergence-analyst.md
 [ch-arch]: apps/creator-hub/.claude/agents/dcl-ch-feature-architect.md
 [ch-ap]: apps/creator-hub/.claude/agents/dcl-asset-packs-specialist.md

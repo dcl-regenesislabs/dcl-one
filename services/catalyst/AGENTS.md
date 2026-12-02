@@ -24,3 +24,7 @@ Agents (`.claude/agents/`, start the session here): `comms-architect`,
 `comms-ci-engineer` (`build`, `gate`, `audit`, `release`), `divergence-analyst`.
 Their record schemas are in `docs/comms/agents/<area>/schema.md`;
 their working reports belong in root `.agent-work/`.
+
+For a service or fleet reliability review, give the coordinating session the
+[service-reliability-reviewer](.claude/agents/service-reliability-reviewer.md)
+role, the tracking issue and the application revision.

@@ -28,6 +28,7 @@ alloy-primitives.workspace = true
 url.workspace = true
 alloy-sol-types.workspace = true
 ts-rs = { workspace = true, optional = true }
+futures.workspace = true
 regex.workspace = true
 
 [features]

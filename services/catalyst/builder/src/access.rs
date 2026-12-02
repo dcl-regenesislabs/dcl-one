@@ -141,6 +141,43 @@ pub struct ItemChange {
     registry: Option<Registry>,
 }
 
+/// May run the node's publication of the collection.
+#[derive(Debug)]
+pub struct Publisher {
+    id: Uuid,
+    signer: String,
+}
+
+/// Anyone may read the public facts of this item: a minted item of a
+/// standard collection.
+#[derive(Debug)]
+pub struct MintedItem {
+    id: Uuid,
+}
+
+/// May read the item file `hash`; `public` when the published rule alone
+/// opened it to an unsigned request.
+#[derive(Debug)]
+pub struct FileRead {
+    hash: String,
+    public: bool,
+}
+
+impl FileRead {
+    pub fn hash(&self) -> &str {
+        &self.hash
+    }
+    pub fn public(&self) -> bool {
+        self.public
+    }
+}
+
+impl MintedItem {
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+}
+
 impl Wallet {
     /// The providers it manages, each with whether it is programmatic.
     pub fn providers(&self) -> &[(String, bool)] {
@@ -229,6 +266,18 @@ impl ItemSave {
 impl ItemChange {
     pub fn id(&self) -> Uuid {
         self.id
+    }
+    pub fn signer(&self) -> &str {
+        &self.signer
+    }
+}
+
+impl Publisher {
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+    pub fn signer(&self) -> &str {
+        &self.signer
     }
 }
 
@@ -1329,11 +1378,372 @@ pub(crate) async fn confirm_item_change(
     })
 }
 
+/// The node's own standard publication routes: the stored owner of a
+/// standard collection.
+pub async fn publisher(
+    state: &SharedState,
+    signer: &Signer,
+    id: Uuid,
+) -> Result<Publisher, ApiError> {
+    let row: Option<(String, bool)> = sqlx::query_as(
+        "SELECT eth_address, third_party_id IS NOT NULL FROM builder.collections WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(state.items.pool())
+    .await?;
+    let s = signer.as_str();
+    let Some((owner, third_party)) = row else {
+        return Err(not_found(id, COLLECTIONS));
+    };
+    if third_party || owner != s {
+        return Err(unauthorized_user(s, COLLECTIONS, id));
+    }
+    Ok(Publisher {
+        id,
+        signer: s.to_string(),
+    })
+}
+
+/// Whether a published item names the hash `{hash}` in a name whose writer
+/// holds an upload record for it: an entry of its contents
+/// (`item_contents.named_by`), or its video (`items.video_named_by`), which
+/// the videos route must have written (`uploaded_contents.video`), so bytes
+/// that reached the store another way never open as an item's video. It
+/// starts from the hash's upload records, in upload order, so it never
+/// visits a name written by a wallet without the bytes, and a published
+/// file's first uploader answers first.
+const PUBLIC_FILE: &str = "EXISTS (SELECT 1 FROM (SELECT u.uploaded_by, u.video FROM builder.uploaded_contents u \
+       WHERE u.hash = {hash} ORDER BY u.created_at, u.uploaded_by OFFSET 0) w \
+     CROSS JOIN LATERAL (SELECT 1 FROM builder.item_contents ic \
+       JOIN builder.items i ON i.id = ic.item_id \
+       JOIN builder.collections c ON c.id = i.collection_id \
+       {chain_join} \
+       WHERE ic.hash = {hash} AND ic.named_by = w.uploaded_by \
+         AND CASE WHEN c.third_party_id IS NOT NULL THEN {curated} ELSE {published} END \
+       UNION ALL SELECT 1 FROM builder.items i \
+       JOIN builder.collections c ON c.id = i.collection_id \
+       {chain_join} \
+       WHERE i.video = {hash} AND i.video_named_by = w.uploaded_by AND w.video \
+         AND CASE WHEN c.third_party_id IS NOT NULL THEN {curated} ELSE {published} END \
+       LIMIT 1) named)";
+
+/// [`FILE_READ`]'s answer: public, the signer's own, and the providers
+/// with their virtual third parties' managers.
+type FileAnswer = (
+    bool,
+    bool,
+    sqlx::types::Json<Vec<(String, Option<Vec<String>>)>>,
+);
+
+/// The most providers a file read checks the signer against.
+const FILE_PROVIDERS: i64 = 20;
+
+const FILE_READ: &str = "SELECT p.public, o.own, CASE WHEN p.public OR o.own OR $2::text IS NULL THEN '[]'::jsonb \
+       ELSE COALESCE((SELECT jsonb_agg(jsonb_build_array(t.id, v.managers)) FROM ( \
+         SELECT DISTINCT c.third_party_id AS id FROM builder.uploaded_contents u \
+           JOIN builder.item_contents ic ON ic.hash = u.hash AND ic.named_by = u.uploaded_by \
+           JOIN builder.items i ON i.id = ic.item_id \
+           JOIN builder.collections c ON c.id = i.collection_id \
+           WHERE u.hash = $1 AND c.third_party_id IS NOT NULL ORDER BY 1 LIMIT $3) t \
+         LEFT JOIN builder.virtual_third_parties v ON v.id = t.id), '[]'::jsonb) END \
+     FROM (SELECT {public} AS public OFFSET 0) p \
+     CROSS JOIN LATERAL (SELECT CASE WHEN p.public OR $2::text IS NULL THEN false ELSE ( \
+         EXISTS (SELECT 1 FROM builder.uploaded_contents WHERE hash = $1 AND uploaded_by = $2) \
+         OR EXISTS (SELECT 1 FROM builder.uploaded_contents u \
+           JOIN builder.item_contents ic ON ic.hash = u.hash AND ic.named_by = u.uploaded_by \
+           JOIN builder.items i ON i.id = ic.item_id \
+           LEFT JOIN builder.collections c ON c.id = i.collection_id \
+           WHERE u.hash = $1 AND c.third_party_id IS NULL \
+             AND COALESCE(c.eth_address, i.eth_address) = $2)) END AS own) o";
+
+/// [`PUBLIC_FILE`] for the hash `hash` (a bound parameter or a column), with
+/// the published rule of [`chain_state::published_by_any_pass`].
+fn public_file_sql(hash: &str) -> String {
+    let (chain_join, published) = chain_state::published_by_any_pass();
+    PUBLIC_FILE
+        .replace("{chain_join}", chain_join)
+        .replace("{published}", published)
+        .replace("{curated}", ITEM_CURATED)
+        .replace("{hash}", hash)
+}
+
+/// The bytes and files of every upload record of `wallet`'s
+/// (`uploaded_contents_uploaded_by_idx` alone), or of every wallet's.
+pub(crate) async fn uploaded(
+    pool: &sqlx::PgPool,
+    wallet: Option<&str>,
+) -> Result<crate::limits::Held<i64>, ApiError> {
+    let sql = match wallet {
+        Some(_) => {
+            "SELECT COALESCE(sum(size), 0)::bigint, count(*) FROM builder.uploaded_contents WHERE uploaded_by = $1"
+        }
+        None => {
+            "SELECT COALESCE(sum(size), 0)::bigint, count(*) FROM builder.uploaded_contents WHERE $1::text IS NULL"
+        }
+    };
+    let (bytes, files): (i64, i64) = sqlx::query_as(sql).bind(wallet).fetch_one(pool).await?;
+    Ok(crate::limits::Held { bytes, files })
+}
+
+/// The hashes a published item names in a name whose writer holds an upload
+/// record for them ([`PUBLIC_FILE`] as a set): from each collection to its
+/// items' names, so a count is linear in the names and the records, however
+/// many wallets hold one hash.
+const PUBLIC_HASHES: &str = "SELECT ic.hash FROM builder.collections c {chain_join} \
+       JOIN builder.items i ON i.collection_id = c.id \
+       JOIN builder.item_contents ic ON ic.item_id = i.id \
+       JOIN builder.uploaded_contents u ON u.hash = ic.hash AND u.uploaded_by = ic.named_by \
+       WHERE CASE WHEN c.third_party_id IS NOT NULL THEN {curated} ELSE {published} END \
+     UNION SELECT i.video FROM builder.collections c {chain_join} \
+       JOIN builder.items i ON i.collection_id = c.id \
+       JOIN builder.uploaded_contents u ON u.hash = i.video AND u.uploaded_by = i.video_named_by \
+       WHERE CASE WHEN c.third_party_id IS NOT NULL THEN {curated} ELSE {published} END";
+
+/// Bytes and files of upload records per wallet listed (`None`: the rest)
+/// and of all of them (the grouping flag set).
+type Sums = Vec<(Option<String>, bool, i64, i64)>;
+
+/// The node's upload records counted whole: the bytes and files of every
+/// wallet's unpublished ones (whose hash no published item names,
+/// [`PUBLIC_FILE`]), and, of each wallet whose records pass `near_wallet`
+/// in bytes or files, its unpublished ones and all of its records. The
+/// unpublished ones are counted only when a wallet is listed or every
+/// record together reaches `half_node`; else all of them count, as they do
+/// when that count can't finish within its statement timeout.
+pub(crate) async fn tally_uploads(
+    pool: &sqlx::PgPool,
+    near_wallet: crate::limits::Held<u64>,
+    half_node: crate::limits::Held<u64>,
+) -> Result<
+    (
+        crate::limits::Held<i64>,
+        std::collections::HashMap<String, (crate::limits::Held<i64>, crate::limits::Held<i64>)>,
+    ),
+    ApiError,
+> {
+    use crate::limits::Held;
+    let held = |bytes, files| Held { bytes, files };
+    let sums: Sums = sqlx::query_as(
+        "SELECT uploaded_by, GROUPING(uploaded_by) = 1, COALESCE(sum(size), 0)::bigint, count(*) \
+         FROM builder.uploaded_contents GROUP BY GROUPING SETS ((uploaded_by), ()) \
+         HAVING GROUPING(uploaded_by) = 1 OR sum(size) > $1 OR count(*) >= $2",
+    )
+    .bind(i64::try_from(near_wallet.bytes).unwrap_or(i64::MAX))
+    .bind(i64::try_from(near_wallet.files).unwrap_or(i64::MAX))
+    .fetch_all(pool)
+    .await?;
+    let mut all = Held::default();
+    let mut wallets = std::collections::HashMap::new();
+    for (wallet, whole, bytes, files) in sums {
+        match (whole, wallet) {
+            (true, _) => all = held(bytes, files),
+            (false, Some(wallet)) => {
+                wallets.insert(wallet, (held(bytes, files), held(bytes, files)));
+            }
+            (false, None) => {}
+        }
+    }
+    let reaches = |n: i64, bound: u64| u64::try_from(n).unwrap_or(0) >= bound;
+    if wallets.is_empty()
+        && !reaches(all.bytes, half_node.bytes)
+        && !reaches(all.files, half_node.files)
+    {
+        return Ok((all, wallets));
+    }
+    let listed: Vec<String> = wallets.keys().cloned().collect();
+    match unpublished_sums(pool, &listed).await {
+        Ok(sums) => {
+            let mut node = Held::default();
+            for (unpublished, _) in wallets.values_mut() {
+                *unpublished = Held::default();
+            }
+            for (wallet, whole, bytes, files) in sums {
+                match (whole, wallet.and_then(|w| wallets.get_mut(&w))) {
+                    (true, _) => node = held(bytes, files),
+                    (false, Some((unpublished, _))) => *unpublished = held(bytes, files),
+                    (false, None) => {}
+                }
+            }
+            Ok((node, wallets))
+        }
+        Err(error) => {
+            tracing::warn!(%error, "builder: the unpublished uploads could not be counted; all records count");
+            Ok((all, wallets))
+        }
+    }
+}
+
+async fn unpublished_sums(pool: &sqlx::PgPool, listed: &[String]) -> Result<Sums, sqlx::Error> {
+    let (chain_join, published) = chain_state::published_by_any_pass();
+    let public = PUBLIC_HASHES
+        .replace("{chain_join}", chain_join)
+        .replace("{published}", published)
+        .replace("{curated}", ITEM_CURATED);
+    let mut tx = pool.begin().await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SET LOCAL statement_timeout = '{}s'",
+        crate::limits::UNPUBLISHED_COUNT_TIMEOUT.as_secs()
+    )))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
+    let sums = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "WITH public AS MATERIALIZED ({public}) \
+         SELECT w, GROUPING(w) = 1, COALESCE(sum(size), 0)::bigint, count(*) FROM ( \
+           SELECT CASE WHEN own.uploaded_by = ANY($1) THEN own.uploaded_by END AS w, own.size \
+           FROM builder.uploaded_contents own \
+           WHERE NOT EXISTS (SELECT 1 FROM public p WHERE p.hash = own.hash)) unpublished \
+         GROUP BY GROUPING SETS ((w), ())"
+    )))
+    .bind(listed)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(sums)
+}
+
+/// The bytes and files of `wallet`'s upload records whose hash no published
+/// item names ([`PUBLIC_FILE`]).
+#[cfg(test)]
+pub(crate) async fn unpublished(
+    pool: &sqlx::PgPool,
+    wallet: &str,
+) -> Result<crate::limits::Held<i64>, ApiError> {
+    let sums = unpublished_sums(pool, &[wallet.to_string()]).await?;
+    Ok(sums
+        .into_iter()
+        .find(|(w, whole, _, _)| !whole && w.as_deref() == Some(wallet))
+        .map(|(_, _, bytes, files)| crate::limits::Held { bytes, files })
+        .unwrap_or_default())
+}
+
+/// [`FILE_READ`] with the published rule of [`chain_state::published_by_any_pass`].
+pub(crate) fn file_read_sql() -> String {
+    FILE_READ.replace("{public}", &public_file_sql("$1"))
+}
+
+/// `GET /v1/storage/contents/:hash` and its `exists` probe: who may read an
+/// item file. Anyone, signed or not, while a published item names the hash
+/// in an entry, or as its video, whose writer holds an upload record for it (a standard item is
+/// published once its collection is; a third-party item once it has an item
+/// curation, [`ITEM_CURATED`]). A signer also reads a file it uploaded itself, and a file
+/// that an item it owns (the owner of its standard collection, or of an
+/// item with no collection), or a third-party item whose collection it manages,
+/// names in such an entry. A name opens a file only for the wallet that
+/// wrote it holding the bytes; the committee and on-chain managers read what
+/// anyone reads. Whether the signer manages a provider is the registry's
+/// answer ([`provider_managers`]), read only for a signed request of a file
+/// no other branch opens that a third-party item names.
+/// `None` refuses: a hash that is not a canonical CID or that the node
+/// withholds (`content::Denylist`) is refused before any read, and a private
+/// file is refused as an absent one. Reads no committee and no fresh chain fact
+/// ([`chain_state::published_by_any_pass`]).
+pub async fn read_file(
+    state: &SharedState,
+    signer: Option<&Signer>,
+    hash: &str,
+) -> Result<Option<FileRead>, ApiError> {
+    if !dcl_auth::is_canonical_cid(hash) || state.denylist.contains(hash) {
+        return Ok(None);
+    }
+    let since = Since::read();
+    let (public, own, named): FileAnswer = sqlx::query_as(sqlx::AssertSqlSafe(file_read_sql()))
+        .bind(hash)
+        .bind(signer.map(Signer::as_str))
+        .bind(FILE_PROVIDERS)
+        .fetch_one(state.items.pool())
+        .await?;
+    let readable = own
+        || match (signer, named.0.is_empty()) {
+            (Some(signer), false) => {
+                let registry = registry(state, since).await?;
+                named.0.iter().any(|(provider, listed)| {
+                    has_manager(
+                        &provider_managers(Some(&registry), provider, listed.as_deref()),
+                        signer.as_str(),
+                    )
+                })
+            }
+            _ => false,
+        };
+    Ok((public || readable).then(|| FileRead {
+        hash: hash.to_string(),
+        public: signer.is_none(),
+    }))
+}
+
+/// `GET /v1/published-collections/:address/items/:id/utility` and `GET
+/// /v1/items/:address/:id/contents`, unsigned: the minted item whose
+/// standard collection's stored contract is exactly `contract` and whose
+/// on-chain id is exactly `chain_id`; `None` when no item is. Such an item's
+/// collection is published by the node's own record, so no chain fact is
+/// read. A `contract` that is not a lowercase address, or a `chain_id` that
+/// is not decimal digits, names no stored item and reads nothing.
+pub async fn minted_item(
+    state: &SharedState,
+    contract: &str,
+    chain_id: &str,
+) -> Result<Option<MintedItem>, ApiError> {
+    let stored_contract = contract.len() == 42
+        && contract.starts_with("0x")
+        && contract[2..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let stored_id = !chain_id.is_empty()
+        && chain_id.len() <= 78
+        && chain_id.bytes().all(|b| b.is_ascii_digit());
+    if !stored_contract || !stored_id {
+        return Ok(None);
+    }
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT i.id FROM builder.collections c JOIN builder.items i ON i.collection_id = c.id \
+         WHERE c.contract_address = $1 AND c.third_party_id IS NULL AND i.blockchain_item_id = $2 \
+         ORDER BY i.created_at, i.id LIMIT 1",
+    )
+    .bind(contract)
+    .bind(chain_id)
+    .fetch_optional(state.items.pool())
+    .await?;
+    Ok(id.map(|id| MintedItem { id }))
+}
+
+/// A minted item's contents entries `(file, hash)` that [`read_file`] opens
+/// to an unsigned request, in their order: one statement over the same
+/// published rule ([`PUBLIC_FILE`]), then the canonical-hash and withheld
+/// checks.
+pub async fn public_entries(
+    state: &SharedState,
+    item: &MintedItem,
+) -> Result<Vec<(String, String)>, ApiError> {
+    let rows: Vec<(String, String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT e.file, e.hash, {} FROM builder.item_contents e \
+         WHERE e.item_id = $1 ORDER BY e.position, e.file",
+        public_file_sql("e.hash")
+    )))
+    .bind(item.id)
+    .fetch_all(state.items.pool())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, hash, public)| {
+            *public && dcl_auth::is_canonical_cid(hash) && !state.denylist.contains(hash)
+        })
+        .map(|(file, hash, _)| (file, hash))
+        .collect())
+}
+
 /// Grants for store tests that exercise a store function by itself; the
 /// writes still confirm their decision inside their transaction.
 #[cfg(test)]
 pub(crate) mod granted {
     use super::*;
+
+    pub fn wallet(address: &str) -> Wallet {
+        Wallet {
+            address: address.to_string(),
+            providers: Vec::new(),
+        }
+    }
 
     pub fn managing(address: &str, providers: &[&str]) -> Wallet {
         Wallet {
@@ -1367,6 +1777,10 @@ pub(crate) mod granted {
         }
     }
 
+    pub fn item(id: Uuid) -> ItemRead {
+        ItemRead { id, full: true }
+    }
+
     pub fn save(signer: &str, id: Uuid, collection: Option<Uuid>) -> ItemSave {
         ItemSave {
             id,
@@ -1375,6 +1789,22 @@ pub(crate) mod granted {
             at: Utc::now(),
             registry: no_registry(),
             own_content: true,
+        }
+    }
+
+    pub fn change(signer: &str, id: Uuid) -> ItemChange {
+        ItemChange {
+            id,
+            signer: signer.to_string(),
+            at: Utc::now(),
+            registry: no_registry(),
+        }
+    }
+
+    pub fn publisher(signer: &str, id: Uuid) -> Publisher {
+        Publisher {
+            id,
+            signer: signer.to_string(),
         }
     }
 }

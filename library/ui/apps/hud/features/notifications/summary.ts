@@ -15,6 +15,7 @@ import { showToast } from '../../design'
 import { GIFT_ON_ITS_WAY, giftOf, openGiftReceived } from '../gifting/GiftReceivedPopup'
 import { openBackpack } from '../backpack/backpackOpener'
 import { inCommunityStream, streamAct, streamLive } from '../voiceChat/callGate'
+import giftThumbnail from '../../assets/gifting/gift-thumbnail.png'
 
 function humanize(s: string): string {
   return s.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
@@ -103,20 +104,41 @@ const TEMPLATES: Record<string, (m: Record<string, unknown>) => { title: string;
   credits_new_season_reminder: () => ({ title: 'New Credits Season', body: 'A new Marketplace Credits season has started.' })
 }
 
-export function summarize(n: AppNotification): { title: string; body?: string; image?: string } {
+// The picture a type shows when its metadata carries none, fitted whole inside the frame, as unity-explorer's
+// NotificationDefaultThumbnails (FitAndCenter). A gift's notification names no picture of its own.
+const DEFAULT_THUMBNAILS: Record<string, string> = {
+  transfer_received: giftThumbnail
+}
+
+export interface NotificationSummary {
+  title: string
+  body?: string
+  image?: string
+  /** The image is the type's default picture: shown whole, not cropped to the frame. */
+  fitImage?: boolean
+}
+
+export function summarize(n: AppNotification): NotificationSummary {
   const m = n.metadata
-  const image = pickImage(m)
+  const own = pickImage(m)
+  const fallback = own == null ? DEFAULT_THUMBNAILS[n.type] : undefined
+  if (fallback != null) return { ...summarizeText(n), image: fallback, fitImage: true }
+  return { ...summarizeText(n), ...(own != null ? { image: own } : {}) }
+}
+
+function summarizeText(n: AppNotification): { title: string; body?: string } {
+  const m = n.metadata
   // Friendship: the title is the sender's name (no useful metadata.title).
   if (FRIENDSHIP_BODY[n.type]) {
-    return { title: nested(m, 'sender', 'name') ?? str(m, 'title') ?? 'Someone', body: FRIENDSHIP_BODY[n.type], image }
+    return { title: nested(m, 'sender', 'name') ?? str(m, 'title') ?? 'Someone', body: FRIENDSHIP_BODY[n.type] }
   }
   // Server-rendered copy wins when present (events, rewards, badges, governance, items, referral, …).
   const metaTitle = str(m, 'title')
-  if (metaTitle != null) return { title: metaTitle, body: str(m, 'description', 'message'), image }
+  if (metaTitle != null) return { title: metaTitle, body: str(m, 'description', 'message') }
   // Otherwise the readable client template — never the raw humanized type.
   const tmpl = TEMPLATES[n.type]
-  if (tmpl) return { ...tmpl(m), image }
-  return { title: humanize(n.type), body: str(m, 'description', 'message', 'name'), image }
+  if (tmpl) return tmpl(m)
+  return { title: humanize(n.type), body: str(m, 'description', 'message', 'name') }
 }
 
 /** Where a friendship notification leads: an existing friend opens the friends panel, a pending

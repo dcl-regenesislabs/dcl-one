@@ -985,6 +985,7 @@ async fn restore_mined_buy(
 ) -> Result<(), ApiError> {
     let restored = sqlx::query(
         "UPDATE shop.broker_purchases SET status = 'sent', tx_hash = $2, signed_tx = NULL, \
+         recorded_at = timezone('UTC', now()), \
          released_tx_hashes = array_remove(released_tx_hashes, $2), \
          updated_at = timezone('UTC', now()) \
          WHERE idempotency_key = $1 AND status = 'pending' AND tx_hash IS NULL AND updated_at = $3",
@@ -1010,7 +1011,7 @@ async fn record_buy(
 ) -> Result<(), ApiError> {
     let recorded = sqlx::query(
         "UPDATE shop.broker_purchases SET status = 'sent', tx_hash = $2, signed_tx = $3, \
-         updated_at = timezone('UTC', now()) \
+         recorded_at = timezone('UTC', now()), updated_at = timezone('UTC', now()) \
          WHERE idempotency_key = $1 AND status = 'pending' AND tx_hash IS NULL AND updated_at = $4",
     )
     .bind(key)
@@ -1038,7 +1039,8 @@ async fn record_forward(
 ) -> Result<(), ApiError> {
     let recorded = sqlx::query(
         "UPDATE shop.broker_purchases SET status = 'forwarding', forward_tx_hash = $2, \
-         forward_signed_tx = $3, minted_token_id = $4, updated_at = timezone('UTC', now()) \
+         forward_signed_tx = $3, minted_token_id = $4, recorded_at = timezone('UTC', now()), \
+         updated_at = timezone('UTC', now()) \
          WHERE idempotency_key = $1 AND status IN ('sent', 'bought') AND forward_tx_hash IS NULL",
     )
     .bind(key)
@@ -1093,7 +1095,7 @@ pub(crate) async fn rebroadcast_recorded_buy(
 
 /// Releases a dead recorded buy to `error`, keeping its hash in
 /// `released_tx_hashes`. Fenced on the dead look still being at least
-/// [`DEAD_CONFIRM_SECS`] old, so a look that found the transaction alive
+/// [`DEAD_CONFIRM_SECS`] old by the database clock, so a look that found the transaction alive
 /// (and a fresh dead look after it) in between releases nothing.
 pub(crate) async fn release_dead_buy(
     state: &SharedState,
@@ -1103,13 +1105,12 @@ pub(crate) async fn release_dead_buy(
     let released = sqlx::query(
         "UPDATE shop.broker_purchases SET status = 'error', tx_hash = NULL, signed_tx = NULL, \
          released_tx_hashes = array_append(released_tx_hashes, tx_hash), dead_seen_at = NULL, \
-         updated_at = timezone('UTC', now()) \
+         recorded_at = NULL, updated_at = timezone('UTC', now()) \
          WHERE idempotency_key = $1 AND status = 'sent' AND tx_hash = $2 AND write_ahead \
-           AND dead_seen_at <= $3 - make_interval(secs => $4)",
+           AND dead_seen_at <= timezone('UTC', now()) - make_interval(secs => $3)",
     )
     .bind(key)
     .bind(tx_hash)
-    .bind(crate::evm::now())
     .bind(f64::from(DEAD_CONFIRM_SECS))
     .execute(&state.pool)
     .await?;
@@ -1120,21 +1121,26 @@ pub(crate) async fn release_dead_buy(
 }
 
 /// Records a dead look at the recorded leg `tx_hash` and decides: `Ok` when
-/// an earlier look at least [`DEAD_CONFIRM_SECS`] ago agrees (release it);
-/// a retryable `RelayerTimeout` after a first look; `Conflict` for a claim
-/// older than [`DEAD_RELEASE_MAX_AGE_DAYS`], which needs reconciliation.
+/// an earlier look at least [`DEAD_CONFIRM_SECS`] ago by the database clock
+/// agrees (release it); a retryable `RelayerTimeout` after a first look;
+/// `Conflict` for a leg recorded (`recorded_at`, or the claim's `created_at`
+/// for a leg recorded before that column) more than
+/// [`DEAD_RELEASE_MAX_AGE_DAYS`] ago, which needs reconciliation.
 async fn dead_look(state: &SharedState, key: &str, tx_hash: &str) -> Result<(), ApiError> {
-    let now = crate::evm::now();
+    // The database clock times both looks, so replicas' clock skew cannot
+    // shorten the gap between them. The age is that of the leg's record, not
+    // of the claim: a key re-armed long after its first claim still releases
+    // its newest transaction.
     let looked: Option<(bool, bool)> = sqlx::query_as(
-        "UPDATE shop.broker_purchases SET dead_seen_at = COALESCE(dead_seen_at, $3) \
+        "UPDATE shop.broker_purchases SET dead_seen_at = COALESCE(dead_seen_at, timezone('UTC', now())) \
          WHERE idempotency_key = $1 \
            AND ((status = 'sent' AND tx_hash = $2) OR (status = 'forwarding' AND forward_tx_hash = $2)) \
-         RETURNING dead_seen_at <= $3 - make_interval(secs => $4) AS confirmed, \
-                   created_at >= $3 - make_interval(days => $5) AS recent",
+         RETURNING dead_seen_at <= timezone('UTC', now()) - make_interval(secs => $3) AS confirmed, \
+                   COALESCE(recorded_at, created_at) \
+                     >= timezone('UTC', now()) - make_interval(days => $4) AS recent",
     )
     .bind(key)
     .bind(tx_hash)
-    .bind(now)
     .bind(f64::from(DEAD_CONFIRM_SECS))
     .bind(DEAD_RELEASE_MAX_AGE_DAYS)
     .fetch_optional(&state.pool)
@@ -1144,10 +1150,10 @@ async fn dead_look(state: &SharedState, key: &str, tx_hash: &str) -> Result<(), 
             "broker buy {key:?} changed state concurrently; retry"
         ))),
         Some((_, false)) => {
-            tracing::error!(idempotency_key = %key, tx_hash = %tx_hash, "recorded broker transaction looks dead but its claim is too old to trust a missing receipt; reconcile manually");
+            tracing::error!(idempotency_key = %key, tx_hash = %tx_hash, "recorded broker transaction looks dead but was recorded too long ago to trust a missing receipt; reconcile manually");
             Err(ApiError::Conflict(format!(
-                "broker buy {key:?}'s recorded transaction {tx_hash} looks dead, but the claim \
-                 is older than {DEAD_RELEASE_MAX_AGE_DAYS} days \u{2014} reconcile manually"
+                "broker buy {key:?}'s recorded transaction {tx_hash} looks dead, but it was \
+                 recorded more than {DEAD_RELEASE_MAX_AGE_DAYS} days ago \u{2014} reconcile manually"
             )))
         }
         Some((false, true)) => Err(ApiError::RelayerTimeout(format!(
@@ -1173,7 +1179,8 @@ async fn clear_dead_look(state: &SharedState, key: &str) -> Result<(), ApiError>
 /// Clears a recorded forward that can never mine so a new one can be
 /// recorded: the row goes back to `bought` (the buy mined; the token is with
 /// the relayer). Fenced on the dead forward still being the recorded one and
-/// its dead look still being at least [`DEAD_CONFIRM_SECS`] old.
+/// its dead look still being at least [`DEAD_CONFIRM_SECS`] old by the
+/// database clock.
 pub(crate) async fn release_dead_forward(
     state: &SharedState,
     key: &str,
@@ -1183,13 +1190,12 @@ pub(crate) async fn release_dead_forward(
         "UPDATE shop.broker_purchases SET status = 'bought', forward_tx_hash = NULL, \
          forward_signed_tx = NULL, \
          released_forward_tx_hashes = array_append(released_forward_tx_hashes, forward_tx_hash), \
-         dead_seen_at = NULL, updated_at = timezone('UTC', now()) \
+         dead_seen_at = NULL, recorded_at = NULL, updated_at = timezone('UTC', now()) \
          WHERE idempotency_key = $1 AND status = 'forwarding' AND forward_tx_hash = $2 \
-           AND dead_seen_at <= $3 - make_interval(secs => $4)",
+           AND dead_seen_at <= timezone('UTC', now()) - make_interval(secs => $3)",
     )
     .bind(key)
     .bind(fwd_tx)
-    .bind(crate::evm::now())
     .bind(f64::from(DEAD_CONFIRM_SECS))
     .execute(&state.pool)
     .await?;

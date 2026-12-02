@@ -3282,12 +3282,17 @@ async fn a_refusal_of_a_send_the_node_holds_answers_its_hash() {
     if scratch_pool().await.is_none() {
         return;
     }
-    for fault in [RpcFault::RefuseASendTheNodeTook, RpcFault::AnswerAlreadyKnown] {
+    for fault in [
+        RpcFault::RefuseASendTheNodeTook,
+        RpcFault::AnswerAlreadyKnown,
+    ] {
         let ((status, body), sent, rows, hash) = relay_through(fault).await;
         assert_eq!(sent, 1, "the node holds the transaction");
         assert_eq!(status, 200, "{body}");
         assert_eq!(body["ok"], true, "{body}");
-        let tx_hash = body["txHash"].as_str().expect("the answer carries the hash");
+        let tx_hash = body["txHash"]
+            .as_str()
+            .expect("the answer carries the hash");
         assert_eq!(rows, 1, "the reservation counts against the quota");
         assert_eq!(hash.as_deref(), Some(tx_hash), "the hash is recorded");
     }
@@ -5917,16 +5922,18 @@ async fn a_recorded_forward_that_was_not_broadcast_is_resent_by_the_key_only_res
     clear_items_pass(&pool).await;
 }
 
-/// Moves a claim's first dead look (and, with `age`, its claim time) into
-/// the past, as a later retry would find them.
+/// Moves a claim's first dead look (and, with `claim_days`, its claim and
+/// record times) into the past by the database clock, which times the dead
+/// looks, as a later retry would find them.
 async fn age_dead_look(pool: &PgPool, key: &str, minutes: i64, claim_days: Option<i64>) {
     sqlx::query(
-        "UPDATE shop.broker_purchases SET dead_seen_at = $2 - make_interval(mins => $3), \
-         created_at = COALESCE($2 - make_interval(days => $4), created_at) \
+        "UPDATE shop.broker_purchases \
+         SET dead_seen_at = timezone('UTC', now()) - make_interval(mins => $2), \
+         created_at = COALESCE(timezone('UTC', now()) - make_interval(days => $3), created_at), \
+         recorded_at = COALESCE(timezone('UTC', now()) - make_interval(days => $3), recorded_at) \
          WHERE idempotency_key = $1",
     )
     .bind(key)
-    .bind(now())
     .bind(minutes as i32)
     .bind(claim_days.map(|d| d as i32))
     .execute(pool)
@@ -6191,6 +6198,170 @@ async fn a_recorded_forward_that_can_never_mine_is_replaced_by_one_new_forward()
     );
     delete_key(&pool, "broker_purchases", &key).await;
     clear_items_pass(&pool).await;
+}
+
+/// Moves only a claim's creation into the past, as for a key first claimed
+/// long ago and re-armed since: its recorded leg keeps its own record time.
+async fn age_claim_only(pool: &PgPool, key: &str, days: i32) {
+    sqlx::query(
+        "UPDATE shop.broker_purchases \
+         SET created_at = timezone('UTC', now()) - make_interval(days => $2) \
+         WHERE idempotency_key = $1",
+    )
+    .bind(key)
+    .bind(days)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn has_recorded_at(pool: &PgPool, key: &str) -> bool {
+    sqlx::query_scalar(
+        "SELECT recorded_at IS NOT NULL FROM shop.broker_purchases WHERE idempotency_key = $1",
+    )
+    .bind(key)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// The release window counts from the leg's record, not from the claim: a
+/// claim made 30 days ago whose buy was recorded just now still has that
+/// buy released once two dead looks agree, and the release clears the
+/// record time.
+#[tokio::test]
+async fn an_old_claim_releases_a_freshly_recorded_dead_buy() {
+    let Some(pool) = scratch_pool().await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    let (app, key, body, dead) = recorded_unsent_name_buy(&pool, &chain, "rearmedbuy").await;
+    assert!(has_recorded_at(&pool, &key).await, "the record sets it");
+    age_claim_only(&pool, &key, 30).await;
+    chain
+        .taken_nonces
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    chain
+        .finalized_taken_nonces
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/buy", &key, &body).await;
+    assert_eq!(status, 504, "a first dead look is only noted: {reply}");
+    age_dead_look(&pool, &key, 11, None).await;
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/buy", &key, &body).await;
+    assert_eq!(status, 409, "the fresh buy is released: {reply}");
+    let row = recorded_purchase(&pool, &key).await;
+    assert_eq!((row.status.as_str(), row.tx_hash), ("error", None));
+    assert_eq!(dead_seen(&pool, &key).await, (false, Some(vec![dead])));
+    assert!(!has_recorded_at(&pool, &key).await, "the release clears it");
+    assert!(chain.accepted_hashes().is_empty());
+    delete_key(&pool, "broker_purchases", &key).await;
+}
+
+/// The forward leg counts its release window from its own record too: a
+/// claim made 30 days ago whose forward was recorded just now has that
+/// forward replaced once two dead looks agree.
+#[tokio::test]
+async fn an_old_claim_replaces_a_freshly_recorded_dead_forward() {
+    let _mirror_rows = crate::market::tests::support::MIRROR_STATE_LOCK
+        .lock()
+        .await;
+    let Some(pool) = scratch_pool().await else {
+        return;
+    };
+    seed_collection(&pool, COLLECTION).await;
+    let creator = PrivateKeySigner::random();
+    seed_item(
+        &pool,
+        COLLECTION,
+        4,
+        "wearable_v2",
+        &format!("{:#x}", creator.address()),
+    )
+    .await;
+    let chain = Arc::new(ScriptedChain::default());
+    chain
+        .pass_sends
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    chain
+        .drop_sends
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let (state, relayer) = scripted_state(&pool, chain.clone()).await;
+    *chain.mint.lock().unwrap() = Some((COLLECTION.parse().unwrap(), relayer));
+    let app = router(state.clone());
+    let key = format!("broker-{}", Uuid::new_v4());
+    let body = json!({ "collection": COLLECTION, "priceWei": "1000000000000000000", "escrowAddress": RULE_ESCROW, "buyerAddress": BUYER, "mode": "primary", "itemId": "4" });
+
+    let (status, reply) = keyed_post(&app, "/v1/broker/buy", &key, &body).await;
+    assert_eq!(status, 504, "{reply}");
+    let row = recorded_purchase(&pool, &key).await;
+    assert_eq!(row.status, "forwarding", "{row:?}");
+    let (buy, dead) = (row.tx_hash.unwrap(), row.forward_tx_hash.unwrap());
+    assert!(has_recorded_at(&pool, &key).await, "the record sets it");
+    age_claim_only(&pool, &key, 30).await;
+
+    chain
+        .taken_nonces
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    chain
+        .finalized_taken_nonces
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let first = crate::checkout::broker::resume(&state, &key).await;
+    assert!(
+        matches!(first, Err(ApiError::RelayerTimeout(_))),
+        "a first dead look is only noted: {first:?}"
+    );
+    age_dead_look(&pool, &key, 11, None).await;
+    let forward = crate::checkout::broker::resume(&state, &key).await.unwrap();
+    assert_ne!(forward, dead);
+    let row = recorded_purchase(&pool, &key).await;
+    assert_eq!(row.status, "confirmed");
+    assert_eq!(row.forward_tx_hash.as_deref(), Some(forward.as_str()));
+    assert_eq!(chain.accepted_hashes(), vec![buy, forward]);
+    delete_key(&pool, "broker_purchases", &key).await;
+    clear_items_pass(&pool).await;
+}
+
+/// The dead look is timed by the database clock: the first look stores the
+/// database's time, and a later look confirms only once that time is at
+/// least ten minutes old by the same clock.
+#[tokio::test]
+async fn a_dead_look_is_confirmed_by_the_database_clock() {
+    let Some(pool) = scratch_pool().await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    let (app, key, body, dead) = recorded_unsent_name_buy(&pool, &chain, "dbclock").await;
+    chain
+        .taken_nonces
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    chain
+        .finalized_taken_nonces
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/buy", &key, &body).await;
+    assert_eq!(status, 504, "{reply}");
+    let from_db_clock: bool = sqlx::query_scalar(
+        "SELECT dead_seen_at BETWEEN timezone('UTC', now()) - interval '1 minute' \
+                                 AND timezone('UTC', now()) \
+         FROM shop.broker_purchases WHERE idempotency_key = $1",
+    )
+    .bind(&key)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(from_db_clock, "the first look stores the database's time");
+
+    age_dead_look(&pool, &key, 9, None).await;
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/buy", &key, &body).await;
+    assert_eq!(status, 504, "nine minutes is not enough: {reply}");
+    assert_eq!(recorded_purchase(&pool, &key).await.status, "sent");
+
+    age_dead_look(&pool, &key, 11, None).await;
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/buy", &key, &body).await;
+    assert_eq!(status, 409, "eleven minutes confirms it: {reply}");
+    assert_eq!(dead_seen(&pool, &key).await, (false, Some(vec![dead])));
+    delete_key(&pool, "broker_purchases", &key).await;
 }
 
 /// A NAME buy whose recorded transaction looks dead on this chain: its send

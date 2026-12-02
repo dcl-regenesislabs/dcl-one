@@ -6346,6 +6346,36 @@ hashes. Both indexes contain only pending and sent rows. The partial index adds 
 work when revocations enter or leave those states. See [the measured query
 plans](METRICS.md#credit-revocation-sweep).
 
+### Broker dead-transaction release
+
+`shop.broker_purchases` records each leg's signed transaction (`signed_tx`
+for the buy, `forward_signed_tx` for the forward) before it is broadcast
+(`shop/src/checkout/broker.rs`). Workload: the dead look and the releases
+below update one row by `idempotency_key`, on a resume or retry of a claim
+whose recorded leg can never mine; they add no index.
+
+Invariants:
+
+- `recorded_at` is set from the database clock with each record of a leg
+  (`record_buy`, `record_forward`, and the restore of a released buy that
+  mined after all) and cleared by a dead release.
+- A look that finds the recorded leg can never mine sets `dead_seen_at`
+  once, from the database clock; a look that finds it alive clears it. A
+  look at least ten minutes after the first by the same clock confirms it,
+  so replica clock skew cannot shorten the gap.
+- A confirmed dead leg is released only if it was recorded
+  (`COALESCE(recorded_at, created_at)`) at most seven days earlier: a key
+  re-armed long after its first claim still releases its newest
+  transaction. An older one is left for manual reconciliation.
+- Both releases (the buy back to `error`, the forward back to `bought`) are
+  fenced on the leg's hash and on the dead look still being ten minutes old
+  by the database clock, so a look that found the leg alive in between
+  releases nothing.
+- The takeover of a `pending` claim with no recorded transaction compares
+  `updated_at`, the claimant's own claim time, against the taking-over
+  replica's clock; the claimant's record is fenced on that exact value, so
+  it stays a replica-clock timestamp.
+
 ### Recorded escrow actions and NAME transfers
 
 `shop.escrow_actions` and `shop.name_transfers` record each transaction

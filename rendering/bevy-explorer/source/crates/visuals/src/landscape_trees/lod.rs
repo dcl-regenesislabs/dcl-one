@@ -136,7 +136,14 @@ pub(crate) fn impostor_transform(prototype: usize) -> Transform {
 /// The box a prototype's impostor draws on, under [`impostor_transform`]: a unit cube about the
 /// centre of the model's bounds.
 pub(crate) fn impostor_box(prototype: usize) -> Mesh {
-    Mesh::from(Cuboid::from_length(1.0)).translated_by(box_centre(prototype))
+    let mut mesh = Mesh::from(Cuboid::from_length(1.0)).translated_by(box_centre(prototype));
+    // The engine's bevy works out a mesh's bounds as its positions are inserted, not as they are
+    // moved in place: put them in again, or the box would be culled as if it stood about the
+    // instance's origin.
+    if let Some(positions) = mesh.remove_attribute(Mesh::ATTRIBUTE_POSITION) {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    }
+    mesh
 }
 
 /// Whether instances past their model's range draw their impostor; without, they are culled.

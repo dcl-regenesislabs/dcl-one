@@ -1178,7 +1178,16 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     await wait(o.latency)
 
     if (msg.kind === 'getConnectivity' || msg.kind === 'retryConnectivity') {
-      reply({ kind: 'connectivity', state: { connectionLost: false, probing: false, everConnected: playerSpawned, suppressed: !playerSpawned, rooms: [] } })
+      // ?mockconnectivity=session-ended: Session Ended. =not-connected: avatars (Pulse) and the realm
+      // room still not connected after their grace, in the Multiplayer status
+      const mock = new URLSearchParams(location.search).get('mockconnectivity')
+      reply({ kind: 'connectivity', state: {
+        connectionLost: false, probing: false, everConnected: playerSpawned, suppressed: !playerSpawned,
+        sessionEnded: mock === 'session-ended',
+        rooms: mock === 'not-connected'
+          ? [{ scope: 'pulse', state: 'not_connected', retryAt: null }, { scope: 'realm', state: 'not_connected', retryAt: null }]
+          : []
+      } })
       if (msg.kind === 'retryConnectivity') reply({ kind: 'connectivityRetry', requestId: msg.requestId })
       return
     }

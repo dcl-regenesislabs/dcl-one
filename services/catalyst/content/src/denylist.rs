@@ -8,9 +8,9 @@
 //! (in the edit's transaction's wake, [`add`]/[`remove`]) and by the
 //! `content-denylist-reload` job every [`RELOAD_INTERVAL`] (the freshness
 //! budget for an edit made outside this process, `psql` or a second node on
-//! the same database). The read routes consult the projection exactly as
-//! the old node consulted its set: `/contents/{hash}` answers 404 for a
-//! listed hash, the active-entity reads drop a listed entity id,
+//! the same database). Public metadata reads consult the projection;
+//! blob reads and redirects use the shared SQL authority. The active-entity
+//! reads drop a listed entity id,
 //! `/pointer-changes` drops its deltas. A local deploy is refused when its
 //! entity id, a content hash it declares or one of its pointers is listed
 //! ([`refusal`]). The old content server's denylist file is imported into
@@ -47,7 +47,7 @@ use crate::http::Outbound;
 use crate::jobs::{Jobs, PeriodicCfg};
 
 /// How long an edit made outside this process can take to reach the reads.
-pub const RELOAD_INTERVAL: Duration = Duration::from_secs(60);
+pub const RELOAD_INTERVAL: Duration = Duration::from_secs(5);
 
 /// The load's bound, and a remote list's. The list is curated by hand
 /// (expected hundreds of rows); a table or remote list past this is a
@@ -618,6 +618,7 @@ impl ContentState {
 
     /// Replaces the operator half of the projection with the table.
     pub async fn load_denylist(&self) -> sqlx::Result<usize> {
+        let _reload = self.denylist.operator_reload.lock().await;
         let ids = load(&self.pool).await?;
         let n = ids.len();
         self.denylist.set_operator(ids);
@@ -630,9 +631,7 @@ impl ContentState {
         let state = self.clone();
         jobs.spawn_periodic(
             "content-denylist-reload",
-            PeriodicCfg::every(RELOAD_INTERVAL)
-                .after_first_interval()
-                .with_error_backoff(Duration::from_secs(600)),
+            PeriodicCfg::every(RELOAD_INTERVAL).after_first_interval(),
             move |ctx| {
                 let state = state.clone();
                 async move {

@@ -27,9 +27,6 @@ use sqlx::{FromRow, PgPool, Postgres, QueryBuilder, Row};
 use uuid::Uuid;
 
 use super::dto::{Image, Metadata};
-use crate::shared::cache::{TtlCache, cache_get, cache_put, cache_remove};
-
-const SERVABLE_TTL: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
 tokio::task_local! {
@@ -235,7 +232,6 @@ pub struct ImagePage {
 pub struct Database {
     pool: PgPool,
     api_url: String,
-    servable: std::sync::Arc<TtlCache<bool>>,
     world_places: Cache<String, Vec<String>>,
 }
 
@@ -262,7 +258,6 @@ impl Database {
         Self {
             pool,
             api_url: api_url.into(),
-            servable: Default::default(),
             world_places: Cache::builder()
                 .max_capacity(places_cache_max_size)
                 .time_to_live(Duration::from_secs(places_cache_ttl_seconds))
@@ -551,8 +546,7 @@ impl Database {
              RETURNING w.hash",
         ).bind(&hashes).fetch_all(&mut *tx).await?;
         tx.commit().await?;
-        self.forget_servable(&image_hash);
-        self.forget_servable(&thumbnail_hash);
+
         Ok(BlobVerdict {
             withheld: Vec::new(),
             released,
@@ -682,10 +676,6 @@ impl Database {
             Vec::new()
         };
         tx.commit().await?;
-        if deleted {
-            self.forget_servable(&image_hash);
-            self.forget_servable(&thumbnail_hash);
-        }
         Ok(Some(DeletedImage {
             user_address,
             image_hash,
@@ -699,12 +689,8 @@ impl Database {
     /// A hash is served only while a non-rejected row names it as image or
     /// thumbnail. Deviation from the old service, which served a hash no row
     /// referenced: over the shared store that rule would expose any content
-    /// file. Memoised for `SERVABLE_TTL`; review and delete writes drop the
-    /// entry.
+    /// file. The read observes committed review and deletion state on every replica.
     pub async fn hash_is_servable(&self, hash: &str) -> Result<bool, sqlx::Error> {
-        if let Some(servable) = cache_get(&self.servable, hash) {
-            return Ok(servable);
-        }
         let servable = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM camera_reel.images \
                             WHERE (image_hash = $1 OR thumbnail_hash = $1) AND review_status <> 'rejected')",
@@ -712,7 +698,6 @@ impl Database {
         .bind(hash)
         .fetch_one(&self.pool)
         .await?;
-        cache_put(&self.servable, hash.to_string(), servable, SERVABLE_TTL);
         Ok(servable)
     }
 
@@ -755,10 +740,6 @@ impl Database {
             hash: name.to_string(),
             content_type: None,
         }))
-    }
-
-    fn forget_servable(&self, hash: &str) {
-        cache_remove(&self.servable, hash);
     }
 
     /// `None`: no such image. `Some(false)`: not the owner's, unchanged.
@@ -837,16 +818,29 @@ impl Database {
             }
         };
         tx.commit().await?;
-        self.forget_servable(&image_hash);
-        self.forget_servable(&thumbnail_hash);
+
         Ok(Some(verdict))
     }
 
-    /// Every withheld hash, for the boot load of the shared denylist: the
-    /// whole relation, sized by moderation and deletes, read once per
-    /// process.
+    pub(crate) async fn withheld_revision(&self) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar("SELECT COALESCE((SELECT revision FROM camera_reel.withheld_revision WHERE singleton), 0)")
+            .fetch_one(&self.pool).await
+    }
+
+    /// The retained overlay, loaded only at startup or after a revision change.
     pub async fn withheld_hashes(&self) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar::<_, String>("SELECT hash FROM camera_reel.withheld_blobs ORDER BY hash")
+            .fetch_all(&self.pool)
+            .await
+    }
+
+    /// Current verdict for the hashes touched by one committed local mutation.
+    pub(crate) async fn withheld_among(
+        &self,
+        hashes: &[String],
+    ) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT hash FROM camera_reel.withheld_blobs WHERE hash=ANY($1)")
+            .bind(hashes)
             .fetch_all(&self.pool)
             .await
     }

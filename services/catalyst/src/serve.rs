@@ -209,6 +209,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             })?,
     );
 
+    storage.denylist().bind_authority(pool.clone());
+
     // ONE SyncStatus: the orchestrator writes it, /about and /status read it.
     let sync_status = Arc::new(content::SyncStatus::default());
     let content = Arc::new(content::ContentState::with_sync(
@@ -900,6 +902,20 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         .load_withheld()
         .await
         .context("loading camera_reel.withheld_blobs")?;
+    let camera_projection = camera_reel.clone();
+    jobs.spawn_periodic(
+        "camera-withheld-reload",
+        jobs::PeriodicCfg::every(Duration::from_secs(5)).after_first_interval(),
+        move |_ctx| {
+            let state = camera_projection.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), state.load_withheld())
+                    .await
+                    .context("camera moderation reload timed out")??;
+                Ok(())
+            }
+        },
+    );
     camera_reel.spawn_ranking_job(&jobs);
     builder.spawn_jobs(&jobs);
     camera_reel::events::spawn_retention_job(&camera_reel, &jobs);
@@ -1220,6 +1236,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         outfits.eip1654.clone(),
     ));
     subscriptions.spawn_jobs(&jobs);
+    stage5_ops.credits.credits.spawn_packs_reload(&jobs);
     stage5_ops.credits.start_receipts(
         shop::credits::receipts::Sender {
             mailer: Arc::new(adapters::ShopMailer(social.notifications.email.clone())),
@@ -1273,10 +1290,6 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             .gatekeeper
             .set_platform_moderator_flags(social.communities.flags.clone());
     }
-    social
-        .communities
-        .referral
-        .set_denylist(explorer_api.denylist.clone());
     communities::ranking::spawn_jobs(&social.communities, &jobs);
     communities::compliance::spawn_job(&social.communities, &jobs);
     // A permission, access-setting or block edit reaches the running rooms

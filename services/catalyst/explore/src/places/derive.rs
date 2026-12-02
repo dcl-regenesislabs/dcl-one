@@ -566,7 +566,7 @@ async fn scene_file(
     hash: &str,
 ) -> Result<Option<Value>> {
     const MAX_SCENE_JSON_BYTES: u64 = 2 * 1024 * 1024;
-    if storage.withholds(entity) {
+    if storage.denylist().contains_authoritative(entity).await? {
         return Ok(None);
     }
     let Some(mut file) = storage.open(hash).await? else {

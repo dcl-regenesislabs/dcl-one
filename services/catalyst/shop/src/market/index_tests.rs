@@ -170,6 +170,10 @@ struct FakeChain {
     chain_id: std::sync::atomic::AtomicU64,
     /// Refuse every header read by number (a backend that does not answer).
     fail_headers: std::sync::atomic::AtomicBool,
+    missing_headers: Mutex<Vec<u64>>,
+    unavailable_http_header: Mutex<Option<u64>>,
+    header_envelope: Mutex<Option<(u64, StatusCode, u64, Value)>>,
+    first_header_hash: Mutex<HashMap<u64, String>>,
     /// Refuse every `eth_getLogs` whose first topics include all of these
     /// (a union of two projections' topics), when there are any.
     refuse_topics: Mutex<Vec<String>>,
@@ -263,6 +267,10 @@ impl FakeChain {
             calls: Mutex::new(Vec::new()),
             chain_id: std::sync::atomic::AtomicU64::new(137),
             fail_headers: std::sync::atomic::AtomicBool::new(false),
+            missing_headers: Mutex::new(Vec::new()),
+            unavailable_http_header: Mutex::new(None),
+            header_envelope: Mutex::new(None),
+            first_header_hash: Mutex::new(HashMap::new()),
             refuse_topics: Mutex::new(Vec::new()),
             refused: AtomicUsize::new(0),
             refuse_from: Mutex::new(None),
@@ -361,6 +369,27 @@ async fn rpc(
         }))).into_response(),
         200 => return axum::response::Html("<html>gateway response</html>").into_response(),
         _ => {}
+    }
+    if let Some((height, status, id, result)) = chain.header_envelope.lock().clone()
+        && body["method"] == "eth_getBlockByNumber"
+        && body["params"][0] == format!("0x{height:x}")
+    {
+        return (
+            status,
+            axum::Json(json!({"jsonrpc":"2.0","id":id,"result":result})),
+        )
+            .into_response();
+    }
+    if let Some(height) = *chain.unavailable_http_header.lock() {
+        let fails = |v: &Value| {
+            v["method"] == "eth_getBlockByNumber" && v["params"][0] == format!("0x{height:x}")
+        };
+        if body
+            .as_array()
+            .map_or_else(|| fails(&body), |calls| calls.iter().any(fails))
+        {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
     }
     if headers.contains_key("x-api-key") {
         chain.api_keys.fetch_add(1, Ordering::SeqCst);
@@ -537,6 +566,9 @@ fn answer(chain: &FakeChain, body: &Value) -> Value {
                 }
                 hex_u64(&body["params"][0])
             };
+            if chain.missing_headers.lock().contains(&n) {
+                return reply(Value::Null);
+            }
             let parent = chain
                 .by_number_parents
                 .lock()
@@ -544,7 +576,7 @@ fn answer(chain: &FakeChain, body: &Value) -> Value {
                 .cloned()
                 .unwrap_or_else(|| chain.hash_of(n.saturating_sub(1)));
             let answered = reply(
-                json!({ "number": format!("0x{n:x}"), "hash": chain.hash_of(n), "parentHash": parent, "timestamp": format!("0x{:x}", time_of(n)) }),
+                json!({ "number": format!("0x{n:x}"), "hash": chain.first_header_hash.lock().remove(&n).unwrap_or_else(||chain.hash_of(n)), "parentHash": parent, "timestamp": format!("0x{:x}", time_of(n)) }),
             );
             let mut gating = chain.gate_after.lock();
             if let Some(g) = gating.as_mut()
@@ -1308,7 +1340,7 @@ async fn a_v3_cancellation_names_the_digest_the_fold_recomputes_from_the_stored_
         1_000_000_000,
         10,
     );
-    let url = serve(chain).await;
+    let url = serve(chain.clone()).await;
     let st = state_over(
         db.pool.clone(),
         &url,
@@ -1344,12 +1376,31 @@ async fn a_v3_cancellation_names_the_digest_the_fold_recomputes_from_the_stored_
         .execute(&db.pool)
         .await
         .unwrap();
+    super::sale_fold::test_support::publish(&db.pool, ChainNet::Matic, head as i64).await;
+    let base_epoch: uuid::Uuid = sqlx::query_scalar(
+        "SELECT sale_input_epoch FROM shop.chain_cursor WHERE indexer='trade_events'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     sqlx::query("UPDATE shop.chain_cursor SET rebuild_requested_at = timezone('UTC', now()), folded_block = NULL, folded_at = NULL, owner_generation = owner_generation + 1 WHERE indexer = 'trade_events' AND network = 'matic'")
         .execute(&db.pool)
         .await
         .unwrap();
     let rebuilt = pass(&st, &url, &TradeEventsIndex::mainnet(ChainNet::Matic)).await;
     assert!(rebuilt.rebuilt, "{rebuilt:?}");
+    let proof:(uuid::Uuid,bool,i64,String)=sqlx::query_as("SELECT p.base_epoch,p.end_epoch=c.sale_input_epoch,
+        p.through_block,p.through_hash FROM shop.sale_input_change p JOIN shop.chain_cursor c USING(indexer,network)
+        WHERE p.indexer='trade_events' AND p.network='matic'").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(
+        proof,
+        (
+            base_epoch,
+            true,
+            start as i64 - 1,
+            format!("0x{:064x}", start - 1)
+        )
+    );
     let mut last = PassOutcome::default();
     for _ in 0..10 {
         last = pass(&st, &url, &TradeEventsIndex::mainnet(ChainNet::Matic)).await;
@@ -1370,6 +1421,63 @@ async fn a_v3_cancellation_names_the_digest_the_fold_recomputes_from_the_stored_
         (Some(digest.clone()), "cancelled".to_string()),
         "the rebuild matches a clean walk"
     );
+    // A provider with no pre-deployment header still permits the reset.
+    chain.missing_headers.lock().push(start - 1);
+    for published in [true, false] {
+        if !published {
+            sqlx::query("DELETE FROM shop.sale_publication")
+                .execute(&db.pool)
+                .await
+                .unwrap();
+        }
+        sqlx::query("DELETE FROM shop.sale_input_change")
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE shop.chain_cursor SET rebuild_requested_at=timezone('UTC',now()),
+            folded_block=NULL, folded_at=NULL, owner_generation=owner_generation+1
+            WHERE network='matic' AND indexer='trade_events'",
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        if published {
+            *chain.unavailable_http_header.lock() = Some(start - 1);
+            assert!(
+                try_pass(&st, &url, &TradeEventsIndex::mainnet(ChainNet::Matic))
+                    .await
+                    .is_err()
+            );
+            assert!(
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT rebuild_requested_at IS NOT NULL FROM shop.chain_cursor
+                WHERE indexer='trade_events' AND network='matic'"
+                )
+                .fetch_one(&db.pool)
+                .await
+                .unwrap()
+            );
+            *chain.unavailable_http_header.lock() = None;
+        }
+        chain.calls.lock().clear();
+        let result = pass(&st, &url, &TradeEventsIndex::mainnet(ChainNet::Matic)).await;
+        assert!(result.rebuilt, "{result:?}");
+        assert_eq!(
+            chain
+                .calls
+                .lock()
+                .contains(&format!("header {}", start - 1)),
+            published
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM shop.sale_input_change")
+                .fetch_one(&db.pool)
+                .await
+                .unwrap(),
+            0
+        );
+    }
     db.drop().await;
 }
 
@@ -15752,6 +15860,7 @@ mod compare_sources_tests {
 }
 
 mod sale_accounting;
+mod sale_refold;
 
 mod cancelled_trades;
 mod historical_routes;

@@ -20,7 +20,7 @@ runs:
         path: ${{ runner.temp }}/${{ inputs.package }}
         key: ${{ inputs.package }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock', 'infra/packages/tools.nix', 'apps/bevy-explorer/install-tools.sh', '.github/actions/bevy-explorer-tools/action.yml') }}
     - if: steps.tools.outputs.cache-hit != 'true'
-      uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      uses: ./.github/actions/install-nix
     - run: bash "$GITHUB_WORKSPACE/apps/bevy-explorer/install-tools.sh" "$RUNNER_TEMP/${{ inputs.package }}" "${{ inputs.package }}"
       shell: bash
     - if: steps.tools.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'

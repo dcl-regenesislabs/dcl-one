@@ -47,6 +47,10 @@
   height: 100%;
   object-fit: cover;
 }
+/* A type's default picture, shown whole as unity fits it. */
+.fit {
+  object-fit: contain;
+}
 .dot {
   width: 10px;
   height: 10px;

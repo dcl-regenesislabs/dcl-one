@@ -49,7 +49,7 @@ pub mod gc;
 pub mod upload_spool;
 
 use content::set_times_to_now;
-pub use content::{FileInfo, OpenedContent, Storage, store_file_copy_fallbacks};
+pub use content::{CheckedContent, FileInfo, OpenedContent, Storage, store_file_copy_fallbacks};
 pub use denylist::Denylist;
 pub use file_ids::FileIds;
 
@@ -61,6 +61,9 @@ use tracing::warn;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
+    #[error("blob authority read failed: {0}")]
+    Authority(#[from] sqlx::Error),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 

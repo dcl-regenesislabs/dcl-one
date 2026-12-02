@@ -32,6 +32,13 @@ describe('a gift notification', () => {
     expect(summarize(gift())).toMatchObject({ title: 'Gift received', body: "0x1234…5678 sent you something! It's on its way to your Backpack." })
   })
 
+  it('shows the gift picture unity shows, whole, since it names none of its own', () => {
+    const { image, fitImage } = summarize(gift())
+    expect(image).toMatch(/gift-thumbnail/)
+    expect(fitImage).toBe(true)
+    expect(summarize({ ...gift(), type: 'tip_received' }).image).toBeUndefined()
+  })
+
   it('carries the sender and the token uri; other types and senders that are not addresses carry nothing', () => {
     expect(giftOf(gift())).toEqual({ senderAddress: SENDER, tokenUri: URI })
     expect(giftOf(gift({ senderAddress: 'nope' }))).toBeNull()

@@ -64,26 +64,53 @@ pub fn detect_image_format(buf: &[u8]) -> Option<&'static str> {
 }
 
 /// Keeps a scene's navmapThumbnail hash only when its stored bytes are one of the image
-/// formats the settings endpoint accepts, so a deploy cannot promote a non-image file
-/// into world settings. An unreadable or unsupported file is treated as no thumbnail,
-/// never as a deployment failure. Reads the signature window only.
-pub async fn storable_thumbnail_hash(storage: &Storage, hash: &str) -> Option<String> {
-    let signature = match storage
-        .read_range(hash, 0, THUMBNAIL_SIGNATURE_BYTES as u64 - 1)
-        .await
-    {
+/// formats the settings endpoint accepts. Missing, unreadable and unsupported files
+/// contribute no thumbnail; a failed moderation authority read remains an error.
+/// Reads the signature window only.
+pub async fn storable_thumbnail_hash(
+    storage: &Storage,
+    hash: &str,
+) -> sqlx::Result<Option<String>> {
+    thumbnail_from_signature(
+        hash,
+        storage
+            .read_range(hash, 0, THUMBNAIL_SIGNATURE_BYTES as u64 - 1)
+            .await,
+    )
+}
+
+/// Deployment already owns this session, including before its publication transaction.
+pub async fn storable_thumbnail_hash_on(
+    conn: &mut sqlx::PgConnection,
+    storage: &Storage,
+    hash: &str,
+) -> sqlx::Result<Option<String>> {
+    thumbnail_from_signature(
+        hash,
+        storage
+            .read_range_on(conn, hash, 0, THUMBNAIL_SIGNATURE_BYTES as u64 - 1)
+            .await,
+    )
+}
+
+fn thumbnail_from_signature(
+    hash: &str,
+    result: Result<Option<bytes::Bytes>, catalyst_storage::StorageError>,
+) -> sqlx::Result<Option<String>> {
+    let signature = match result {
         Ok(Some(bytes)) => bytes,
-        Ok(None) => return None,
+        Ok(None) => return Ok(None),
+        Err(catalyst_storage::StorageError::Authority(error)) => return Err(error),
         Err(e) => {
             tracing::warn!(hash = %hash, error = %e, "could not verify the scene thumbnail; storing the world without it");
-            return None;
+            return Ok(None);
         }
     };
     if detect_image_format(&signature).is_some() {
-        Some(hash.to_string())
+        Ok(Some(hash.to_string()))
     } else {
         tracing::info!(hash = %hash, "ignoring scene thumbnail that is not a supported image");
-        None
+        Ok(None)
     }
 }
 
@@ -165,12 +192,26 @@ mod tests {
         let missing = crate::auth::hash_bytes_v1(b"missing");
 
         assert_eq!(
-            storable_thumbnail_hash(&storage, &image).await.as_deref(),
+            storable_thumbnail_hash(&storage, &image)
+                .await
+                .unwrap()
+                .as_deref(),
             Some(image.as_str())
         );
-        assert_eq!(storable_thumbnail_hash(&storage, &not_image).await, None);
-        assert_eq!(storable_thumbnail_hash(&storage, &missing).await, None);
-        assert_eq!(storable_thumbnail_hash(&storage, "not a hash").await, None);
+        assert_eq!(
+            storable_thumbnail_hash(&storage, &not_image).await.unwrap(),
+            None
+        );
+        assert_eq!(
+            storable_thumbnail_hash(&storage, &missing).await.unwrap(),
+            None
+        );
+        assert_eq!(
+            storable_thumbnail_hash(&storage, "not a hash")
+                .await
+                .unwrap(),
+            None
+        );
 
         tokio::fs::remove_dir_all(&dir).await.ok();
     }

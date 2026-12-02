@@ -37,7 +37,6 @@ flate2.workspace = true
 uuid.workspace = true
 tokio-util.workspace = true
 dashmap.workspace = true
-hashlink.workspace = true
 parking_lot.workspace = true
 hex.workspace = true
 sha2.workspace = true

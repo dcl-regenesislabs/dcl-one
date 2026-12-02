@@ -34,13 +34,20 @@ pub fn validate(doc: &Value) -> anyhow::Result<()> {
 /// stored) rather than a bundled or empty placeholder, swapped together.
 pub struct Snapshot {
     held: RwLock<(Arc<Value>, bool)>,
+    reload: tokio::sync::Mutex<()>,
 }
 
 impl Snapshot {
+    /// Serialize each database read through its installation, including manual reloads.
+    pub async fn lock_reload(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.reload.lock().await
+    }
+
     /// An application without a bundled document starts with every flag off.
     /// Explorer's bundled defaults must never enable another application's flags.
     pub fn empty() -> Self {
         Self {
+            reload: tokio::sync::Mutex::new(()),
             held: RwLock::new((Arc::new(json!({"flags": {}, "variants": {}})), false)),
         }
     }
@@ -48,6 +55,7 @@ impl Snapshot {
     /// A snapshot holding `doc`; `sourced` says whether it came from the flags service.
     pub fn from_document(doc: Value, sourced: bool) -> Self {
         Self {
+            reload: tokio::sync::Mutex::new(()),
             held: RwLock::new((Arc::new(doc), sourced)),
         }
     }

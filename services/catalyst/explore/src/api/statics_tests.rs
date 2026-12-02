@@ -707,6 +707,17 @@ async fn world_manifest_is_mirrored_verbatim_revalidated_and_never_replaced_by_a
     let (status, _, body) = call(&router(restarted), "/world-manifest.json", &[]).await;
     assert_eq!((status, body.as_ref()), (StatusCode::OK, good.as_slice()));
 
+    // A lost persisted blob leaves startup available for an unconditional repair.
+    let cid = crate::auth::hash::hash_bytes_v1(&good);
+    let path = node.content.storage.file_path(&cid).await.unwrap().unwrap();
+    tokio::fs::remove_file(path).await.unwrap();
+    let restarted = node_at(settings_at(addr), db.pool.clone(), &dir.0).await;
+    assert!(restarted.world_manifest.snapshot().is_none());
+    *stub.world.lock() = Some((good.clone(), "\"v1\"".into()));
+    world_manifest::run_pass(&restarted, &ctx).await.unwrap();
+    let (status, _, body) = call(&router(restarted), "/world-manifest.json", &[]).await;
+    assert_eq!((status, body.as_ref()), (StatusCode::OK, good.as_slice()));
+
     jobs.shutdown(Duration::from_secs(1)).await;
     db.teardown().await;
 }

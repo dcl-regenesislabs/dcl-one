@@ -110,11 +110,7 @@ async fn denylist_edit(
         .detail(detail);
     audit::record(&mut *tx, &entry).await?;
     tx.commit().await?;
-    if add {
-        state.content.denylist.operator_insert(id);
-    } else {
-        state.content.denylist.operator_remove(id);
-    }
+    state.content.load_denylist().await?;
     Ok(changed)
 }
 

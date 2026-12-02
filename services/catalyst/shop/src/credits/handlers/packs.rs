@@ -45,7 +45,7 @@ impl From<PackRow> for PackOut {
 }
 
 pub async fn list_packs(State(state): State<SharedState>) -> Result<Json<Vec<PackOut>>, ApiError> {
-    let rows = state.credits.list_active_packs().await?;
+    let rows = state.credits.list_active_packs_display().await?;
     Ok(Json(rows.into_iter().map(PackOut::from).collect()))
 }
 
@@ -92,7 +92,7 @@ fn unity_pack(p: &PackRow) -> Option<UnityCreditPack> {
 pub async fn unity_list_packs(
     State(state): State<SharedState>,
 ) -> Result<Json<UnityCreditPacksResponse>, ApiError> {
-    let rows = state.credits.list_active_packs().await?;
+    let rows = state.credits.list_active_packs_display().await?;
     Ok(Json(UnityCreditPacksResponse {
         packs: rows.iter().filter_map(unity_pack).collect(),
     }))

@@ -301,19 +301,13 @@ impl ItemsComponent {
         if !self.uploaded_content_exists(hash).await? {
             return Ok(None);
         }
-        self.blobs
-            .retrieve(hash)
-            .await
-            .map_err(|e| ApiError::internal(e.to_string()))
+        self.blobs.retrieve(hash).await.map_err(ApiError::from)
     }
 
     /// The file [`crate::access::read_file`] granted, opened once for its whole
     /// answer; `None` when the store holds no bytes for it.
     pub async fn open_file(&self, read: &FileRead) -> Result<Option<OpenedContent>, ApiError> {
-        self.blobs
-            .open(read.hash())
-            .await
-            .map_err(|e| ApiError::internal(e.to_string()))
+        self.blobs.open(read.hash()).await.map_err(ApiError::from)
     }
 }
 

@@ -145,7 +145,7 @@ pub async fn deploy_scene_with_on(
     } = deployment;
     let mut s = scene_settings_from_entity(entity);
     if let Some(hash) = s.thumbnail_hash.take() {
-        s.thumbnail_hash = storable_thumbnail_hash(storage, &hash).await;
+        s.thumbnail_hash = storable_thumbnail_hash_on(conn, storage, &hash).await?;
     }
     let parcels = parcels.canonical();
 

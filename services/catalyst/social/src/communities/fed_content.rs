@@ -37,10 +37,14 @@ pub(super) async fn uploaded_body(
     )
     .bind(hash)
     .bind(uploader)
-    .fetch_optional(conn)
+    .fetch_optional(&mut *conn)
     .await?;
     Ok(match cid {
-        Some(cid) => state.storage.retrieve(&cid).await.ok().flatten(),
+        Some(cid) => match state.storage.retrieve_on(conn, &cid).await {
+            Ok(body) => body,
+            Err(crate::storage::StorageError::Authority(error)) => return Err(error),
+            Err(_) => None,
+        },
         None => None,
     })
 }

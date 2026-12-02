@@ -1786,6 +1786,9 @@ async fn host_admission_rejects_revision_changed_during_policy_read() {
     h.state.load(&SceneKey::World(world.clone())).await.unwrap();
     let scene = h.state.scenes.get(world.key()).unwrap();
     let address = Address::parse(&Wallet::from_hex(VISITOR_KEY).unwrap().address()).unwrap();
+    // Both policies permit this address; only the mixed revision must refuse.
+    sqlx::query("INSERT INTO worlds.world_permissions(world_name,permission,address) VALUES($1,'access',$2)")
+        .bind(world.key()).bind(&address).execute(&pool).await.unwrap();
     let mut barrier = pool.begin().await.unwrap();
     sqlx::query("LOCK TABLE worlds.worlds IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *barrier)
@@ -1812,7 +1815,7 @@ async fn host_admission_rejects_revision_changed_during_policy_read() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }).await.expect("the actual policy SELECT reached the revision race barrier");
-    sqlx::query("UPDATE worlds.worlds SET access_nft='urn:test:revision' WHERE name=$1")
+    sqlx::query("UPDATE worlds.worlds SET access_type='allow-list' WHERE name=$1")
         .bind(world.key())
         .execute(&mut *barrier)
         .await

@@ -16,7 +16,7 @@ const outsidePresses = new WeakSet<Event>();
 // A modal top layer stops Escape also when it does not close on it: the page behind it does not get the key.
 // An Escape that ends a text composition (an input method for Chinese, Japanese or Korean) is for the field.
 function onKeyDown(event: KeyboardEvent) {
-  if (event.key !== "Escape" || event.isComposing) return;
+  if (event.key !== 'Escape' || event.isComposing) return;
   const top = layers[layers.length - 1];
   const onEscape = top?.onEscape;
   if (!onEscape && !top?.modal) return;
@@ -49,16 +49,16 @@ export function isTopLayer(layer: OverlayLayer): boolean {
 /** Adds a layer on top of the open ones. Returns the function that removes it. */
 export function pushLayer(layer: OverlayLayer): () => void {
   if (layers.length === 0) {
-    document.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('pointerdown', onPointerDown, true);
   }
   layers.push(layer);
   return () => {
     const index = layers.indexOf(layer);
     if (index >= 0) layers.splice(index, 1);
     if (layers.length === 0) {
-      document.removeEventListener("keydown", onKeyDown, true);
-      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('pointerdown', onPointerDown, true);
     }
   };
 }

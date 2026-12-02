@@ -77,7 +77,11 @@ export function linearScale(d0: number, d1: number, r0: number, r1: number): Sca
   };
 }
 
-type Unit = { floor: (date: Date) => void; offset: (date: Date, step: number) => void; field?: (date: Date) => number };
+type Unit = {
+  floor: (date: Date) => void;
+  offset: (date: Date, step: number) => void;
+  field?: (date: Date) => number;
+};
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -98,7 +102,12 @@ const minute: Unit = {
 };
 const hour: Unit = {
   floor: date =>
-    date.setTime(date.getTime() - date.getMilliseconds() - date.getSeconds() * SECOND - date.getMinutes() * MINUTE),
+    date.setTime(
+      date.getTime() -
+        date.getMilliseconds() -
+        date.getSeconds() * SECOND -
+        date.getMinutes() * MINUTE,
+    ),
   offset: (date, step) => date.setTime(date.getTime() + step * HOUR),
   field: date => date.getHours(),
 };
@@ -197,10 +206,10 @@ const round3 = (value: number) => Math.round(value * 1000) / 1000;
 
 /** Straight segments through the points. A missing point (`null`) breaks the line; a lone point is a closed dot. */
 export function linePath(points: Array<[number, number] | null>): string {
-  let path = "";
+  let path = '';
   let run = 0;
   const close = () => {
-    if (run === 1) path += "Z";
+    if (run === 1) path += 'Z';
     run = 0;
   };
   for (const point of points) {
@@ -208,7 +217,7 @@ export function linePath(points: Array<[number, number] | null>): string {
       close();
       continue;
     }
-    path += (run === 0 ? "M" : "L") + round3(point[0]) + "," + round3(point[1]);
+    path += (run === 0 ? 'M' : 'L') + round3(point[0]) + ',' + round3(point[1]);
     ++run;
   }
   close();

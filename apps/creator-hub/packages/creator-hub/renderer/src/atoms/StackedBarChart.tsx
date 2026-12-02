@@ -1,4 +1,4 @@
-import { useId, useState, type PointerEvent, type ReactNode } from "react";
+import { useId, useState, type PointerEvent, type ReactNode } from 'react';
 
 import {
   ChartDataTable,
@@ -14,9 +14,9 @@ import {
   useChartWidth,
   type ChartMargin,
   type ChartPointer,
-} from "./ChartFrame";
-import { bandScale, defaultTickCount, linearScale, linearTicks, niceLinear } from "./chartScale";
-import styles from "./chart.module.css";
+} from './ChartFrame';
+import { bandScale, defaultTickCount, linearScale, linearTicks, niceLinear } from './chartScale';
+import styles from './chart.module.css';
 
 export type StackedBarSeries = {
   id: string;
@@ -30,7 +30,7 @@ export type StackedBarHover = { index: number; date: number; series: StackedBarS
 
 export type StackedBarChartProps = {
   /** Names the chart. The same text is the caption of the data table. */
-  "aria-label": string;
+  'aria-label': string;
   /** Epoch milliseconds, one for each bar. */
   dates: number[];
   /** Stacked in this order, the first at the bottom. */
@@ -62,7 +62,14 @@ const defaultFormatY = (value: number) => String(value);
 const round3 = (value: number) => Math.round(value * 1000) / 1000;
 
 /** A rectangle with round corners at the top (or at the bottom for a stack under zero). */
-function stackOutline(x: number, top: number, width: number, height: number, radius: number, down: boolean) {
+function stackOutline(
+  x: number,
+  top: number,
+  width: number,
+  height: number,
+  radius: number,
+  down: boolean,
+) {
   const r = Math.max(0, Math.min(radius, height, width / 2));
   const bottom = top + height;
   const right = x + width;
@@ -78,7 +85,7 @@ function stackOutline(x: number, top: number, width: number, height: number, rad
  * that lists every series, so the pointer does not have to hit a segment.
  */
 export default function StackedBarChart({
-  "aria-label": ariaLabel,
+  'aria-label': ariaLabel,
   dates,
   series,
   height = DEFAULT_CHART_HEIGHT,
@@ -95,7 +102,7 @@ export default function StackedBarChart({
   className,
   tooltipClassName,
 }: StackedBarChartProps) {
-  const id = "chart-" + useId().replace(/:/g, "");
+  const id = 'chart-' + useId().replace(/:/g, '');
   const [ref, width] = useChartWidth(fixedWidth);
   const [hovered, setHover] = useState<{ index: number; pointer: ChartPointer } | null>(null);
   const hoverDate = hovered ? dates[hovered.index] : undefined;
@@ -133,7 +140,15 @@ export default function StackedBarChart({
     const px = event.clientX - box.left;
     const py = event.clientY - box.top;
     const index = Math.floor((px - area.left) / band.step);
-    if (!ready || px < area.left || px > right || py < area.top || py > bottom || index < 0 || index >= dates.length) {
+    if (
+      !ready ||
+      px < area.left ||
+      px > right ||
+      py < area.top ||
+      py > bottom ||
+      index < 0 ||
+      index >= dates.length
+    ) {
       setHover(null);
       return;
     }
@@ -142,7 +157,7 @@ export default function StackedBarChart({
 
   const cell = (entry: StackedBarSeries, index: number) => {
     const value = entry.data[index] ?? null;
-    return value === null ? "-" : formatY(value);
+    return value === null ? '-' : formatY(value);
   };
 
   const tooltip =
@@ -162,28 +177,47 @@ export default function StackedBarChart({
     ));
 
   return (
-    <div ref={ref} className={cx(styles.root, className)} style={{ height }}>
+    <div
+      ref={ref}
+      className={cx(styles.root, className)}
+      style={{ height }}
+    >
       <svg
         role="img"
         aria-label={ariaLabel}
         className={styles.svg}
         width={width}
         height={height}
-        viewBox={"0 0 " + width + " " + height}
+        viewBox={'0 0 ' + width + ' ' + height}
         onPointerMove={onPointerMove}
         onPointerDown={onPointerMove}
         onPointerLeave={() => setHover(null)}
       >
         {ready && (
           <>
-            <ChartGrid area={area} ys={yTickValues.map(y)} />
-            <g clipPath={"url(#" + id + "-plot)"}>
+            <ChartGrid
+              area={area}
+              ys={yTickValues.map(y)}
+            />
+            <g clipPath={'url(#' + id + '-plot)'}>
               {stacks.map((stack, index) => {
                 const top = y(stack.up);
                 const low = y(stack.down);
                 return (
-                  <clipPath key={index} id={id + "-stack-" + index}>
-                    <path d={stackOutline(band.start(index), top, band.bandwidth, low - top, radius, stack.up === 0 && stack.down < 0)} />
+                  <clipPath
+                    key={index}
+                    id={id + '-stack-' + index}
+                  >
+                    <path
+                      d={stackOutline(
+                        band.start(index),
+                        top,
+                        band.bandwidth,
+                        low - top,
+                        radius,
+                        stack.up === 0 && stack.down < 0,
+                      )}
+                    />
                   </clipPath>
                 );
               })}
@@ -193,7 +227,10 @@ export default function StackedBarChart({
                   if (!segment) return null;
                   const top = Math.min(y(segment.from), y(segment.to));
                   return (
-                    <g key={entry.id + "-" + index} clipPath={"url(#" + id + "-stack-" + index + ")"}>
+                    <g
+                      key={entry.id + '-' + index}
+                      clipPath={'url(#' + id + '-stack-' + index + ')'}
+                    >
                       <rect
                         className={styles.bar}
                         data-series={entry.id}
@@ -208,26 +245,63 @@ export default function StackedBarChart({
                 }),
               )}
               {hover && (
-                <rect className={styles.band} x={slotStart(hover.index)} y={area.top} width={band.step} height={area.height} />
+                <rect
+                  className={styles.band}
+                  x={slotStart(hover.index)}
+                  y={area.top}
+                  width={band.step}
+                  height={area.height}
+                />
               )}
             </g>
-            <g transform={"translate(0, " + bottom + ")"}>
-              <line className={styles.axisLine} x1={area.left} x2={right} />
+            <g transform={'translate(0, ' + bottom + ')'}>
+              <line
+                className={styles.axisLine}
+                x1={area.left}
+                x2={right}
+              />
               {dates.map((date, index) =>
                 !xTickFilter || xTickFilter(date, index) ? (
-                  <XTick key={date} at={slotStart(index)} label={formatX(date)} offset={9} tick={6} labelShift={band.step / 2} />
+                  <XTick
+                    key={date}
+                    at={slotStart(index)}
+                    label={formatX(date)}
+                    offset={9}
+                    tick={6}
+                    labelShift={band.step / 2}
+                  />
                 ) : null,
               )}
-              <XTick at={right} offset={9} tick={6} />
+              <XTick
+                at={right}
+                offset={9}
+                tick={6}
+              />
             </g>
-            <g transform={"translate(" + area.left + ", 0)"}>
-              <line className={styles.axisLine} y1={area.top} y2={bottom} strokeLinecap="square" />
+            <g transform={'translate(' + area.left + ', 0)'}>
+              <line
+                className={styles.axisLine}
+                y1={area.top}
+                y2={bottom}
+                strokeLinecap="square"
+              />
               {yTickValues.map(value => (
-                <YTick key={value} at={y(value)} label={formatY(value)} offset={8} tick={6} />
+                <YTick
+                  key={value}
+                  at={y(value)}
+                  label={formatY(value)}
+                  offset={8}
+                  tick={6}
+                />
               ))}
             </g>
-            <clipPath id={id + "-plot"}>
-              <rect x={area.left} y={area.top} width={area.width} height={area.height} />
+            <clipPath id={id + '-plot'}>
+              <rect
+                x={area.left}
+                y={area.top}
+                width={area.width}
+                height={area.height}
+              />
             </clipPath>
           </>
         )}
@@ -242,7 +316,10 @@ export default function StackedBarChart({
         }))}
       />
       {hover && tooltip ? (
-        <ChartTooltip at={hover.pointer} className={tooltipClassName}>
+        <ChartTooltip
+          at={hover.pointer}
+          className={tooltipClassName}
+        >
           {tooltip}
         </ChartTooltip>
       ) : null}

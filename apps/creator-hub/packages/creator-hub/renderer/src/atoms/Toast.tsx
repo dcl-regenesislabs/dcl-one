@@ -1,11 +1,17 @@
-import type { AriaRole, FocusEvent, KeyboardEvent, ReactNode } from "react";
-import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
-import Alert, { type AlertProps, type AlertSeverity } from "./Alert";
-import styles from "./Toast.module.css";
+import type { AriaRole, FocusEvent, KeyboardEvent, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
+import Alert, { type AlertProps, type AlertSeverity } from './Alert';
+import styles from './Toast.module.css';
 
-export type ToastCloseReason = "timeout" | "dismiss" | "escape";
-export type ToastPlacement = "top-left" | "top-center" | "top-right" | "bottom-left" | "bottom-center" | "bottom-right";
+export type ToastCloseReason = 'timeout' | 'dismiss' | 'escape';
+export type ToastPlacement =
+  | 'top-left'
+  | 'top-center'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'bottom-right';
 
 export type ToastProps = {
   open?: boolean;
@@ -18,9 +24,9 @@ export type ToastProps = {
   resumeDuration?: number;
   /** Draws the content as an `Alert` with a close button. With no severity the children draw their own surface. */
   severity?: AlertSeverity;
-  variant?: AlertProps["variant"];
+  variant?: AlertProps['variant'];
   title?: ReactNode;
-  icon?: AlertProps["icon"];
+  icon?: AlertProps['icon'];
   action?: ReactNode;
   /** Corner of the viewport. Not used inside a `ToastHost`, which places its toasts. */
   placement?: ToastPlacement;
@@ -37,8 +43,22 @@ const InHost = createContext(false);
 
 /** A short message over the page. The time to close stops while the pointer or focus is on the toast. */
 export function Toast({
-  open = true, onClose, duration = 5000, holdOnWindowBlur = false, resumeDuration, severity, variant, title, icon, action, placement = "bottom-left", role, closeLabel,
-  restartKey, className, children,
+  open = true,
+  onClose,
+  duration = 5000,
+  holdOnWindowBlur = false,
+  resumeDuration,
+  severity,
+  variant,
+  title,
+  icon,
+  action,
+  placement = 'bottom-left',
+  role,
+  closeLabel,
+  restartKey,
+  className,
+  children,
 }: ToastProps) {
   const inHost = useContext(InHost);
   const close = useRef(onClose);
@@ -52,9 +72,10 @@ export function Toast({
   const clock = useRef({ left: 0, since: 0, hover: false, focus: false, away: false });
   const run = () => {
     clearTimeout(timer.current);
-    if (duration === null || clock.current.hover || clock.current.focus || clock.current.away) return;
+    if (duration === null || clock.current.hover || clock.current.focus || clock.current.away)
+      return;
     clock.current.since = Date.now();
-    timer.current = setTimeout(() => close.current?.("timeout"), Math.max(clock.current.left, 0));
+    timer.current = setTimeout(() => close.current?.('timeout'), Math.max(clock.current.left, 0));
   };
   const hold = () => {
     if (timer.current === undefined) return;
@@ -62,7 +83,7 @@ export function Toast({
     timer.current = undefined;
     clock.current.left -= Date.now() - clock.current.since;
   };
-  const setHeld = (by: "hover" | "focus" | "away", held: boolean) => {
+  const setHeld = (by: 'hover' | 'focus' | 'away', held: boolean) => {
     if (clock.current[by] === held) return;
     if (held) hold();
     clock.current[by] = held;
@@ -76,18 +97,18 @@ export function Toast({
     if (!open) return;
     clock.current.left = duration ?? 0;
     run();
-    const onAway = () => setHeld("away", true);
-    const onBack = () => setHeld("away", false);
+    const onAway = () => setHeld('away', true);
+    const onBack = () => setHeld('away', false);
     if (holdOnWindowBlur) {
-      window.addEventListener("blur", onAway);
-      window.addEventListener("focus", onBack);
+      window.addEventListener('blur', onAway);
+      window.addEventListener('focus', onBack);
     }
     return () => {
       clearTimeout(timer.current);
       timer.current = undefined;
       clock.current.away = false;
-      window.removeEventListener("blur", onAway);
-      window.removeEventListener("focus", onBack);
+      window.removeEventListener('blur', onAway);
+      window.removeEventListener('focus', onBack);
     };
   }, [open, duration, holdOnWindowBlur, restartKey]);
 
@@ -100,44 +121,66 @@ export function Toast({
     };
   }, [open]);
 
-  if (typeof document === "undefined" || (inHost && !open)) return null;
+  if (typeof document === 'undefined' || (inHost && !open)) return null;
 
   const toast = open && (
     <div
-      className={styles.toast + (className ? " " + className : "")}
-      role={severity ? undefined : role ?? "status"}
-      onMouseEnter={() => setHeld("hover", true)}
-      onMouseLeave={() => setHeld("hover", false)}
+      className={styles.toast + (className ? ' ' + className : '')}
+      role={severity ? undefined : (role ?? 'status')}
+      onMouseEnter={() => setHeld('hover', true)}
+      onMouseLeave={() => setHeld('hover', false)}
       // Only an Escape in the toast is for the toast: an Escape elsewhere can close a tip or a menu.
       onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
-        if (event.key === "Escape" && !event.defaultPrevented) close.current?.("escape");
+        if (event.key === 'Escape' && !event.defaultPrevented) close.current?.('escape');
       }}
-      onFocus={() => setHeld("focus", true)}
+      onFocus={() => setHeld('focus', true)}
       onBlur={(event: FocusEvent<HTMLDivElement>) => {
-        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setHeld("focus", false);
+        if (
+          !(event.relatedTarget instanceof Node) ||
+          !event.currentTarget.contains(event.relatedTarget)
+        )
+          setHeld('focus', false);
       }}
     >
       {severity ? (
         <Alert
-          severity={severity} variant={variant} title={title} icon={icon} action={action} role={role} closeLabel={closeLabel}
-          className={styles.alert} onClose={onClose ? () => onClose("dismiss") : undefined}
+          severity={severity}
+          variant={variant}
+          title={title}
+          icon={icon}
+          action={action}
+          role={role}
+          closeLabel={closeLabel}
+          className={styles.alert}
+          onClose={onClose ? () => onClose('dismiss') : undefined}
         >
           {children}
         </Alert>
-      ) : children}
+      ) : (
+        children
+      )}
     </div>
   );
   if (inHost) return toast;
   // The live region stays in the page while the toast is closed: a screen reader reads a message that comes into a
   // region it already knows, and can miss one that comes in with its region.
-  return createPortal(<div className={styles.viewport} data-placement={placement} aria-live="polite">{toast}</div>, document.body);
+  return createPortal(
+    <div
+      className={styles.viewport}
+      data-placement={placement}
+      aria-live="polite"
+    >
+      {toast}
+    </div>,
+    document.body,
+  );
 }
 
-export type ToastItem = Omit<ToastProps, "open" | "placement" | "restartKey"> & { id: string };
+export type ToastItem = Omit<ToastProps, 'open' | 'placement' | 'restartKey'> & { id: string };
 
 export type ToastStore = {
   /** Adds a toast to the stack. Returns its id. */
-  show: (toast: Omit<ToastItem, "id"> & { id?: string }) => string;
+  show: (toast: Omit<ToastItem, 'id'> & { id?: string }) => string;
   dismiss: (id: string) => void;
   get: () => readonly ToastItem[];
   subscribe: (listener: () => void) => () => void;
@@ -153,16 +196,20 @@ export function createToastStore(): ToastStore {
     for (const listener of listeners) listener();
   };
   return {
-    show: (toast) => {
-      const id = toast.id ?? "toast-" + ++count;
-      set([...items.filter((item) => item.id !== id), { ...toast, id }]);
+    show: toast => {
+      const id = toast.id ?? 'toast-' + ++count;
+      set([...items.filter(item => item.id !== id), { ...toast, id }]);
       return id;
     },
-    dismiss: (id) => { if (items.some((item) => item.id === id)) set(items.filter((item) => item.id !== id)); },
+    dismiss: id => {
+      if (items.some(item => item.id === id)) set(items.filter(item => item.id !== id));
+    },
     get: () => items,
-    subscribe: (listener) => {
+    subscribe: listener => {
       listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 }
@@ -181,17 +228,40 @@ export type ToastHostProps = {
 };
 
 /** The one stack of toasts of an app, in a portal on `document.body`. */
-export function ToastHost({ placement = "bottom-left", store, className, children }: ToastHostProps) {
-  const items = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.get ?? noItems, store?.get ?? noItems);
-  if (typeof document === "undefined") return null;
+export function ToastHost({
+  placement = 'bottom-left',
+  store,
+  className,
+  children,
+}: ToastHostProps) {
+  const items = useSyncExternalStore(
+    store?.subscribe ?? noSubscription,
+    store?.get ?? noItems,
+    store?.get ?? noItems,
+  );
+  if (typeof document === 'undefined') return null;
   return createPortal(
-    <div className={styles.viewport + (className ? " " + className : "")} data-placement={placement} aria-live="polite">
+    <div
+      className={styles.viewport + (className ? ' ' + className : '')}
+      data-placement={placement}
+      aria-live="polite"
+    >
       <InHost.Provider value={true}>
         {children}
         {/* Each `show` stores a new item: the same id shown again starts its time to close again. */}
-        {items.map((item) => {
+        {items.map(item => {
           const { id, onClose, ...toast } = item;
-          return <Toast key={id} {...toast} restartKey={item} onClose={(reason) => { onClose?.(reason); store?.dismiss(id); }} />;
+          return (
+            <Toast
+              key={id}
+              {...toast}
+              restartKey={item}
+              onClose={reason => {
+                onClose?.(reason);
+                store?.dismiss(id);
+              }}
+            />
+          );
         })}
       </InHost.Provider>
     </div>,

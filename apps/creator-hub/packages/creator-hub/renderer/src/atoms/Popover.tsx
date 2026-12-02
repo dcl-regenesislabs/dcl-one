@@ -1,14 +1,18 @@
-import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from "react";
-import { forwardRef, useEffect, useLayoutEffect, useRef } from "react";
-import { createPortal } from "react-dom";
-import { useDismiss } from "./useDismiss";
-import { useOverlayPosition, type OverlayAnchor, type OverlayPlacement } from "./useOverlayPosition";
-import { useScrollLock } from "./useScrollLock";
-import styles from "./Popover.module.css";
+import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from 'react';
+import { forwardRef, useEffect, useLayoutEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { useDismiss } from './useDismiss';
+import {
+  useOverlayPosition,
+  type OverlayAnchor,
+  type OverlayPlacement,
+} from './useOverlayPosition';
+import { useScrollLock } from './useScrollLock';
+import styles from './Popover.module.css';
 
-export type PopoverCloseReason = "escape" | "outside";
+export type PopoverCloseReason = 'escape' | 'outside';
 
-export type PopoverProps = Omit<HTMLAttributes<HTMLDivElement>, "children"> & {
+export type PopoverProps = Omit<HTMLAttributes<HTMLDivElement>, 'children'> & {
   open: boolean;
   /** The element the surface is placed next to, or a box for a free position. */
   anchor: OverlayAnchor;
@@ -40,31 +44,59 @@ export type PopoverProps = Omit<HTMLAttributes<HTMLDivElement>, "children"> & {
 };
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
-  if (typeof ref === "function") ref(value);
+  if (typeof ref === 'function') ref(value);
   else if (ref) (ref as { current: T | null }).current = value;
 }
 
 /** A floating surface in a portal on `document.body`, placed next to an anchor. It has no role of its own. */
-const Popover = forwardRef<HTMLDivElement, PopoverProps>(function Popover({
-  open, anchor, onClose, placement = "bottom-start", offset = 8, crossOffset = 0, flip = true, matchAnchorWidth = false,
-  autoFocus = false, returnFocus = true, closeOnEscape = true, closeOnOutside = true, modal = false, lockScroll = modal,
-  bare = false,
-  className, style, children, tabIndex, ...rest
-}, forwardedRef) {
+const Popover = forwardRef<HTMLDivElement, PopoverProps>(function Popover(
+  {
+    open,
+    anchor,
+    onClose,
+    placement = 'bottom-start',
+    offset = 8,
+    crossOffset = 0,
+    flip = true,
+    matchAnchorWidth = false,
+    autoFocus = false,
+    returnFocus = true,
+    closeOnEscape = true,
+    closeOnOutside = true,
+    modal = false,
+    lockScroll = modal,
+    bare = false,
+    className,
+    style,
+    children,
+    tabIndex,
+    ...rest
+  },
+  forwardedRef,
+) {
   const surface = useRef<HTMLDivElement | null>(null);
   // The lock changes the page width: it comes before the first measure of the anchor.
   useScrollLock(open && lockScroll && !!anchor);
-  const position = useOverlayPosition(open, anchor, surface, { placement, offset, crossOffset, flip });
+  const position = useOverlayPosition(open, anchor, surface, {
+    placement,
+    offset,
+    crossOffset,
+    flip,
+  });
 
   useDismiss(open, {
-    surface, anchor, modal,
-    onEscape: closeOnEscape && onClose ? () => onClose("escape") : undefined,
+    surface,
+    anchor,
+    modal,
+    onEscape: closeOnEscape && onClose ? () => onClose('escape') : undefined,
     // A modal surface gets its outside presses from its own layer under it.
-    onOutside: !modal && closeOnOutside && onClose ? () => onClose("outside") : undefined,
+    onOutside: !modal && closeOnOutside && onClose ? () => onClose('outside') : undefined,
   });
 
   const latest = useRef({ anchor, autoFocus, returnFocus });
-  useEffect(() => { latest.current = { anchor, autoFocus, returnFocus }; });
+  useEffect(() => {
+    latest.current = { anchor, autoFocus, returnFocus };
+  });
   const before = useRef<Element | null>(null);
   useLayoutEffect(() => {
     if (!open) return;
@@ -80,39 +112,49 @@ const Popover = forwardRef<HTMLDivElement, PopoverProps>(function Popover({
       const active = document.activeElement;
       if (active && active !== document.body) return;
       const previous = before.current;
-      const target = previous instanceof HTMLElement && previous !== document.body && previous.isConnected ? previous
-        : opener instanceof HTMLElement ? opener : null;
+      const target =
+        previous instanceof HTMLElement && previous !== document.body && previous.isConnected
+          ? previous
+          : opener instanceof HTMLElement
+            ? opener
+            : null;
       target?.focus({ preventScroll: true });
     };
   }, [open]);
 
-  if (!open || !anchor || typeof document === "undefined") return null;
+  if (!open || !anchor || typeof document === 'undefined') return null;
 
   // The layer token of a floating surface can be under the one of a modal dialog: the surface says where it opened.
-  const overModal = anchor instanceof Element && anchor.closest('[aria-modal="true"], [data-over-modal]') !== null;
+  const overModal =
+    anchor instanceof Element && anchor.closest('[aria-modal="true"], [data-over-modal]') !== null;
   const geometry = {
-    "--popover-left": position.left + "px",
-    "--popover-top": position.top + "px",
-    ...(matchAnchorWidth ? { "--popover-min-width": position.anchorWidth + "px" } : null),
+    '--popover-left': position.left + 'px',
+    '--popover-top': position.top + 'px',
+    ...(matchAnchorWidth ? { '--popover-min-width': position.anchorWidth + 'px' } : null),
   } as CSSProperties;
 
   return createPortal(
     <>
       {modal ? (
         <div
-          className={styles.backdrop} aria-hidden="true" data-over-modal={overModal || undefined}
+          className={styles.backdrop}
+          aria-hidden="true"
+          data-over-modal={overModal || undefined}
           // The press keeps focus where it is, and it is not a press on the tree that rendered the surface.
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={(event) => {
+          onMouseDown={event => event.preventDefault()}
+          onClick={event => {
             event.stopPropagation();
-            if (closeOnOutside) onClose?.("outside");
+            if (closeOnOutside) onClose?.('outside');
           }}
         />
       ) : null}
       <div
         {...rest}
-        ref={(node) => { surface.current = node; assignRef(forwardedRef, node); }}
-        className={styles.root + (className ? " " + className : "")}
+        ref={node => {
+          surface.current = node;
+          assignRef(forwardedRef, node);
+        }}
+        className={styles.root + (className ? ' ' + className : '')}
         style={{ ...geometry, ...style }}
         data-placement={position.placement}
         data-placed={position.ready || undefined}

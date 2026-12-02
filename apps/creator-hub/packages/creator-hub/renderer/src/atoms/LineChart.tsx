@@ -1,4 +1,4 @@
-import { useId, useState, type PointerEvent, type ReactNode } from "react";
+import { useId, useState, type PointerEvent, type ReactNode } from 'react';
 
 import {
   ChartDataTable,
@@ -15,7 +15,7 @@ import {
   type ChartArea,
   type ChartMargin,
   type ChartPointer,
-} from "./ChartFrame";
+} from './ChartFrame';
 import {
   defaultTickCount,
   linePath,
@@ -25,8 +25,8 @@ import {
   niceLinear,
   niceTime,
   type Scale,
-} from "./chartScale";
-import styles from "./chart.module.css";
+} from './chartScale';
+import styles from './chart.module.css';
 
 export type LineChartSeries = {
   id: string;
@@ -40,7 +40,7 @@ export type LineChartSeries = {
   /** SVG dash pattern of the line. */
   dash?: string;
   /** `hollow`: the hover mark takes the surface colour and the flat colour goes to its outline. */
-  mark?: "solid" | "hollow";
+  mark?: 'solid' | 'hollow';
 };
 
 export type LineChartHover = { index: number; date: number; series: LineChartSeries[] };
@@ -50,7 +50,7 @@ export type LineChartScales = { x: Scale; y: Scale; area: ChartArea };
 
 export type LineChartProps = {
   /** Names the chart. The same text is the caption of the data table. */
-  "aria-label": string;
+  'aria-label': string;
   /** Epoch milliseconds, rising, one for each point. */
   dates: number[];
   series: LineChartSeries[];
@@ -86,7 +86,7 @@ const defaultFormatY = (value: number) => String(value);
  * the pointer. The x axis is a time scale, so uneven dates keep their distance.
  */
 export default function LineChart({
-  "aria-label": ariaLabel,
+  'aria-label': ariaLabel,
   dates,
   series,
   height = DEFAULT_CHART_HEIGHT,
@@ -105,7 +105,7 @@ export default function LineChart({
   className,
   tooltipClassName,
 }: LineChartProps) {
-  const clipId = "chart-clip-" + useId().replace(/:/g, "");
+  const clipId = 'chart-clip-' + useId().replace(/:/g, '');
   const [ref, width] = useChartWidth(fixedWidth);
   const [hovered, setHover] = useState<{ index: number; pointer: ChartPointer } | null>(null);
   const hoverDate = hovered ? dates[hovered.index] : undefined;
@@ -116,7 +116,9 @@ export default function LineChart({
   const right = area.left + area.width;
   const bottom = area.top + area.height;
 
-  const values = series.flatMap(entry => entry.data.filter((value): value is number => value !== null));
+  const values = series.flatMap(entry =>
+    entry.data.filter((value): value is number => value !== null),
+  );
   const dataMin = values.length ? Math.min(...values) : 0;
   const dataMax = values.length ? Math.max(...values) : 1;
   const yCount = defaultTickCount(area.height, yTickCount);
@@ -155,28 +157,40 @@ export default function LineChart({
         title={formatX(hover.date)}
         rows={series.map(entry => {
           const value = entry.data[hover.index] ?? null;
-          return { id: entry.id, label: entry.label, color: entry.color, value: value === null ? "-" : formatY(value) };
+          return {
+            id: entry.id,
+            label: entry.label,
+            color: entry.color,
+            value: value === null ? '-' : formatY(value),
+          };
         })}
       />
     ));
 
   return (
-    <div ref={ref} className={cx(styles.root, className)} style={{ height }}>
+    <div
+      ref={ref}
+      className={cx(styles.root, className)}
+      style={{ height }}
+    >
       <svg
         role="img"
         aria-label={ariaLabel}
         className={styles.svg}
         width={width}
         height={height}
-        viewBox={"0 0 " + width + " " + height}
+        viewBox={'0 0 ' + width + ' ' + height}
         onPointerMove={onPointerMove}
         onPointerDown={onPointerMove}
         onPointerLeave={() => setHover(null)}
       >
         {ready && (
           <>
-            <ChartGrid area={area} ys={yTickValues.map(y)} />
-            <g clipPath={"url(#" + clipId + ")"}>
+            <ChartGrid
+              area={area}
+              ys={yTickValues.map(y)}
+            />
+            <g clipPath={'url(#' + clipId + ')'}>
               {series.map(entry => (
                 <path
                   key={entry.id}
@@ -188,26 +202,36 @@ export default function LineChart({
                 />
               ))}
             </g>
-            <g transform={"translate(0, " + bottom + ")"}>
+            <g transform={'translate(0, ' + bottom + ')'}>
               {(xTicks ?? dates).map(date => (
-                <XTick key={date} at={x(date)} label={formatX(date)} offset={7} />
+                <XTick
+                  key={date}
+                  at={x(date)}
+                  label={formatX(date)}
+                  offset={7}
+                />
               ))}
             </g>
-            <g transform={"translate(" + area.left + ", 0)"}>
+            <g transform={'translate(' + area.left + ', 0)'}>
               {yTickValues.map(value => (
-                <YTick key={value} at={y(value)} label={formatY(value)} offset={6} />
+                <YTick
+                  key={value}
+                  at={y(value)}
+                  label={formatY(value)}
+                  offset={6}
+                />
               ))}
             </g>
             {hover &&
               series.map(entry => {
                 const value = entry.data[hover.index] ?? null;
                 if (value === null) return null;
-                const hollow = entry.mark === "hollow";
+                const hollow = entry.mark === 'hollow';
                 return (
                   <circle
                     key={entry.id}
                     className={styles.mark}
-                    data-mark={hollow ? "hollow" : "solid"}
+                    data-mark={hollow ? 'hollow' : 'solid'}
                     cx={x(hover.date)}
                     cy={y(value)}
                     r={6}
@@ -217,12 +241,28 @@ export default function LineChart({
                 );
               })}
             <clipPath id={clipId}>
-              <rect x={area.left} y={area.top} width={area.width} height={area.height} />
+              <rect
+                x={area.left}
+                y={area.top}
+                width={area.width}
+                height={area.height}
+              />
             </clipPath>
             {reference && (
-              <g className={styles.reference} data-chart-reference="">
-                <path className={styles.referenceLine} d={"M " + area.left + " " + y(reference.value) + " l " + area.width + " 0"} />
-                <text className={styles.referenceLabel} x={right - 5} y={y(reference.value) - 5} textAnchor="end">
+              <g
+                className={styles.reference}
+                data-chart-reference=""
+              >
+                <path
+                  className={styles.referenceLine}
+                  d={'M ' + area.left + ' ' + y(reference.value) + ' l ' + area.width + ' 0'}
+                />
+                <text
+                  className={styles.referenceLabel}
+                  x={right - 5}
+                  y={y(reference.value) - 5}
+                  textAnchor="end"
+                >
                   {reference.label}
                 </text>
               </g>
@@ -239,12 +279,15 @@ export default function LineChart({
           head: formatX(date),
           cells: series.map(entry => {
             const value = entry.data[index] ?? null;
-            return value === null ? "-" : formatY(value);
+            return value === null ? '-' : formatY(value);
           }),
         }))}
       />
       {hover && tooltip ? (
-        <ChartTooltip at={hover.pointer} className={tooltipClassName}>
+        <ChartTooltip
+          at={hover.pointer}
+          className={tooltipClassName}
+        >
           {tooltip}
         </ChartTooltip>
       ) : null}

@@ -1,6 +1,6 @@
-import type { ChangeEvent, ReactNode } from "react";
-import { createContext, useContext, useId, useState } from "react";
-import styles from "./Radio.module.css";
+import type { ChangeEvent, ReactNode } from 'react';
+import { createContext, useContext, useId, useState } from 'react';
+import styles from './Radio.module.css';
 
 type RadioChange = (value: string, event: ChangeEvent<HTMLInputElement>) => void;
 
@@ -20,8 +20,8 @@ export type RadioGroupProps = {
   name?: string;
   // A visible name: the group is then a `fieldset` and the label its `legend`.
   label?: ReactNode;
-  "aria-label"?: string;
-  "aria-labelledby"?: string;
+  'aria-label'?: string;
+  'aria-labelledby'?: string;
   row?: boolean;
   disabled?: boolean;
   className?: string;
@@ -55,12 +55,18 @@ export function RadioGroup({
     disabled,
     select,
   };
-  const classes = className ? styles.group + " " + className : styles.group;
+  const classes = className ? styles.group + ' ' + className : styles.group;
 
   return (
     <GroupContext.Provider value={state}>
       {label ? (
-        <fieldset role="radiogroup" className={classes} data-row={row ? "" : undefined} disabled={disabled} {...naming}>
+        <fieldset
+          role="radiogroup"
+          className={classes}
+          data-row={row ? '' : undefined}
+          disabled={disabled}
+          {...naming}
+        >
           <legend className={styles.legend}>{label}</legend>
           {children}
         </fieldset>
@@ -68,7 +74,7 @@ export function RadioGroup({
         <div
           role="radiogroup"
           className={classes}
-          data-row={row ? "" : undefined}
+          data-row={row ? '' : undefined}
           aria-disabled={disabled || undefined}
           {...naming}
         >
@@ -86,9 +92,9 @@ export type RadioProps = {
   onChange?: RadioChange;
   name?: string;
   disabled?: boolean;
-  size?: "small" | "medium";
+  size?: 'small' | 'medium';
   id?: string;
-  "aria-label"?: string;
+  'aria-label'?: string;
   className?: string;
   children?: ReactNode;
 };
@@ -99,20 +105,20 @@ export default function Radio({
   onChange,
   name,
   disabled = false,
-  size = "medium",
+  size = 'medium',
   id,
   className,
   children,
-  "aria-label": ariaLabel,
+  'aria-label': ariaLabel,
 }: RadioProps) {
   const group = useContext(GroupContext);
   const isDisabled = disabled || Boolean(group?.disabled);
 
   return (
     <label
-      className={className ? styles.radio + " " + className : styles.radio}
+      className={className ? styles.radio + ' ' + className : styles.radio}
       data-size={size}
-      data-disabled={isDisabled ? "" : undefined}
+      data-disabled={isDisabled ? '' : undefined}
     >
       <input
         type="radio"
@@ -123,12 +129,15 @@ export default function Radio({
         checked={group ? group.value === value : checked}
         disabled={isDisabled}
         aria-label={ariaLabel}
-        onChange={(event) => {
+        onChange={event => {
           group?.select(value, event);
           onChange?.(value, event);
         }}
       />
-      <span className={styles.dot} aria-hidden="true" />
+      <span
+        className={styles.dot}
+        aria-hidden="true"
+      />
       {children != null ? <span>{children}</span> : null}
     </label>
   );

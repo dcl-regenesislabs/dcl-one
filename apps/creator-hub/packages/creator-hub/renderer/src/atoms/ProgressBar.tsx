@@ -1,5 +1,5 @@
-import type { CSSProperties } from "react";
-import styles from "./ProgressBar.module.css";
+import type { CSSProperties } from 'react';
+import styles from './ProgressBar.module.css';
 
 export type ProgressBarProps = {
   value?: number;
@@ -7,8 +7,8 @@ export type ProgressBarProps = {
   indeterminate?: boolean;
   danger?: boolean;
   className?: string;
-  "aria-label"?: string;
-  "aria-labelledby"?: string;
+  'aria-label'?: string;
+  'aria-labelledby'?: string;
 };
 
 export default function ProgressBar({
@@ -19,22 +19,25 @@ export default function ProgressBar({
   ...naming
 }: ProgressBarProps) {
   const pct = Math.min(100, Math.max(0, value));
-  const style: (CSSProperties & { "--progress": string }) | undefined = indeterminate
+  const style: (CSSProperties & { '--progress': string }) | undefined = indeterminate
     ? undefined
-    : { "--progress": pct + "%" };
+    : { '--progress': pct + '%' };
 
   return (
     <span
       role="progressbar"
-      className={className ? styles.root + " " + className : styles.root}
-      data-indeterminate={indeterminate ? "" : undefined}
-      data-danger={danger ? "" : undefined}
+      className={className ? styles.root + ' ' + className : styles.root}
+      data-indeterminate={indeterminate ? '' : undefined}
+      data-danger={danger ? '' : undefined}
       aria-valuemin={indeterminate ? undefined : 0}
       aria-valuemax={indeterminate ? undefined : 100}
       aria-valuenow={indeterminate ? undefined : pct}
       {...naming}
     >
-      <span className={styles.bar} style={style} />
+      <span
+        className={styles.bar}
+        style={style}
+      />
     </span>
   );
 }

@@ -1,6 +1,6 @@
-import type { ChangeEvent, CSSProperties } from "react";
-import { useState } from "react";
-import "./slider.css";
+import type { ChangeEvent, CSSProperties } from 'react';
+import { useState } from 'react';
+import './slider.css';
 
 type SliderProps = {
   value?: number;
@@ -29,7 +29,7 @@ export default function Slider({
   step = 1,
   onChange,
   onCommit,
-  format = (v) => Math.round(v),
+  format = v => Math.round(v),
   label,
   ariaLabel,
   disabled = false,
@@ -57,16 +57,26 @@ export default function Slider({
     onCommit(drag);
   }
 
-  const style: CSSProperties & { "--pct": string } = { "--pct": pct + "%" };
+  const style: CSSProperties & { '--pct': string } = { '--pct': pct + '%' };
 
   return (
     <div className="slider">
       <input
-        type="range" className="slider__input"
-        aria-label={ariaLabel ?? label} disabled={disabled}
-        id={id} aria-labelledby={ariaLabelledBy} aria-valuetext={ariaValueText?.(v)}
-        min={min} max={max} step={step} value={v} onChange={set}
-        onPointerUp={commit} onKeyUp={commit} onBlur={commit}
+        type="range"
+        className="slider__input"
+        aria-label={ariaLabel ?? label}
+        disabled={disabled}
+        id={id}
+        aria-labelledby={ariaLabelledBy}
+        aria-valuetext={ariaValueText?.(v)}
+        min={min}
+        max={max}
+        step={step}
+        value={v}
+        onChange={set}
+        onPointerUp={commit}
+        onKeyUp={commit}
+        onBlur={commit}
         style={style}
       />
       {showValue && <span className="slider__value">{format(v)}</span>}

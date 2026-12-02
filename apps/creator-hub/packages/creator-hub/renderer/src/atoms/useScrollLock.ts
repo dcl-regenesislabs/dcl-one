@@ -1,7 +1,7 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect } from 'react';
 
 let locks = 0;
-let saved = { overflow: "", paddingRight: "" };
+let saved = { overflow: '', paddingRight: '' };
 
 /**
  * While `locked`, the page behind does not scroll. Surfaces that lock at the same time share one lock:
@@ -14,8 +14,8 @@ export function useScrollLock(locked: boolean) {
     if (locks === 0) {
       saved = { overflow: body.style.overflow, paddingRight: body.style.paddingRight };
       const gap = window.innerWidth - document.documentElement.clientWidth;
-      body.style.overflow = "hidden";
-      if (gap > 0) body.style.paddingRight = gap + "px";
+      body.style.overflow = 'hidden';
+      if (gap > 0) body.style.paddingRight = gap + 'px';
     }
     locks += 1;
     return () => {

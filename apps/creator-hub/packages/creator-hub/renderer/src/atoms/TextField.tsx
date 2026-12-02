@@ -1,14 +1,20 @@
-import type { CSSProperties, InputHTMLAttributes, ReactNode, Ref, TextareaHTMLAttributes } from "react";
-import { useId } from "react";
-import styles from "./TextField.module.css";
+import type {
+  CSSProperties,
+  InputHTMLAttributes,
+  ReactNode,
+  Ref,
+  TextareaHTMLAttributes,
+} from 'react';
+import { useId } from 'react';
+import styles from './TextField.module.css';
 
 type Shared = {
   label?: ReactNode;
   helperText?: ReactNode;
   error?: boolean;
   fullWidth?: boolean;
-  size?: "small" | "medium";
-  tone?: "primary" | "neutral";
+  size?: 'small' | 'medium';
+  tone?: 'primary' | 'neutral';
   startAdornment?: ReactNode;
   endAdornment?: ReactNode;
   className?: string;
@@ -17,14 +23,14 @@ type Shared = {
 type SingleLine = Shared & {
   multiline?: false;
   inputRef?: Ref<HTMLInputElement>;
-} & Omit<InputHTMLAttributes<HTMLInputElement>, "size" | "className">;
+} & Omit<InputHTMLAttributes<HTMLInputElement>, 'size' | 'className'>;
 
 type MultiLine = Shared & {
   multiline: true;
   minRows?: number;
   maxRows?: number;
   inputRef?: Ref<HTMLTextAreaElement>;
-} & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "rows" | "className">;
+} & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'rows' | 'className'>;
 
 export type TextFieldProps = SingleLine | MultiLine;
 
@@ -51,34 +57,34 @@ export default function TextField(props: TextFieldProps) {
     helperText,
     error = false,
     fullWidth = false,
-    size = "medium",
-    tone = "primary",
+    size = 'medium',
+    tone = 'primary',
     startAdornment,
     endAdornment,
     className,
     disabled = false,
     id = autoId,
   } = props;
-  const helperId = helperText ? id + "-help" : undefined;
-  const describedBy = [props["aria-describedby"], helperId].filter(Boolean).join(" ") || undefined;
-  const invalid = error ? true : props["aria-invalid"];
+  const helperId = helperText ? id + '-help' : undefined;
+  const describedBy = [props['aria-describedby'], helperId].filter(Boolean).join(' ') || undefined;
+  const invalid = error ? true : props['aria-invalid'];
 
   let control: ReactNode;
   if (props.multiline) {
     const { multiline: _multiline, minRows = 1, maxRows, inputRef, ...rest } = native(props);
     // The rows grow with the content between the two limits where the browser has `field-sizing`.
-    const rows: CSSProperties & { "--field-min-rows": number; "--field-max-rows"?: number } = {
+    const rows: CSSProperties & { '--field-min-rows': number; '--field-max-rows'?: number } = {
       ...rest.style,
-      "--field-min-rows": minRows,
+      '--field-min-rows': minRows,
     };
-    if (maxRows !== undefined) rows["--field-max-rows"] = maxRows;
+    if (maxRows !== undefined) rows['--field-max-rows'] = maxRows;
     control = (
       <textarea
         {...rest}
         ref={inputRef}
         id={id}
         rows={minRows}
-        className={styles.input + " " + styles.area}
+        className={styles.input + ' ' + styles.area}
         style={rows}
         disabled={disabled}
         aria-invalid={invalid}
@@ -86,7 +92,7 @@ export default function TextField(props: TextFieldProps) {
       />
     );
   } else {
-    const { multiline: _multiline, inputRef, type = "text", ...rest } = native(props);
+    const { multiline: _multiline, inputRef, type = 'text', ...rest } = native(props);
     control = (
       <input
         {...rest}
@@ -103,15 +109,18 @@ export default function TextField(props: TextFieldProps) {
 
   return (
     <div
-      className={className ? styles.root + " " + className : styles.root}
+      className={className ? styles.root + ' ' + className : styles.root}
       data-size={size}
       data-tone={tone}
-      data-full-width={fullWidth ? "" : undefined}
-      data-error={error ? "" : undefined}
-      data-disabled={disabled ? "" : undefined}
+      data-full-width={fullWidth ? '' : undefined}
+      data-error={error ? '' : undefined}
+      data-disabled={disabled ? '' : undefined}
     >
       {label ? (
-        <label className={styles.label} htmlFor={id}>
+        <label
+          className={styles.label}
+          htmlFor={id}
+        >
           {label}
         </label>
       ) : null}
@@ -121,7 +130,10 @@ export default function TextField(props: TextFieldProps) {
         {endAdornment ? <span className={styles.adornment}>{endAdornment}</span> : null}
       </div>
       {helperText ? (
-        <p id={helperId} className={styles.helper}>
+        <p
+          id={helperId}
+          className={styles.helper}
+        >
           {helperText}
         </p>
       ) : null}

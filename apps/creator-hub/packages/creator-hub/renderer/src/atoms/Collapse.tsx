@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import styles from "./Collapse.module.css";
+import type { ReactNode } from 'react';
+import styles from './Collapse.module.css';
 
 export type CollapseProps = {
   open: boolean;
@@ -11,7 +11,11 @@ export type CollapseProps = {
 
 export default function Collapse({ open, id, className, children }: CollapseProps) {
   return (
-    <div id={id} className={className ? styles.root + " " + className : styles.root} hidden={!open}>
+    <div
+      id={id}
+      className={className ? styles.root + ' ' + className : styles.root}
+      hidden={!open}
+    >
       <div className={styles.inner}>{children}</div>
     </div>
   );

@@ -149,6 +149,19 @@ describe('review flow', () => {
     expect(retried.view).toBe('details')
     expect(retried.drafts).toHaveLength(1)
   })
+
+  it("should keep a failed upload's node words for the error view and leave them behind on Try again", () => {
+    const draft = readyDraft({ checked: true })
+    const refusal = { message: 'The upload is too large' }
+    const state = addItemsReducer(stateWith([draft]), {
+      type: 'uploadFailed',
+      failureReason: 'generic',
+      failedDraftIds: [draft.id],
+      refusal
+    })
+    expect(state.refusal).toEqual(refusal)
+    expect(addItemsReducer(state, { type: 'retryRequested' }).refusal).toBeNull()
+  })
 })
 
 describe('preview results', () => {

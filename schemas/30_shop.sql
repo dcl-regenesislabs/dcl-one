@@ -221,6 +221,7 @@ CREATE TABLE shop.items (
     minters text[] NOT NULL DEFAULT '{}',
     minter_allowances numeric(78,0)[] NOT NULL DEFAULT '{}',
     testnet_verified boolean NOT NULL DEFAULT false,
+    content_hash text,
     PRIMARY KEY (network, contract_address, item_id),
     CONSTRAINT items_urn_key UNIQUE (urn),
     CONSTRAINT items_network_known CHECK (network IN ('ethereum', 'matic')),
@@ -660,6 +661,8 @@ CREATE INDEX nft_event_successful_order ON shop.nft_event(network,block_number) 
 -- (then position; a legacy row can carry time 0) to its cap.
 CREATE INDEX nft_event_transfer_from_idx ON shop.nft_event (network, from_address, block_time DESC, block_number DESC, log_index DESC) WHERE kind = 'transfer';
 CREATE INDEX nft_event_transfer_to_idx ON shop.nft_event (network, to_address, block_time DESC, block_number DESC, log_index DESC) WHERE kind = 'transfer';
+-- Wallet-filtered accounts also include issuance and NAME registration recipients.
+CREATE INDEX nft_event_receipt_to_idx ON shop.nft_event (network, to_address, block_number) WHERE kind IN ('issue_v1', 'name_registered');
 
 -- The ownership fold of the collections' and names' transfers: owner is the
 -- latest Transfer's `to` (NULL once burned), the mint the first; item_id and
@@ -17342,8 +17345,7 @@ CREATE INDEX mana_transfer_recipient ON shop.mana_transfer (network, recipient, 
 -- the Polygon Committee contracts' MemberSet logs, appended with the cursor
 -- advance and deleted past a reorg rewind. Workload: tens of rows in all.
 -- A wallet is a member when its latest row (chain order, across both
--- contracts) has is_member; builder reads that set by shared SQL up to the
--- cursor's published block (DATABASE.md "Curation committee").
+-- contracts) has is_member.
 CREATE TABLE shop.committee_event (
     network text NOT NULL CHECK (network = 'matic'),
     block_number bigint NOT NULL CHECK (block_number >= 0),

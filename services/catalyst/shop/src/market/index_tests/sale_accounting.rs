@@ -2748,7 +2748,7 @@ async fn forward_sales_commit_lands_between_resumable_bid_pages() {
         .await
         .unwrap();
     assert!(
-        chain_walk::mark_folded(pool, &ix, &successor, tip + 1, chrono::Utc::now())
+        chain_walk::mark_folded(pool, &ix, &successor, tip + 1)
             .await
             .unwrap()
     );

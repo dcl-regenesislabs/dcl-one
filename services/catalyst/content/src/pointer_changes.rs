@@ -22,6 +22,7 @@ pub async fn get_pointer_changes(
 ) -> AppResult<impl IntoResponse> {
     let query_string = request.uri().query().unwrap_or("").to_string();
     let cache_key = format!("pc:{}", normalize_query_string(&query_string));
+    let cache_key = state.cache_epoch.key(&cache_key);
     let state_in_fetch = state.clone();
     let body = state
         .deployments_cache

@@ -493,6 +493,11 @@ export function BackpackPage({
   useEffect(() => {
     if (!showingOutfits) backpack.dismissOutfitError()
   }, [showingOutfits, backpack.dismissOutfitError])
+  useEffect(() => {
+    if (!showingOutfits) return
+    backpack.showOutfits(true)
+    return () => backpack.showOutfits(false)
+  }, [showingOutfits, backpack.showOutfits])
   // An outfit shown but not equipped leaves the avatar with the Saved Outfits.
   const outfitsWereShown = useRef(false)
   useEffect(() => {

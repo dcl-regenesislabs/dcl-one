@@ -248,6 +248,7 @@ export type PageToScene =
   | EquipOutfitRequest
   | PreviewOutfitRequest
   | RestoreOutfitPreviewRequest
+  | ShowOutfitsRequest
   | RandomizeOutfitRequest
   | UndoOutfitRequest
   | RedoOutfitRequest
@@ -2557,6 +2558,13 @@ export interface PreviewOutfitRequest {
 /** Put back the look from before the first outfit preview, unless an outfit was equipped since. */
 export interface RestoreOutfitPreviewRequest {
   kind: 'restoreOutfitPreview'
+}
+
+/** Whether the Backpack's Saved Outfits are on screen. While they are, the scene pictures each saved
+ *  outfit that has none, off screen (re-emits outfits per picture). */
+export interface ShowOutfitsRequest {
+  kind: 'showOutfits'
+  shown: boolean
 }
 
 /** Put a random look from the owned and base wearables on the Backpack's look, keeping the body

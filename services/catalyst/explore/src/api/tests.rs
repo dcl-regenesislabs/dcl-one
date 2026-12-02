@@ -1940,6 +1940,17 @@ impl map::LandMarket for FixedLandMarket {
             })
         })
     }
+
+    fn parcel_data<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _chain_id: i64,
+        _land: &'a str,
+        _token_id: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<Option<map::ParcelData>, map::LandMarketError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// A Shop side that, once called on the build's snapshot, commits a rewind
@@ -1991,6 +2002,17 @@ impl map::LandMarket for RewindingLandMarket {
                 marks: "fixture".into(),
             })
         })
+    }
+
+    fn parcel_data<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _chain_id: i64,
+        _land: &'a str,
+        _token_id: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<Option<map::ParcelData>, map::LandMarketError>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -2093,6 +2115,17 @@ impl map::LandMarket for ScriptedLandMarket {
             result
         })
     }
+
+    fn parcel_data<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _chain_id: i64,
+        _land: &'a str,
+        _token_id: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<Option<map::ParcelData>, map::LandMarketError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 struct GatedLandMarket {
@@ -2134,6 +2167,95 @@ impl map::LandMarket for GatedLandMarket {
                 marks: "fixture".into(),
             })
         })
+    }
+
+    fn parcel_data<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _chain_id: i64,
+        _land: &'a str,
+        _token_id: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<Option<map::ParcelData>, map::LandMarketError>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// What [`ParcelDataStub`] answers.
+pub(crate) enum ParcelAnswers {
+    /// Each LAND token's data document.
+    Docs(HashMap<String, map::ParcelData>),
+    /// The nft index not published.
+    Unready,
+    /// A database error.
+    Failed,
+}
+
+/// Shop's side of the parcel metadata documents, counting its reads; the
+/// grid reads are unused.
+pub(crate) struct ParcelDataStub {
+    pub(crate) answers: ParcelAnswers,
+    pub(crate) reads: std::sync::atomic::AtomicUsize,
+}
+
+impl ParcelDataStub {
+    pub(crate) fn new(answers: ParcelAnswers) -> Arc<Self> {
+        Arc::new(Self {
+            answers,
+            reads: Default::default(),
+        })
+    }
+
+    pub(crate) fn reads(&self) -> usize {
+        self.reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl map::LandMarket for ParcelDataStub {
+    fn snapshot<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _chain_id: i64,
+        _land: &'a str,
+        _estate: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<map::LandMarketSnapshot, map::LandMarketError>> {
+        unreachable!("the parcel documents never build a grid")
+    }
+
+    fn marks<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _chain_id: i64,
+        _land: &'a str,
+        _estate: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<map::build::Marks, map::LandMarketError>> {
+        unreachable!("the parcel documents never read the marks")
+    }
+
+    fn parcel_data<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        chain_id: i64,
+        _land: &'a str,
+        token_id: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<'a, Result<Option<map::ParcelData>, map::LandMarketError>> {
+        assert_eq!(chain_id, 1, "the test LAND index is mainnet's");
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let answer = match &self.answers {
+            ParcelAnswers::Docs(docs) => Ok(docs.get(token_id).cloned()),
+            ParcelAnswers::Unready => Err(map::LandMarketError::Unready(
+                crate::chain_index::source::Source::NftIndex,
+                "fixture not published".into(),
+            )),
+            ParcelAnswers::Failed => Err(map::LandMarketError::Failed(anyhow::anyhow!(
+                "fixture failed"
+            ))),
+        };
+        Box::pin(async move { answer })
     }
 }
 

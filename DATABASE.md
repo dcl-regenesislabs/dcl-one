@@ -7347,6 +7347,12 @@ session under the room lock. Generic stored inventory can only initialize once
 or observe the same SID; missing or changed inventory never deletes grants.
 The room row retains the initial adoption boundary, so an old copied metadata
 array cannot initialize a successor.
+A verified no-session `room_started` hint reads this projection under the common
+room lock. An explicit different SID makes only that metadata effect not
+applicable; it completes without provider I/O, authority writes or a local success
+cache entry. It makes no SID age claim. SQL uncertainty and same-SID provider
+failures remain pending, as do participant effects without their required proof.
+Ordinary completed-event retention and compaction release the hint's budget.
 Historical room names remain represented; this is O(distinct adopted room names)
 plus the current incarnation's grants and manual-edit tombstones, not a claim
 that storage is bounded by currently connected rooms alone.

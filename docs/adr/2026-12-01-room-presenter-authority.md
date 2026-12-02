@@ -33,6 +33,15 @@ and SQL has no presenter scope, projection abstains before provider inventory;
 unknown moderation or SQL remains an error. Existing presenter-only scopes still
 receive complete presenter repair.
 
+An authenticated `room_started` hint with an explicit SID different from a known
+SQL projection completes its metadata effect as not applicable. This hint has no
+participant proof to establish a successor, and different opaque SIDs do not
+establish age. The check performs no provider request, changes no authority and
+installs no success cooldown. Matching-SID provider failures and unknown SQL
+remain pending. Participant effects retain their independent proof requirement.
+Completed hints leave the ordinary retained deduplication window and can release
+their event and payload budget through compaction.
+
 LiveKit updates room metadata by name without an expected SID or revision. SID
 checks around the request and cooperative SQL claims cannot fence a request
 already executing at the provider. Recurring readback restores the current

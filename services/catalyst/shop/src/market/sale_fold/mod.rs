@@ -61,6 +61,24 @@ struct Input {
     dirty_from: Option<i64>,
 }
 
+#[derive(FromRow, PartialEq, Eq)]
+struct InputChange {
+    indexer: String,
+    base_epoch: Uuid,
+    base_revision: i64,
+    end_epoch: Uuid,
+    end_revision: i64,
+    through_block: i64,
+    through_hash: Option<String>,
+}
+
+async fn changes(conn: &mut PgConnection, net: ChainNet) -> sqlx::Result<Vec<InputChange>> {
+    sqlx::query_as("SELECT * FROM shop.sale_input_change WHERE network=$1 ORDER BY indexer")
+        .bind(net.db_name())
+        .fetch_all(conn)
+        .await
+}
+
 #[derive(FromRow)]
 struct FactoryProof {
     last_block: i64,
@@ -90,23 +108,81 @@ impl Inputs {
         self.rows.iter().map(|r| r.revision).collect()
     }
 
-    fn reusable_prefix(&self, marker: &Marker) -> Option<i64> {
+    fn reusable_prefix<'a>(
+        &self,
+        marker: Option<&Marker>,
+        changes: &'a [InputChange],
+        missing: &BTreeSet<i64>,
+        anchors: &mut Vec<(i64, &'a str)>,
+    ) -> Result<i64, &'static str> {
+        let marker = marker.ok_or("missing_publication")?;
         if !matches!(marker.input_version, 1..=PUBLICATION_VERSION)
-            || marker.input_epochs.get(..self.rows.len()) != self.epochs().get(..self.rows.len())
+            || marker.input_epochs.len() < self.rows.len()
             || marker.input_revisions.len() < self.rows.len()
         {
-            return None;
+            return Err("incompatible_publication");
+        }
+        // An older producer can advance the revision without reading the
+        // witness. Only accounting can acknowledge a recorded dispute.
+        if changes.iter().any(|change| change.through_hash.is_none()) {
+            return Err("boundary_hash_mismatch");
         }
         let mut prefix = marker.block_number.min(self.common);
         if let Some(from) = self.first_backfill {
-            prefix = prefix.min(from.checked_sub(1)?);
+            prefix = prefix.min(from.checked_sub(1).ok_or("incompatible_publication")?);
         }
-        for (row, previous) in self.rows.iter().zip(&marker.input_revisions) {
-            if row.revision != *previous {
-                prefix = prefix.min(row.dirty_from?.checked_sub(1)?);
+        for (i, row) in self.rows.iter().enumerate() {
+            let previous = (marker.input_epochs[i], marker.input_revisions[i]);
+            if previous == (row.epoch, row.revision) {
+                continue;
+            }
+            let epoch_changed = previous.0 != row.epoch;
+            let reason = if epoch_changed {
+                "epoch_change"
+            } else {
+                "revision_without_boundary"
+            };
+            let witness = changes.iter().find(|c| c.indexer == row.indexer);
+            let linked = witness.is_some_and(|c| {
+                (c.base_epoch, c.base_revision) == previous
+                    && (c.end_epoch, c.end_revision) == (row.epoch, row.revision)
+            });
+            let has_dirty_bound = !epoch_changed && row.dirty_from.is_some();
+            if !linked && !has_dirty_bound {
+                return Err(reason);
+            }
+            // The numeric bound bridges ordinary same-epoch legacy writers.
+            // Any still-unacknowledged witness can disprove that prefix.
+            if let Some(change) = witness.filter(|c| {
+                linked
+                    || (c.end_epoch == row.epoch
+                        && c.end_revision > previous.1
+                        && c.end_revision <= row.revision)
+            }) {
+                if missing.contains(&change.through_block) {
+                    if !has_dirty_bound {
+                        return Err("boundary_hash_unavailable");
+                    }
+                } else {
+                    let hash = change.through_hash.as_deref().ok_or(reason)?;
+                    anchors.push((change.through_block, hash));
+                    prefix = prefix.min(change.through_block);
+                }
+            }
+            // Existing writers record the earliest dirty block for a
+            // same-epoch repair, including while upgrading binaries.
+            if let Some(from) = row.dirty_from {
+                prefix = prefix.min(from.checked_sub(1).ok_or(reason)?);
             }
         }
-        Some(prefix)
+        Ok(prefix)
+    }
+
+    fn cursor_headers(&self) -> impl Iterator<Item = (i64, &str)> {
+        self.rows
+            .iter()
+            .map(|r| (r.last_block, r.hash.as_str()))
+            .chain(self.factory.iter().map(|f| (f.last_block, f.hash.as_str())))
     }
 
     fn covers(&self, marker: &Marker) -> bool {
@@ -177,7 +253,7 @@ async fn inputs(
     if !rows
         .iter()
         .map(|r| r.indexer.as_str())
-        .eq(["nft", "sales", "trade_events"])
+        .eq(sale_history::INPUTS)
     {
         return Ok(None);
     }
@@ -534,15 +610,63 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
         return Ok(());
     };
     let previous = marker(&mut c, net).await?;
+    let pending = changes(&mut c, net).await?;
     drop(c);
-    let same_history = previous.as_ref().is_some_and(|m| start.covers(m));
     let initial = casts::to_i64(nft_index::deployments::Deployments::mainnet(net).start)? - 1;
-    let from = previous
+    let mut anchors = Vec::new();
+    let mut missing = BTreeSet::new();
+    let mut prefix = start.reusable_prefix(previous.as_ref(), &pending, &missing, &mut anchors);
+    let mut verified_marker = None;
+    if prefix.is_ok() && !anchors.is_empty() {
+        let retained_marker = previous.as_ref().filter(|m| prefix == Ok(m.block_number));
+        if let Some(marker) = retained_marker {
+            anchors.push((marker.block_number, &marker.block_hash));
+        }
+        // At most three input witnesses and one retained marker. Observe
+        // each distinct height once; a pruned sibling cannot cause a second
+        // provider answer to replace a contradiction already observed.
+        let heights: std::collections::BTreeMap<_, _> = anchors.iter().copied().collect();
+        for (height, expected) in heights {
+            // A missing header cannot reconcile two stored hashes. Include
+            // the cursor tips even when the provider serves a stale fork.
+            if anchors
+                .iter()
+                .copied()
+                .chain(start.cursor_headers())
+                .any(|(h, hash)| h == height && hash != expected)
+            {
+                prefix = Err("boundary_hash_mismatch");
+                break;
+            }
+            match rpc.block_header(casts::to_u64(height)?).await {
+                Ok(header) => {
+                    if expected != header.hash {
+                        prefix = Err("boundary_hash_mismatch");
+                        break;
+                    }
+                }
+                Err(error @ crate::chain_index::rpc::RpcError::BlockUnavailable(_)) => {
+                    if retained_marker.is_some_and(|m| m.block_number == height) {
+                        return Err(error.into());
+                    }
+                    missing.insert(height);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if prefix.is_ok() {
+            verified_marker = retained_marker.map(|m| m.block_number);
+            if !missing.is_empty() {
+                prefix =
+                    start.reusable_prefix(previous.as_ref(), &pending, &missing, &mut Vec::new());
+            }
+        }
+    }
+    let same_history = prefix.is_ok() && previous.as_ref().is_some_and(|m| start.covers(m));
+    let from = prefix.unwrap_or(initial).max(initial);
+    let preserved_marker = previous
         .as_ref()
-        .and_then(|m| start.reusable_prefix(m))
-        .unwrap_or(initial)
-        .max(initial);
-    let preserved_marker = previous.as_ref().filter(|m| m.block_number == from);
+        .filter(|m| m.block_number == from && Some(from) != verified_marker);
     let limit = start.common.min(from + 250_000);
     // Limit RPC receipt work even in a dense block range. Never split a block.
     let to: i64 = sqlx::query_scalar(include_str!("window.sql"))
@@ -559,10 +683,8 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
     );
     let to_block = casts::to_u64(to)?;
     let headers: BTreeSet<u64> = start
-        .rows
-        .iter()
-        .map(|r| r.last_block)
-        .chain(start.factory.iter().map(|f| f.last_block))
+        .cursor_headers()
+        .map(|(height, _)| height)
         .chain([to])
         .chain(preserved_marker.iter().map(|m| m.block_number))
         .map(casts::to_u64)
@@ -570,17 +692,20 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
     let (blocks, _) = rpc
         .block_headers(&headers.into_iter().collect::<Vec<_>>())
         .await?;
-    for row in &start.rows {
+    for (height, expected) in start.cursor_headers() {
         ensure!(
-            blocks[&casts::to_u64(row.last_block)?].hash == row.hash,
+            blocks[&casts::to_u64(height)?].hash == expected,
             "sales input is on a different branch"
         );
     }
-    if let Some(f) = &start.factory {
-        ensure!(
-            blocks[&casts::to_u64(f.last_block)?].hash == f.hash,
-            "store factory input is on a different branch"
-        );
+    if prefix.is_ok() {
+        // The window end is chosen after verifying the witnesses. If its
+        // batch observes another fork at a shared height, retry the pass.
+        for (height, expected) in &anchors {
+            if let Some(block) = blocks.get(&casts::to_u64(*height)?) {
+                ensure!(block.hash == *expected, "sales witness changed during fold");
+            }
+        }
     }
     if let Some(m) = preserved_marker {
         ensure!(
@@ -693,6 +818,28 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
         .bind(net.db_name()).bind(&days).bind(&["0xed038688ecf1193f8d9717eb3930f0bf0d745cb4","0xea749fd6ba492dbc14c24fe8a3d08769229b896c"][..])
         .bind(from).fetch_one(&mut *tx).await?;
     rollups(&mut tx, net, &days).await?;
+    // A v5 writer still serves and folds this publication. If it appended or
+    // corrected sales since our last pass, its day rollups can contain zeros.
+    let needs_exclusions: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM shop.sale_publication p WHERE p.network=$1 AND NOT EXISTS (
+            SELECT FROM shop.sale_exclusion_coverage c WHERE (c.network,c.block_number,c.generation)=
+                (p.network,p.block_number,p.generation)))",
+    )
+    .bind(net.db_name())
+    .fetch_one(&mut *tx)
+    .await?;
+    if needs_exclusions {
+        sqlx::query(concat!(
+            "WITH execution AS MATERIALIZED (SELECT *, block_time/86400*86400 AS day FROM shop.sale_execution
+             WHERE network=$1 AND block_number<=$2)",
+            include_str!("allocated_money.sql"),
+            "INSERT INTO shop.sale_analytics_day AS d
+                (network,day,currency,sales,volume,name_fees,creator_earnings,venue_fees,store_fees,burn_fees,unknown_splits,unallocated_executions)
+             SELECT $1,day,currency,0,0,0,0,0,0,0,0,executions FROM unallocated_by_day
+             ON CONFLICT(network,day,currency) DO UPDATE SET unallocated_executions=excluded.unallocated_executions
+             WHERE d.unallocated_executions<>excluded.unallocated_executions"
+        )).bind(net.db_name()).bind(to).execute(&mut *tx).await?;
+    }
     // After every write of the window, the token repairs included. A table
     // behind the ledger (an upgrade, a rebuild) catches up a window a pass.
     let last_sale_to = to.min(last_sale_through.saturating_add(last_sale::WINDOW_BLOCKS));
@@ -731,6 +878,10 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
     // A rewind or a repair committed during the fold changes this comparison.
     sqlx::query("SELECT indexer FROM shop.chain_cursor WHERE network=$1 AND indexer IN ('nft','sales','trade_events','collections') ORDER BY indexer FOR UPDATE")
         .bind(net.db_name()).fetch_all(&mut *tx).await?;
+    ensure!(
+        changes(&mut tx, net).await? == pending,
+        "sales input change proof moved during fold"
+    );
     let end = inputs(&mut tx, net, Utc::now(), Some(start.common))
         .await?
         .context("sales inputs withdrawn during fold")?;
@@ -777,6 +928,12 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
     .bind(net.db_name())
     .execute(&mut *tx)
     .await?;
+    if !pending.is_empty() {
+        sqlx::query("DELETE FROM shop.sale_input_change WHERE network=$1")
+            .bind(net.db_name())
+            .execute(&mut *tx)
+            .await?;
+    }
     if !start.collection_changes.is_empty() {
         sqlx::query("DELETE FROM shop.sale_covered_collection s WHERE network=$1 AND NOT EXISTS
              (SELECT FROM shop.nft_contract c WHERE c.network=s.network AND c.contract_address=s.contract_address
@@ -809,6 +966,11 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
         .bind(start.late_collections).bind(published_at).bind(replace_generation).bind(last_sale_through)
         .bind(Uuid::new_v4())
         .execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO shop.sale_exclusion_coverage AS c(network,block_number,generation)
+        SELECT network,block_number,generation FROM shop.sale_publication WHERE network=$1
+        ON CONFLICT(network) DO UPDATE SET block_number=excluded.block_number,generation=excluded.generation
+        WHERE (c.block_number,c.generation) IS DISTINCT FROM (excluded.block_number,excluded.generation)")
+        .bind(net.db_name()).execute(&mut *tx).await?;
     if !days.is_empty() {
         let unknown: i64 = sqlx::query_scalar(concat!(
             include_str!("../sale_reads/seller_evidence.sql"),
@@ -825,6 +987,15 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
         }
     }
     tx.commit().await?;
+    let reason = prefix.err().or_else(|| {
+        (from == initial && previous.as_ref().is_some_and(|m| m.block_number > initial))
+            .then_some("no_surviving_prefix")
+    });
+    if let Some(reason) = reason {
+        sale_history::FULL_REPLAYS
+            .handle([net.db_name(), reason])
+            .increment(1);
+    }
     Ok(())
 }
 

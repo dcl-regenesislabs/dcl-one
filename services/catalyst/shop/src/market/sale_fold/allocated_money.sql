@@ -18,4 +18,9 @@
       ON (a.network,a.block_number,a.log_index,a.currency,a.price)=
          (p.network,p.block_number,p.log_index,p.currency,p.line_gross)
      AND (p.kind='trade' OR a.ordinal=p.ordinal)
+), unallocated_by_day AS (
+    -- Count an execution once in each currency with unallocated consideration,
+    -- even when the execution has several such payment legs.
+    SELECT day,currency,count(DISTINCT (block_number,log_index)) AS executions
+    FROM classified WHERE NOT allocated GROUP BY day,currency
 )

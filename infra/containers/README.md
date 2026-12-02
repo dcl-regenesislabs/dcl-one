@@ -300,7 +300,9 @@ Step `0063_shop_collections_index` admits the `collections` index in `shop.chain
 posture enables `MARKETPLACE_COLLECTIONS_INDEX_ENABLED`. A Polygon RPC in `TRADE_RPC_URLS` (chain 137)
 lets it walk from block 15,202,000. Polygon accounts and creator rankings return HTTP 503
 until the collections and sales indexes publish their required history. Polygon accounts also require
-a fresh committee fold covering the published sales block. To warm the walks ahead of the API upgrade,
+a fresh committee fold covering the published sales block. On `GET /v1/accounts`, a disabled or
+unpublished committee cursor returns HTTP 503 `committee-index` when Polygon is selected.
+An Ethereum-only request skips this check. To warm the walks ahead of the API upgrade,
 enable the switches on the index worker and wait for the required publications before rolling out the sales readers.
 On a mainnet node with `MARKETPLACE_SALES_INDEX_ENABLED`, `/v1/trendings`, `/v3/catalog/trending`, `/v3/catalog/creators`
 and `/v3/catalog/suggested` take their sales signal from the sales index. They return HTTP 503 `sales-index` until both

@@ -13,7 +13,7 @@
 
 import { decodeFunctionData, type Hex } from 'viem'
 import { TRANSFER_ABI } from '@explorer-core/features/donate/tip'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { guardedMetaTxProvider, lower, refuse } from '../metaTxGuard'
 
 export interface DonationIntent {

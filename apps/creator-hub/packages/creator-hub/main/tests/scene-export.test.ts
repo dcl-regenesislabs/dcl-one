@@ -536,6 +536,12 @@ describe('exportScene', () => {
             { file: 'PACKAGE.JSON', hash: 'hpkg' },
             { file: 'Original-Build/bin/index.js', hash: 'hok' },
             { file: 'SRC/INDEX.TS', hash: 'hok' },
+            { file: 'npm-shrinkwrap.json', hash: 'hok' },
+            { file: 'Bun.lock', hash: 'hok' },
+            { file: 'CLAUDE.md', hash: 'hok' },
+            { file: 'src/AGENTS.md', hash: 'hok' },
+            { file: 'gemini.md', hash: 'hok' },
+            { file: 'Package.j\u017Fon', hash: 'hpkg' },
           ],
         },
       );
@@ -549,8 +555,17 @@ describe('exportScene', () => {
       expect(names.some(name => name.startsWith('x/original-build/'))).toBe(false);
     });
 
+    it('should skip package manager files and AI assistant instructions', () => {
+      const names = [...entries.keys()].map(name => name.toLowerCase());
+      expect(
+        names.some(name => /shrinkwrap|bun\.lock|claude\.md|agents\.md|gemini\.md/.test(name)),
+      ).toBe(false);
+    });
+
     it('should keep only the template package.json', () => {
-      const packages = [...entries.keys()].filter(name => name.toLowerCase() === 'x/package.json');
+      const packages = [...entries.keys()].filter(
+        name => name.normalize('NFKC').toLowerCase() === 'x/package.json',
+      );
       expect(packages).toEqual(['x/package.json']);
       expect(JSON.parse(text(entries, 'x/package.json')!).name).toBe('dcl-project');
     });

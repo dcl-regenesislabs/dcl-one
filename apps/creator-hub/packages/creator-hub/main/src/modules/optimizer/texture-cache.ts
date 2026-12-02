@@ -1,9 +1,8 @@
 import fs from 'node:fs/promises';
-import path from 'node:path';
 
 import type { TextureCategory, TextureOptions } from '/shared/types/optimizer';
 
-import { optimizeDir } from './backup';
+import { OPTIMIZE_DIR, optimizeDir, resolveOnDisk } from './backup';
 
 // Textures the re-encode could not shrink, remembered across runs. On Genesis Plaza 266 originals
 // were already optimal, and finding that out costs a full re-encode each — a third of every run,
@@ -58,7 +57,8 @@ export class TextureCache {
 
   static async read(projectPath: string): Promise<TextureCache> {
     try {
-      const raw = await fs.readFile(path.join(optimizeDir(projectPath), CACHE_FILE), 'utf8');
+      const file = await resolveOnDisk(projectPath, optimizeDir(projectPath), CACHE_FILE);
+      const raw = await fs.readFile(file, 'utf8');
       const parsed = JSON.parse(raw) as Partial<CacheFile>;
       if (parsed.version !== CACHE_VERSION || typeof parsed.noGain !== 'object') {
         return new TextureCache();
@@ -71,9 +71,10 @@ export class TextureCache {
 
   async write(projectPath: string): Promise<void> {
     if (!this.dirty) return;
-    const dir = optimizeDir(projectPath);
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, CACHE_FILE), JSON.stringify(this.toJSON(), null, 2));
+    await resolveOnDisk(projectPath, projectPath, OPTIMIZE_DIR);
+    await fs.mkdir(optimizeDir(projectPath), { recursive: true });
+    const file = await resolveOnDisk(projectPath, optimizeDir(projectPath), CACHE_FILE);
+    await fs.writeFile(file, JSON.stringify(this.toJSON(), null, 2));
     this.dirty = false;
   }
 }

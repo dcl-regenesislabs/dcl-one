@@ -22,6 +22,7 @@ export const getMockServices = (): DeepMock<Services> => ({
     writeFile: vi.fn(),
     resolve: vi.fn(),
     resolveWithin: vi.fn(),
+    resolveWritableWithin: vi.fn(),
     readFile: vi.fn(),
     rm: vi.fn(),
     readdir: vi.fn(),

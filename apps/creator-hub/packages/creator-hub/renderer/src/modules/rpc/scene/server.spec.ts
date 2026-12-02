@@ -3,7 +3,7 @@ import { InMemoryTransport, RPC } from '@dcl/mini-rpc';
 
 import type { Project } from '/shared/types/projects';
 
-import { pkg, recording } from '#preload';
+import { fs, pkg, recording } from '#preload';
 
 import { store } from '/@/modules/store';
 import { actions as workspaceActions } from '/@/modules/store/workspace';
@@ -203,5 +203,44 @@ describe('SceneRpcServer record_events', () => {
 
       expect(recording.sendEvents).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('SceneRpcServer open_directory', () => {
+  let inspector: RPC<string, any, any>;
+
+  beforeEach(() => {
+    vi.mocked(fs.resolveWithin).mockImplementation(async (base, path) => `${base}/${path}`);
+    vi.mocked(fs.resolveWritableWithin).mockImplementation(async (base, path) => {
+      if (path.startsWith('node_modules')) throw new Error(`The editor cannot modify "${path}"`);
+      return `${base}/${path}`;
+    });
+    vi.mocked(fs.isDirectory).mockResolvedValue(false);
+    const host = new InMemoryTransport();
+    const iframe = new InMemoryTransport();
+    host.connect(iframe);
+    iframe.connect(host);
+    new SceneRpcServer(host, PROJECT);
+    inspector = new RPC('SceneRpcOutbound', iframe);
+  });
+
+  afterEach(() => {
+    vi.mocked(fs.resolveWithin).mockReset();
+    vi.mocked(fs.resolveWritableWithin).mockReset();
+    vi.mocked(fs.isDirectory).mockReset();
+  });
+
+  it('should create a missing folder through the writable check', async () => {
+    await inspector.request('open_directory', { path: 'assets/new', createIfNotExists: true });
+
+    expect(fs.mkdir).toHaveBeenCalledWith('/scenes/my-scene/assets/new');
+  });
+
+  it('should not create a folder the editor may not write', async () => {
+    await expect(
+      inspector.request('open_directory', { path: 'node_modules', createIfNotExists: true }),
+    ).rejects.toThrow();
+
+    expect(fs.mkdir).not.toHaveBeenCalled();
   });
 });

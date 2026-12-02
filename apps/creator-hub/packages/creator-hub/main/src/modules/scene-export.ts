@@ -12,6 +12,7 @@ import PACKAGE_JSON from './scene-export-template/template.package.json?raw';
 import TSCONFIG_JSON from './scene-export-template/template.tsconfig.json?raw';
 
 import { createLimit } from '/shared/limit';
+import { canonicalSegment, isSceneContentPath } from '/shared/writable-path';
 import type { SceneExportProgress, SceneExportResult } from '/shared/types/scene-export';
 
 import { getPeerUrl, getWorldsContentUrl } from './catalyst';
@@ -38,13 +39,7 @@ const DOWNLOAD_CONCURRENCY = 8;
 
 const RECOVERED_DIR = 'recovered-src';
 const EMPTY_ENTRY_POINT = 'export function main() {}\n';
-const RESERVED_FILES = new Set([
-  'package.json',
-  'package-lock.json',
-  'yarn.lock',
-  'tsconfig.json',
-  'recovery.md',
-]);
+const RESERVED_FILES = new Set(['recovery.md']);
 const RESERVED_DIRS = new Set([BUILD_DIR, RECOVERED_DIR]);
 const PROVIDED_PACKAGES = new Set([
   '@dcl/sdk',
@@ -89,25 +84,15 @@ type Recovery = {
 const running = new Map<string, AbortController>();
 
 function canonicalPath(file: string): string {
-  return file
-    .split('/')
-    .map(segment =>
-      segment
-        .normalize('NFKC')
-        .toLowerCase()
-        .replace(/[. ]+$/, ''),
-    )
-    .join('/');
+  return file.split('/').map(canonicalSegment).join('/');
 }
 
 function toExportPath(file: unknown): string | null {
   if (typeof file !== 'string' || UNSAFE_PATH_CHARS.test(file)) return null;
   const key = canonicalPath(file);
   const segments = key.split('/');
-  const unsafe = segments.some(
-    segment => segment === '' || segment.startsWith('.') || segment === 'node_modules',
-  );
-  return unsafe || RESERVED_FILES.has(key) || RESERVED_DIRS.has(segments[0]) ? null : file;
+  const reserved = RESERVED_FILES.has(key) || RESERVED_DIRS.has(segments[0]);
+  return segments.includes('') || reserved || !isSceneContentPath(file) ? null : file;
 }
 
 function slugify(value: unknown): string {

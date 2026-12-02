@@ -3,7 +3,7 @@ import { RPC, type Transport } from '@dcl/mini-rpc';
 import { debounceByKey } from '/shared/utils';
 import { fs } from '#preload';
 
-import { type Callbacks, getPath, type RPCInfo } from './';
+import { type Callbacks, getPath, getWritablePath, type RPCInfo } from './';
 
 export enum Method {
   READ_FILE = 'read_file',
@@ -61,7 +61,7 @@ export class StorageRPC extends RPC<Method, Params, Result> {
 
     // Common write function
     const writeFile = async ({ path, content }: Params[Method.WRITE_FILE]) => {
-      await fs.writeFile(await getPath(path, params.project), content as any);
+      await fs.writeFile(await getWritablePath(path, params.project), content as any);
       await cbs.writeFile?.(params, { path, content });
     };
 
@@ -90,11 +90,11 @@ export class StorageRPC extends RPC<Method, Params, Result> {
     });
 
     this.handle('delete', async ({ path }) => {
-      await fs.rm(await getPath(path, params.project));
+      await fs.rm(await getWritablePath(path, params.project));
     });
 
     this.handle('rmdir', async ({ path }) => {
-      await fs.rmdir(await getPath(path, params.project));
+      await fs.rmdir(await getWritablePath(path, params.project));
     });
 
     this.handle('list', async ({ path }) => {

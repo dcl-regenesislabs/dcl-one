@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { isInside } from '../paths';
+import { isInside, leavesBase } from '../paths';
 
 describe('isInside', () => {
   const base = path.resolve('/projects/scene');
@@ -39,5 +39,15 @@ describe('isInside', () => {
       expect(isInside(base, `${base}-other`)).toBe(false);
       expect(isInside(base, `${base}-other/file.txt`)).toBe(false);
     });
+  });
+});
+
+describe('leavesBase', () => {
+  it.each(['..', '../a', '..\\a', '/abs'])('should treat %s as leaving the base', relative => {
+    expect(leavesBase(relative)).toBe(true);
+  });
+
+  it.each(['a', '..data', '..data/a.png', 'a/..b'])('should keep %s inside', relative => {
+    expect(leavesBase(relative)).toBe(false);
   });
 });

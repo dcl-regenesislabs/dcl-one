@@ -486,6 +486,133 @@ describe('optimizer pipeline', () => {
     });
   });
 
+  describe('when the manifest names a textures folder outside the scene', () => {
+    it('should refuse to run and write nothing there', async () => {
+      const outside = `${scene}-textures`;
+      await fs.mkdir(path.join(scene, OPTIMIZE_DIR), { recursive: true });
+      await fs.writeFile(
+        path.join(scene, OPTIMIZE_DIR, 'manifest.json'),
+        JSON.stringify({
+          version: 1,
+          createdAt: 1,
+          texturesDir: `../${path.basename(outside)}`,
+          modifiedGlbs: [],
+          createdFiles: [],
+        }),
+      );
+
+      try {
+        await expect(runPipeline(scene, defaults(), () => {})).rejects.toThrow(/not valid/);
+
+        expect(await exists(outside)).toBe(false);
+        expect(await exists(path.join(scene, TEXTURES_DIR))).toBe(false);
+      } finally {
+        await fs.rm(outside, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('when a model references a texture outside the scene', () => {
+    it('should skip that model and leave the file alone', async () => {
+      const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'optimizer-outside-'));
+      try {
+        const png = await gradientPng(7);
+        const uri = path
+          .relative(path.join(scene, 'models'), path.join(outside, 'example.png'))
+          .split(path.sep)
+          .join('/');
+        await writeExternalGlb(
+          buildQuad({ nodeName: 'Outside', baseColor: { name: 'Outside', png } }),
+          path.join(scene, 'models/outside.glb'),
+          [{ uri, png }],
+        );
+        const before = await fs.readFile(path.join(scene, 'models/outside.glb'));
+
+        const result = await runPipeline(scene, defaults(), () => {});
+
+        expect(result.files.find(f => f.file === 'models/outside.glb')?.status).toBe('skipped');
+        expect(
+          Buffer.compare(await fs.readFile(path.join(scene, 'models/outside.glb')), before),
+        ).toBe(0);
+        expect(Buffer.compare(await fs.readFile(path.join(outside, 'example.png')), png)).toBe(0);
+        expect(await listFiles(path.join(scene, TEXTURES_DIR))).toHaveLength(5);
+      } finally {
+        await fs.rm(outside, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('when a model file holds glTF JSON that names a buffer outside the scene', () => {
+    it('should skip it and leave both files as they are', async () => {
+      const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'optimizer-outside-'));
+      try {
+        await fs.writeFile(path.join(outside, 'data.bin'), Buffer.from([1, 2, 3, 4]));
+        const uri = path
+          .relative(path.join(scene, 'models'), path.join(outside, 'data.bin'))
+          .split(path.sep)
+          .join('/');
+        const model = JSON.stringify({
+          asset: { version: '2.0' },
+          buffers: [{ uri, byteLength: 4 }],
+        });
+        await fs.writeFile(path.join(scene, 'models/json.glb'), model);
+
+        const result = await runPipeline(scene, defaults(), () => {});
+
+        expect(result.files.find(f => f.file === 'models/json.glb')?.status).toBe('skipped');
+        expect(await fs.readFile(path.join(scene, 'models/json.glb'), 'utf8')).toBe(model);
+      } finally {
+        await fs.rm(outside, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('when the textures folder holds links', () => {
+    it('should write new textures beside them, never through them', async () => {
+      const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'optimizer-outside-'));
+      try {
+        await fs.writeFile(path.join(outside, 'keep.txt'), 'keep me');
+        const dir = path.join(scene, TEXTURES_DIR);
+        await fs.mkdir(dir, { recursive: true });
+        await fs.symlink(path.join(outside, 'keep.txt'), path.join(dir, 'shared.png'));
+        await fs.symlink(path.join(outside, 'keep.txt'), path.join(dir, 'FLAT_BASE.png'));
+
+        await runPipeline(scene, defaults(), () => {});
+
+        expect(await fs.readFile(path.join(outside, 'keep.txt'), 'utf8')).toBe('keep me');
+        expect(await listFiles(outside)).toEqual(['keep.txt']);
+      } finally {
+        await fs.rm(outside, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('when the manifest of an earlier run is not valid', () => {
+    it('should refuse to run and keep that manifest', async () => {
+      await runPipeline(scene, defaults(), () => {});
+      const file = path.join(scene, '.optimize', 'manifest.json');
+      const broken = JSON.stringify({
+        ...JSON.parse(await fs.readFile(file, 'utf8')),
+        outputs: [],
+      });
+      await fs.writeFile(file, broken);
+
+      await expect(runPipeline(scene, defaults(), () => {})).rejects.toThrow(/not valid/);
+      expect(await fs.readFile(file, 'utf8')).toBe(broken);
+    });
+  });
+
+  describe('when a model file has an upper-case extension', () => {
+    it('should write it back as a binary model', async () => {
+      await fs.rename(path.join(scene, 'models/marker.glb'), path.join(scene, 'models/marker.GLB'));
+
+      await runPipeline(scene, defaults(), () => {});
+
+      const written = await fs.readFile(path.join(scene, 'models/marker.GLB'));
+      expect(written.toString('latin1', 0, 4)).toBe('glTF');
+    });
+  });
+
   describe('when reverted', () => {
     it('should restore every file byte for byte and leave no trace', async () => {
       await runPipeline(scene, defaults(), () => {});

@@ -2,9 +2,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Dirent } from 'node:fs';
 
+import { resolveWithin } from '/shared/resolve-within';
 import type { OptimizeScanResult } from '/shared/types/optimizer';
 
-import { LEGACY_TEXTURES_DIR, OPTIMIZE_DIR, TEXTURES_DIR, readManifest, toPosix } from './backup';
+import { LEGACY_TEXTURES_DIR, OPTIMIZE_DIR, TEXTURES_DIR, loadManifest, toPosix } from './backup';
 import { readGlbJsonFromFile } from './glb';
 
 export { TEXTURES_DIR };
@@ -55,6 +56,11 @@ export type Footprint = Pick<
 
 // The scene's model+texture weight: every GLB plus each external texture file they reference,
 // counted once. Both the scan line and a run's before/after use this, so the two agree.
+// `abs` when it is inside the project on disk too, so a linked folder can't add an outside file.
+async function insideProject(projectPath: string, abs: string): Promise<string | null> {
+  return resolveWithin(projectPath, path.relative(projectPath, abs)).catch(() => null);
+}
+
 export async function measureFootprint(projectPath: string, glbs: string[]): Promise<Footprint> {
   let glbBytes = 0;
   let embeddedTextureCount = 0;
@@ -66,8 +72,10 @@ export async function measureFootprint(projectPath: string, glbs: string[]): Pro
       glbBytes += (await fs.stat(abs)).size;
       const json = await readGlbJsonFromFile(abs);
       for (const img of json?.images ?? []) {
-        if (typeof img.uri === 'string') externalTextures.add(resolveImageUri(abs, img.uri));
-        else if (img.bufferView !== undefined) embeddedTextureCount++;
+        if (typeof img.uri === 'string') {
+          const texture = await insideProject(projectPath, resolveImageUri(abs, img.uri));
+          if (texture) externalTextures.add(texture);
+        } else if (img.bufferView !== undefined) embeddedTextureCount++;
       }
     } catch {
       // ignore unreadable files in the summary
@@ -77,7 +85,8 @@ export async function measureFootprint(projectPath: string, glbs: string[]): Pro
   let textureBytes = 0;
   for (const abs of externalTextures) {
     try {
-      textureBytes += (await fs.stat(abs)).size;
+      const stat = await fs.lstat(abs);
+      if (stat.isFile()) textureBytes += stat.size;
     } catch {
       // a dangling reference weighs nothing
     }
@@ -94,12 +103,13 @@ export async function measureFootprint(projectPath: string, glbs: string[]): Pro
 export async function scan(projectPath: string): Promise<OptimizeScanResult> {
   const glbs = await walkGlbs(projectPath);
   const footprint = await measureFootprint(projectPath, glbs);
-  const manifest = await readManifest(projectPath);
+  // A manifest that exists but cannot be used still offers Revert, which then reports why.
+  const manifest = await loadManifest(projectPath).catch(() => 'unusable' as const);
   return {
     glbCount: glbs.length,
     totalBytes: footprint.glbBytes + footprint.textureBytes,
     ...footprint,
     hasBackup: manifest !== null,
-    lastOptimizedAt: manifest?.updatedAt ?? null,
+    lastOptimizedAt: manifest === null || manifest === 'unusable' ? null : manifest.updatedAt,
   };
 }

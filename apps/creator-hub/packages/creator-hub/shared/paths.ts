@@ -35,6 +35,13 @@ export function getLegacyScenesPath(userDataPath: string): string {
  * process cwd.
  */
 export function isInside(base: string, target: string): boolean {
-  const relative = path.relative(path.resolve(base), path.resolve(target));
-  return !relative.startsWith('..') && !path.isAbsolute(relative);
+  return !leavesBase(path.relative(path.resolve(base), path.resolve(target)));
+}
+
+/**
+ * Whether a `path.relative` result climbs out of its base: a leading `..` segment (either
+ * separator) or a different root. A name that merely starts with `..`, such as `..data`, stays.
+ */
+export function leavesBase(relative: string): boolean {
+  return /^\.\.(?:[\\/]|$)/.test(relative) || path.isAbsolute(relative);
 }

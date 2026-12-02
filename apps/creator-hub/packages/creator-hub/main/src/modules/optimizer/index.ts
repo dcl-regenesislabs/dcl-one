@@ -14,7 +14,7 @@ import { StreamError, run as runBin } from '../bin';
 import { ensureWorkerPackage } from '../downloaded-tools';
 import { resolveNodeRuntime } from '../node-runtime';
 import { getWindow } from '../window';
-import { readManifest, revertFromManifest } from './backup';
+import { loadManifest, revertFromManifest } from './backup';
 import { createWorkerOutputReader } from './protocol';
 import { scan } from './scan';
 import { getToolsDir, getToolsInfo, installTools as installToolchain } from './tools';
@@ -155,7 +155,7 @@ async function runWorker(projectPath: string, options: OptimizeOptions): Promise
 
 export function revert(projectPath: string): Promise<{ restored: number }> {
   return exclusive('revert', async () => {
-    const manifest = await readManifest(projectPath);
+    const manifest = await loadManifest(projectPath);
     if (!manifest) return { restored: 0 };
     const restored = await revertFromManifest(projectPath, manifest);
     return { restored };

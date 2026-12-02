@@ -16,8 +16,8 @@ export const workspace = initializeWorkspace(services);
  * `#preload` virtual module is generated from this list, so renderer imports are unaffected.
  *
  * Note this list is a surface, not a boundary — the entries below still take absolute paths.
- * `resolveWithin` is the boundary, and the RPC layer routes Inspector-supplied paths through
- * it.
+ * `resolveWithin` (and `resolveWritableWithin` for writes) is the boundary, and the RPC layer
+ * routes Inspector-supplied paths through it.
  */
 export const fs = {
   exists: fsService.exists,
@@ -27,6 +27,7 @@ export const fs = {
   readdir: fsService.readdir,
   resolve: fsService.resolve,
   resolveWithin: fsService.resolveWithin,
+  resolveWritableWithin: fsService.resolveWritableWithin,
   rm: fsService.rm,
   rmdir: fsService.rmdir,
   showItemInFolder: fsService.showItemInFolder,

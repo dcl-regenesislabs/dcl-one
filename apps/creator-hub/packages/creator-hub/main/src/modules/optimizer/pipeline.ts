@@ -16,6 +16,7 @@ import {
   type OptimizeResult,
   type TextureCategory,
 } from '/shared/types/optimizer';
+import { leavesBase } from '/shared/paths';
 
 import { fixGlbAlignment, patchGlbImageURIs, readGlbJson, readGlbJsonFromFile } from './glb';
 import { SKIP_DIRS, measureFootprint, resolveImageUri, walkGlbs } from './scan';
@@ -34,10 +35,12 @@ import {
 import { createInlinePool, type CompressPool } from './compress-pool';
 import { TextureCache } from './texture-cache';
 import {
+  OPTIMIZE_DIR,
   backupFile,
   createManifest,
   ensureDclignoreBlock,
-  readManifest,
+  loadManifest,
+  resolveOnDisk,
   stashFile,
   toPosix,
   writeManifest,
@@ -78,13 +81,20 @@ function emitProgress(
 // form resolves sidecar textures, and a GLB that already references external images throws
 // otherwise — which is what silently skipped 281 of central-plaza's 466 models. Reading from
 // disk loses the chance to repair misaligned bytes first, so the repair moves into the reader.
+// Every file the reader opens (the model, and each external image or buffer it names) has to be a
+// file inside the scene.
 class AlignedNodeIO extends NodeIO {
+  constructor(private readonly projectPath: string) {
+    super();
+  }
+
   protected override readURI(uri: string, type: 'view'): Promise<Uint8Array<ArrayBuffer>>;
   protected override readURI(uri: string, type: 'text'): Promise<string>;
   protected override async readURI(
     uri: string,
     type: 'view' | 'text',
   ): Promise<Uint8Array<ArrayBuffer> | string> {
+    await resolveOnDisk(this.projectPath, this.projectPath, path.relative(this.projectPath, uri));
     if (type === 'text') return super.readURI(uri, 'text');
     const view = await super.readURI(uri, 'view');
     const fixed = fixGlbAlignment(Buffer.from(view.buffer, view.byteOffset, view.byteLength));
@@ -92,8 +102,8 @@ class AlignedNodeIO extends NodeIO {
   }
 }
 
-function createIO(): NodeIO {
-  return new AlignedNodeIO()
+function createIO(projectPath: string): NodeIO {
+  return new AlignedNodeIO(projectPath)
     .registerExtensions(ALL_EXTENSIONS)
     .registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
 }
@@ -131,9 +141,10 @@ async function seedFromExistingSidecars(state: RunState): Promise<void> {
   }
   const reusable = sidecarsAreReusable(state);
   for (const name of entries) {
-    state.usedNames.add(name);
+    state.usedNames.add(nameKey(name));
     if (!reusable || !state.options.textures.dedup) continue;
     const abs = path.join(state.texturesDirAbs, name);
+    if (!(await fs.lstat(abs)).isFile()) continue;
     const hash = await pixelHash(await fs.readFile(abs));
     if (hash && !state.dedupIndex.has(hash)) state.dedupIndex.set(hash, abs);
   }
@@ -165,15 +176,39 @@ function buildCategoryMap(document: Document): Map<Texture, TextureCategory> {
   return map;
 }
 
+// Names compare the way a case-insensitive file system matches them.
+function nameKey(name: string): string {
+  return name.normalize('NFC').toLowerCase();
+}
+
 function uniqueName(base: string, ext: string, used: Set<string>): string {
   let name = base + ext;
   let counter = 2;
-  while (used.has(name)) {
+  while (used.has(nameKey(name))) {
     name = `${base}_${counter}${ext}`;
     counter++;
   }
-  used.add(name);
+  used.add(nameKey(name));
   return name;
+}
+
+// Writes a new sidecar, never over an existing entry (a file or a link); a taken name moves on to
+// the next one.
+async function writeNewSidecar(
+  state: RunState,
+  base: string,
+  ext: string,
+  data: Uint8Array,
+): Promise<string> {
+  for (;;) {
+    const abs = path.join(state.texturesDirAbs, uniqueName(base, ext, state.usedNames));
+    try {
+      await fs.writeFile(abs, data, { flag: 'wx' });
+      return abs;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+  }
 }
 
 // Shared run-scoped state for cross-GLB texture dedup and unique filenames.
@@ -338,9 +373,7 @@ async function externalizeTextures(
             job.texture.getName() ||
             `texture_${job.category}`,
         );
-        const finalName = uniqueName(base, ext, state.usedNames);
-        canonicalAbs = path.join(state.texturesDirAbs, finalName);
-        await fs.writeFile(canonicalAbs, data);
+        canonicalAbs = await writeNewSidecar(state, base, ext, data);
         pushUnique(
           state.manifest.createdFiles,
           toPosix(path.relative(state.projectPath, canonicalAbs)),
@@ -365,7 +398,7 @@ async function externalizeTextures(
 
 function isInsideTexturesDir(state: RunState, abs: string): boolean {
   const rel = path.relative(state.texturesDirAbs, abs);
-  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+  return !!rel && !leavesBase(rel);
 }
 
 // Every image file any GLB in the project still points at, as absolute paths.
@@ -446,7 +479,7 @@ async function removeSupersededTextures(state: RunState, glbs: string[]): Promis
 
   for (const abs of candidates) {
     const rel = toPosix(path.relative(projectPath, abs));
-    if (rel.startsWith('..')) continue;
+    if (leavesBase(rel)) continue;
     // A sidecar this optimizer wrote is only ever reached through a GLB, so a scene-code mention
     // of its name is a coincidence with the ORIGINAL it was named after (`ui_logo.png` in
     // src/ui.ts protects models/ui_logo.png, not optimized-textures/ui_logo.png). Protecting it
@@ -562,6 +595,8 @@ async function processGlb(relPath: string, state: RunState): Promise<void> {
 
   let document: Document;
   try {
+    // Without readable JSON the model's references are unknown, so it is not processed.
+    if (!glbJson) throw new Error('The model has no readable glTF JSON');
     document = await io.read(glbAbsPath);
   } catch {
     fileResult.status = 'skipped';
@@ -600,7 +635,8 @@ async function processGlb(relPath: string, state: RunState): Promise<void> {
   // the two would otherwise leave a pristine copy that no revert knows about.
   await writeManifest(projectPath, state.manifest);
 
-  await io.write(glbAbsPath, document);
+  // `io.write` picks the format from a lower-case `.glb` extension; the walker accepts any case.
+  await fs.writeFile(glbAbsPath, await io.writeBinary(document));
   if (uriMap && uriMap.size > 0) await patchGlbImageURIs(glbAbsPath, uriMap);
 
   const written = await fs.stat(glbAbsPath);
@@ -634,14 +670,15 @@ export async function runPipeline(
 
   // Re-runs merge into the previous manifest: revert must undo EVERY run since the last revert,
   // and `backupFile` already keeps the first (pristine) copy of a GLB across runs.
-  const manifest = (await readManifest(projectPath)) ?? createManifest();
+  await resolveOnDisk(projectPath, projectPath, OPTIMIZE_DIR);
+  const manifest = (await loadManifest(projectPath)) ?? createManifest();
 
   const state: RunState = {
-    io: createIO(),
+    io: createIO(projectPath),
     emit,
     options,
     projectPath,
-    texturesDirAbs: path.join(projectPath, manifest.texturesDir),
+    texturesDirAbs: await resolveOnDisk(projectPath, projectPath, manifest.texturesDir),
     usedNames: new Set<string>(),
     dedupIndex: new Map<string, string>(),
     externalBefore: new Set<string>(),

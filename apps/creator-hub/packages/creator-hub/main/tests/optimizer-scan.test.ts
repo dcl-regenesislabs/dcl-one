@@ -68,6 +68,28 @@ describe('optimizer scan', () => {
     });
   });
 
+  describe('when a texture is reached through a linked folder outside the project', () => {
+    it('should not weigh the outside file', async () => {
+      const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'optimizer-scan-outside-'));
+      try {
+        const png = await gradientPng(2);
+        await fs.writeFile(path.join(outside, 'far.png'), Buffer.alloc(100_000));
+        await fs.symlink(outside, path.join(project, 'linked'));
+        await writeExternalGlb(
+          buildQuad({ nodeName: 'A', baseColor: { name: 'Far', png } }),
+          path.join(project, 'models', 'a.glb'),
+          [{ uri: '../linked/far.png', png }],
+        );
+
+        const result = await scan(project);
+
+        expect(result.textureBytes).toBe(0);
+      } finally {
+        await fs.rm(outside, { recursive: true, force: true });
+      }
+    });
+  });
+
   describe('when the project has no models', () => {
     it('should report zeros', async () => {
       expect(await scan(project)).toEqual({

@@ -10,6 +10,7 @@ import {
   createManifest,
   ensureDclignoreBlock,
   hasBackup,
+  loadManifest,
   readManifest,
   resolveInside,
   revertFromManifest,
@@ -138,7 +139,7 @@ describe('optimizer backup', () => {
       expect(await hasBackup(project)).toBe(false);
       const manifest = createManifest();
       manifest.modifiedGlbs.push('a.glb');
-      manifest.createdFiles.push('optimized-textures/t.png');
+      manifest.createdFiles.push('assets/optimized-textures/t.png');
       manifest.removedFiles.push('assets/old.png');
 
       const written = await writeManifest(project, manifest);
@@ -238,15 +239,21 @@ describe('optimizer backup', () => {
         const deleting = createManifest();
         deleting.modifiedGlbs.push('models/a.glb');
         deleting.createdFiles.push(escape);
-        await expect(revertFromManifest(project, deleting)).rejects.toThrow(/outside the project/);
+        await expect(revertFromManifest(project, deleting)).rejects.toThrow(
+          /not valid|outside the project/,
+        );
 
         const writing = createManifest();
         writing.modifiedGlbs.push(escape);
-        await expect(revertFromManifest(project, writing)).rejects.toThrow(/outside the project/);
+        await expect(revertFromManifest(project, writing)).rejects.toThrow(
+          /not valid|outside the project/,
+        );
 
         const absolute = createManifest();
         absolute.removedFiles.push(path.join(outside, 'precious.txt'));
-        await expect(revertFromManifest(project, absolute)).rejects.toThrow(/outside the project/);
+        await expect(revertFromManifest(project, absolute)).rejects.toThrow(
+          /not valid|outside the project/,
+        );
 
         expect(await fs.readFile(path.join(outside, 'precious.txt'), 'utf8')).toBe('keep me');
         // Nothing was restored either: the whole manifest is vetted first.
@@ -254,6 +261,154 @@ describe('optimizer backup', () => {
       } finally {
         await fs.rm(outside, { recursive: true, force: true });
       }
+    });
+  });
+
+  describe('links', () => {
+    let outside: string;
+
+    beforeEach(async () => {
+      outside = await fs.mkdtemp(path.join(os.tmpdir(), 'optimizer-outside-'));
+      await write(path.join(outside, 'precious.txt'), 'keep me');
+    });
+    afterEach(async () => {
+      await fs.rm(outside, { recursive: true, force: true });
+    });
+
+    it('should refuse to delete through a linked folder', async () => {
+      await fs.symlink(outside, path.join(project, 'linked'));
+      const manifest = createManifest();
+      manifest.createdFiles.push('linked/precious.txt');
+
+      await expect(revertFromManifest(project, manifest)).rejects.toThrow();
+
+      expect(await fs.readFile(path.join(outside, 'precious.txt'), 'utf8')).toBe('keep me');
+    });
+
+    it('should refuse to restore over a linked file', async () => {
+      await write(path.join(project, 'models/a.glb'), 'original a');
+      await backupFile(project, 'models/a.glb');
+      await fs.rm(path.join(project, 'models/a.glb'));
+      await fs.symlink(path.join(outside, 'precious.txt'), path.join(project, 'models/a.glb'));
+      const manifest = createManifest();
+      manifest.modifiedGlbs.push('models/a.glb');
+
+      await expect(revertFromManifest(project, manifest)).rejects.toThrow();
+
+      expect(await fs.readFile(path.join(outside, 'precious.txt'), 'utf8')).toBe('keep me');
+    });
+
+    it('should refuse to restore from a linked backup', async () => {
+      await write(path.join(project, 'models/a.glb'), 'optimized a');
+      const backup = path.join(project, OPTIMIZE_DIR, 'backup/models/a.glb');
+      await fs.mkdir(path.dirname(backup), { recursive: true });
+      await fs.symlink(path.join(outside, 'precious.txt'), backup);
+      const manifest = createManifest();
+      manifest.modifiedGlbs.push('models/a.glb');
+
+      await expect(revertFromManifest(project, manifest)).rejects.toThrow();
+
+      expect(await fs.readFile(path.join(project, 'models/a.glb'), 'utf8')).toBe('optimized a');
+    });
+
+    it('should refuse to read a manifest that is a link', async () => {
+      await write(path.join(outside, 'manifest.json'), JSON.stringify(createManifest()));
+      await fs.mkdir(path.join(project, OPTIMIZE_DIR));
+      await fs.symlink(
+        path.join(outside, 'manifest.json'),
+        path.join(project, OPTIMIZE_DIR, 'manifest.json'),
+      );
+
+      await expect(loadManifest(project)).rejects.toThrow();
+      expect(await readManifest(project)).toBeNull();
+    });
+
+    it('should refuse to write the manifest through a linked folder', async () => {
+      await fs.symlink(outside, path.join(project, OPTIMIZE_DIR));
+
+      await expect(writeManifest(project, createManifest())).rejects.toThrow();
+
+      expect(await exists(path.join(outside, 'manifest.json'))).toBe(false);
+    });
+
+    it('should refuse to back up into a linked folder', async () => {
+      await write(path.join(project, 'models/a.glb'), 'original a');
+      await fs.mkdir(path.join(project, OPTIMIZE_DIR));
+      await fs.symlink(outside, path.join(project, OPTIMIZE_DIR, 'backup'));
+
+      await expect(backupFile(project, 'models/a.glb')).rejects.toThrow();
+
+      expect(await exists(path.join(outside, 'models/a.glb'))).toBe(false);
+    });
+
+    it('should refuse to edit a linked .dclignore', async () => {
+      await fs.symlink(path.join(outside, 'precious.txt'), path.join(project, '.dclignore'));
+
+      await expect(ensureDclignoreBlock(project)).rejects.toThrow();
+
+      expect(await fs.readFile(path.join(outside, 'precious.txt'), 'utf8')).toBe('keep me');
+    });
+
+    it('should refuse to revert with a linked .dclignore before restoring anything', async () => {
+      await write(path.join(project, 'models/a.glb'), 'original a');
+      await backupFile(project, 'models/a.glb');
+      await write(path.join(project, 'models/a.glb'), 'optimized a');
+      await fs.symlink(path.join(outside, 'precious.txt'), path.join(project, '.dclignore'));
+      const manifest = createManifest();
+      manifest.modifiedGlbs.push('models/a.glb');
+
+      await expect(revertFromManifest(project, manifest)).rejects.toThrow();
+
+      expect(await fs.readFile(path.join(project, 'models/a.glb'), 'utf8')).toBe('optimized a');
+      expect(await fs.readFile(path.join(outside, 'precious.txt'), 'utf8')).toBe('keep me');
+    });
+  });
+
+  describe('a manifest that is not valid', () => {
+    it.each([
+      ['a textures folder outside the known ones', { texturesDir: '../outside' }],
+      ['an absolute textures folder', { texturesDir: '/tmp/outside' }],
+      ['a list that is not a list of paths', { createdFiles: [{ path: 'a.png' }] }],
+      ['a changed model that is not a model', { modifiedGlbs: ['src/index.ts'] }],
+      ['a created file outside the textures folder', { createdFiles: ['package.json'] }],
+      [
+        'a created file that only starts like the textures folder',
+        { createdFiles: ['assets/optimized-textures-x/a.png'] },
+      ],
+      ['a removed file that is not an image', { removedFiles: ['src/index.ts'] }],
+      ['a removed image in a protected folder', { removedFiles: ['node_modules/a.png'] }],
+    ])('should be ignored when it names %s', async (_case, fields) => {
+      await write(
+        path.join(project, OPTIMIZE_DIR, 'manifest.json'),
+        JSON.stringify({ ...createManifest(), ...fields }),
+      );
+
+      expect(await readManifest(project)).toBeNull();
+      expect(await hasBackup(project)).toBe(false);
+    });
+
+    it('should be reported, not treated as missing, when loaded for a revert', async () => {
+      await write(
+        path.join(project, OPTIMIZE_DIR, 'manifest.json'),
+        JSON.stringify({ ...createManifest(), texturesDir: '../outside' }),
+      );
+
+      await expect(loadManifest(project)).rejects.toThrow(/not valid/);
+    });
+
+    it('should be ignored when an output record is not a record', async () => {
+      await write(
+        path.join(project, OPTIMIZE_DIR, 'manifest.json'),
+        JSON.stringify({ ...createManifest(), outputs: { 'a.glb': null } }),
+      );
+
+      expect(await readManifest(project)).toBeNull();
+    });
+
+    it('should not be reverted', async () => {
+      const manifest = { ...createManifest(), texturesDir: '../outside' };
+
+      await expect(revertFromManifest(project, manifest)).rejects.toThrow(/not valid/);
     });
   });
 

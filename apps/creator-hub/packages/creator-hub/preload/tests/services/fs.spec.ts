@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { resolveWithin } from '../../src/services/fs';
+import { resolveWithin, resolveWritableWithin } from '../../src/services/fs';
 
 describe('resolveWithin', () => {
   let base: string;
@@ -130,5 +130,48 @@ describe('resolveWithin', () => {
         path.join(base, 'a', 'b', 'c', 'd.txt'),
       );
     });
+  });
+});
+
+describe('resolveWritableWithin', () => {
+  let base: string;
+
+  beforeEach(async () => {
+    base = await fs.mkdtemp(path.join(os.tmpdir(), 'resolve-writable-'));
+    await fs.mkdir(path.join(base, 'assets'), { recursive: true });
+    await fs.mkdir(path.join(base, 'node_modules', 'example'), { recursive: true });
+    await fs.writeFile(path.join(base, 'package.json'), '{}');
+  });
+
+  afterEach(async () => {
+    await fs.rm(base, { recursive: true, force: true });
+  });
+
+  it('should resolve a scene file, existing or new', async () => {
+    await expect(resolveWritableWithin(base, 'assets/model.glb')).resolves.toBe(
+      path.join(base, 'assets', 'model.glb'),
+    );
+    await expect(resolveWritableWithin(base, 'assets/new/model.glb')).resolves.toBe(
+      path.join(base, 'assets', 'new', 'model.glb'),
+    );
+  });
+
+  it.each(['package.json', 'PACKAGE.JSON', 'package.j\u017Fon', 'node_modules/example/index.js'])(
+    'should refuse %s',
+    async relativePath => {
+      await expect(resolveWritableWithin(base, relativePath)).rejects.toThrow(/cannot modify/);
+    },
+  );
+
+  it('should refuse a file reached through a link inside the project', async () => {
+    await fs.symlink(path.join(base, 'package.json'), path.join(base, 'assets', 'config.json'));
+    await fs.symlink(path.join(base, 'node_modules'), path.join(base, 'assets', 'deps'));
+
+    await expect(resolveWritableWithin(base, 'assets/config.json')).rejects.toThrow(
+      /cannot modify/,
+    );
+    await expect(resolveWritableWithin(base, 'assets/deps/example/index.js')).rejects.toThrow(
+      /cannot modify/,
+    );
   });
 });

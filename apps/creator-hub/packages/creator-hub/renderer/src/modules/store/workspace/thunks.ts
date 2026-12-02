@@ -125,6 +125,7 @@ export const updatePackages = createAsyncThunk(
     const latestPackages = Object.entries(project.dependencyAvailableUpdates).map(
       ([pkg, { latest }]) => `${pkg}@${latest}`,
     );
+    if (latestPackages.length === 0) return;
     await dispatch(installProject({ path: project.path, packages: latestPackages })).unwrap();
   },
 );

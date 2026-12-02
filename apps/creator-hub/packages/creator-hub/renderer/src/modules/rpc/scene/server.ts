@@ -7,7 +7,7 @@ import { type Project } from '/shared/types/projects';
 import type { AiAssetMention } from '/shared/types/ai';
 import type { RecordedEvent } from '/shared/types/recording';
 import { PACKAGES } from '/shared/types/pkg';
-import { getPath } from '../';
+import { getPath, getWritablePath } from '../';
 import type { Severity } from '../../store/snackbar/types';
 import { store } from '../../store';
 import { getOpenProject } from '/@/lib/open-project';
@@ -139,7 +139,9 @@ export class SceneRpcServer extends RPC<Method, Params, Result> {
     });
 
     this.handle('open_directory', async ({ path, createIfNotExists }) => {
-      const resolvedPath = await getPath(path, project);
+      const resolvedPath = createIfNotExists
+        ? await getWritablePath(path, project)
+        : await getPath(path, project);
       const isDir = await fs.isDirectory(resolvedPath);
 
       if (!isDir) {

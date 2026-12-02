@@ -874,7 +874,6 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             builder::Settings::parse(builder::RawSettings {
                 writes_enabled: config.create.create_writes_enabled,
                 content_bucket_url: config.create.builder_content_bucket_url.clone(),
-                asset_packs_bucket_url: config.create.builder_asset_packs_bucket_url.clone(),
                 polygon_rpc_url: config.create.builder_polygon_rpc_url.clone(),
                 admin_addresses: config.create.builder_admin_addresses.clone(),
                 admin_token: config.create.catalyrst_builder_admin_token.clone(),

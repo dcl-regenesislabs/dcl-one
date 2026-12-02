@@ -11466,7 +11466,7 @@
     },
     {
       "path": "library/explorer-core/lib/hudAutomation.ts",
-      "sha256": "f058b1b20b028e2bf3a77b91e77441f8e0a14502fbc2131c707058cbdef8fae4"
+      "sha256": "26673b7a5e4e68633b1f3254b122caa0329dc38c2127a760548978db3c51fc82"
     },
     {
       "path": "library/explorer-core/lib/hudScale.ts",
@@ -11650,7 +11650,7 @@
     },
     {
       "path": "library/explorer-core/test/hudAutomation.test.ts",
-      "sha256": "563915913305a645de635883a24b1fb59e9ddc4200c082ffd1dc9d7010f5204f"
+      "sha256": "fc728985c976733ac716a8bf3f842beaa049b47b341adca0c07e76d78f0375b9"
     },
     {
       "path": "library/explorer-core/test/hudScale.test.ts",

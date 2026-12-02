@@ -172,6 +172,9 @@ pub enum SystemApi {
     ClearHomeScene,
     /// None takes the lobby stage down.
     SetLobbyStage(Option<LobbyStage>),
+    /// The lobby stage looks on offer this session, by id, the default one first. Answered once
+    /// the feature flags have settled.
+    GetLobbyStagePresets(RpcResultSender<Vec<String>>),
     /// Whether the local user may enter the named world (`name.dcl.eth`).
     GetWorldAccess(String, RpcResultSender<WorldAccessVerdict>),
     /// Credential-free resolved service endpoints.

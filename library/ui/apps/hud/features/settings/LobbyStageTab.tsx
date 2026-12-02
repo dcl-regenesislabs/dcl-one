@@ -1,28 +1,29 @@
 import { useState } from 'react'
 import checkmark from '../../assets/lobby/checkmark-green.png'
-import { LOBBY_STAGE_PRESETS, lobbyStagePreset } from '@explorer-core/engine/lobbyStage'
+import { lobbyStagePreset } from '@explorer-core/engine/lobbyStage'
 import { STAGE_BACKDROPS } from '../lobby/stageBackdrops'
 import { moveFocus } from '../../lib/arrowKeys'
 import styles from './LobbyStageTab.module.css'
 
-export function LobbyStageTab({ preset, onPick }: { preset: string; onPick: (id: string) => void }): React.JSX.Element {
-  const chosen = lobbyStagePreset(preset).id
+export function LobbyStageTab({ preset, offered, onPick }: { preset: string | null; offered: readonly string[]; onPick: (id: string) => void }): React.JSX.Element {
+  const looks = offered.map((id) => lobbyStagePreset(id))
+  const chosen = looks.find((p) => p.id === preset)?.id ?? looks[0]?.id ?? null
   const [hovered, setHovered] = useState<string | null>(null)
   const shown = hovered ?? chosen
   return (
     <div className={styles.tab}>
       <h2 className={styles.title}>Background</h2>
-      <img className={styles.preview} src={STAGE_BACKDROPS[shown]} alt={lobbyStagePreset(shown).name} />
+      {shown != null && <img className={styles.preview} src={STAGE_BACKDROPS[shown]} alt={lobbyStagePreset(shown).name} />}
       <div
         className={styles.options}
         role="radiogroup"
         aria-label="Lobby background"
         onKeyDown={(e) => {
           const next = moveFocus(e, 'radio')
-          if (next != null) onPick(LOBBY_STAGE_PRESETS[next].id)
+          if (next != null && looks[next] != null) onPick(looks[next].id)
         }}
       >
-        {LOBBY_STAGE_PRESETS.map((p) => (
+        {looks.map((p) => (
           <button
             key={p.id}
             type="button"

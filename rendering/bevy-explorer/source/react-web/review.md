@@ -241,7 +241,16 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
       crossfades to the engine's 3D stage: backdrop, floor dissolving into it, podium, props, mist,
       dust and vignette around the live avatar, which waves, plays an idle emote every 8–20 s and
       turns when dragged. Settings → Lobby, in the full page or the lobby's compact Settings, switches
-      the look at once (Halloween 2026, Game World).
+      the look at once. It lists the looks the `alfa-lobby-backgrounds` feature flag offers, the
+      flag's default first; without the flag (a local page) Game World, Halloween 2026 and Holidays
+      2026, Game World being the default. A stored look that is not on offer shows the default, and
+      comes back when it is offered again. No stage is drawn until the engine has read its flags;
+      a first start shows the stand-in without a backdrop picture until then. Holidays 2026: snow
+      falls only in the painted window, the hearth and the six candles burn, and their light on the
+      props and the avatar flickers.
+      On a window wider than about 1.89:1 (a maximised browser) the props keep their places over
+      the backdrop: the fireplace stays clear of the left curtain, and the props stand as far
+      below the top of the window, and as large, as in a taller window of the same width.
       Customize opens the Backpack modal: the lobby around it keeps the stage's last frame, the
       preview stays the Backpack's purple until the engine reports `avatarPreviewReady`, then shows
       the avatar on its podium, with nothing of the lobby stage or the world in between and nothing

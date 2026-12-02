@@ -293,6 +293,12 @@ module.exports.setLobbyStage = async function(stage) {
     Deno.core.ops.op_set_lobby_stage(stage ?? null)
 }
 
+// string[]: the ids of the lobby stage looks on offer this session, the default one first.
+// Resolves once the engine has read its feature flags (or given up reading them).
+module.exports.getLobbyStagePresets = async function() {
+    return await Deno.core.ops.op_get_lobby_stage_presets()
+}
+
 // { [service web param]: base url } for every service the web build can redirect, resolved by
 // the engine: the service's override, else its composition from the base domain
 module.exports.getServiceUrls = async function() {

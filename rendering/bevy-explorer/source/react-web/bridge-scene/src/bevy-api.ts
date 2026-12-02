@@ -161,6 +161,9 @@ export type BevyApiInterface = {
   getHomeScene: () => Promise<HomeScene>
   /** null takes the lobby stage down. */
   setLobbyStage?: (stage: LobbyStage | null) => Promise<void>
+  /** The ids of the lobby stage looks this session offers, the default one first. Resolves once
+   *  the engine has read its feature flags. */
+  getLobbyStagePresets?: () => Promise<string[]>
   quit?: () => void
   /** Whether the local user may enter a world (`name.dcl.eth`), by the realm change's own check. */
   getWorldAccess?: (world: string) => Promise<WorldAccessVerdict>

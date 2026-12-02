@@ -32,7 +32,9 @@ lobby region (the guest start and welcome pages) show the same stage.
 
 A new look is engine data plus embedded assets, and an id in `lobbyStage.ts`; the
 models come from `tooling/lobby-stage-assets.py`. Unknown ids show the first look,
-so a HUD ahead of or behind the engine still gets a stage.
+so a HUD ahead of or behind the engine still gets a stage. Which looks a session
+offers, and which is the default, is a
+[feature flag's](2026-12-02-lobby-backgrounds-flag.md).
 
 Drawing the stage in the bridge scene was considered: textured planes, scrolled
 textures, the SDK particle system and baked moss would approximate most parts. It

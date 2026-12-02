@@ -4,6 +4,7 @@
 
 mod diagnostics;
 mod dust;
+mod fire;
 mod materials;
 pub mod presets;
 
@@ -24,6 +25,8 @@ use bevy::{
     scene::SceneInstanceReady,
 };
 use common::{
+    feature_flags::{FeatureFlags, FlagsSource},
+    rpc::RpcResultSender,
     sets::{PostUpdateSets, SceneSets},
     structs::{sun_cascades, AppConfig, StageCamera, StageLight, MIN_CASCADE},
 };
@@ -33,8 +36,9 @@ use texture_camera::TextureLayersCache;
 
 use self::{
     materials::{
-        order, BlobMaterial, DustMaterial, FloorExtension, FloorMaterial, FloorUniform,
-        MistMaterial, MistUniform, RockExtension, RockMaterial, RockUniform, VignetteMaterial,
+        order, BackdropMaterial, BackdropUniform, BlobMaterial, DustMaterial, FireMaterial,
+        FloorExtension, FloorMaterial, FloorUniform, MistMaterial, MistUniform, PropExtension,
+        PropMaterial, PropUniform, RockExtension, RockMaterial, RockUniform, VignetteMaterial,
         VignetteUniform,
     },
     presets::{mirrored_rotation, StagePreset},
@@ -94,22 +98,34 @@ impl Plugin for LobbyStagePlugin {
                 .chain()
                 .in_set(SceneSets::RestrictedActions),
         )
-        .add_systems(PostUpdate, fit_stage.in_set(PostUpdateSets::CameraFit))
+        .init_resource::<Offered>()
+        .add_systems(Update, (answer_offered, flicker_lights))
+        .add_systems(
+            PostUpdate,
+            (fit_stage, seat_props).in_set(PostUpdateSets::CameraFit),
+        )
         .add_observer(moss_rocks)
+        .add_observer(dim_prop_ambient)
         .add_observer(layer_scene);
         diagnostics::register(app);
     }
 }
 
 fn add_materials(app: &mut App) {
+    embedded_asset!(app, "lobby_backdrop.wgsl");
+    embedded_asset!(app, "lobby_fire.wgsl");
     embedded_asset!(app, "lobby_floor.wgsl");
+    embedded_asset!(app, "lobby_prop.wgsl");
     embedded_asset!(app, "lobby_rock.wgsl");
     embedded_asset!(app, "lobby_mist.wgsl");
     embedded_asset!(app, "lobby_dust.wgsl");
     embedded_asset!(app, "lobby_blob.wgsl");
     embedded_asset!(app, "lobby_vignette.wgsl");
     app.add_plugins((
+        MaterialPlugin::<BackdropMaterial>::default(),
+        MaterialPlugin::<FireMaterial>::default(),
         MaterialPlugin::<FloorMaterial>::default(),
+        MaterialPlugin::<PropMaterial>::default(),
         MaterialPlugin::<RockMaterial>::default(),
         MaterialPlugin::<MistMaterial>::default(),
         MaterialPlugin::<DustMaterial>::default(),
@@ -133,11 +149,32 @@ struct Stage {
     camera: Option<Entity>,
 }
 
+/// With its picture, whose shape the backdrop is fitted to.
 #[derive(Component)]
-struct Backdrop;
+struct Backdrop(Handle<Image>);
+
+/// A light whose intensity follows (seconds, source intensity) keys, looping.
+#[derive(Component)]
+struct Flicker {
+    keys: &'static [(f32, f32)],
+    /// Lumens for a source intensity of 1.
+    lumens: f32,
+}
 
 #[derive(Component)]
 struct StageFloor;
+
+/// A prop whose surfaces take this share of the view's ambient light.
+#[derive(Component)]
+struct PropAmbient(f32);
+
+/// A prop's place and size as its look gives them, in the stage's frame; `seat_props` places it
+/// from these.
+#[derive(Component)]
+struct PropSeat {
+    position: Vec3,
+    scale: Vec3,
+}
 
 #[derive(Component)]
 struct Vignette;
@@ -146,6 +183,58 @@ struct Vignette;
 struct Mossy {
     moss: LinearRgba,
     mask: f32,
+}
+
+/// The ids of the looks this session offers, the default one first; None until the feature flags
+/// have settled and the system scene has asked.
+#[derive(Resource, Default)]
+struct Offered(Option<Vec<String>>);
+
+/// Tells the system scene which looks this session offers, the default one first. The answer
+/// waits for the feature flags and is then kept: a session's offer does not change.
+fn answer_offered(
+    mut requests: EventReader<SystemApi>,
+    flags: Option<Res<FeatureFlags>>,
+    mut waiting: Local<Vec<RpcResultSender<Vec<String>>>>,
+    mut offered: ResMut<Offered>,
+) {
+    for request in requests.read() {
+        if let SystemApi::GetLobbyStagePresets(sender) = request {
+            waiting.push(sender.clone());
+        }
+    }
+    if waiting.is_empty() {
+        return;
+    }
+    if offered.0.is_none() {
+        if flags
+            .as_ref()
+            .is_some_and(|flags| flags.source() == FlagsSource::Pending)
+        {
+            return;
+        }
+        let config = flags
+            .as_ref()
+            .and_then(|flags| presets::availability(flags));
+        offered.0 = Some(
+            presets::offered(config.as_ref())
+                .iter()
+                .map(|preset| preset.id.to_owned())
+                .collect(),
+        );
+    }
+    let Some(ids) = offered.0.as_ref() else {
+        return;
+    };
+    for sender in waiting.drain(..) {
+        sender.send(ids.clone());
+    }
+}
+
+fn flicker_lights(time: Res<Time>, mut lights: Query<(&Flicker, &mut PointLight)>) {
+    for (flicker, mut light) in &mut lights {
+        light.intensity = presets::flicker(flicker.keys, time.elapsed_secs()) * flicker.lumens;
+    }
 }
 
 fn take_requests(
@@ -343,6 +432,8 @@ fn processed(
 #[derive(bevy::ecs::system::SystemParam)]
 struct StageAssets<'w> {
     standard: ResMut<'w, Assets<StandardMaterial>>,
+    backdrop: ResMut<'w, Assets<BackdropMaterial>>,
+    fire: ResMut<'w, Assets<FireMaterial>>,
     floor: ResMut<'w, Assets<FloorMaterial>>,
     mist: ResMut<'w, Assets<MistMaterial>>,
     dust: ResMut<'w, Assets<DustMaterial>>,
@@ -355,6 +446,12 @@ struct StageAssets<'w> {
 /// divides by pi.
 pub fn key_light_illuminance(intensity: f32, exposure: f32) -> f32 {
     intensity * PI / exposure
+}
+
+/// A point light's lumens for a source intensity, by the same rule: a surface a metre away comes
+/// out at the intensity times its albedo. The light spreads its lumens over the whole sphere.
+pub fn point_light_lumens(intensity: f32, exposure: f32) -> f32 {
+    intensity * 4.0 * PI * PI / exposure
 }
 
 impl StageAssets<'_> {
@@ -372,22 +469,54 @@ impl StageAssets<'_> {
     ) {
         let unit_rect = meshes.add(Rectangle::new(1.0, 1.0));
 
-        let backdrop = asset_server.load(preset.backdrop);
-        commands.spawn((
-            Backdrop,
+        let picture: Handle<Image> = asset_server.load(preset.backdrop);
+        let mut backdrop = commands.spawn((
+            Backdrop(picture.clone()),
             Mesh3d(unit_rect.clone()),
-            MeshMaterial3d(self.standard.add(StandardMaterial {
-                base_color_texture: Some(backdrop),
-                unlit: true,
-                cull_mode: None,
-                ..Default::default()
-            })),
             Transform::from_translation(BACKDROP_POSITION),
             NotShadowCaster,
             NotShadowReceiver,
             layers.clone(),
             ChildOf(root),
         ));
+        match &preset.snow {
+            None => {
+                backdrop.insert(MeshMaterial3d(self.standard.add(StandardMaterial {
+                    base_color_texture: Some(picture),
+                    unlit: true,
+                    cull_mode: None,
+                    ..Default::default()
+                })));
+            }
+            Some(snow) => {
+                let mask = asset_server
+                    .load_with_settings(snow.mask, |settings: &mut ImageLoaderSettings| {
+                        settings.is_srgb = false
+                    });
+                let flakes = asset_server.load_with_settings(
+                    snow.texture,
+                    |settings: &mut ImageLoaderSettings| {
+                        settings.is_srgb = false;
+                        settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                            address_mode_u: ImageAddressMode::Repeat,
+                            address_mode_v: ImageAddressMode::Repeat,
+                            ..ImageSamplerDescriptor::linear()
+                        });
+                    },
+                );
+                backdrop.insert(MeshMaterial3d(self.backdrop.add(BackdropMaterial {
+                    backdrop: BackdropUniform {
+                        snow_color: snow.color.to_linear().to_vec4(),
+                        snow_glow: snow.glow.to_linear().to_vec4(),
+                        // the picture's shape is set once it has loaded (`fit_stage`)
+                        snow: Vec4::new(snow.speed, snow.tiling, 1.0, snow.wind),
+                    },
+                    picture,
+                    mask,
+                    snow: flakes,
+                })));
+            }
+        }
 
         let ground = asset_server.load_with_settings(
             "embedded://lobby_stage/ground.jpg",
@@ -500,22 +629,66 @@ impl StageAssets<'_> {
 
         for prop in preset.props {
             let mut entity = commands.spawn((
-                SceneRoot(
-                    asset_server.load(format!("embedded://lobby_stage/{}.glb#Scene0", prop.model)),
-                ),
                 Transform::from_translation(prop.position + Vec3::Y * FLOOR_Y)
                     .with_rotation(mirrored_rotation(prop.rotation))
-                    .with_scale(Vec3::splat(prop.scale)),
+                    .with_scale(prop.scale),
+                PropSeat {
+                    position: prop.position + Vec3::Y * FLOOR_Y,
+                    scale: prop.scale,
+                },
+                Visibility::default(),
                 layers.clone(),
                 ChildOf(root),
             ));
-            if let Some((_, moss, mask)) =
-                ROCK_MOSS.iter().find(|(model, _, _)| *model == prop.model)
-            {
-                entity.insert(Mossy {
-                    moss: moss.to_linear(),
-                    mask: *mask,
-                });
+            if preset.prop_ambient < 1.0 {
+                entity.insert(PropAmbient(preset.prop_ambient));
+            }
+            if let Some(model) = prop.model {
+                entity.insert(SceneRoot(
+                    asset_server.load(format!("embedded://lobby_stage/{model}.glb#Scene0")),
+                ));
+                if let Some((_, moss, mask)) = ROCK_MOSS.iter().find(|(rock, _, _)| *rock == model)
+                {
+                    entity.insert(Mossy {
+                        moss: moss.to_linear(),
+                        mask: *mask,
+                    });
+                }
+            }
+            let prop_entity = entity.id();
+            for light in prop.lights {
+                let lumens = point_light_lumens(1.0, exposure);
+                let mut entity = commands.spawn((
+                    PointLight {
+                        color: light.color,
+                        intensity: light.intensity * lumens,
+                        range: light.range,
+                        shadows_enabled: false,
+                        ..Default::default()
+                    },
+                    Transform::from_translation(light.position),
+                    layers.clone(),
+                    ChildOf(prop_entity),
+                ));
+                if let Some(keys) = light.flicker {
+                    entity.insert(Flicker { keys, lumens });
+                }
+            }
+            for prop_fire in prop.fires {
+                let glow = asset_server.load("embedded://lobby_stage/fire_glow.png");
+                commands.spawn((
+                    Mesh3d(meshes.add(fire::mesh(prop_fire.emitter))),
+                    MeshMaterial3d(self.fire.add(FireMaterial {
+                        fire: fire::uniform(prop_fire.emitter),
+                        glow,
+                    })),
+                    Transform::from_translation(prop_fire.position),
+                    NoFrustumCulling,
+                    NotShadowCaster,
+                    NotShadowReceiver,
+                    layers.clone(),
+                    ChildOf(prop_entity),
+                ));
             }
         }
 
@@ -588,6 +761,38 @@ fn layer_scene(
     }
 }
 
+fn dim_prop_ambient(
+    trigger: Trigger<SceneInstanceReady>,
+    props: Query<&PropAmbient>,
+    children: Query<&Children>,
+    surfaces: Query<&MeshMaterial3d<StandardMaterial>>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut prop_materials: ResMut<Assets<PropMaterial>>,
+    mut commands: Commands,
+) {
+    let Ok(ambient) = props.get(trigger.target()) else {
+        return;
+    };
+    for entity in children.iter_descendants(trigger.target()) {
+        let Ok(material) = surfaces.get(entity) else {
+            continue;
+        };
+        let Some(base) = standard.get(&material.0) else {
+            continue;
+        };
+        let dimmed = prop_materials.add(PropMaterial {
+            base: base.clone(),
+            extension: PropExtension {
+                prop: PropUniform { ambient: ambient.0 },
+            },
+        });
+        commands
+            .entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert(MeshMaterial3d(dimmed));
+    }
+}
+
 fn moss_rocks(
     trigger: Trigger<SceneInstanceReady>,
     rocks: Query<&Mossy>,
@@ -620,6 +825,78 @@ fn moss_rocks(
             .entity(entity)
             .remove::<MeshMaterial3d<StandardMaterial>>()
             .insert(MeshMaterial3d(rock));
+    }
+}
+
+/// How far above the horizon the frame's top edge looks, in radians, when the camera shows its
+/// whole height: a 26.2 degree field of view pitched to stand a target 0.8 m up and 6 m away 55%
+/// down the frame (the system scene's lobby camera).
+pub fn whole_frame_top() -> f32 {
+    let half_fov = 26.2f32.to_radians() * 0.5;
+    half_fov - ((1.0f32 / 6.0).atan() - (0.1 * half_fov.tan()).atan())
+}
+
+/// Where a prop stands and how large, for a camera that shows less height than the whole frame.
+///
+/// On a wide frame the camera narrows its height of view around the avatar, which lifts
+/// everything else up the frame. Each prop is brought towards the camera along the floor and
+/// shrunk by the same share, so it looks the size it was and stands as far below the frame's top
+/// edge as it does in the whole frame. `camera` and `flat_forward` are in the stage's frame;
+/// `top` is how far above the horizon the frame's top edge looks now.
+pub fn seat(
+    position: Vec3,
+    scale: Vec3,
+    camera: Vec3,
+    flat_forward: Vec3,
+    top: f32,
+) -> (Vec3, Vec3) {
+    let lifted = whole_frame_top() - top;
+    let height = camera.y - FLOOR_Y;
+    let to_prop = (position - camera) * Vec3::new(1.0, 0.0, 1.0);
+    let depth = to_prop.dot(flat_forward);
+    if lifted <= 1e-4 || height <= 0.0 || depth <= 0.0 {
+        return (position, scale);
+    }
+    let below = (height / depth).atan() + lifted;
+    if below >= PI * 0.5 {
+        return (position, scale);
+    }
+    let share = height / (depth * below.tan());
+    let seated = Vec3::new(
+        camera.x + to_prop.x * share,
+        FLOOR_Y + (position.y - FLOOR_Y) * share,
+        camera.z + to_prop.z * share,
+    );
+    (seated, scale * share)
+}
+
+fn seat_props(
+    stages: Query<(&Stage, &GlobalTransform, &Children)>,
+    cameras: Query<(&GlobalTransform, &Projection)>,
+    mut props: Query<(&PropSeat, &mut Transform)>,
+) {
+    for (stage, stage_transform, children) in &stages {
+        let Some((camera, Projection::Perspective(projection))) =
+            stage.camera.and_then(|c| cameras.get(c).ok())
+        else {
+            continue;
+        };
+        let to_stage = stage_transform.affine().inverse();
+        let position = to_stage.transform_point3(camera.translation());
+        let forward = to_stage.transform_vector3(camera.forward().as_vec3());
+        let flat_forward = (forward * Vec3::new(1.0, 0.0, 1.0)).normalize_or_zero();
+        let pitch = (-forward.normalize_or_zero().y).asin();
+        let top = projection.fov * 0.5 - pitch;
+        for child in children.iter() {
+            let Ok((prop, mut transform)) = props.get_mut(child) else {
+                continue;
+            };
+            let (translation, scale) = seat(prop.position, prop.scale, position, flat_forward, top);
+            if transform.translation != translation || transform.scale != scale {
+                transform.translation = translation;
+                transform.scale = scale;
+            }
+        }
     }
 }
 
@@ -727,11 +1004,15 @@ fn fit_stage(
     stages: Query<(&Stage, &GlobalTransform, &Children)>,
     cameras: Query<(&GlobalTransform, &Projection)>,
     mut backdrops: Query<
-        (&mut Transform, &MeshMaterial3d<StandardMaterial>),
-        (With<Backdrop>, Without<StageFloor>, Without<Stage>),
+        (
+            &mut Transform,
+            &Backdrop,
+            Option<&MeshMaterial3d<BackdropMaterial>>,
+        ),
+        (Without<StageFloor>, Without<Stage>),
     >,
     floors: Query<&MeshMaterial3d<FloorMaterial>, With<StageFloor>>,
-    standard: Res<Assets<StandardMaterial>>,
+    mut backdrop_materials: ResMut<Assets<BackdropMaterial>>,
     mut floor_materials: ResMut<Assets<FloorMaterial>>,
     images: Res<Assets<Image>>,
 ) {
@@ -748,14 +1029,24 @@ fn fit_stage(
         let Some(backdrop) = children.iter().find(|c| backdrops.contains(*c)) else {
             continue;
         };
-        let Ok((mut transform, material)) = backdrops.get_mut(backdrop) else {
+        let Ok((mut transform, Backdrop(picture), snowy)) = backdrops.get_mut(backdrop) else {
             continue;
         };
-        let texture_aspect = standard
-            .get(&material.0)
-            .and_then(|m| m.base_color_texture.as_ref())
-            .and_then(|t| images.get(t))
+        let texture_aspect = images
+            .get(picture)
             .map(|image| image.width() as f32 / image.height() as f32);
+        // the snow's tile stays square whatever the picture's shape; `get_mut` marks the material
+        // modified, which re-prepares it
+        if let (Some(aspect), Some(material)) = (texture_aspect, snowy) {
+            if backdrop_materials
+                .get(&material.0)
+                .is_some_and(|m| m.backdrop.snow.z != aspect)
+            {
+                if let Some(material) = backdrop_materials.get_mut(&material.0) {
+                    material.backdrop.snow.z = aspect;
+                }
+            }
+        }
         let Some(fit) = fit(
             camera,
             projection.fov,
@@ -912,6 +1203,54 @@ mod tests {
         }
     }
 
+    /// The system scene's lobby camera for a field of view, in the stage's frame.
+    fn lobby_camera(fov: f32) -> (Vec3, f32) {
+        let pitch = (1.0f32 / 6.0).atan() - (0.1 * (fov * 0.5).tan()).atan();
+        (Vec3::new(0.0, 0.8, 6.0), fov * 0.5 - pitch)
+    }
+
+    #[test]
+    fn props_keep_their_seats_in_the_whole_frame() {
+        let (camera, top) = lobby_camera(26.2f32.to_radians());
+        assert!((top - whole_frame_top()).abs() < 1e-6);
+        let position = Vec3::new(-2.66, FLOOR_Y, -2.55);
+        let (seated, scale) = seat(position, Vec3::splat(1.1), camera, Vec3::NEG_Z, top);
+        assert_eq!(seated, position);
+        assert_eq!(scale, Vec3::splat(1.1));
+    }
+
+    /// A camera showing less height: the prop looks the size it was, stays at its place across
+    /// the frame, on the floor, and as far below the frame's top edge as in the whole frame.
+    #[test]
+    fn props_keep_their_size_and_their_drop_from_the_top_in_a_shorter_frame() {
+        let (camera, whole_top) = lobby_camera(26.2f32.to_radians());
+        let (_, top) = lobby_camera(22.6f32.to_radians());
+        assert!(top < whole_top);
+        // angle below the horizon of a point, and its bearing across the frame
+        let below = |p: Vec3| ((camera.y - p.y) / (camera.z - p.z)).atan();
+        let across = |p: Vec3| (p.x - camera.x) / (camera.z - p.z);
+        for position in [
+            Vec3::new(-2.66, FLOOR_Y, -2.55),
+            Vec3::new(1.62, FLOOR_Y, -0.5),
+            Vec3::new(2.06, FLOOR_Y, -2.63),
+        ] {
+            let (seated, scale) = seat(position, Vec3::ONE, camera, Vec3::NEG_Z, top);
+            assert!((seated.y - FLOOR_Y).abs() < 1e-6);
+            assert!((across(seated) - across(position)).abs() < 1e-5);
+            // from the top edge down to the prop's foot: the same angle in both frames
+            let drop_whole = whole_top + below(position);
+            let drop_now = top + below(seated);
+            assert!((drop_now - drop_whole).abs() < 1e-5, "{position}");
+            // nearer by the share it shrank
+            let share = (camera.z - seated.z) / (camera.z - position.z);
+            assert!((scale.x - share).abs() < 1e-5 && share < 1.0);
+        }
+        // a prop sunk in the floor stays sunk by its share
+        let sunk = Vec3::new(1.34, FLOOR_Y - 0.21, -1.25);
+        let (seated, scale) = seat(sunk, Vec3::ONE, camera, Vec3::NEG_Z, top);
+        assert!((seated.y - (FLOOR_Y - 0.21 * scale.x)).abs() < 1e-6);
+    }
+
     #[test]
     fn cover_size_keeps_the_aspect_and_covers_both_ways() {
         let size = cover_size(20.0, 4.0, 2.0, 0.5);
@@ -977,7 +1316,7 @@ mod tests {
         assert!(!preset.props.is_empty());
         for prop in preset.props {
             let along = prop.position.dot(fit.blend_axis);
-            assert_eq!(opacity(along), 1.0, "{} at {}", prop.model, prop.position);
+            assert_eq!(opacity(along), 1.0, "{:?} at {}", prop.model, prop.position);
         }
     }
 
@@ -1087,10 +1426,59 @@ mod tests {
             .add(VignetteMaterial {
                 vignette: VignetteUniform::default(),
             });
-        world.spawn((Mesh3d(rect), MeshMaterial3d(vignette), NoFrustumCulling));
+        world.spawn((
+            Mesh3d(rect.clone()),
+            MeshMaterial3d(vignette),
+            NoFrustumCulling,
+        ));
+
+        let picture = world.resource_mut::<Assets<Image>>().add(Image::default());
+        let backdrop = world
+            .resource_mut::<Assets<BackdropMaterial>>()
+            .add(BackdropMaterial {
+                backdrop: BackdropUniform {
+                    snow_color: Vec4::ONE,
+                    snow_glow: Vec4::ONE,
+                    snow: Vec4::new(0.02, 1.5, 1.78, 0.01),
+                },
+                picture: picture.clone(),
+                mask: picture.clone(),
+                snow: picture.clone(),
+            });
+        world.spawn((Mesh3d(rect), MeshMaterial3d(backdrop)));
+        let emitter = presets::PRESETS
+            .iter()
+            .flat_map(|preset| preset.props)
+            .flat_map(|prop| prop.fires)
+            .map(|fire| fire.emitter)
+            .next()
+            .unwrap();
+        let flames = world
+            .resource_mut::<Assets<Mesh>>()
+            .add(fire::mesh(emitter));
+        let fire_material = world
+            .resource_mut::<Assets<FireMaterial>>()
+            .add(FireMaterial {
+                fire: fire::uniform(emitter),
+                glow: picture,
+            });
+        world.spawn((
+            Mesh3d(flames),
+            MeshMaterial3d(fire_material),
+            NoFrustumCulling,
+        ));
+
+        let dimmed = world
+            .resource_mut::<Assets<PropMaterial>>()
+            .add(PropMaterial {
+                base: StandardMaterial::default(),
+                extension: PropExtension::default(),
+            });
+        let ball = world.resource_mut::<Assets<Mesh>>().add(Sphere::new(0.5));
+        world.spawn((Mesh3d(ball), MeshMaterial3d(dimmed)));
 
         let compiled = compile_pipelines(&mut app);
-        assert!(compiled >= 6, "only {compiled} pipelines compiled");
+        assert!(compiled >= 8, "only {compiled} pipelines compiled");
     }
 
     #[test]
@@ -1121,7 +1509,8 @@ mod tests {
         let server = app.world().resource::<AssetServer>().clone();
         let mut models: Vec<String> = presets::PRESETS
             .iter()
-            .flat_map(|p| p.props.iter().map(|prop| prop.model.to_owned()))
+            .flat_map(|p| p.props.iter().filter_map(|prop| prop.model))
+            .map(str::to_owned)
             .collect();
         models.push("podium".to_owned());
         models.sort();
@@ -1139,6 +1528,11 @@ mod tests {
             .iter()
             .map(|p| server.load(p.backdrop))
             .collect();
+        for snow in presets::PRESETS.iter().filter_map(|p| p.snow.as_ref()) {
+            images.push(server.load(snow.mask));
+            images.push(server.load(snow.texture));
+        }
+        images.push(server.load("embedded://lobby_stage/fire_glow.png"));
         images.push(server.load("embedded://lobby_stage/ground.jpg"));
         images.push(server.load("embedded://lobby_stage/blob_shadow.png"));
 
@@ -1166,7 +1560,7 @@ mod tests {
         for (model, handle) in &gltfs {
             let gltf = loaded.get(handle).unwrap();
             assert!(gltf.default_scene.is_some(), "{model}");
-            assert_eq!(gltf.materials.len(), 1, "{model}");
+            assert!(!gltf.materials.is_empty(), "{model}");
         }
     }
 }

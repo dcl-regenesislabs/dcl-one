@@ -54,6 +54,7 @@ pub fn ops(super_user: bool) -> Vec<OpDecl> {
             op_set_home_scene(),
             op_clear_home_scene(),
             op_set_lobby_stage(),
+            op_get_lobby_stage_presets(),
             op_get_service_urls(),
             op_get_official_wallets(),
             op_get_welcome(),
@@ -351,6 +352,14 @@ pub async fn op_get_service_urls(
     state: Rc<RefCell<OpState>>,
 ) -> Result<Vec<(String, String)>, OpError> {
     Ok(dcl_js::system_api::op_get_service_urls(state).await?)
+}
+
+#[op2]
+#[serde]
+pub async fn op_get_lobby_stage_presets(
+    state: Rc<RefCell<OpState>>,
+) -> Result<Vec<String>, OpError> {
+    Ok(dcl_js::system_api::op_get_lobby_stage_presets(state).await?)
 }
 
 #[op2]

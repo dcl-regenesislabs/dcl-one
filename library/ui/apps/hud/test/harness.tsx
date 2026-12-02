@@ -269,7 +269,7 @@ export function fakeSession(): EngineSession {
     openExternalUrl: vi.fn(async () => true),
     fetchSatelliteTile: vi.fn(async () => null),
     setEngineViewport: vi.fn(),
-    lobbyStage: { preset: 'halloween-2026', set: vi.fn() },
+    lobbyStage: { preset: 'halloween-2026', offered: ['game-world', 'halloween-2026', 'holidays-2026'], set: vi.fn() },
     setInteractableArea: vi.fn(),
     logout: vi.fn(),
     menuOpen: false,

@@ -22,7 +22,7 @@ import type { Ctx } from '../bridge'
 import { PREVIEW_MAX_ZOOM, type EngineViewportRequest, type PreviewFocus, type PreviewNametag } from '@explorer-core/engine/protocol'
 import { currentLook } from './avatarDraft'
 import type { AvatarLook } from '@explorer-core/engine/avatarEquip'
-import { LOBBY_STAGE_PRESETS } from '@explorer-core/engine/lobbyStage'
+import { LOBBY_STAGE_PRESETS, chosenStagePreset, knownStagePresets } from '@explorer-core/engine/lobbyStage'
 import { BevyApi } from '../bevy-api'
 import { SHOP_FRAMING, SHOP_NAMES_FRAMING, SHOP_NAMETAG_SCALE, shiftWithin } from './previewView'
 
@@ -96,9 +96,29 @@ const LOBBY_TARGET_Y = 0.8
 const LOBBY_CAMERA_RISE = 1
 const LOBBY_CAMERA_DISTANCE = 6
 const LOBBY_FOV = (26.2 * Math.PI) / 180
+// The widest frame the lobby camera shows whole. The stage's backdrop is as wide as the frame
+// while its props keep their size in the frame's height, so a wider frame would slide the props
+// over the backdrop's picture (the fireplace onto the curtains). Past this shape the camera
+// keeps its width of view and shows less height, so the props stay where the picture has room
+// for them.
+const LOBBY_WIDEST_ASPECT = 1.89
 // How far down the frame the camera's target stands: the pitch puts it there.
 const LOBBY_TARGET_SCREEN_Y = 0.55
-const LOBBY_CAMERA_PITCH = Math.atan2(LOBBY_CAMERA_RISE, LOBBY_CAMERA_DISTANCE) - Math.atan((2 * LOBBY_TARGET_SCREEN_Y - 1) * Math.tan(LOBBY_FOV / 2))
+
+/** The lobby camera's vertical field of view, in radians, for a frame of this shape. */
+export function lobbyFov(aspect: number): number {
+  if (!(aspect > LOBBY_WIDEST_ASPECT)) return LOBBY_FOV
+  return 2 * Math.atan((Math.tan(LOBBY_FOV / 2) * LOBBY_WIDEST_ASPECT) / aspect)
+}
+
+/** The pitch, in radians, that stands the camera's target at its place in the frame. */
+export function lobbyPitch(fov: number): number {
+  return Math.atan2(LOBBY_CAMERA_RISE, LOBBY_CAMERA_DISTANCE) - Math.atan((2 * LOBBY_TARGET_SCREEN_Y - 1) * Math.tan(fov / 2))
+}
+
+function rectAspect(r: Rect | null): number {
+  return r != null && r.height > 0 ? r.width / r.height : LOBBY_WIDEST_ASPECT
+}
 // The avatar's feet in this scene's coordinates, where the engine builds the stage around it.
 const LOBBY_FEET = { x: 8, y: 0, z: 8 }
 // The Shop's stage (library/ui/apps/shop/assets/stage.jpg, the same file): drawn behind the avatar where the page
@@ -131,7 +151,13 @@ const LOOK_CHANGED_EMOTE = 'fistpump'
 
 type Stage = 'backpack' | 'lobby'
 let stage: Stage = 'backpack'
+// The look on show: the page's choice while the session offers it, else the session's default.
 let stagePreset: string = LOBBY_STAGE_PRESETS[0].id
+// The page's stored choice, whether or not it is on offer.
+let wantedPreset: string | undefined
+// The looks the engine offers this session, the default one first; null until it has said, and
+// no stage is drawn before then.
+let offeredPresets: string[] | null = null
 let stageUp = false
 // The lobby avatar's idle emotes are the lobby page's alone (not its stand-ins' pages).
 let idleEmotes = false
@@ -331,7 +357,7 @@ function createPreview(): void {
     layer,
     clearColor: Color4.create(0, 0, 0, 0),
     mode: lobby
-      ? { $case: 'perspective', perspective: { fieldOfView: LOBBY_FOV } }
+      ? { $case: 'perspective', perspective: { fieldOfView: lobbyFov(rectAspect(rect)) } }
       : { $case: 'orthographic', orthographic: { verticalRange: framing.range } },
     volume: 1
   })
@@ -340,7 +366,7 @@ function createPreview(): void {
     lobby
       ? {
           position: Vector3.create(8, LOBBY_TARGET_Y + LOBBY_CAMERA_RISE, 8 - LOBBY_CAMERA_DISTANCE),
-          rotation: Quaternion.fromEulerDegrees((LOBBY_CAMERA_PITCH * 180) / Math.PI, 0, 0)
+          rotation: Quaternion.fromEulerDegrees((lobbyPitch(lobbyFov(rectAspect(rect))) * 180) / Math.PI, 0, 0)
         }
       : {
           position: Vector3.create(8, framing.centerY + PITCH_DROP, 8 - CAMERA_DISTANCE),
@@ -375,7 +401,7 @@ async function announceLobbyStage(ctx: Ctx): Promise<void> {
   const current = (): boolean => generation === stageGeneration && stage === 'lobby' && avatarEntity != null
   // the avatar renders nothing until its look has arrived and loaded; a reroll meanwhile keeps
   // the stand-in until the new look is on show and facing front
-  const landed = (): boolean => shownLoaded && wanted == null && turn == null
+  const landed = (): boolean => offeredPresets != null && shownLoaded && wanted == null && turn == null
   // a stage already on show (a page taking it over) has nothing left to settle
   const settled = landed()
   for (let waited = 0; current() && !landed() && waited < 2 * LOBBY_LOOK_FRAMES; waited += 5) await waitFrames(5)
@@ -387,9 +413,48 @@ function showStage(): void {
   stageUp = true
   greeted = false
   flavourIn = nextFlavour()
+  // drawn once the engine has said which looks it offers (`loadOfferedPresets`)
+  if (offeredPresets == null) return
   BevyApi.setLobbyStage?.({ preset: stagePreset, layer: LAYER, feet: LOBBY_FEET }).catch((e) => {
     console.error('[avatarPreview] lobby stage', e)
   })
+}
+
+// Settles the look on show from the page's choice and what is on offer; true when it changed.
+function settleStagePreset(): boolean {
+  if (offeredPresets == null) return false
+  const next = chosenStagePreset(wantedPreset, offeredPresets)
+  if (next == null || next === stagePreset) return false
+  stagePreset = next
+  return true
+}
+
+function tellOfferedPresets(ctx: Ctx): void {
+  if (offeredPresets != null) ctx.send({ kind: 'lobbyStagePresets', ids: offeredPresets })
+}
+
+// Asked once: the engine answers when its feature flags have settled, and a session's offer does
+// not change. An engine without the call, or one that fails it, offers every look.
+function loadOfferedPresets(ctx: Ctx): void {
+  const all = LOBBY_STAGE_PRESETS.map((p) => p.id as string)
+  const settle = (ids: string[]): void => {
+    offeredPresets = ids.length > 0 ? ids : all
+    settleStagePreset()
+    tellOfferedPresets(ctx)
+    if (stageUp) showStage()
+  }
+  const asked = BevyApi.getLobbyStagePresets?.()
+  if (asked == null) {
+    settle(all)
+    return
+  }
+  asked.then(
+    (ids) => settle(knownStagePresets(ids)),
+    (e) => {
+      console.error('[avatarPreview] lobby stage presets', e)
+      settle(all)
+    }
+  )
 }
 
 function hideStage(): void {
@@ -539,6 +604,14 @@ function fitCamera(): void {
   if (cam != null && (cam.width !== res.width || cam.height !== res.height)) {
     cam.width = res.width
     cam.height = res.height
+  }
+  if (cam?.mode?.$case === 'perspective') {
+    const fov = lobbyFov(rectAspect(rect))
+    if (cam.mode.perspective.fieldOfView !== fov) {
+      cam.mode = { $case: 'perspective', perspective: { fieldOfView: fov } }
+      const transform = Transform.getMutableOrNull(cameraEntity)
+      if (transform != null) transform.rotation = Quaternion.fromEulerDegrees((lobbyPitch(fov) * 180) / Math.PI, 0, 0)
+    }
   }
 }
 
@@ -726,6 +799,7 @@ export function deliverNametag(
 }
 
 export function registerAvatarPreview(ctx: Ctx): void {
+  loadOfferedPresets(ctx)
   // The lobby page under the Backpack keeps reporting its region: its latest report, for when the
   // Backpack closes and the lobby had no stage to set aside (it opened under the Backpack).
   let lobbyUnder: EngineViewportRequest | null = null
@@ -790,11 +864,10 @@ export function registerAvatarPreview(ctx: Ctx): void {
     disposeIn = 0
     if (nextStage === 'lobby') {
       idleEmotes = msg.idleEmotes === true
-      const preset = msg.stagePreset ?? stagePreset
-      if (preset !== stagePreset) {
-        stagePreset = preset
-        if (stageUp) showStage()
-      }
+      if (msg.stagePreset != null) wantedPreset = msg.stagePreset
+      if (settleStagePreset() && stageUp) showStage()
+      // again with every report: the page may have started listening after the engine answered
+      tellOfferedPresets(ctx)
     }
     // the same region again (a page re-reporting its viewport) leaves the stage as it is
     const same = rect != null && rect.x === msg.rect.x && rect.y === msg.rect.y && rect.width === msg.rect.width && rect.height === msg.rect.height && dpr === (msg.dpr ?? 1)

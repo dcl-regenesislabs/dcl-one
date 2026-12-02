@@ -1471,6 +1471,48 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   heading in one frame. Don't copy the per-frame share, and don't give a part of a step a share
   compounded from 1/6: the lerp's share does not add up over a wide gap, and an about-turn at
   144 fps runs 2° behind 60 fps after 0.1 s.
+- **The lobby backgrounds are listed Game World first.** Unity lists Halloween 2026 first, and
+  the first entry is the default whenever the `alfa-lobby-backgrounds` feature flag names none.
+  Here Game World is first (`system_ui::lobby_stage::presets::PRESETS`), so a session without
+  the flag, or whose flag gives no default on offer, opens on Game World instead of Halloween.
+  The flag's rule is otherwise Unity's: the `config` variant's JSON payload, `available` kept in
+  the client's own order, `default` moved first, names matched exactly. See the
+  [decision record](../../../../docs/adr/2026-12-02-lobby-backgrounds-flag.md).
+- **The lobby stage waits for the feature flags.** Unity has its flags before its lobby is
+  built. Here the flags are read without holding the start up, so the system scene draws no
+  stage until the engine has answered which looks are on offer (a 5 second read at most), and
+  the HUD's stand-in shows the look remembered from the session before, or no backdrop picture
+  on a first start.
+- **On a wide frame the lobby camera shows less height, not more width.** The stage's backdrop is
+  fitted to the frame's width while its props keep their size in the frame's height, so on a frame
+  wider than about 1.89:1 the props slide over the backdrop's picture: on a maximised browser
+  window the Holidays fireplace stood on the painted curtains. Unity fits the same way and has no
+  limit. Here, past 1.89:1 (`LOBBY_WIDEST_ASPECT` in the bridge scene's `avatarPreview.tsx`) the
+  camera keeps its width of view and narrows its height around the avatar, so the props and the
+  picture keep the places across the frame they have at that shape. Narrowing lifts everything
+  but the avatar up the frame, so the stage then brings each prop towards the camera along the
+  floor and shrinks it by the same share (`lobby_stage::seat`): it looks the size it was and
+  stands as far below the frame's top edge as in the whole frame. A window as wide as a taller
+  one shows the props where the taller one does; the avatar and its podium stand higher, since
+  the frame has less height for them. Narrower frames are as Unity's.
+- **The Holidays props take 30% of the lobby view's ambient light.** The lobby camera's flat
+  ambient is set for the avatar. Under all of it the Christmas tree's shaded boughs and the
+  fireplace's bricks came out pale next to Unity's, whose stage shows little ambient on them. The
+  look's `prop_ambient` (`lobby_stage::presets`) scales the ambient its props take, through the
+  stage's own prop material (`lobby_prop.wgsl`); 0.3 brings the bricks and the darker leaves to
+  Unity's values. The avatar, the podium and the floor keep the whole ambient, and the other looks
+  keep theirs at 1.
+- **The lobby vignette's oval is measured from the top of the frame.** Unity's vignette shader
+  writes frame positions as they are, and its stage is drawn into a texture, which turns the
+  frame upside down for that pass: the protected oval sits near the top of what the player sees,
+  so the sky above the avatar stays bright and the bottom darkens across its width.
+  `lobby_vignette.wgsl` measures the oval's centre and reaches from the top for the same picture.
+- **The Holidays fire is drawn by one shader, without a particle simulation.** Unity runs nine
+  particle systems for the hearth's glow, flames and sparks and the six candle flames. Here each
+  is a mesh of one quad per particle moved by the frame's time (`lobby_fire.wgsl`), with Unity's
+  rate, lifetime, speed, size, lift and its size, colour and opacity over life. The turbulence
+  is a scrolling value noise sampled where the particle is, not Unity's noise module integrated
+  over its path, and the particles do not spin, so the flames' motion differs in detail.
 
 ## Deliberate choices that look like mistakes
 

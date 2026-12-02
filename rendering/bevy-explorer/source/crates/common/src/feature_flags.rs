@@ -46,12 +46,15 @@ use crate::{
 /// whose names show the official badge (the avatar crate's nametags). `bevy-variants-endpoint`
 /// routes the Bevy variants (`ipfs::bevy_variants::flagged_base`).
 /// `alfa-global-portable-experiences` lists the global portable experiences that run at startup,
-/// the quests' among them (`restricted_actions::flagged_portables`).
+/// the quests' among them (`restricted_actions::flagged_portables`). `alfa-lobby-backgrounds`
+/// names the lobby backgrounds on offer and the default one
+/// (`system_ui::lobby_stage::presets::availability`).
 pub const FLAGS: &[&str] = &[
     "bevy-test",
     "alfa-official-wallets",
     "bevy-variants-endpoint",
     "alfa-global-portable-experiences",
+    "alfa-lobby-backgrounds",
 ];
 
 /// The application's prefix on every key of the file.

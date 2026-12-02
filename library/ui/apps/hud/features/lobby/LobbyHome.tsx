@@ -83,11 +83,12 @@ function clipToModal(rect: Rect | null): ReturnType<typeof modalHole> {
 }
 
 /** Until the engine has drawn the stage, so the lobby never shows an empty or half-loaded centre. */
-export function StandInStage({ hidden, body, preset }: { hidden: boolean; body?: string; preset?: string }): React.JSX.Element {
-  const backdrop = STAGE_BACKDROPS[lobbyStagePreset(preset).id]
+export function StandInStage({ hidden, body, preset }: { hidden: boolean; body?: string; preset: string | null }): React.JSX.Element {
+  // no look is known to be on offer yet: no picture, rather than one the engine may not show
+  const backdrop = preset == null ? null : STAGE_BACKDROPS[lobbyStagePreset(preset).id]
   return (
     <div className={cx(styles.standIn, hidden && styles.standInHidden)} aria-hidden="true">
-      <img className={styles.standInBackdrop} src={backdrop} alt="" />
+      {backdrop != null && <img className={styles.standInBackdrop} src={backdrop} alt="" />}
       <div className={styles.standInFloor} />
       {body && <img className={styles.standInAvatar} src={body} alt="" draggable={false} />}
     </div>

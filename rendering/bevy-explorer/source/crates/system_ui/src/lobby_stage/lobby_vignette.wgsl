@@ -43,8 +43,9 @@ fn fragment(in: FrameOutput) -> FragmentOutput {
     let from_centre = length(centred) * INV_CORNER_DISTANCE;
     var darkening = smoothstep(1.0 - vignette.smoothness, 1.0, from_centre);
     // the oval around the avatar: 1 inside, fading to 0 across the softness band, so the sky
-    // above the avatar keeps its brightness while the sides and the bottom still darken
-    let offset = in.uv - vignette.mask_center;
+    // above the avatar keeps its brightness while the sides and the bottom still darken. The
+    // oval's centre and reaches are measured from the top of the frame, downwards.
+    let offset = vec2(in.uv.x, 1.0 - in.uv.y) - vignette.mask_center;
     let radius_y = select(vignette.mask_radii.z, vignette.mask_radii.y, offset.y > 0.0);
     let mask_distance = length(offset / vec2(vignette.mask_radii.x, radius_y));
     let spared = 1.0 - smoothstep(1.0 - vignette.mask_softness, 1.0, mask_distance);

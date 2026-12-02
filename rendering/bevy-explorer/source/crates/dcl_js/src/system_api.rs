@@ -421,6 +421,20 @@ pub async fn op_get_service_urls(
     rx.await.map_err(|e| anyhow::anyhow!(e))
 }
 
+pub async fn op_get_lobby_stage_presets(
+    state: Rc<RefCell<impl State>>,
+) -> Result<Vec<String>, anyhow::Error> {
+    let (sx, rx) = RpcResultSender::channel();
+
+    state
+        .borrow_mut()
+        .borrow_mut::<SuperUserScene>()
+        .send(SystemApi::GetLobbyStagePresets(sx))
+        .unwrap();
+
+    rx.await.map_err(|e| anyhow::anyhow!(e))
+}
+
 pub async fn op_get_official_wallets(
     state: Rc<RefCell<impl State>>,
 ) -> Result<Vec<String>, anyhow::Error> {

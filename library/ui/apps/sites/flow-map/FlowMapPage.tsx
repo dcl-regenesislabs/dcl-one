@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import type { ComponentType, ReactNode } from 'react'
+import type { ComponentType, PointerEvent, ReactNode } from 'react'
 import { Button } from '../../../components/Button/Button'
 import { Tooltip } from '../../../components/Tooltip/Tooltip'
 
@@ -306,10 +306,14 @@ function TrackView({ track, depth = 0 }: { track: Track; depth?: number }) {
 
 function SectionView({
   section,
-  machineTitle
+  machineTitle,
+  openTip,
+  onTipChange
 }: {
   section: FlowSection
   machineTitle?: (m: string) => string
+  openTip: string | null
+  onTipChange: (id: string, open: boolean) => void
 }) {
   return (
     <section className={styles.section} id={section.id} aria-labelledby={`${section.id}-h`}>
@@ -323,22 +327,27 @@ function SectionView({
         </h2>
         {section.machines && (
           <span className={styles.machines}>
-            {section.machines.map((m) => (
-              <Tooltip
-                key={m}
-                content={
-                  <code className={styles.machineTip}>{machineTitle ? machineTitle(m) : m}</code>
-                }
-                side="bottom"
-                portal
-                keepInViewport
-                maxWidth={420}
-              >
-                <code className={styles.machine} tabIndex={0}>
-                  {m}
-                </code>
-              </Tooltip>
-            ))}
+            {section.machines.map((m) => {
+              const id = `${section.id}/${m}`
+              return (
+                <Tooltip
+                  key={m}
+                  open={openTip === id}
+                  onOpenChange={(open) => onTipChange(id, open)}
+                  content={
+                    <code className={styles.machineTip}>{machineTitle ? machineTitle(m) : m}</code>
+                  }
+                  side="bottom"
+                  portal
+                  keepInViewport
+                  maxWidth={420}
+                >
+                  <code className={styles.machine} tabIndex={0} data-machine-tip={id}>
+                    {m}
+                  </code>
+                </Tooltip>
+              )
+            })}
           </span>
         )}
       </header>
@@ -497,6 +506,25 @@ export default function FlowMapPage({
   copy
 }: FlowMapPageProps) {
   const [active, setActive] = useState<string | null>(null)
+  const [openTip, setOpenTip] = useState<string | null>(null)
+  const keyboardChip = useRef<HTMLElement | null>(null)
+  const onTipChange = (id: string, open: boolean) => {
+    if (open) setOpenTip(id)
+    else {
+      if (keyboardChip.current?.dataset.machineTip === id) keyboardChip.current = null
+      setOpenTip((current) => (current === id ? null : current))
+    }
+  }
+  function restoreFocusedTip(event: PointerEvent<HTMLElement>) {
+    const chip = event.target
+    if (!(chip instanceof HTMLElement) || !chip.dataset.machineTip) return
+    const focused = keyboardChip.current
+    if (!focused || focused !== document.activeElement) return
+    const restore = focused.dataset.machineTip
+    const leaving = chip.dataset.machineTip
+    if (restore && restore !== leaving)
+      setOpenTip((current) => (current === leaving ? restore : current))
+  }
   const ctx = useMemo(() => ({ active, setActive }), [active])
 
   return (
@@ -549,9 +577,24 @@ export default function FlowMapPage({
 
           <SectionNav sections={sections} />
 
-          <main className={styles.map}>
+          <main
+            className={styles.map}
+            onFocus={(event) => {
+              keyboardChip.current = event.target.matches(':focus-visible') ? event.target : null
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') keyboardChip.current = null
+            }}
+            onPointerOut={restoreFocusedTip}
+          >
             {sections.map((s) => (
-              <SectionView key={s.id} section={s} machineTitle={copy.machineTitle} />
+              <SectionView
+                key={s.id}
+                section={s}
+                machineTitle={copy.machineTitle}
+                openTip={openTip}
+                onTipChange={onTipChange}
+              />
             ))}
           </main>
 

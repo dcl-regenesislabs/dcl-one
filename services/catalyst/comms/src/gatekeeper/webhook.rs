@@ -134,7 +134,7 @@ pub(in crate::gatekeeper) struct ValidatedEvent {
 }
 
 impl ValidatedEvent {
-    fn parse(event: &Value) -> Result<Self, ApiError> {
+    pub(in crate::gatekeeper) fn parse(event: &Value) -> Result<Self, ApiError> {
         let (Some(id), Some(at)) = (
             event_id(event).filter(|id| id.len() <= 128),
             event_time_ms(event),
@@ -238,7 +238,7 @@ impl ValidatedEvent {
 }
 
 // Host identities and counted players retain separate case-insensitive session keys.
-fn identity_key(room: &str, identity: &str) -> String {
+pub(super) fn identity_key(room: &str, identity: &str) -> String {
     let class = if crate::presence::counts_as_player(identity) {
         "player"
     } else {
@@ -393,6 +393,11 @@ async fn process_effects(state: &CommsState, receipt: &durable::Receipt) -> Resu
                     &p.room,
                     &p.identity,
                     p.watcher.as_ref(),
+                    receipt
+                        .session
+                        .as_ref()
+                        .ok_or_else(|| ApiError::internal("missing webhook session"))?,
+                    attempt,
                 )
                 .await?;
                 durable::finish_effect(&state.pool, &event.id, "cast_join", attempt).await?;
@@ -404,8 +409,17 @@ async fn process_effects(state: &CommsState, receipt: &durable::Receipt) -> Resu
                 && let Some(attempt) =
                     durable::start_effect(&state.pool, receipt, "cast_leave", false).await?
             {
-                super::streaming::cast::forget_departed_streamer(state, &p.room, &p.identity)
-                    .await?;
+                super::streaming::cast::forget_departed_streamer(
+                    state,
+                    &p.room,
+                    &p.identity,
+                    receipt
+                        .session
+                        .as_ref()
+                        .ok_or_else(|| ApiError::internal("missing webhook session"))?,
+                    attempt,
+                )
+                .await?;
                 durable::finish_effect(&state.pool, &event.id, "cast_leave", attempt).await?;
             }
             super::voice::apply_webhook_plan(state, receipt).await?;

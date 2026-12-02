@@ -245,7 +245,6 @@ struct SessionState {
     last_frame: Frame,
     /// The scene id of the last presenter command; packets the bot sends carry it.
     scene_id: String,
-    presenters: HashSet<String>,
     /// The last slides shown as pictures, the current one last; empty with
     /// client composition off.
     pictures: VecDeque<Picture>,
@@ -266,6 +265,8 @@ struct Session {
     bot: Arc<dyn BotLink>,
     /// Where the bot is.
     seat: Seat,
+    room_sid: String,
+    authority: Option<Arc<dyn super::bot::Rooms>>,
     state: tokio::sync::Mutex<SessionState>,
     /// The room's metadata and participant count, as the bot reports them.
     room: watch::Receiver<RoomState>,
@@ -829,7 +830,7 @@ impl Presenter {
         bot.push_frame(&frame)
             .await
             .map_err(|e| CreateError::Internal(e.to_string()))?;
-        let presenters = wire::presenters_from_room_metadata(&room.borrow().metadata);
+        let room_sid = room.borrow().sid.clone();
         Ok(Arc::new(Session {
             id: id.to_string(),
             file_name: super::files::presentation_name(file_name),
@@ -840,13 +841,14 @@ impl Presenter {
             renders: self.renders.clone(),
             bot: bot.clone(),
             seat: seat.clone(),
+            room_sid,
+            authority: self.room_service.get().cloned(),
             state: tokio::sync::Mutex::new(SessionState {
                 current_slide: 0,
                 slide_videos,
                 overlay: DEFAULT_OVERLAY,
                 last_frame: frame,
                 scene_id: String::new(),
-                presenters,
                 pictures: picture.into_iter().collect(),
                 presenter_identity: None,
             }),
@@ -861,10 +863,6 @@ impl Presenter {
     /// read before the packets that follow it.
     async fn run(self: Arc<Self>, session: Arc<Session>, mut data: mpsc::Receiver<RoomData>) {
         let mut room = session.room.clone();
-        // The presenters as of now: the metadata may have changed since
-        // `start` read it, and marking it seen must not lose that change.
-        let mut metadata = room.borrow_and_update().metadata.clone();
-        session.state.lock().await.presenters = wire::presenters_from_room_metadata(&metadata);
         let mut overlay_due: Option<tokio::time::Instant> = None;
         loop {
             let packet = tokio::select! {
@@ -875,11 +873,9 @@ impl Presenter {
                         self.stop(&session.id).await;
                         break;
                     }
-                    let current = room.borrow_and_update().metadata.clone();
-                    if current != metadata {
-                        session.state.lock().await.presenters =
-                            wire::presenters_from_room_metadata(&current);
-                        metadata = current;
+                    if room.borrow_and_update().sid != session.room_sid {
+                        self.stop(&session.id).await;
+                        break;
                     }
                     continue;
                 }
@@ -1082,11 +1078,17 @@ impl Session {
         if !kind.starts_with(wire::COMMAND_PREFIX) {
             return None;
         }
-        let mut state = self.state.lock().await;
-        if !state.presenters.contains(&identity.to_lowercase()) {
-            tracing::debug!(presentation = %self.id, identity, kind, "not a presenter, ignored");
+        let authority = self.authority.as_ref()?;
+        let allowed = tokio::time::timeout(
+            Duration::from_secs(3),
+            authority.is_presenter(&self.seat.room, &self.room_sid, identity),
+        )
+        .await;
+        if !matches!(allowed, Ok(Ok(true))) {
+            tracing::debug!(presentation = %self.id, identity, kind, "presenter SQL authority refused command");
             return None;
         }
+        let mut state = self.state.lock().await;
         if let Some(scene_id) = incoming.scene_id {
             state.scene_id = scene_id;
         }

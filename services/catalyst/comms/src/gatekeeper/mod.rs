@@ -65,6 +65,7 @@ pub mod errors;
 pub mod events;
 pub use crate::shared::livekit;
 pub mod message_router;
+pub(crate) mod room_metadata;
 pub mod moderation;
 pub(crate) mod removal;
 pub mod removed_places;
@@ -852,6 +853,7 @@ impl CommsState {
         );
         self.presence.spawn_recovery(self.clone(), events, jobs);
         webhook::spawn_recovery(self, jobs);
+        room_metadata::spawn_recovery(self, jobs);
     }
 
     pub fn room_service(&self) -> livekit::RoomServiceClient<'_> {

@@ -7,7 +7,7 @@
 //!
 //! - `{"type":"init","url","token"}` is the first line, so the token is never
 //!   on argv or in the environment. The bot connects and answers
-//!   `{"type":"ready","roomMetadata","participantCount"}`, or
+//!   `{"type":"ready","roomSid","roomMetadata","participantCount"}`, or
 //!   `{"type":"error","code","message"}` and exits: `connect-failed` when
 //!   LiveKit refused the token, `connect-unavailable` when it could not be
 //!   reached or did not answer.
@@ -64,6 +64,7 @@ pub struct RoomData {
 /// The room as the bot last reported it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoomState {
+    pub sid: String,
     pub metadata: String,
     /// The room's audience: no presentation bot, no RTMP ingress.
     pub participants: usize,
@@ -108,12 +109,16 @@ pub trait Rooms: Send + Sync {
     /// Whether the bot `identity` of `room` holds the room's active Cast
     /// credential: a bot of a revoked or rotated one does not.
     async fn holds_credential(&self, room: &str, identity: &str) -> anyhow::Result<bool>;
+    async fn is_presenter(&self, room: &str, sid: &str, identity: &str) -> anyhow::Result<bool>;
 }
 
 #[async_trait::async_trait]
 impl Rooms for crate::gatekeeper::CommsState {
     fn room_service(&self) -> crate::shared::livekit::RoomServiceClient<'_> {
         Self::room_service(self)
+    }
+    async fn is_presenter(&self, room: &str, sid: &str, identity: &str) -> anyhow::Result<bool> {
+        Ok(crate::gatekeeper::room_metadata::is_presenter(&self.pool, room, sid, identity).await?)
     }
     async fn holds_credential(&self, room: &str, identity: &str) -> anyhow::Result<bool> {
         Ok(
@@ -155,6 +160,7 @@ struct Line {
     payload: Option<String>,
     metadata: Option<String>,
     room_metadata: Option<String>,
+    room_sid: Option<String>,
     participant_count: Option<usize>,
     count: Option<usize>,
     reason: Option<String>,
@@ -282,7 +288,19 @@ fn spawn_reader(
             };
             match (line.kind.as_str(), line.id) {
                 ("ready", _) => {
+                    let Some(sid) = line
+                        .room_sid
+                        .filter(|sid| !sid.is_empty() && sid.len() <= 128)
+                    else {
+                        if let Some(tx) = ready_tx.take() {
+                            let _ = tx.send(Err(ConnectError::Unavailable(
+                                "bot omitted room SID".to_owned(),
+                            )));
+                        }
+                        break;
+                    };
                     room_tx.send_replace(RoomState {
+                        sid,
                         metadata: line.room_metadata.unwrap_or_default(),
                         participants: line.participant_count.unwrap_or(0),
                     });

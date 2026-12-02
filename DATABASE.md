@@ -7101,3 +7101,57 @@ The capped total of every open order reads each open order's owner until it
 counts 5,000 open ones; in the synthetic data 98% of the open orders' tokens
 had moved or had no owner row, so it read all 130,050. Production row counts are
 unmeasured.
+
+
+## Room presenter authority and projection workload
+
+Comms owns `social.room_metadata_projection` and `social.room_presenters`.
+The workload is one indexed membership read for each recognized Cast command,
+an ordered presenter list for one room incarnation, a serialized edit to one
+identity or a bounded streamer set, and periodic complete projection/readback.
+`room_presenters` keeps original identity spelling, insertion order, enabled
+state, manual edit revision, the manual event/admitted-SID/provider-observed-SID suppression facts and the
+participant SID observed for a webhook grant. Its primary key identifies the
+room, SID and identity; the partial expression index serves case-insensitive
+command membership for enabled facts. SQL tombstones retain manual demotion
+against delayed effects. Only successful eligible promotions create grants;
+ordinary visitor/admin lookups create no disabled pending row.
+
+The per-room projection row holds the current observed SID, desired and applied
+revisions, retry time, verification time and a UUID claim with expiry. The due
+index orders work by retry time and room name. An adopted successor deletes old
+presenter facts; the room row retains the fact that initial adoption already
+happened, so an old copied metadata array cannot initialize a successor.
+Historical room names remain represented; this is O(distinct adopted room names)
+plus the current incarnation's grants and manual-edit tombstones, not a claim
+that storage is bounded by currently connected rooms alone.
+
+Edits and webhook checks use short READ COMMITTED transactions, a room advisory
+lock shared with authenticated webhook admission, local two-second statement
+and one-second lock deadlines, and a three-second acquisition bound. No SQL
+transaction spans provider I/O. A projection has a twenty-second outer deadline
+and a thirty-second cooperative claim. Claim expiry permits recovery but cannot
+cancel an already executing LiveKit request. Conditional acknowledgement cannot
+clear a newer edit; every apparently successful room remains due for readback.
+
+Each serve checks up to sixteen due rooms and sixteen rotating inventory rooms
+per pass, at most four projections concurrently, with a five-second scheduling
+interval after work. A room-name inventory still materializes and sorts all R
+provider room names: O(R) temporary memory and O(R log R) local CPU. Full-pass
+age includes these reads and actual projection duration; it is not five seconds.
+At P replicas the observation load is P times those bounds, while SQL claims
+coalesce concurrent projection attempts. Matching fields require no provider
+write. The implementation uses the existing serve pool and no dedicated
+connection. Production pass-age and query-cost measurements remain required.
+
+Presenter edits, streamer mint/join/leave, credential cleanup, admin admission
+promotion and moderation refresh all use the complete projector. Bans/admins
+remain in their existing relations and policy interfaces; no authoritative JSON
+metadata table is introduced. The projector reads `social.livekit_webhook_sessions`
+(`identity_key`, `participant_sid`, `event_id`) under the shared admission lock to
+retain the manual-edit boundary. Cast's final command check binds the SQL lookup
+to cast-bot's observed room SID, with no projected-metadata fallback.
+
+The new relations are additive schema objects and are not imported from an
+external source. Coordinated writer drain precedes first adoption; see
+[room presenter authority](docs/adr/2026-12-01-room-presenter-authority.md).

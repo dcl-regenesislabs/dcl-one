@@ -195,7 +195,7 @@ async fn cleanup(
     Ok(())
 }
 
-const METADATA_BATCH: usize = 100;
+const METADATA_BATCH: usize = 16;
 fn metadata_batch(mut rooms: Vec<String>, after: Option<&str>) -> (Vec<String>, Option<String>) {
     rooms.sort();
     rooms.dedup();
@@ -397,19 +397,18 @@ async fn retired_room_ban_fields(
     )])))
 }
 
+pub(crate) async fn owned_fields(
+    state: &CommsState,
+    room: &str,
+) -> Result<Option<serde_json::Map<String, Value>>, ApiError> {
+    match room_metadata_fields(state, room).await? {
+        Some(fields) => Ok(Some(fields)),
+        None => retired_room_ban_fields(state, room).await,
+    }
+}
+
 async fn refresh_room(state: &CommsState, room: &str) -> Result<(), ApiError> {
-    let fields = match room_metadata_fields(state, room).await? {
-        Some(fields) => fields,
-        None => match retired_room_ban_fields(state, room).await? {
-            Some(fields) => fields,
-            None => return Ok(()),
-        },
-    };
-    state
-        .room_service()
-        .merge_room_metadata(room, fields)
-        .await
-        .map_err(|_| ApiError::http(503, "LiveKit room metadata refresh failed"))?;
+    super::super::room_metadata::project(state, room, None).await?;
     Ok(())
 }
 
@@ -418,17 +417,10 @@ pub(crate) async fn initialize_room(
     room: &str,
     expected_sid: Option<&str>,
 ) -> Result<Option<String>, ApiError> {
-    let Some(fields) = room_metadata_fields(state, room).await? else {
-        return Ok(None);
-    };
-    state
-        .room_service()
-        .merge_room_metadata_for_incarnation(room, expected_sid, fields)
-        .await
-        .map_err(|_| ApiError::http(503, "LiveKit room metadata initialization failed"))
+    super::super::room_metadata::project(state, room, expected_sid).await
 }
 
-async fn refresh(state: &CommsState) -> Result<(), ApiError> {
+pub(crate) async fn refresh(state: &CommsState) -> Result<(), ApiError> {
     if !state.livekit.configured {
         return Ok(());
     }
@@ -442,12 +434,12 @@ async fn refresh(state: &CommsState) -> Result<(), ApiError> {
     // Advance even across an unavailable room, so one room cannot starve later
     // rooms. A new process starts a fresh bounded pass over this derived state.
     *state.metadata_cursor.lock() = next;
-    for room in rooms {
-        let result = refresh_room(state, &room).await;
-        if let Err(error) = result {
+    use futures::StreamExt;
+    futures::stream::iter(rooms).for_each_concurrent(4, |room| async move {
+        if let Err(error) = refresh_room(state, &room).await {
             tracing::warn!(room, error = %error.message, "room metadata refresh retained for the next pass");
         }
-    }
+    }).await;
     Ok(())
 }
 
@@ -462,9 +454,7 @@ pub async fn run_once(state: &SharedState) -> anyhow::Result<()> {
             feed.retry(event.event_id).await?;
         }
     }
-    refresh(state)
-        .await
-        .map_err(|e| anyhow::anyhow!("room metadata refresh: {}", e.message))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -726,7 +716,7 @@ mod tests {
         (state, directory, event)
     }
     #[tokio::test]
-    async fn failed_revocation_sweep_does_not_block_cleanup_or_metadata_inventory() {
+    async fn failed_revocation_sweep_does_not_block_cleanup_or_independent_metadata_inventory() {
         use axum::{Json, Router, extract::State, response::IntoResponse, routing::post};
         use std::sync::atomic::AtomicUsize;
         // A database of its own: `run_once` takes every pending removal, and
@@ -749,7 +739,9 @@ mod tests {
         state.livekit.api_url = format!("http://{}", listener.local_addr().unwrap());
         state.livekit.configured = true;
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        run_once(&Arc::new(state)).await.unwrap();
+        let state = Arc::new(state);
+        run_once(&state).await.unwrap();
+        refresh(&state).await.unwrap();
         server.abort();
         assert_eq!(
             calls.load(Ordering::SeqCst),
@@ -771,14 +763,14 @@ mod tests {
 
     #[test]
     fn metadata_sweep_is_bounded_and_resumes_past_failed_rooms() {
-        let rooms: Vec<String> = (0..205).map(|n| format!("scene:main:{n:03}")).collect();
+        let rooms: Vec<String> = (0..37).map(|n| format!("scene:main:{n:03}")).collect();
         let (a, cursor) = metadata_batch(rooms.clone(), None);
         let (b, cursor) = metadata_batch(rooms.clone(), cursor.as_deref());
         let (c, cursor) = metadata_batch(rooms.clone(), cursor.as_deref());
-        assert_eq!((a.len(), b.len(), c.len()), (100, 100, 5));
-        assert_eq!(a.last().unwrap(), "scene:main:099");
-        assert_eq!(b.first().unwrap(), "scene:main:100");
-        assert_eq!(c.last().unwrap(), "scene:main:204");
+        assert_eq!((a.len(), b.len(), c.len()), (16, 16, 5));
+        assert_eq!(a.last().unwrap(), "scene:main:015");
+        assert_eq!(b.first().unwrap(), "scene:main:016");
+        assert_eq!(c.last().unwrap(), "scene:main:036");
         assert!(cursor.is_none());
         assert_eq!(metadata_batch(rooms, cursor.as_deref()).0, a);
     }

@@ -226,6 +226,7 @@ async fn the_bot_publishes_slides_and_carries_data_both_ways() {
         .await;
     let ready = bot.answer().await;
     assert_eq!(ready["type"], "ready", "{ready}");
+    assert!(ready["roomSid"].as_str().is_some_and(|sid| !sid.is_empty()));
     assert_eq!(ready["participantCount"], 1);
 
     assert_eq!(

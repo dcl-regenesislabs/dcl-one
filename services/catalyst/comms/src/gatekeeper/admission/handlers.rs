@@ -253,7 +253,8 @@ pub async fn get_scene_adapter(
         state.clone(),
         resolved.room.clone(),
         identity.clone(),
-    );
+    )
+    .await;
     Ok(Json(SceneAdapterResponse {
         adapter: build_adapter_url(&state.livekit.client_url, &token),
     }))

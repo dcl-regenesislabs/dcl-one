@@ -2035,3 +2035,36 @@ BEGIN
         WHERE world_name = $1 AND subject = $2 AND window_start = $3;
     END IF;
 END $admission$;
+
+
+-- Comms owns incarnation-bound presenter authority and repair progress. A claim
+-- coordinates workers; LiveKit's room-name API cannot fence delayed requests.
+CREATE TABLE social.room_metadata_projection (
+    room_name text PRIMARY KEY,
+    room_sid text NOT NULL CHECK (length(room_sid) BETWEEN 1 AND 128),
+    revision bigint NOT NULL DEFAULT 0,
+    applied_revision bigint NOT NULL DEFAULT -1,
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    claim_id uuid,
+    claim_until timestamptz,
+    verified_at timestamptz,
+    CHECK ((claim_id IS NULL) = (claim_until IS NULL))
+);
+CREATE INDEX room_metadata_projection_due_idx
+    ON social.room_metadata_projection(next_attempt_at, room_name);
+
+CREATE TABLE social.room_presenters (
+    room_name text NOT NULL REFERENCES social.room_metadata_projection(room_name) ON DELETE CASCADE,
+    room_sid text NOT NULL,
+    identity text NOT NULL,
+    position bigserial NOT NULL,
+    enabled boolean NOT NULL DEFAULT false,
+    manual_revision bigint NOT NULL DEFAULT 0,
+    manual_event_id text,
+    suppressed_sid text,
+    observed_suppressed_sid text,
+    participant_sid text,
+    PRIMARY KEY (room_name, room_sid, identity)
+);
+CREATE INDEX room_presenters_authority_idx
+    ON social.room_presenters(room_name, room_sid, lower(identity)) WHERE enabled;

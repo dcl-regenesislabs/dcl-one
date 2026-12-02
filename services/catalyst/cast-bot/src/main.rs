@@ -371,6 +371,7 @@ async fn run(out: Out) -> anyhow::Result<()> {
     let room = Arc::new(room);
     out.send(json!({
         "type": "ready",
+        "roomSid": room.sid().await.to_string(),
         "roomMetadata": room.metadata(),
         "participantCount": participant_count(&room),
     }))

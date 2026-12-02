@@ -191,6 +191,7 @@ impl BotLauncher for FakeLauncher {
         let bot = Arc::new(FakeBot::default());
         let (data_tx, data) = mpsc::channel(16);
         let (state_tx, room) = watch::channel(RoomState {
+            sid: "RM_test".to_owned(),
             metadata: self.room_metadata.clone(),
             participants: 1,
         });
@@ -872,6 +873,7 @@ async fn presenting_at(
 ) -> (Arc<Presenter>, Arc<FakeLauncher>, PresentationInfo) {
     let launcher = FakeLauncher::new(json!({"presenters": [PRESENTER.to_lowercase()]}));
     let presenter = Presenter::new(launcher.clone(), target(), 10, public_url.map(Into::into));
+    presenter.set_room_service(TestRooms::offline());
     let info = presenter
         .create(test_pdf(pages), &GOOD, "Deck.pdf", Some(STREAMER.into()))
         .await
@@ -1032,7 +1034,14 @@ async fn create_connects_publishes_the_first_slide_and_broadcasts() {
 
 #[tokio::test]
 async fn presenters_navigate_and_others_are_ignored() {
-    let (presenter, launcher, _) = presenting(3).await;
+    let launcher = FakeLauncher::new(json!({"presenters": [PRESENTER]}));
+    let presenter = Presenter::new(launcher.clone(), target(), 10, None);
+    let authority = TestRooms::offline();
+    presenter.set_room_service(authority.clone());
+    presenter
+        .create(test_pdf(3), &GOOD, "Deck.pdf", None)
+        .await
+        .unwrap();
     let (bot, events) = launcher.last();
     let next = json!({"type": "presentation:navigate", "action": "next"});
     events
@@ -1064,7 +1073,8 @@ async fn presenters_navigate_and_others_are_ignored() {
     let messages = data_messages(&bot);
     assert_eq!(messages.len(), 3);
     assert_eq!(messages[2].0["currentSlide"], 1);
-    // A presenter added later through the room metadata is obeyed.
+    // A later SQL promotion is obeyed after the bot forwards the packet.
+    *authority.presenters.lock() = vec!["0xnew".to_owned()];
     events.metadata(r#"{"presenters":["0xnew"]}"#);
     events
         .data(
@@ -1082,8 +1092,7 @@ async fn presenters_navigate_and_others_are_ignored() {
 
 #[tokio::test]
 async fn a_presenter_added_during_creation_is_obeyed() {
-    // The room metadata changes after the session read its presenters and
-    // before its loop starts: the loop starts from the new list.
+    // A grant published after session creation is read for the next command.
     let launcher = Arc::new(FakeLauncher {
         metadata_on_first_data: Some(r#"{"presenters":["0xlate"]}"#.into()),
         ..Arc::try_unwrap(FakeLauncher::new(json!({"presenters": []})))
@@ -1091,11 +1100,14 @@ async fn a_presenter_added_during_creation_is_obeyed() {
             .unwrap()
     });
     let presenter = Presenter::new(launcher.clone(), target(), 10, None);
+    let authority = TestRooms::offline();
+    presenter.set_room_service(authority.clone());
     presenter
         .create(test_pdf(2), &GOOD, "Deck.pdf", None)
         .await
         .unwrap();
     let (bot, events) = launcher.last();
+    *authority.presenters.lock() = vec!["0xlate".to_owned()];
     events
         .data(
             "0xLATE",
@@ -1180,6 +1192,8 @@ struct TestRooms {
     http: reqwest::Client,
     livekit: LiveKitTarget,
     revoked: Mutex<Vec<String>>,
+    presenters: Mutex<Vec<String>>,
+    authority_unavailable: AtomicBool,
 }
 
 impl TestRooms {
@@ -1188,6 +1202,8 @@ impl TestRooms {
             http: reqwest::Client::new(),
             livekit,
             revoked: Mutex::default(),
+            presenters: Mutex::new(vec![PRESENTER.to_owned()]),
+            authority_unavailable: AtomicBool::new(false),
         })
     }
     /// No LiveKit answers: an eviction fails at once.
@@ -1210,6 +1226,18 @@ impl super::bot::Rooms for TestRooms {
         let own = &self.livekit;
         RoomServiceClient::new(&self.http, &own.connect_url, &own.api_key, &own.api_secret)
     }
+    async fn is_presenter(&self, _room: &str, sid: &str, identity: &str) -> anyhow::Result<bool> {
+        anyhow::ensure!(
+            !self.authority_unavailable.load(Ordering::SeqCst),
+            "authority unavailable"
+        );
+        Ok(sid == "RM_test"
+            && self
+                .presenters
+                .lock()
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(identity)))
+    }
     async fn holds_credential(&self, _room: &str, identity: &str) -> anyhow::Result<bool> {
         Ok(!self.revoked.lock().iter().any(|r| r == identity))
     }
@@ -1231,12 +1259,17 @@ async fn a_bot_that_ends_without_leaving_is_removed_from_its_room() {
     let app = axum::Router::new().fallback(record);
     crate::shared::task::spawn_with(async move { axum::serve(listener, app).await.unwrap() });
 
-    let (presenter, launcher, info) = presenting(1).await;
+    let launcher = FakeLauncher::new(json!({"presenters": [PRESENTER]}));
+    let presenter = Presenter::new(launcher.clone(), target(), 10, None);
     let own = LiveKitTarget {
         connect_url,
         ..target()
     };
     presenter.set_room_service(TestRooms::new(own));
+    let info = presenter
+        .create(test_pdf(1), &GOOD, "Deck.pdf", None)
+        .await
+        .unwrap();
     presenter.stop(&info.id).await;
     assert!(calls.lock().is_empty());
 
@@ -2053,6 +2086,7 @@ async fn a_dropped_request_still_finishes_its_presentation() {
         Duration::from_millis(100),
     );
     let presenter = Presenter::new(launcher.clone(), target(), 1, None);
+    presenter.set_room_service(TestRooms::offline());
     let create = presenter.create(test_pdf(1), &GOOD, "a.pdf", None);
     assert!(
         tokio::time::timeout(Duration::from_millis(10), create)
@@ -2638,4 +2672,50 @@ async fn a_presentation_goes_live_on_a_real_livekit() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(presenter.active_sessions(), 0, "{} still live", info.id);
+}
+
+#[tokio::test]
+async fn stale_metadata_and_unknown_sql_cannot_authorize_cast_commands() {
+    let launcher = FakeLauncher::new(json!({"presenters":[PRESENTER]}));
+    let presenter = Presenter::new(launcher.clone(), target(), 10, None);
+    let authority = TestRooms::offline();
+    presenter.set_room_service(authority.clone());
+    presenter
+        .create(test_pdf(3), &GOOD, "Deck.pdf", None)
+        .await
+        .unwrap();
+    let (bot, events) = launcher.last();
+    let next = || {
+        command_packet(
+            json!({"type":"presentation:navigate","action":"next"}),
+            "scene",
+        )
+    };
+    authority.presenters.lock().clear();
+    // The bot still forwards this identity from its stale room metadata.
+    events.data(PRESENTER, next()).await;
+    settle().await;
+    assert_eq!(data_messages(&bot).last().unwrap().0["currentSlide"], 0);
+    authority.presenters.lock().push(PRESENTER.to_owned());
+    authority
+        .authority_unavailable
+        .store(true, Ordering::SeqCst);
+    events.data(PRESENTER, next()).await;
+    settle().await;
+    assert_eq!(data_messages(&bot).last().unwrap().0["currentSlide"], 0);
+    authority
+        .authority_unavailable
+        .store(false, Ordering::SeqCst);
+    events.data(PRESENTER, next()).await;
+    settle_until(|| {
+        data_messages(&bot)
+            .last()
+            .is_some_and(|m| m.0["currentSlide"] == 1)
+    })
+    .await;
+    // A changed room incarnation cannot continue the old command session.
+    events
+        .state
+        .send_modify(|room| room.sid = "RM_other".to_owned());
+    settle_until(|| presenter.active_sessions() == 0).await;
 }

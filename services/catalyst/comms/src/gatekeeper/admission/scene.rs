@@ -35,7 +35,7 @@ use crate::{Address, AuthorityNotEstablished, PermissionDecision};
 
 use crate::gatekeeper::CommsState;
 use crate::gatekeeper::errors::{ApiError, service_unavailable};
-use crate::gatekeeper::livekit::{BANNED_ADDRESSES_FIELD, KICK_CONCURRENCY, SCENE_ADMINS_FIELD};
+use crate::gatekeeper::livekit::KICK_CONCURRENCY;
 use crate::rooms::{ResolveError, ResolvedRoom, RoomRequest, gatekeeper_scene_room};
 
 pub const WORLD_PERMISSIONS_UNAVAILABLE_MSG: &str = "the world permission store is unavailable, so this ban target cannot be checked for protection";

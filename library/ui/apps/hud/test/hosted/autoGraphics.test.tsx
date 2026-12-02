@@ -20,6 +20,7 @@ const toast = () => screen.queryByRole('button', { name: 'Open graphics settings
 
 afterEach(() => {
   act(() => dismissToast(AUTO_GRAPHICS_TOAST_KEY))
+  act(() => resetPopups())
   setSettingsTab(null)
   vi.useRealTimers()
 })
@@ -58,7 +59,6 @@ describe('auto graphics domain', () => {
     act(() => h.session().settings.openOn('Performance'))
     expect(h.session().settings.open).toBe(false)
     expect(getSettingsTab()).toBeNull()
-    act(() => resetPopups())
   })
 
   it('openOn opens Settings on the given tab, and changes the tab of Settings already open', async () => {

@@ -59,6 +59,14 @@ const LONGEST_HOLD_SECONDS: f64 = 600.0;
 /// How long the controller stays on a lower rung before the player is told: a descent stops on
 /// several rungs on its way down, and the message names where it ended.
 const ANNOUNCE_AFTER_SECONDS: f64 = 10.0;
+/// A reading over the target on a rung a climb was just kept on, within this long of that climb,
+/// takes the climb for a quiet stretch and not for a rung that fits: when the descent that
+/// follows is kept with no headroom, the climb is undone and its hold doubles. Twice the first
+/// hold, so the readings around a band of frame times between the two thresholds all fall inside.
+const UNDONE_CLIMB_WINDOW_SECONDS: f64 = 2.0 * FIRST_HOLD_SECONDS;
+/// How long the top rung must stay steady before a later descent is announced again. A rung
+/// reached by a climb that is soon undone does not start the announcements over.
+const ANNOUNCE_RESET_SECONDS: f64 = 60.0;
 /// The wait between higher rungs while each one is kept.
 const CLIMB_SECONDS: f64 = 5.0;
 /// A kept lower rung with the frame under this share of its target has headroom: the next hold
@@ -103,6 +111,15 @@ impl Phase {
     }
 }
 
+/// A climb kept on its own merit: the rung it reached, when, and the higher hold as it was
+/// before the climb reset it, so a climb undone later doubles from that hold.
+#[derive(Clone, Copy, Debug)]
+struct KeptClimb {
+    rung: i32,
+    at: f64,
+    prior_hold_seconds: f64,
+}
+
 /// The top rung (the ladder's length less one; 0 is the lowest graphics) and the frame time to
 /// reach.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,6 +153,11 @@ struct Controller {
     /// The highest rung reached by climbs kept only because lowering was blocked, which say
     /// nothing about whether the rung is affordable; cleared by a climb kept on its own merit.
     provisional_top: Option<i32>,
+    /// The last climb kept on its own merit.
+    kept_climb: Option<KeptClimb>,
+    /// While a descent that started on the rung of a recent kept climb is under way: the higher
+    /// hold from before that climb.
+    undoing_climb: Option<f64>,
     /// The target and the medians of the last completed reading; 0 before the first.
     last_target_ms: f32,
     last_frame_ms: f32,
@@ -160,6 +182,8 @@ impl Controller {
             trial_spread: 0.0,
             descent_helped: false,
             provisional_top: None,
+            kept_climb: None,
+            undoing_climb: None,
             last_target_ms: 0.0,
             last_frame_ms: 0.0,
             last_cpu_ms: 0.0,
@@ -176,9 +200,19 @@ impl Controller {
 
     /// The frames of a pause (not in the world, the loading screen, an inactive viewport, an
     /// unfocused window) are not a measurement:
-    /// the reading in progress is dropped and the next one waits for the frames to settle.
+    /// the reading in progress is dropped and the next one waits for the frames to settle. A trial
+    /// in progress ends on the rung it started from: its readings would compare two places.
     fn pause(&mut self, now: f64) {
         self.clear_window();
+        match self.phase {
+            Phase::Steady => {}
+            Phase::TryingLower { from_steps, .. } | Phase::Confirming { from_steps, .. } => {
+                self.steps = from_steps;
+            }
+            Phase::TryingHigher { .. } => self.steps -= 1,
+        }
+        self.phase = Phase::Steady;
+        self.undoing_climb = None;
         self.settle_until = now + SETTLE_SECONDS;
     }
 
@@ -227,6 +261,14 @@ impl Controller {
                 let over_target = frame_ms > limits.target_ms * OVER_TARGET;
                 let cpu_bound = cpu_ms >= frame_ms * CPU_BOUND_SHARE;
                 if over_target && !cpu_bound && self.steps > 0 && now >= self.lower_hold_until {
+                    let steps = self.steps;
+                    self.undoing_climb = self
+                        .kept_climb
+                        .take()
+                        .filter(|climb| {
+                            climb.rung == steps && now - climb.at <= UNDONE_CLIMB_WINDOW_SECONDS
+                        })
+                        .map(|climb| climb.prior_hold_seconds);
                     self.phase = Phase::TryingLower {
                         from_steps: self.steps,
                         from_ms: frame_ms,
@@ -267,14 +309,18 @@ impl Controller {
                     self.phase = Phase::Steady;
                     self.lower_hold_seconds = FIRST_HOLD_SECONDS;
                     let provisional_top = self.provisional_top.take();
-                    if provisional_top.is_some_and(|top| self.steps < top)
-                        && frame_ms > limits.target_ms * HEADROOM
+                    let undone_climb = self.undoing_climb.take();
+                    let no_headroom = frame_ms > limits.target_ms * HEADROOM;
+                    if (provisional_top.is_some_and(|top| self.steps < top)
+                        || undone_climb.is_some())
+                        && no_headroom
                     {
-                        // lowering worked below a rung a blocked climb had kept, and the frame
-                        // has no headroom: that climb is undone
-                        self.higher_hold_until = now + self.higher_hold_seconds;
-                        self.higher_hold_seconds =
-                            (self.higher_hold_seconds * 2.0).min(LONGEST_HOLD_SECONDS);
+                        // lowering worked below a rung a climb had kept, and the frame has no
+                        // headroom: that climb is undone, and the hold doubles from what it was
+                        // before the climb reset it
+                        let hold = undone_climb.unwrap_or(0.0).max(self.higher_hold_seconds);
+                        self.higher_hold_until = now + hold;
+                        self.higher_hold_seconds = (hold * 2.0).min(LONGEST_HOLD_SECONDS);
                     } else {
                         let hold = if frame_ms <= limits.target_ms * HEADROOM {
                             self.higher_hold_seconds.min(CLIMB_SECONDS)
@@ -302,6 +348,17 @@ impl Controller {
                 let kept_on_merit =
                     at_target || (loss_small && frame_ms <= limits.target_ms * OVER_TARGET);
                 if kept_on_merit {
+                    let prior_hold_seconds = self
+                        .kept_climb
+                        .filter(|climb| now - climb.at <= UNDONE_CLIMB_WINDOW_SECONDS)
+                        .map_or(self.higher_hold_seconds, |climb| {
+                            climb.prior_hold_seconds.max(self.higher_hold_seconds)
+                        });
+                    self.kept_climb = Some(KeptClimb {
+                        rung: self.steps,
+                        at: now,
+                        prior_hold_seconds,
+                    });
                     self.higher_hold_seconds = FIRST_HOLD_SECONDS;
                     self.higher_hold_until = now + CLIMB_SECONDS;
                     self.provisional_top = None;
@@ -310,7 +367,9 @@ impl Controller {
                     // this rung undoes the climb.
                     self.higher_hold_until = now + CLIMB_SECONDS;
                     self.provisional_top = Some(self.provisional_top.unwrap_or(0).max(self.steps));
+                    self.kept_climb = None;
                 } else {
+                    self.kept_climb = None;
                     self.set_steps(self.steps - 1, now);
                     self.higher_hold_until = now + self.higher_hold_seconds;
                     self.higher_hold_seconds =
@@ -357,6 +416,7 @@ impl Controller {
             false
         } else {
             self.phase = Phase::Steady;
+            self.undoing_climb = None;
             self.set_steps(from_steps, now);
             self.lower_hold_until = now + self.lower_hold_seconds;
             self.lower_hold_seconds = (self.lower_hold_seconds * 2.0).min(LONGEST_HOLD_SECONDS);
@@ -403,6 +463,7 @@ impl Plugin for AutoGraphicsPlugin {
                 query: "/auto_graphics_state",
                 fields: &[
                     ("Enabled", "enabled"),
+                    ("Stopped by", "stopped"),
                     ("Phase", "phase"),
                     ("Rung", "rung"),
                     ("Rungs", "rungs"),
@@ -514,9 +575,10 @@ fn target_frame_ms(
 
 /// Whether to tell the player of a lower rung, and the lowest rung announced afterwards. The
 /// message is raised once the controller has stayed on a rung below the last announced one for
-/// [`ANNOUNCE_AFTER_SECONDS`]. A kept climb to the top rung starts over (the player's own
-/// settings are back in effect); the trial of the top rung does not, since a failed one only
-/// returns to a rung that was already announced.
+/// [`ANNOUNCE_AFTER_SECONDS`]. The top rung starts over (the player's own settings are back in
+/// effect) once it has stayed steady for [`ANNOUNCE_RESET_SECONDS`]; the trial of the top rung
+/// does not, nor does a short stay on it, since those only return to a rung that was already
+/// announced.
 fn announce_rule(
     announced: i32,
     steps: i32,
@@ -525,7 +587,8 @@ fn announce_rule(
     settled_seconds: Option<f64>,
 ) -> (bool, i32) {
     if steps == ceiling_steps && phase == Phase::Steady {
-        return (false, steps);
+        let held = settled_seconds.is_some_and(|seconds| seconds >= ANNOUNCE_RESET_SECONDS);
+        return (false, if held { steps } else { announced });
     }
     if steps < announced && settled_seconds.is_some_and(|seconds| seconds >= ANNOUNCE_AFTER_SECONDS)
     {
@@ -533,6 +596,22 @@ fn announce_rule(
     } else {
         (false, announced)
     }
+}
+
+/// Keeps when the controller settled on its rung: unset while it is trying, restarted when the
+/// rung changes. Returns the seconds it has been settled.
+fn track_settled(
+    settled: &mut Option<(f64, i32)>,
+    phase: Phase,
+    steps: i32,
+    now: f64,
+) -> Option<f64> {
+    if phase != Phase::Steady {
+        *settled = None;
+    } else if settled.is_none_or(|(_, rung)| rung != steps) {
+        *settled = Some((now, steps));
+    }
+    settled.map(|(since, _)| now - since)
 }
 
 /// Feeds the controller the previous frame and writes its rung into `SessionGraphics::auto`. The
@@ -598,11 +677,21 @@ fn auto_adjust_graphics(
     if sampling_pause.0.is_some() {
         let running = state.running.as_mut().unwrap();
         running.controller.pause(now);
+        // a trial the pause ended leaves its rung
+        let rung = running.ladder[running.controller.steps() as usize];
+        if session.auto != rung {
+            session.auto = rung;
+        }
         return;
     }
     let refresh_hz = scene_loop.and_then(|timing| timing.refresh_hz);
     let target_ms = target_frame_ms(&session, &config, refresh_hz);
-    // the limiter's sleep is inside the main world's schedules and is not work
+    // The longer of the main world's schedules less the limiter's sleep (which is inside them and
+    // is not work) and the render world's CPU time: how long the busiest thread works in a
+    // frame, from the last frame's timers. The breakdown's `cpu_busy_ms` is another figure, used
+    // only to classify the bottleneck: the smoothed whole frame less the waits that pace it (the
+    // limiter's sleep, or on the web the app loop's idle time and the render handoff wait), so it
+    // also counts main-thread time outside the schedules.
     let cpu_ms = (breakdown.main_world_schedules_ms - breakdown.frame_limiter_sleep_ms)
         .max(breakdown.render_world_cpu_ms);
     let frame_ms = time.delta_secs_f64() as f32 * 1000.0;
@@ -614,17 +703,14 @@ fn auto_adjust_graphics(
     };
     let steps = running.controller.frame(now, frame_ms, cpu_ms, limits);
     let rung = running.ladder[steps as usize];
-    if running.controller.phase() != Phase::Steady {
-        running.settled = None;
-    } else if running.settled.is_none_or(|(_, rung)| rung != steps) {
-        running.settled = Some((now, steps));
-    }
+    let settled_seconds =
+        track_settled(&mut running.settled, running.controller.phase(), steps, now);
     let (announce, announced) = announce_rule(
         running.announced,
         steps,
         limits.ceiling_steps,
         running.controller.phase(),
-        running.settled.map(|(since, _)| now - since),
+        settled_seconds,
     );
     running.announced = announced;
     if announce {
@@ -642,7 +728,8 @@ fn auto_adjust_graphics(
 /// `trying higher`), `rung` and `rungs` (0 is the lowest graphics, the last the player's own), what
 /// is lowered (`shadows`, `renderScale`, `bloom`: `null` while the player's own setting is in
 /// effect), the last reading (`targetMs`, `frameMs` and `cpuMs`, the frame and CPU medians, and
-/// `displayMs`, the display's frame time, 0 until learned), the seconds left of the holds before
+/// `displayMs`, the display's frame time, 0 until learned), `stopped` (`"hostRenderScale"` while a
+/// host's session render scale keeps the controller off with the setting on, else `null`), the seconds left of the holds before
 /// another lower or higher trial (`lowerHoldSeconds`, `higherHoldSeconds`) and `notices`, the
 /// number of messages the controller raised this session (the sample message is not counted).
 #[derive(clap::Parser, ConsoleCommand)]
@@ -665,6 +752,8 @@ fn auto_graphics_state(
     cmd.reply_ok(
         serde_json::json!({
             "enabled": config.graphics.auto_graphics,
+            "stopped": (config.graphics.auto_graphics && session.render_scale.is_some())
+                .then_some("hostRenderScale"),
             "phase": state.phase().map_or("off", |phase| phase.name()),
             "rung": rung,
             "rungs": rungs,
@@ -901,6 +990,65 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_ends_a_descent_on_the_rung_it_started_from() {
+        let mut controller = Controller::new(10);
+        let mut now = 0.0;
+        run(&mut controller, &mut now, 3.5, |_| (30.0, 10.0));
+        assert!(matches!(controller.phase(), Phase::TryingLower { .. }));
+        assert!(controller.steps() < 10);
+        controller.pause(now);
+        assert_eq!(
+            (controller.steps(), controller.phase()),
+            (10, Phase::Steady)
+        );
+    }
+
+    #[test]
+    fn a_top_rung_that_reads_across_the_band_does_not_cycle_or_repeat_notices() {
+        // the top rung reads 17.4 ms (at the 60 fps target) or 18.5 ms (over it) in turn, every
+        // rung below it 15.5 ms: a kept climb is followed by a descent each time, with a hold
+        // that doubles, and the player is told once
+        let cost = |steps: i32, now: f64| {
+            let top = if (now / 20.0) as i64 % 2 == 0 {
+                17.4
+            } else {
+                18.5
+            };
+            (if steps == 10 { top } else { 15.5 }, 4.0)
+        };
+        let mut controller = Controller::new(10);
+        let mut now = 0.0;
+        let mut changes = 0;
+        let mut previous = controller.steps();
+        let mut announced = 10;
+        let mut settled = None;
+        let mut notices = 0;
+        while now < 1200.0 {
+            let (frame_ms, cpu_ms) = cost(controller.steps(), now);
+            now += f64::from(frame_ms) / 1000.0;
+            let steps = controller.frame(now, frame_ms, cpu_ms, LIMITS);
+            if steps != previous {
+                changes += 1;
+                previous = steps;
+            }
+            let settled_seconds = track_settled(&mut settled, controller.phase(), steps, now);
+            let (announce, now_announced) = announce_rule(
+                announced,
+                steps,
+                LIMITS.ceiling_steps,
+                controller.phase(),
+                settled_seconds,
+            );
+            announced = now_announced;
+            notices += usize::from(announce);
+        }
+        // a cycle of two changes at holds of 30, 60, 120, 240 and 480 s; without the doubling
+        // there is one about every 45 s
+        assert!(changes <= 30, "{changes} changes of rung");
+        assert!(notices <= 2, "{notices} notices");
+    }
+
+    #[test]
     fn frames_pinned_at_an_unknown_display_rate_are_at_target_after_a_descent_that_did_not_help() {
         // a 60 Hz display behind a target of 144 fps, refresh not known: every rung is tried
         // once, none shortens the frame, and nothing is tried again after
@@ -1010,8 +1158,19 @@ mod tests {
     #[test]
     fn a_kept_climb_to_the_top_rung_and_a_later_drop_raise_a_notice() {
         let top = 5;
+        // a short stay on the top rung leaves what was announced
         assert_eq!(
-            announce_rule(4, top, top, Phase::Steady, Some(30.0)),
+            announce_rule(
+                4,
+                top,
+                top,
+                Phase::Steady,
+                Some(ANNOUNCE_RESET_SECONDS - 1.0)
+            ),
+            (false, 4)
+        );
+        assert_eq!(
+            announce_rule(4, top, top, Phase::Steady, Some(ANNOUNCE_RESET_SECONDS)),
             (false, top)
         );
         assert_eq!(
@@ -1165,16 +1324,23 @@ mod tests {
         assert_eq!(state.rung(), Some((rungs - 1, rungs)));
         assert!(!app.world().resource::<SessionGraphics>().auto.is_adjusted());
         // the frames are still slow, but the restart leaves them out of the first reading: the
-        // controller is at the top, steady, and has taken none
+        // session keeps the player's graphics while the settle period runs
+        let mut updates = 1;
         for _ in 0..(SETTLE_SECONDS / 0.04) as usize - 2 {
             app.update();
+            updates += 1;
+            let state = app.world().resource::<AutoGraphicsState>();
+            assert_eq!(state.rung(), Some((rungs - 1, rungs)));
+            assert!(!app.world().resource::<SessionGraphics>().auto.is_adjusted());
         }
-        let state = app.world().resource::<AutoGraphicsState>();
-        assert_eq!(state.rung(), Some((rungs - 1, rungs)));
-        assert_eq!(state.phase(), Some(Phase::Steady));
-        let running = state.running.as_ref().unwrap();
-        assert!(running.controller.frame_ms.is_empty());
-        assert!(running.controller.window_started.is_none());
+        // then a full reading of slow frames lowers a rung
+        while !app.world().resource::<SessionGraphics>().auto.is_adjusted() && updates < 400 {
+            app.update();
+            updates += 1;
+        }
+        assert!(app.world().resource::<SessionGraphics>().auto.is_adjusted());
+        let before_reading = ((SETTLE_SECONDS + WINDOW_SECONDS) / 0.04) as usize - 2;
+        assert!(updates >= before_reading, "lowered after {updates} updates");
     }
 
     #[test]

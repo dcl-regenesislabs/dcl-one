@@ -217,39 +217,43 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   is off by default. While it is on and no host set a session render scale, a controller
   (`visuals::auto_graphics`) moves down and up a ladder built from the player's settings: the
   shadows off (the sun's, and the scene lights' shadow casters: `ShadowSetting::Off` sets
-  both), then the render scale in 10% steps down to 50%, then bloom off, each rung
-  only when the player has that setting on. The order is what measured the most frame time on
-  the web in Genesis Plaza: shadows off took 7 to 9 ms, 50% render scale about 9 ms, bloom
-  off about 5 ms once shadows were off, and fog, imposters, sky reflection, depth of field, lens
-  flare, avatar outline and anti-aliasing less than the run-to-run spread. Lowered values live
-  in `SessionGraphics::auto` and are never saved. The controller reads the median frame time of
-  two-second windows and the CPU timers of the frame-time breakdown; a GPU time is not
-  available, or not reliable, on every platform. With the frame over 110% of its target and
-  the CPU side under 85% of it, it lowers rung by rung until the frame is shorter than at the
-  rung it started from (by the larger of 1.5 ms and 6%) or at its target, in two readings in a row, and goes
-  back if the bottom brings neither. It tries one rung up after 30 seconds and keeps it if the
-  frame is at its target, or no longer (by no more than the larger of 0.75 ms and 3%) and still within 110% of it; after a kept climb, or a rung that leaves the frame under 90% of its target, the next climb comes after 5 seconds, not 30; where
-  lowering was blocked when the climb started (the CPU side is most of the frame, or a hold is
-  running) the frame may stay over its target, so a frame that graphics do not shorten does not
-  keep the session lowered. A trial that is undone is not repeated
-  for a hold that doubles from 30 seconds to 10 minutes. The gain is measured across several
-  rungs because frames snap to the display's refresh, so one rung alone may change nothing. Once
-  it has stayed 10 seconds on a rung lower than it has told the player about, the HUD shows a
-  message; a descent stops on several rungs on its way down, so this names where it ended. On the web a
-  frame whose main schedules take longer than one refresh cannot get shorter by lowering
-  graphics, which the CPU check covers only when the CPU side is most of the frame. That check has
-  a known blind band: the CPU side counts as most of the frame from 85% of it, and on the web the
-  scene loop expands to fill about one target frame when scenes are busy, so frames between roughly
-  1.10 and 1.18 times the target can read as CPU-bound and are not acted on. Where the
-  display's refresh is unknown (the web), a frame pinned at a common refresh period and over the
-  target, which a full descent of the ladder did not shorten, is taken as the display's rate and
-  becomes the effective target, so a target above the display's is not chased; a frame clearly
-  shorter than that period clears it. The descent comes first because a frame on every second
-  refresh of a faster display looks the same until a lower rung moves it. The
-  controller pauses, and drops its reading, on the loading screen, while the viewport is inactive
-  or while the window is unfocused. Outside the world (signed out, held before it or without a
-  realm) it gives the player's graphics back and starts again from them. A kept lower rung with the frame well under its target is left again after 5 seconds
-  instead of 30.
+  both), then the render scale in 10% steps down to 50%, then bloom off, each rung only when
+  the player has that setting on. The order is what measured the most frame time on the web in
+  Genesis Plaza: shadows off took 7 to 9 ms, 50% render scale about 9 ms, bloom off about 5 ms
+  once shadows were off, and fog, imposters, sky reflection, depth of field, lens flare, avatar
+  outline and anti-aliasing less than the run-to-run spread. Lowered values live in
+  `SessionGraphics::auto` and are never saved.
+  - It reads medians of two-second windows and the CPU timers of the frame-time breakdown,
+    because a GPU time is not available, or not reliable, on every platform. A lower rung is
+    kept when the frame got shorter than at the rung the descent started from (by the larger of
+    1.5 ms and 6%) or reached its target, in two readings in a row; the gain is measured across
+    rungs because frames snap to the display's refresh, so one rung alone may change nothing.
+  - A climb is kept when the frame is at its target, or no longer (by no more than the larger
+    of 0.75 ms and 3%) and still within 110% of it. Where lowering was blocked when the climb
+    started (the CPU side is most of the frame, or a hold is running) the frame may stay over
+    its target, so a frame that graphics do not shorten does not keep the session lowered.
+  - A trial that is undone is not repeated for a hold that doubles from 30 seconds to 10
+    minutes. A kept climb is undone the same way when a descent from its rung is kept, with no
+    headroom, within a minute: a top rung whose frame time sits between the thresholds would
+    otherwise cycle every 45 seconds or so.
+  - On the web a frame whose main schedules take longer than one refresh cannot get shorter by
+    lowering graphics, which the CPU check covers only when the CPU side is most of the frame.
+    That check has a known blind band: the CPU side counts as most of the frame from 85% of it,
+    and on the web the scene loop expands to fill about one target frame when scenes are busy,
+    so frames between roughly 1.10 and 1.18 times the target can read as CPU-bound and are not
+    acted on.
+  - Where the display's refresh is unknown (the web), a frame pinned at a common refresh period
+    and over the target, which a full descent of the ladder did not shorten, is taken as the
+    display's rate and becomes the effective target, so a target above the display's is not
+    chased; a frame clearly shorter than that period clears it. The descent comes first because
+    a frame on every second refresh of a faster display looks the same until a lower rung moves
+    it.
+  - The HUD shows a message once the controller has stayed 10 seconds on a rung lower than it
+    has told the player about, so it names where a descent ended; it starts over after a
+    minute on the top rung. The controller pauses, ends a trial in progress and drops its
+    reading on the loading screen, while the viewport is inactive or while the window is
+    unfocused. Outside the world (signed out, held before it or without a realm) it gives the
+    player's graphics back and starts again from them.
 - **Sun shadows keep bevy's default bias.** Unity's `DepthBias` (1.75 or 1.56 texels, times
   URP's soft kernel radius 2.5) is a depth bias, not a normal bias, and carried over as bevy's
   normal bias it offset each lookup about half a metre on Low at 60 m, dropping thin and contact

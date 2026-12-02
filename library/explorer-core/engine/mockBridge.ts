@@ -846,6 +846,14 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
   // Mirrors the real session domain's latch, so a page that says hello after the player spawned
   // (a reload) is re-told, as the bridge scene does.
   let playerSpawned = false
+  // ?mockautographics=1: the sample Auto Graphics notice goes a few seconds after the mock reports the world
+  // shown (the first sceneLoading with visible: false), once the HUD's chrome is up to take it.
+  let autoGraphicsSent = false
+  const onWorldShown = (): void => {
+    if (autoGraphicsSent || new URLSearchParams(location.search).get('mockautographics') !== '1') return
+    autoGraphicsSent = true
+    setTimeout(() => reply({ kind: 'autoGraphics', notice: { shadowsOff: true, renderScalePercent: 70, bloomOff: false } }), 4000)
+  }
   const spawnPlayer = (): void => {
     setTimeout(() => {
       playerSpawned = true
@@ -866,6 +874,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
           }
         })
         if (pending > 0 && mockHold() !== 'loading') setTimeout(() => tick(i + 1), 250)
+        else if (pending === 0) onWorldShown()
       }
       tick(0)
     }, 500)
@@ -1134,11 +1143,6 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       })
       for (let done = 0; done <= total; done++) setTimeout(() => reply(at(done, 'running')), 3000 + done * 500)
       setTimeout(() => reply(at(total, 'ready')), 3000 + (total + 1) * 500)
-    }
-    // ?mockautographics=1 → the Auto Graphics message (shadows off, resolution 70%) once the guest is in the
-    // world; a message that arrives earlier, or with the chrome hidden, is dropped by the HUD.
-    if (new URLSearchParams(location.search).get('mockautographics') === '1') {
-      setTimeout(() => reply({ kind: 'autoGraphics', notice: { shadowsOff: true, renderScalePercent: 70, bloomOff: false } }), 8000)
     }
     // ?mockpins=1 → two quest pins on both maps.
     if (new URLSearchParams(location.search).get('mockpins') === '1') reply({ kind: 'mapPins', pins: MOCK_MAP_PINS })

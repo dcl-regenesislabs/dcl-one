@@ -659,7 +659,7 @@ HUD's `library/ui/apps/hud/features/autoGraphics/autoGraphicsToast.tsx` shows it
   toast goes when the chrome goes.
 - **Settings** opens the Settings page on the Performance tab, where Auto Graphics lives, not on the tab last
   used. Sign-out clears the pending message.
-- `?mock=1&mockautographics=1` raises a sample message 8 s after load (drop it with a page open to see the gating).
+- `?mock=1&mockautographics=1` raises a sample message 4 s after the mock reports the world shown (drop it with a page open to see the gating).
 - Tests: `library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx` (the real HUD: shown in the world with the chrome up, dropped before the world or with photo mode, hidden HUD or a page open);
   `library/ui/apps/hud/test/hosted/autoGraphics.test.tsx` (the session's message and `settings.openOn`;
   the toast's content, gating, Settings and Dismiss, expiry and replacement); the relay's
@@ -667,7 +667,8 @@ HUD's `library/ui/apps/hud/features/autoGraphics/autoGraphicsToast.tsx` shows it
   stream); the end-to-end `apps/bevy-explorer/e2e/specs/auto-graphics.test.ts`.
 
 Not yet baselined: the Auto Graphics toast (tier-1.5 visual baseline). Its contract is tier-1:
-`library/ui/apps/hud/test/hosted/autoGraphics.test.tsx` and `autoGraphicsHud.test.tsx`.
+`library/ui/apps/hud/test/hosted/autoGraphics.test.tsx` and `autoGraphicsHud.test.tsx`. The tier-1.5
+`panel-settings` baseline also needs refreshing for the mock's new Performance tab (its Auto Graphics row).
 
 ## Rewards
 

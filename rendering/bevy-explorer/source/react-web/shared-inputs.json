@@ -10639,7 +10639,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bridgeAutoGraphics.test.ts",
-      "sha256": "0daa9ad1f7d1d992d20b85684ef21d812aad19c07c57332feab511fc079091e4"
+      "sha256": "a74256f3c7dae50be4bd64222556aaaeee71ed6128df04ae268ca4267a4307c7"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bridgeAvatarDraft.test.ts",
@@ -11108,7 +11108,7 @@
     },
     {
       "path": "library/explorer-core/engine/mockBridge.ts",
-      "sha256": "217af33a28b8ddd1c90e8fc9e0f0b50d5dcf6506304ea4c7e02e55a0f2de4ed7"
+      "sha256": "6a927aa83231f2676e8851c7f5ed03fff2685b82f593aeb1b59b6f4405d99e52"
     },
     {
       "path": "library/explorer-core/engine/mockEvents.ts",
@@ -14980,7 +14980,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/autoGraphics.test.tsx",
-      "sha256": "e5d056f58163eba4b5159a5f1ef7c414012a766e27e6f9f916acd3dcadad86b8"
+      "sha256": "8c2fabce28d27f485874b293cc0ce29a173b5611493f0cf7c1cfbeab28b2f3df"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",

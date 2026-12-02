@@ -336,6 +336,7 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
     Arc::get_mut(&mut testnet).unwrap().settings.eth_network = "sepolia".into();
     let (code, disabled) = get_json(&market_router(testnet), "/v1/sales?network=ETHEREUM").await;
     assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{disabled}");
+    assert_eq!(disabled["source"], "sales-index");
     assert_eq!(disabled["message"], "the mainnet sales index is disabled");
     let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
         .fetch_one(&mut *snapshot.transaction)

@@ -5578,9 +5578,10 @@ into `shop.committee_event` over the `TRADE_RPC_URLS` 137 entry, else on
 mainnet `RPC_ENDPOINT_POLYGON`, once the endpoint answers chain id 137 (tens of
 rows, appended with the cursor advance in `shop.chain_cursor`, deleted past a
 reorg rewind). The testnet pair schedules no committee walk. When Polygon is in
-scope, Shop accounts require a fresh committee fold covering the published
-sales block and include every indexed member through that block, including
-former members. The builder reads neither table for the committee.
+scope, including the default two-network request, `GET /v1/accounts` returns
+HTTP 503 `committee-index` if its committee gate is disabled or lacks a fresh
+fold covering the published sales block. The page includes every indexed
+member through that block, including former members. The builder reads neither table for the committee.
 
 ## Third-party registry
 

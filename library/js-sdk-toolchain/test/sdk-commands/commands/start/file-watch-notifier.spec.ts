@@ -1,6 +1,9 @@
 import path from 'path'
 import ignore from 'ignore'
-import { dclIgnored } from '../../../../packages/@dcl/sdk-commands/src/commands/start/server/file-watch-notifier'
+import {
+  dclIgnored,
+  isRemovalEvent
+} from '../../../../packages/@dcl/sdk-commands/src/commands/start/server/file-watch-notifier'
 
 describe('dclIgnored', () => {
   const root = path.resolve('/project')
@@ -21,5 +24,18 @@ describe('dclIgnored', () => {
     expect(ignored(root, folder)).toBe(false)
     expect(ignored(path.resolve(root, '..'), folder)).toBe(false)
     expect(ignored(path.resolve(root, '../other/main.crdt'))).toBe(false)
+  })
+})
+
+describe('isRemovalEvent', () => {
+  it('is true for the chokidar events that mean the path is gone', () => {
+    expect(isRemovalEvent('unlink')).toBe(true)
+    expect(isRemovalEvent('unlinkDir')).toBe(true)
+  })
+
+  it('is false for the events that report existing content', () => {
+    expect(isRemovalEvent('add')).toBe(false)
+    expect(isRemovalEvent('addDir')).toBe(false)
+    expect(isRemovalEvent('change')).toBe(false)
   })
 })

@@ -6533,7 +6533,11 @@ mod tests {
             0
         );
         assert!(
-            started.elapsed() < budget * 2 && budget * 2 < stall,
+            budget * 2 < stall,
+            "the bound below must stay short of the stall"
+        );
+        assert!(
+            started.elapsed() < budget * 2,
             "held the gate for {:?}",
             started.elapsed()
         );
@@ -6674,8 +6678,8 @@ mod tests {
             .store(600, std::sync::atomic::Ordering::SeqCst);
         let http = crate::http::Outbound::for_tests();
         let rpc = Rpc::at(&http, &url);
-        // Four blocks' logs and three transactions at least, one 600 ms
-        // request each, 4.2 s, take longer than the reads' 4.14 s window (the
+        // Four blocks' logs and four transactions, one 600 ms request each,
+        // 4.8 s, take longer than the reads' 4.14 s window (the
         // budget's last tenth is kept for the save), so the first attempt is
         // always cut short; its logs and first transaction leave about 1.1 s
         // of that window for the selection and a slow runner. Each request
@@ -13342,7 +13346,14 @@ mod tests {
         chain.tx_stalled.lock().unwrap().insert(97_163_148);
         let http = crate::http::Outbound::for_tests();
         let rpc = Rpc::at(&http, &url);
-        let budget = std::time::Duration::from_millis(1500);
+        // As in `legacy_rows_never_starve_new_events`: the check's share is a
+        // third of the budget, 2 s, short of the 5 s stall, and each of its
+        // requests may wait a quarter of it, so the batch and the stalled
+        // request take 1 s of its 1.5 s of reads, leaving 500 ms for its
+        // selection and a slow runner, and its save has the share's last
+        // 500 ms. The row's backoff (60 s after its first attempt) outlasts
+        // the two later attempts, 6 s each at most.
+        let budget = std::time::Duration::from_secs(6);
         let (rechecked, resolved) =
             curate_within(&pool, &rpc, TXS_PER_GATE, TXS_PER_CHUNK, budget).await;
         let rechecked = rechecked.unwrap();

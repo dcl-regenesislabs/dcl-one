@@ -1,8 +1,5 @@
 // The *.browser.test files drive Chrome or Chromium over the DevTools protocol, on a page that Vite serves from an
 // entry in this folder: jsdom has no top layer, no focus return and no input that reaches the browser as input.
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer, loadConfigFromFile, type ViteDevServer } from "vite";
 import { findBrowser, openSession } from "../../../../../library/ui/figma/review/scripts/capture-browser.mjs";
@@ -46,7 +43,6 @@ export function browserPage(
     prebundle = [],
   }: PageOptions = {},
 ) {
-  let cacheDir: string | undefined;
   let server: ViteDevServer | undefined;
   let session: Awaited<ReturnType<typeof openSession>> | undefined;
 
@@ -80,12 +76,12 @@ export function browserPage(
       const ui3 = aliases
         ? await loadConfigFromFile({ command: "serve", mode: "development" }, config)
         : null;
-      // Each fixture starts a Vite server and can prebundle a different dependency set.
-      cacheDir = await mkdtemp(join(tmpdir(), "ui3-browser-vite-"));
       server = await createServer({
-        cacheDir,
         configFile: false,
         root,
+        // Vitest runs the browser test files in parallel, each with its own dependency optimizer and its own
+        // prebundle list: in one shared cache folder they replace each other's bundles under a loading page.
+        cacheDir: `node_modules/.vite/browser/${entry.replace(/^\/|\.tsx?$/g, "").replace(/\W+/g, "-")}`,
         appType: "custom",
         logLevel: "error",
         resolve: { alias: ui3?.config.resolve?.alias, dedupe: ["react", "react-dom", ...dedupe] },
@@ -105,11 +101,7 @@ export function browserPage(
       try {
         await session?.close();
       } finally {
-        try {
-          await server?.close();
-        } finally {
-          if (cacheDir) await rm(cacheDir, { recursive: true, force: true });
-        }
+        await server?.close();
       }
     },
   };

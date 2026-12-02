@@ -1,8 +1,9 @@
 // The web shell's side of Gift (shell/gift/gifting): who may gift, what is checked before signing, and what a send's
 // outcome means. Reads, the relay and the chain are fakes here; the guard is the real one, so a send that reaches the
 // fake wallet is one the guard let through.
+import { reviewAttempt } from '@shop/model/review'
 import { describe, expect, it, vi } from 'vitest'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import type { collectionV2 } from '@shop/market/lib/contracts'
 import { metaTransactionTypedData, MetaTransactionError } from '@ui/shop/market/lib/metaTx'
 import { signTypedData } from '@ui/shop/market/lib/tx'
@@ -49,7 +50,7 @@ function fakeProvider() {
 
 /** The gasless send as the Shop's sender makes it: the collection's meta-transaction signed through the wallet given. */
 const signThen = (after: () => Promise<string>) => async (p: Eip1193Provider, c: ReturnType<typeof collectionV2>, data: `0x${string}`, nonce?: bigint) => {
-  await signTypedData(p, SENDER, metaTransactionTypedData(c, 'collection', SENDER, nonce ?? 0n, data))
+  await signTypedData(p, SENDER, metaTransactionTypedData(c, 'collection', SENDER, nonce ?? 0n, data), reviewAttempt())
   return after()
 }
 

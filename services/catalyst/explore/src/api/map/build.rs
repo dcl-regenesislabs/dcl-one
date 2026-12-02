@@ -154,6 +154,28 @@ pub trait LandMarket: Send + Sync {
         estate: &'a str,
         now: chrono::DateTime<chrono::Utc>,
     ) -> BoxFuture<'a, Result<Marks, LandMarketError>>;
+
+    /// LAND `token_id`'s own data document, for the parcel metadata
+    /// documents: on `conn`, `land` the LAND registry of chain
+    /// `chain_id`, `now` the clock that decides readiness; `Ok(None)` when
+    /// the token has none. Gated on the source of the documents alone, not
+    /// on everything [`Self::snapshot`] waits for.
+    fn parcel_data<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        chain_id: i64,
+        land: &'a str,
+        token_id: &'a str,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<Option<ParcelData>, LandMarketError>>;
+}
+
+/// A LAND token's own data document (`shop.land_data`): its name and
+/// description, which the parcel metadata documents carry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParcelData {
+    pub name: Option<String>,
+    pub description: Option<String>,
 }
 
 /// The marks of a side of the build's inputs: whether every source it

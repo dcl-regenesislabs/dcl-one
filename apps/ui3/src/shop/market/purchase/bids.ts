@@ -7,6 +7,7 @@
 // contract, accepted by sending the token to it and cancelled there. No credit, top-up or credits+MANA
 // option exists anywhere in this module.
 
+import type { ReviewToken } from "@shop/model/review";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ChainId } from "@shop/model/chain";
 import { parseManaWei } from "@shop/model/money";
@@ -34,6 +35,8 @@ export function isBidTrade(bid: Bid): boolean {
  */
 export async function placeBid(opts: {
   provider: Eip1193Provider;
+  /** The confirmation this is for (`@shop/model/review`): read right before each wallet or relay action. */
+  review: ReviewToken;
   target: BidTarget;
   priceWei: bigint;
   expiresAtMs: number;
@@ -43,10 +46,11 @@ export async function placeBid(opts: {
 }): Promise<Trade> {
   const marketplace = latestOffChainMarketplace(opts.target.chainId);
   opts.onPhase?.("approving");
-  await ensureManaAllowance({ provider: opts.provider, chainId: opts.target.chainId, spender: marketplace.address, amount: opts.priceWei, wait: opts.wait });
+  await ensureManaAllowance({ provider: opts.provider, review: opts.review, chainId: opts.target.chainId, spender: marketplace.address, amount: opts.priceWei, wait: opts.wait });
   opts.onPhase?.("signing");
   const trade = await createBidTrade({
     provider: opts.provider,
+    review: opts.review,
     asset: opts.target,
     priceWei: opts.priceWei,
     expiresAtMs: opts.expiresAtMs,
@@ -63,6 +67,8 @@ export async function placeBid(opts: {
  */
 export async function acceptBid(opts: {
   provider: Eip1193Provider;
+  /** The confirmation this is for (`@shop/model/review`): read right before each wallet or relay action. */
+  review: ReviewToken;
   bid: Bid;
   onSubmitted?: (hash: string) => void;
   wait?: WaitOptions;
@@ -70,13 +76,13 @@ export async function acceptBid(opts: {
   const { bid } = opts;
   if (isBidTrade(bid)) {
     const trade = await fetchTrade(bid.tradeId!);
-    await ensureApproval({ provider: opts.provider, contractAddress: bid.contractAddress, chainId: bid.chainId, wait: opts.wait });
-    return acceptTrade({ provider: opts.provider, trade, onSubmitted: opts.onSubmitted, wait: opts.wait });
+    await ensureApproval({ provider: opts.provider, review: opts.review, contractAddress: bid.contractAddress, chainId: bid.chainId, wait: opts.wait });
+    return acceptTrade({ provider: opts.provider, review: opts.review, trade, onSubmitted: opts.onSubmitted, wait: opts.wait });
   }
   const owner = await walletAccount(opts.provider);
   const bidContract = bid.bidAddress ?? LEGACY_BID[bid.chainId]?.address;
   if (!bidContract || !bid.tokenId || !bid.blockchainId) throw new Error("This bid cannot be accepted from the Shop: it names no Bid contract or bid id.");
-  const hash = await sendCall(opts.provider, {
+  const hash = await sendCall(opts.provider, { review: opts.review,
     chainId: bid.chainId,
     to: bid.contractAddress,
     abi: LEGACY_ACCEPT_BID_ABI,
@@ -88,14 +94,14 @@ export async function acceptBid(opts: {
 }
 
 /** CANCEL_BID: only the bidder cancels; an off-chain bid's signature is invalidated on the marketplace. */
-export async function cancelBid(opts: { provider: Eip1193Provider; bid: Bid; wait?: WaitOptions }): Promise<string> {
+export async function cancelBid(opts: { provider: Eip1193Provider; review: ReviewToken; bid: Bid; wait?: WaitOptions }): Promise<string> {
   const { bid } = opts;
   const bidder = await walletAccount(opts.provider);
   if (bidder !== bid.bidder.toLowerCase()) throw new Error("Only the account that placed this bid can cancel it.");
-  if (isBidTrade(bid)) return cancelTrade({ provider: opts.provider, trade: await fetchTrade(bid.tradeId!), wait: opts.wait });
+  if (isBidTrade(bid)) return cancelTrade({ provider: opts.provider, review: opts.review, trade: await fetchTrade(bid.tradeId!), wait: opts.wait });
   const bidContract = bid.bidAddress ?? LEGACY_BID[bid.chainId]?.address;
   if (!bidContract || !bid.tokenId) throw new Error("This bid cannot be cancelled from the Shop: it names no Bid contract.");
-  const hash = await sendCall(opts.provider, {
+  const hash = await sendCall(opts.provider, { review: opts.review,
     chainId: bid.chainId,
     to: bidContract,
     abi: LEGACY_BID_ABI,

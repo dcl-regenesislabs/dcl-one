@@ -6,6 +6,7 @@
 // USD-pegged resale order keeps settling in MANA at a current quote. The refusal comes BEFORE the old
 // listing is cancelled, so a refused import never leaves an item unlisted.
 
+import type { ReviewToken } from "@shop/model/review";
 import { isShopApiError } from "@shop/api/client";
 import { type ShopClient } from "@shop/api/shop";
 import type { ImportableListing } from "@catalyst-api/market/ImportableListing";
@@ -171,6 +172,8 @@ export async function importListing(
   priceCredits: number,
   opts: {
     provider: Eip1193Provider;
+    /** The seller's confirmation (`@shop/model/review`): read right before each wallet or relay action. */
+    review: ReviewToken;
     cancelOld?: boolean;
     onPhase?: (phase: ImportPhase) => void;
     now?: () => number;
@@ -189,7 +192,7 @@ export async function importListing(
     });
     if (old) {
       opts.onPhase?.({ step: "cancelling" });
-      const cancelled = cancelTrade({ provider: opts.provider, trade: old, wait: opts.wait });
+      const cancelled = cancelTrade({ provider: opts.provider, review: opts.review, trade: old, wait: opts.wait });
       opts.onPhase?.({ step: "confirming-cancel" });
       await cancelled;
       removedOld = true;
@@ -197,12 +200,13 @@ export async function importListing(
   }
   try {
     opts.onPhase?.({ step: "authorising" });
-    await ensureMinter({ provider: opts.provider, contractAddress: item.contractAddress, chainId, wait: opts.wait });
+    await ensureMinter({ provider: opts.provider, review: opts.review, contractAddress: item.contractAddress, chainId, wait: opts.wait });
     opts.onPhase?.({ step: "signing" });
     const now = (opts.now ?? Date.now)();
     const trade = await createPrimaryUsdPeggedListing(
       {
         provider: opts.provider,
+        review: opts.review,
         item: { contractAddress: item.contractAddress, itemId: item.itemId, chainId },
         usdCents: priceCredits * CENTS_PER_CREDIT,
         uses: item.available,

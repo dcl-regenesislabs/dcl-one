@@ -18,7 +18,7 @@ use super::{ethereum_sales, listings, nft_index, sale_history, sales_index, trad
 use crate::chain_index::rpc::Rpc;
 
 // The input decoder version is independent of how public sales are derived.
-pub(super) const PUBLICATION_VERSION: i32 = 4;
+pub(super) const PUBLICATION_VERSION: i32 = 5;
 
 fn venue_query(
     net: ChainNet,
@@ -91,7 +91,7 @@ impl Inputs {
     }
 
     fn reusable_prefix(&self, marker: &Marker) -> Option<i64> {
-        if !matches!(marker.input_version, 1 | 2 | 3 | PUBLICATION_VERSION)
+        if !matches!(marker.input_version, 1..=PUBLICATION_VERSION)
             || marker.input_epochs.get(..self.rows.len()) != self.epochs().get(..self.rows.len())
             || marker.input_revisions.len() < self.rows.len()
         {
@@ -110,7 +110,7 @@ impl Inputs {
     }
 
     fn covers(&self, marker: &Marker) -> bool {
-        matches!(marker.input_version, 1 | 2 | 3 | PUBLICATION_VERSION)
+        matches!(marker.input_version, 1..=PUBLICATION_VERSION)
             && marker.input_epochs.starts_with(&self.epochs())
             && marker.input_revisions.starts_with(&self.revisions())
             && marker.late_collections == self.late_collections
@@ -467,6 +467,17 @@ pub(super) async fn rollups(
     if days.is_empty() {
         return Ok(());
     }
+    // A refold can move an old relationship to another buyer or seller.
+    // Its earliest surviving purchase can be outside the days being rebuilt.
+    sqlx::query(concat!(
+        include_str!("first_purchase_candidates.sql"),
+        include_str!("allocated_money.sql"),
+        include_str!("repair_first_purchases.sql"),
+    ))
+    .bind(net.db_name())
+    .bind(days)
+    .execute(&mut *c)
+    .await?;
     const ACCOUNTS: &str =
         "SELECT DISTINCT address FROM shop.sale_account_day WHERE network=$1 AND day=ANY($2)";
     let mut touched: Vec<String> = sqlx::query_scalar(ACCOUNTS)
@@ -633,6 +644,20 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
         )).bind(net.db_name()).fetch_all(&mut *tx).await?;
         days.extend(repair_days);
     }
+    let upgrading_sellers = previous.as_ref().is_some_and(|m| m.input_version < 5);
+    if upgrading_sellers {
+        // Only trade bids can change seller. Republish their account and
+        // first-purchase relationships together with the version fence.
+        let bid_days = sqlx::query_scalar::<_, i64>(
+            "SELECT DISTINCT e.block_time/86400*86400
+            FROM shop.sale_asset a JOIN shop.sale_execution e USING(network,block_number,log_index)
+            WHERE a.network=$1 AND a.kind='bid' AND e.kind='trade' AND a.price>0",
+        )
+        .bind(net.db_name())
+        .fetch_all(&mut *tx)
+        .await?;
+        days.extend(bid_days);
+    }
     let upgrading_prices = previous
         .as_ref()
         .is_some_and(|marker| matches!(marker.input_version, 1..=3));
@@ -667,25 +692,6 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
         SELECT EXISTS(SELECT FROM updated WHERE block_number<=$4)")
         .bind(net.db_name()).bind(&days).bind(&["0xed038688ecf1193f8d9717eb3930f0bf0d745cb4","0xea749fd6ba492dbc14c24fe8a3d08769229b896c"][..])
         .bind(from).fetch_one(&mut *tx).await?;
-    if !days.is_empty() {
-        // A later receipt can replace the checkout provider with the recipient.
-        // The old buyer may still have a later purchase of the same item.
-        sqlx::query("MERGE INTO shop.sale_first_purchase f USING (
-            SELECT k.ctid AS id, (
-                SELECT min(e.block_time)/86400*86400 FROM shop.sale_asset a
-                JOIN shop.sale_execution e USING(network,block_number,log_index)
-                WHERE (a.network,a.buyer,a.seller,a.contract_address,a.currency)=
-                      (k.network,k.buyer,k.seller,k.contract_address,k.currency)
-                  AND a.item_id IS NOT DISTINCT FROM k.item_id AND a.price>0
-                  AND (e.kind<>'trade' OR NOT EXISTS (SELECT FROM shop.sale_asset other WHERE
-                    (other.network,other.block_number,other.log_index)=(a.network,a.block_number,a.log_index) AND other.ordinal<>a.ordinal))
-            ) AS first_day
-            FROM shop.sale_first_purchase k WHERE network=$1 AND first_day=ANY($2)
-        ) remaining ON f.ctid=remaining.id
-        WHEN MATCHED AND remaining.first_day IS NULL THEN DELETE
-        WHEN MATCHED AND remaining.first_day<>f.first_day THEN UPDATE SET first_day=remaining.first_day")
-            .bind(net.db_name()).bind(&days).execute(&mut *tx).await?;
-    }
     rollups(&mut tx, net, &days).await?;
     // After every write of the window, the token repairs included. A table
     // behind the ledger (an upgrade, a rebuild) catches up a window a pass.
@@ -784,6 +790,7 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
     // prefix and a newly restored publication invalidate those results.
     let replace_generation = !same_history
         || upgrading_prices
+        || upgrading_sellers
         || corrected_creators
         || corrected_payments
         || corrected_buyers

@@ -8,13 +8,14 @@
 // it is approved exactly the gap, and only when what it already has falls short of it.
 
 import type { Hex } from "viem";
+import { ReviewEndedError } from "@shop/model/review";
 
 import type { ChainId } from "@shop/model/chain";
 import { gaslessEnabled } from "../chain/config";
 import { requireContracts } from "../chain/contracts";
 import { GaslessUnavailableError, isGaslessUnavailable, isSignatureDeclined, provedNotSent, relayMetaTransaction, type MetaTxTarget } from "../chain/metatx";
 import { isRevertedTxError, isWalletRefusal, revertedTxHash, sendAndConfirm, TxPendingError } from "../chain/wallet";
-import { AuthorizationKind, ensureAuthorization } from "../lib/authorizations";
+import { AuthorizationKind, ensureAuthorization, GrantCancelledError } from "../lib/authorizations";
 import { getMarketplaceForTrade } from "../lib/marketplace";
 import { canPayGasItself } from "@shop/checkout/lib/wallet-kind";
 import { buildGroupUseCreditsArgs, buyOneWithCredits, creditsManagerFor, groupPurchases, type AnyPurchase } from "./credits";
@@ -67,7 +68,7 @@ async function ensureManaAllowance(ctx: RailContext, chainId: ChainId, spender: 
     fetchImpl: ctx.fetchImpl,
     locks: ctx.locks,
     grantLockHeld: ctx.grantLockHeld,
-    live: ctx.live,
+    review: ctx.review,
     requiredWei,
     exact,
   });
@@ -85,6 +86,12 @@ async function relayOrSend(
   opts: { target: MetaTxTarget; data: Hex; onSigned?: () => void; onBroadcast?: (txHash: Hex) => void; what: string },
 ): Promise<Hex> {
   const gasless = ctx.gasless ?? gaslessEnabled();
+  // The hand-off waited on the wallet (its signature, or its approval before): a purchase no longer its caller's
+  // (`RailContext.review`) by then is neither relayed nor handed to the wallet. The relay and the wallet's send read it too.
+  const onSigned = () => {
+    if (!ctx.review.live()) throw new SaleCancelledError();
+    opts.onSigned?.();
+  };
   // Relay only (ctx.relayOnly): with the relay off, or refusing, the purchase isn't sent at all.
   if (ctx.relayOnly && !gasless) throw new GaslessUnavailableError("Fee-free checkout is off, so this purchase wasn't sent.", "relayer-rejected");
   if (gasless) {
@@ -97,7 +104,8 @@ async function relayOrSend(
         functionData: opts.data,
         relayerUrl: ctx.relayerUrl,
         fetchImpl: ctx.fetchImpl,
-        onSigned: opts.onSigned,
+        review: ctx.review,
+        onSigned,
       });
       opts.onBroadcast?.(txHash);
       await confirmMetaTx(txHash, opts.what, { chainId: opts.target.chainId, reader: ctx.reader, ...ctx.wait });
@@ -115,7 +123,8 @@ async function relayOrSend(
     from: ctx.buyer,
     to: opts.target.address,
     data: opts.data,
-    onHandoff: opts.onSigned,
+    review: ctx.review,
+    onHandoff: onSigned,
     onBroadcast: opts.onBroadcast,
     wait: ctx.wait,
     what: opts.what,
@@ -228,11 +237,11 @@ export function splitTerms(opts: {
 }
 
 /**
- * The purchase stopped being its caller's (`RailContext.live`: its dialog closed, or its terms changed) before its sale was
- * kept or sent: after its approval, or while its own signature was asked. Nothing of the sale was sent, and its credit is
- * released like any purchase that failed before it left.
+ * The purchase stopped being its caller's (`RailContext.review` ended: its dialog closed, its listing or terms changed)
+ * before its sale was kept or sent: after its approval, or while its own signature was asked. Nothing of the sale was sent,
+ * and its credit is released like any purchase that failed before it left. A `ReviewEndedError`, as the primitives throw.
  */
-export class SaleCancelledError extends Error {
+export class SaleCancelledError extends ReviewEndedError {
   constructor() {
     super("The purchase was closed before it was sent, so nothing was bought.");
     this.name = "SaleCancelledError";
@@ -274,6 +283,15 @@ type GapOptions = {
  * ever reached from the MANA option of an eligible primary line.
  */
 async function payGapWithMana(ctx: RailContext, target: PurchaseTarget, opts: GapOptions): Promise<Hex> {
+  try {
+    return await payGapWithManaNow(ctx, target, opts);
+  } catch (e) {
+    // The review read by the relay or the wallet's send itself: the sale's cancellation, as the split's callers say it.
+    throw e instanceof ReviewEndedError && !(e instanceof SaleCancelledError) && !(e instanceof GrantCancelledError) ? new SaleCancelledError() : e;
+  }
+}
+
+async function payGapWithManaNow(ctx: RailContext, target: PurchaseTarget, opts: GapOptions): Promise<Hex> {
   if (opts.credits.length === 0) throw new Error("No credits to spend: use the MANA-only rail for that");
   if (opts.manaGapWei <= 0n) throw new Error("No MANA gap to cover: use the credits-only rail for that");
   const chainId = targetChainId(target);
@@ -281,7 +299,7 @@ async function payGapWithMana(ctx: RailContext, target: PurchaseTarget, opts: Ga
   const spender = creditsManagerFor(chainId, opts.credits).address;
   await ensureManaAllowance(ctx, chainId, spender, opts.manaGapWei, true);
   // Its approval may have taken a while (signed, relayed, confirmed): a purchase gone meanwhile is neither kept nor signed.
-  if (ctx.live?.() === false) throw new SaleCancelledError();
+  if (!ctx.review.live()) throw new SaleCancelledError();
   const creditsValue = opts.credits.reduce((acc, c) => acc + BigInt(c.availableAmount), 0n);
   const purchase: AnyPurchase = { ...purchaseFor(target, opts.credits, creditsValue.toString()), maxUncreditedValue: opts.manaGapWei.toString() };
   // The call both rails send (the relay's meta-transaction wraps it; the wallet sends it as is), built once: what the caller
@@ -297,7 +315,7 @@ async function payGapWithMana(ctx: RailContext, target: PurchaseTarget, opts: Ga
         built,
         // Signed, not yet kept or sent: a purchase gone while its wallet prompt was open sends nothing (as its approval).
         onSignedCall: ({ data }) => {
-          if (ctx.live?.() === false) throw new SaleCancelledError();
+          if (!ctx.review.live()) throw new SaleCancelledError();
           opts.onEnvelope?.(data);
         },
       });
@@ -330,7 +348,7 @@ async function payGapWithMana(ctx: RailContext, target: PurchaseTarget, opts: Ga
       built,
       onHandoff: (data) => {
         // Right before the wallet is asked to send it: a purchase gone by now isn't handed over.
-        if (ctx.live?.() === false) throw new SaleCancelledError();
+        if (!ctx.review.live()) throw new SaleCancelledError();
         opts.onEnvelope?.(data);
         handedOff = true;
       },

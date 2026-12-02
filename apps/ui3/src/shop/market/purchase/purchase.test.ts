@@ -1,4 +1,5 @@
 import { decodeFunctionData, type Hex } from "viem";
+import { reviewAttempt } from "@shop/model/review";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { CHAIN } from "@shop/model/chain";
@@ -60,7 +61,7 @@ describe("bids are MANA only", () => {
     const shop = fakeShop([{ method: "POST", path: /^\/v1\/trades$/, reply: ({ body }) => (posted.push(body), { status: 201, body: { ok: true, data: { ...(body as object), id: "t-9", contract: MARKET } } }) }]);
     setShopClient(shop.client);
     try {
-      const trade = await placeBid({
+      const trade = await placeBid({ review: reviewAttempt(),
         provider: wallet,
         target: { contractAddress: BOOK.collection, chainId: CHAIN.POLYGON, tokenId: "42" },
         priceWei: manaFromWhole(3),
@@ -83,7 +84,7 @@ describe("bids are MANA only", () => {
   it("accepting a legacy bid sends the token to the Bid contract with the bid id; a trade bid accepts on the marketplace", async () => {
     const wallet = fakeWallet();
     restore = fakeChain({});
-    const hash = await acceptBid({ provider: wallet, bid: { ...LEGACY_BID_ROW, seller: wallet.address }, wait: noWait });
+    const hash = await acceptBid({ review: reviewAttempt(), provider: wallet, bid: { ...LEGACY_BID_ROW, seller: wallet.address }, wait: noWait });
     const call = decodeFunctionData({ abi: LEGACY_ACCEPT_BID_ABI, data: wallet.sent[0]!.data });
     expect(lower(call.args)).toEqual([wallet.address, LEGACY_BID_ROW.bidAddress, 105312n, LEGACY_BID_ROW.blockchainId]);
     expect(wallet.sent[0]!.to).toBe(LEGACY_BID_ROW.contractAddress);
@@ -94,7 +95,7 @@ describe("bids are MANA only", () => {
 
   it("only the bidder cancels", async () => {
     const wallet = fakeWallet();
-    await expect(cancelBid({ provider: wallet, bid: RECEIVED_BIDS[0]!, wait: noWait })).rejects.toThrow(/placed this bid/);
+    await expect(cancelBid({ review: reviewAttempt(), provider: wallet, bid: RECEIVED_BIDS[0]!, wait: noWait })).rejects.toThrow(/placed this bid/);
     expect(wallet.sent).toHaveLength(0);
   });
 
@@ -120,16 +121,16 @@ describe("transfers", () => {
   it("relays a Polygon collection transfer; sends a NAME on Ethereum from the wallet, on its chain only", async () => {
     const wallet = fakeWallet({ chainId: CHAIN.POLYGON });
     restore = fakeChain({ contracts: { [BOOK.collection]: { abi: COLLECTION_V2_ABI, answer: () => 0n } } });
-    await transferItem({ provider: wallet, contractAddress: BOOK.collection, chainId: CHAIN.POLYGON, tokenId: "42", to: BOOK.reseller, wait: noWait });
+    await transferItem({ review: reviewAttempt(), provider: wallet, contractAddress: BOOK.collection, chainId: CHAIN.POLYGON, tokenId: "42", to: BOOK.reseller, wait: noWait });
     const inner = decodeFunctionData({ abi: COLLECTION_V2_ABI, data: relayed[0]!.params[1] }).args![1] as Hex;
     expect(lower(decodeFunctionData({ abi: ERC721_ABI, data: inner }).args)).toEqual([wallet.address, BOOK.reseller, 42n]);
     expect(wallet.sent).toHaveLength(0);
 
     await expect(
-      transferItem({ provider: wallet, contractAddress: BOOK.registrar.contract, chainId: CHAIN.ETHEREUM, tokenId: "42", to: BOOK.reseller, collection: false, wait: noWait }),
+      transferItem({ review: reviewAttempt(), provider: wallet, contractAddress: BOOK.registrar.contract, chainId: CHAIN.ETHEREUM, tokenId: "42", to: BOOK.reseller, collection: false, wait: noWait }),
     ).rejects.toBeInstanceOf(WrongNetworkError);
     wallet.chainId = CHAIN.ETHEREUM;
-    await transferItem({ provider: wallet, contractAddress: BOOK.registrar.contract, chainId: CHAIN.ETHEREUM, tokenId: "42", to: BOOK.reseller, collection: false, wait: noWait });
+    await transferItem({ review: reviewAttempt(), provider: wallet, contractAddress: BOOK.registrar.contract, chainId: CHAIN.ETHEREUM, tokenId: "42", to: BOOK.reseller, collection: false, wait: noWait });
     expect(decodeFunctionData({ abi: ERC721_ABI, data: wallet.sent[0]!.data }).functionName).toBe("transferFrom");
   });
 });
@@ -144,7 +145,7 @@ describe("buying a listed token is MANA only", () => {
         [MANA_POLYGON]: { abi: [...ERC20_ABI, ...COLLECTION_V2_ABI], answer: (fn) => (fn === "allowance" ? manaFromWhole(1) : 0n) },
       },
     });
-    const creation = await createManaListing({
+    const creation = await createManaListing({ review: reviewAttempt(),
       provider: seller,
       nft: { contractAddress: BOOK.collection, tokenId: "42", chainId: CHAIN.POLYGON },
       priceWei: manaFromWhole(1),
@@ -153,7 +154,7 @@ describe("buying a listed token is MANA only", () => {
     const trade: Trade = { ...creation, id: "t", contract: MARKET };
     expect(manaAllowanceFor(trade, null)).toBe(manaFromWhole(1));
     const phases: string[] = [];
-    await buyTradeWithMana({ provider: buyer, trade, onPhase: (p) => phases.push(p), wait: noWait });
+    await buyTradeWithMana({ review: reviewAttempt(), provider: buyer, trade, onPhase: (p) => phases.push(p), wait: noWait });
     expect(phases).toEqual(["approving", "confirming", "pending"]);
     expect(relayed).toHaveLength(0);
     expect(decodeFunctionData({ abi: MARKETPLACE_ABI, data: buyer.sent[0]!.data }).functionName).toBe("accept");
@@ -162,7 +163,7 @@ describe("buying a listed token is MANA only", () => {
   it("a USD-pegged resale needs the server's current MANA quote (with headroom), and refuses without one", async () => {
     const seller = fakeWallet({ key: `0x${"7".repeat(64)}` });
     restore = fakeChain({ contracts: { [MARKET]: { abi: MARKETPLACE_ABI, answer: () => 0n } } });
-    const creation = await createUsdPeggedListing({
+    const creation = await createUsdPeggedListing({ review: reviewAttempt(),
       provider: seller,
       nft: { contractAddress: BOOK.collection, tokenId: "42", chainId: CHAIN.POLYGON },
       usdCents: 100,
@@ -183,9 +184,9 @@ describe("a legacy on-chain order", () => {
   it("is executed on the chain's legacy marketplace at the order's price; an Estate binds the reviewed fingerprint", async () => {
     const wallet = fakeWallet({ chainId: CHAIN.ETHEREUM });
     restore = fakeChain({ contracts: { [MANA_ETH]: { abi: ERC20_ABI, answer: () => WEI_4000 } } });
-    await executeLegacyOrder({ provider: wallet, order, wait: noWait });
+    await executeLegacyOrder({ review: reviewAttempt(), provider: wallet, order, wait: noWait });
     const fingerprint = `0x${"ab".repeat(32)}` as const;
-    await executeLegacyOrder({ provider: wallet, order: { ...order, contractAddress: BOOK.land }, fingerprint, wait: noWait });
+    await executeLegacyOrder({ review: reviewAttempt(), provider: wallet, order: { ...order, contractAddress: BOOK.land }, fingerprint, wait: noWait });
     const calls = wallet.sent.map((tx) => ({ to: tx.to.toLowerCase(), call: decodeFunctionData({ abi: LEGACY_MARKETPLACE_ABI, data: tx.data as Hex }) }));
     expect(calls.map((c) => [c.to, c.call.functionName])).toEqual([
       [LEGACY.toLowerCase(), "executeOrder"],
@@ -194,9 +195,28 @@ describe("a legacy on-chain order", () => {
     expect(lower(calls[1]!.call.args)).toEqual([BOOK.land.toLowerCase(), 42n, WEI_4000, fingerprint]);
   });
 
+  it("a listing that changes while its approval waits on the wallet sends no sale: the approval stays tracked, the order is never sent", async () => {
+    const wallet = fakeWallet({ chainId: CHAIN.ETHEREUM });
+    // No allowance yet: the approval goes first, and the buyer's review ends while the wallet handles it.
+    restore = fakeChain({ contracts: { [MANA_ETH]: { abi: ERC20_ABI, answer: () => 0n } } });
+    const review = reviewAttempt();
+    const provider = {
+      ...wallet,
+      async request(args: { method: string; params?: unknown[] }) {
+        const answer = await wallet.request(args);
+        if (args.method === "eth_sendTransaction") review.revoke();
+        return answer;
+      },
+    };
+    const err = await executeLegacyOrder({ review, provider, order, wait: noWait }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ approvalSent: true });
+    const calls = wallet.sent.map((tx) => tx.to.toLowerCase());
+    expect(calls).toEqual([MANA_ETH.toLowerCase()]);
+  });
+
   it("refuses an order naming any other contract before asking for an allowance", async () => {
     const wallet = fakeWallet({ chainId: CHAIN.ETHEREUM });
-    await expect(executeLegacyOrder({ provider: wallet, order: { ...order, marketplaceAddress: "0x000000000000000000000000000000000000dead" }, wait: noWait })).rejects.toThrow(
+    await expect(executeLegacyOrder({ review: reviewAttempt(), provider: wallet, order: { ...order, marketplaceAddress: "0x000000000000000000000000000000000000dead" }, wait: noWait })).rejects.toThrow(
       "This order cannot be executed from the Shop.",
     );
     expect(wallet.sent).toEqual([]);
@@ -266,7 +286,7 @@ describe("a MANA approval still confirming", () => {
   }
 
   const approve = (wallet: Eip1193Provider = fakeWallet(), amount = AMOUNT, wait: WaitOptions = noWait) =>
-    ensureManaAllowance({ provider: wallet, chainId: CHAIN.POLYGON, spender: SPENDER, amount, wait });
+    ensureManaAllowance({ review: reviewAttempt(), provider: wallet, chainId: CHAIN.POLYGON, spender: SPENDER, amount, wait });
   const quick = { ...noWait, readTimeoutMs: 20 };
 
   it("a purchase queued behind another ends unsigned and unsent once the wallet switched accounts", async () => {
@@ -290,7 +310,7 @@ describe("a MANA approval still confirming", () => {
     };
     const venue = LEGACY_MARKETPLACE[CHAIN.POLYGON]!.address;
     const order = { contractAddress: BOOK.collection, tokenId: "42", price: AMOUNT.toString(), chainId: CHAIN.POLYGON, marketplaceAddress: venue };
-    const err = await executeLegacyOrder({ provider, order, wait: noWait }).catch((e: unknown) => e);
+    const err = await executeLegacyOrder({ review: reviewAttempt(), provider, order, wait: noWait }).catch((e: unknown) => e);
     expect(err).toMatchObject({ name: "WalletAccountChangedError", approvalSent: true });
     expect(relayed).toHaveLength(1);
     expect(other.sent).toHaveLength(0);
@@ -305,7 +325,7 @@ describe("a MANA approval still confirming", () => {
         [MANA_POLYGON]: { abi: [...ERC20_ABI, ...COLLECTION_V2_ABI], answer: (fn) => (fn === "allowance" ? allowance : 0n) },
       },
     });
-    const creation = await createManaListing({
+    const creation = await createManaListing({ review: reviewAttempt(),
       provider: fakeWallet({ key: `0x${"7".repeat(64)}` }),
       nft: { contractAddress: BOOK.collection, tokenId: "42", chainId: CHAIN.POLYGON },
       priceWei: AMOUNT,
@@ -317,7 +337,7 @@ describe("a MANA approval still confirming", () => {
     onRelay = () => {
       box.current = other;
     };
-    const err = await buyTradeWithMana({ provider, trade, wait: noWait }).catch((e: unknown) => e);
+    const err = await buyTradeWithMana({ review: reviewAttempt(), provider, trade, wait: noWait }).catch((e: unknown) => e);
     expect(err).toMatchObject({ name: "WalletAccountChangedError", approvalSent: true });
     expect(relayed).toHaveLength(1);
     expect(other.sent).toHaveLength(0);
@@ -349,7 +369,7 @@ describe("a MANA approval still confirming", () => {
     box.stallSign = true;
     // The wallet dropped the signature request without rejecting it: this decision never ends.
     void approve(provider).catch(() => {});
-    const behind = () => ensureManaAllowance({ provider, chainId: CHAIN.POLYGON, spender: SPENDER, amount: AMOUNT, wait: noWait, queueTimeoutMs: 20 });
+    const behind = () => ensureManaAllowance({ review: reviewAttempt(), provider, chainId: CHAIN.POLYGON, spender: SPENDER, amount: AMOUNT, wait: noWait, queueTimeoutMs: 20 });
     await expect(behind()).rejects.toMatchObject({ name: "ApprovalBusyError" });
     // Giving up does not let a later purchase past the stuck one.
     await expect(behind()).rejects.toMatchObject({ name: "ApprovalBusyError" });

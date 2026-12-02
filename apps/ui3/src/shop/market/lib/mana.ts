@@ -5,6 +5,7 @@
 // allowance a MANA bid or a MANA purchase needs before it can settle. On Polygon the approval is relayed
 // (MANA (PoS) supports native meta-transactions); on Ethereum the wallet sends it and pays gas.
 
+import type { ReviewToken } from "@shop/model/review";
 import { encodeFunctionData } from "viem";
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
@@ -99,6 +100,8 @@ function serialized<T>(key: string, decide: () => Promise<T>, waitMs: number): P
  */
 export async function ensureManaAllowance(opts: {
   provider: Eip1193Provider;
+  /** The confirmation the purchase is for (`@shop/model/review`): read right before the approval is signed or sent. */
+  review: ReviewToken;
   chainId: ChainId;
   spender: string;
   amount: bigint;
@@ -120,7 +123,7 @@ async function stillOn(provider: Eip1193Provider, owner: string, ms: number): Pr
 }
 
 async function decideApproval(
-  opts: { provider: Eip1193Provider; chainId: ChainId; spender: string; amount: bigint; wait?: WaitOptions },
+  opts: { provider: Eip1193Provider; review: ReviewToken; chainId: ChainId; spender: string; amount: bigint; wait?: WaitOptions },
   owner: string,
   key: string,
 ): Promise<string | null> {
@@ -163,10 +166,11 @@ async function decideApproval(
       nonce,
       account: owner,
       readTimeoutMs: ms,
+      review: opts.review,
     });
     record = { hash, nonce };
   } else {
-    const hash = await sendCall(opts.provider, { chainId: opts.chainId, to: mana.address, abi: ERC20_ABI, functionName: "approve", args: [opts.spender, opts.amount], account: owner, readTimeoutMs: ms });
+    const hash = await sendCall(opts.provider, { chainId: opts.chainId, to: mana.address, abi: ERC20_ABI, functionName: "approve", args: [opts.spender, opts.amount], account: owner, readTimeoutMs: ms, review: opts.review });
     record = { hash };
   }
   unconfirmedApprovals.set(key, record);

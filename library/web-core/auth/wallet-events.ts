@@ -3,6 +3,8 @@ import type { Eip1193Provider } from "./eip1193";
 export type WalletEvents = {
   onAccountsChanged?(account: string | null): void;
   onChainChanged?(): void;
+  /** EIP-1193 `disconnect`: the provider lost its connection, though it may keep its object and selected account. */
+  onDisconnect?(): void;
 };
 
 /** Follows the wallet's own events; returns the unsubscribe. */
@@ -23,10 +25,13 @@ export function subscribeWallet(provider: Eip1193Provider | null, events: Wallet
     events.onAccountsChanged?.(list[0]?.toLowerCase() ?? null);
   };
   const chain = () => events.onChainChanged?.();
+  const disconnect = () => events.onDisconnect?.();
   on.call(provider, "accountsChanged", accounts);
   on.call(provider, "chainChanged", chain);
+  if (events.onDisconnect) on.call(provider, "disconnect", disconnect);
   return () => {
     removeListener.call(provider, "accountsChanged", accounts);
     removeListener.call(provider, "chainChanged", chain);
+    if (events.onDisconnect) removeListener.call(provider, "disconnect", disconnect);
   };
 }

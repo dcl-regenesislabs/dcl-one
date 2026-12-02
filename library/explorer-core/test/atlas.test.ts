@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   BASE_PX_PER_PARCEL,
+  MAX_BASE_LEVEL_TILES,
   MAX_DETAIL_TILES,
   ORIGIN_X,
   ORIGIN_Y,
@@ -172,8 +173,17 @@ describe('planDetail', () => {
   const BASE_PX_PARCEL_MAX = BASE_PX_PER_PARCEL * 32
   const around = (x: number, y: number, half: number) => ({ xMin: x - half, xMax: x + half, yMin: y - half, yMax: y + half })
 
-  it('asks for no tiles at the base level', () => {
-    expect(planDetail(around(0, 0, 20), BASE_PX_PER_PARCEL)).toEqual({ level: 3, tiles: [] })
+  it('lists the level-3 tiles at the base zoom, which cover the stale base chunks', () => {
+    // 40 parcels across the origin: chunk columns and rows 3 and 4
+    expect(planDetail(around(0, 0, 20), BASE_PX_PER_PARCEL)).toEqual({
+      level: 3,
+      tiles: [
+        { level: 3, i: 3, j: 3 },
+        { level: 3, i: 4, j: 3 },
+        { level: 3, i: 3, j: 4 },
+        { level: 3, i: 4, j: 4 }
+      ]
+    })
   })
 
   it('lists the tiles of the chosen level', () => {
@@ -191,8 +201,27 @@ describe('planDetail', () => {
     expect(plan.tiles.length).toBeLessThanOrEqual(MAX_DETAIL_TILES)
   })
 
-  it('falls back to the base imagery when even level 4 is too many tiles', () => {
-    expect(planDetail(around(0, 0, 150), BASE_PX_PARCEL_MAX)).toEqual({ level: 3, tiles: [] })
+  it('steps down to level 3 when even level 4 is too many tiles, keeping the 16 nearest the centre', () => {
+    // the whole grid is 64 level-3 tiles; the four around the origin are the nearest
+    const plan = planDetail(around(0, 0, 150), BASE_PX_PARCEL_MAX)
+    expect(plan.level).toBe(3)
+    expect(plan.tiles).toHaveLength(MAX_BASE_LEVEL_TILES)
+    expect(plan.tiles.slice(0, 4)).toEqual(
+      expect.arrayContaining([
+        { level: 3, i: 3, j: 3 },
+        { level: 3, i: 4, j: 3 },
+        { level: 3, i: 3, j: 4 },
+        { level: 3, i: 4, j: 4 }
+      ])
+    )
+    // every dropped tile lies at least as far from the centre as every kept one
+    const centre = (t: { i: number; j: number }): number => Math.hypot(-133 + t.i * 40, 132 - t.j * 40)
+    const farthestKept = Math.max(...plan.tiles.map(centre))
+    for (let j = 0; j < 8; j++) {
+      for (let i = 0; i < 8; i++) {
+        if (!plan.tiles.some((t) => t.i === i && t.j === j)) expect(centre({ i, j })).toBeGreaterThanOrEqual(farthestKept)
+      }
+    }
   })
 
   it('has nothing to ask for off the grid', () => {

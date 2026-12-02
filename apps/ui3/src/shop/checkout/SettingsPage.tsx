@@ -8,6 +8,7 @@
 //       shop@2d3bf62:app/src/App.tsx MarketplaceSettingsRedirect (/authorizations sends here);
 //       shop@94584a5c:app/src/lib/authorizations.ts.
 //       Marketplace UI: Apache-2.0, Copyright 2020 Metaverse Holdings Ltd. /shop/authorizations aliases here.
+import { useReviewAttempts } from "./useReviewAttempts";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -102,6 +103,8 @@ function Authorization({ grant, account, canChange }: { grant: Grant; account: s
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; switchTo?: number } | null>(null);
+  // Each change is the buyer's confirmation (`@shop/model/review`), ended when the page goes.
+  const attempts = useReviewAttempts();
   const status = useQuery({
     queryKey: statusKey(grant, account),
     queryFn: () => getAuthorizationStatus(grant, account, undefined, services.reader),
@@ -125,6 +128,7 @@ function Authorization({ grant, account, canChange }: { grant: Grant; account: s
         reader: services.reader,
         relayerUrl: services.relayerUrl,
         fetchImpl: services.fetchImpl,
+        review: attempts.begin(),
       });
       await qc.invalidateQueries({ queryKey: ["shop-authorization", grant.id] });
     } catch (e) {

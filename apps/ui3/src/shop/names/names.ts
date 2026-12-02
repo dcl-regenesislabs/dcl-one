@@ -16,6 +16,7 @@
 // MANA (CLAIM_NAME_REQUEST, upstream `registerNameWithEthereumMana`): the buyer's own wallet approves
 // 100 MANA to DCLControllerV2 and calls `register(name, buyer)` on Ethereum, paying the gas itself.
 
+import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import { parseAbi, type Hex } from "viem";
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
@@ -275,10 +276,10 @@ export type NameRegistrationResult =
   | { status: "pending"; originTxHash: string };
 
 /** Submits the useCredits call; the default is the buyer's own wallet on Polygon (the buyer pays gas). */
-export type UseCreditsSubmitter = (req: { chainId: ChainId; manager: string; buyer: string; args: NameUseCreditsArgs }) => Promise<string>;
+export type UseCreditsSubmitter = (req: { chainId: ChainId; manager: string; buyer: string; args: NameUseCreditsArgs; review: ReviewToken }) => Promise<string>;
 
 export function walletUseCreditsSubmitter(provider: Eip1193Provider): UseCreditsSubmitter {
-  return ({ chainId, manager, buyer, args }) => sendTransaction(provider, { chainId, from: buyer, to: manager, data: encodeUseCredits(args) });
+  return ({ chainId, manager, buyer, args, review }) => sendTransaction(provider, { chainId, from: buyer, to: manager, data: encodeUseCredits(args), review });
 }
 
 /**
@@ -290,7 +291,7 @@ export function relayedUseCreditsSubmitter(
   provider: Eip1193Provider,
   opts: { reader?: ShopChainReader; relayerUrl?: string; fetchImpl?: typeof fetch } = {},
 ): UseCreditsSubmitter {
-  return async ({ chainId, manager, buyer, args }) => {
+  return async ({ chainId, manager, buyer, args, review }) => {
     const known = requireContracts(chainId).creditsManager;
     if (!known || known.address.toLowerCase() !== manager.toLowerCase()) throw new Error("This credit names a Credits manager the Shop does not know.");
     try {
@@ -302,6 +303,7 @@ export function relayedUseCreditsSubmitter(
         functionData: encodeUseCredits(args),
         relayerUrl: opts.relayerUrl,
         fetchImpl: opts.fetchImpl,
+        review,
       });
       return txHash;
     } catch (e) {
@@ -322,6 +324,8 @@ const POLYGON_MANA: Record<number, string> = {
 
 export type RegisterWithCreditsInput = {
   name: string;
+  /** The buyer's confirmation (`@shop/model/review`): read before the credit is asked for and before each wallet action. */
+  review: ReviewToken;
   /** The signed-in account: payer and beneficiary (the route registers to the signed-fetch identity). */
   buyer: string;
   /** The credits leg in cents: the NAME's credits quote, or less on the mixed rail (never zero). */
@@ -363,6 +367,7 @@ export async function registerNameWithUsdCredits(input: RegisterWithCreditsInput
   progress("preparing");
   try {
     const route = await fetchNameCreditRoute(input.name, { chainId, provider: input.route ?? "across", client });
+    assertReviewLive(input.review);
     const authorized: CreditAuthorization = await client.authorizations.authorize({ usdPriceCents: input.creditsCents, name: input.name, source: "website" });
     salt = authorized.credit.id;
     if (!payingWithMana && BigInt(authorized.maxCreditedValue) < NAME_PRICE_WEI) throw new Error("Credit under-sized for the name price");
@@ -378,6 +383,7 @@ export async function registerNameWithUsdCredits(input: RegisterWithCreditsInput
           spender: authorized.credit.contract,
           required: gap,
           wait: input.wait,
+          review: input.review,
         });
       }
     }
@@ -386,7 +392,7 @@ export async function registerNameWithUsdCredits(input: RegisterWithCreditsInput
     const submit = input.submit ?? walletUseCreditsSubmitter(input.provider);
     let originTxHash: string;
     try {
-      originTxHash = await submit({ chainId, manager: authorized.credit.contract, buyer, args });
+      originTxHash = await submit({ chainId, manager: authorized.credit.contract, buyer, args, review: input.review });
     } catch (e) {
       if ((e as { name?: string } | null)?.name === "RelayerUnreachableError") {
         origin = "unobservable";
@@ -475,6 +481,8 @@ export class InsufficientManaError extends Error {
 
 export type RegisterWithManaInput = {
   name: string;
+  /** The buyer's confirmation (`@shop/model/review`): read right before each wallet action. */
+  review: ReviewToken;
   buyer: string;
   provider: Eip1193Provider;
   /** Only a web3 wallet session can pay Ethereum gas itself (upstream `canPayGasItself`). */
@@ -529,6 +537,7 @@ export async function registerNameWithEthereumMana(input: RegisterWithManaInput)
       reader,
       wait: input.wait,
       onStage: (s) => (s === "approving" ? progress("approving") : undefined),
+      review: input.review,
     });
     progress("awaiting-confirmation");
     hash = await sendTransaction(input.provider, {
@@ -536,6 +545,7 @@ export async function registerNameWithEthereumMana(input: RegisterWithManaInput)
       from: buyer,
       to: network.nameController,
       data: encodeCall(controllerAbi, "register", [input.name, buyer]),
+      review: input.review,
     });
     savePending(buyer, input.name, hash);
   }

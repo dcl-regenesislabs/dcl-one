@@ -16,7 +16,7 @@
 //! `/admin/api/<family>/*` ([`console`]): the old console's proxies into
 //! every other service's admin routes (credits, price, social
 //! moderation, the social RPC, communities, notifications, badges, worlds,
-//! the scene host, the camera reel, builder curation, the EVM relay, the
+//! the scene host, the camera reel, the EVM relay, the
 //! explorer overlays, place/world/event moderation) as calls into the owning
 //! modules in this process, each behind the write switch its domain uses and
 //! audited here; the asset-bundle registry's controls go to the external
@@ -31,18 +31,15 @@
 //! cookie.
 //!
 //! Writes: `OPS_WRITES_ENABLED` (default false, `ops::OPS_WRITES_ENABLED`)
-//! gates the mutating routes that touch durable state or the node's
-//! caches (`flush-cache`, `failed-deployments/{retry,clear}`) with the 503
+//! gates operator data mutations and cache flushes (`flush-cache`, `failed-deployments/{retry,clear}`) with the 503
 //! envelope, checked after the session so an unauthenticated caller still
 //! sees the old 403. The sync controls stay open while writes are disabled:
-//! pausing a node in catch-up is exactly what an operator of a read-only
-//! node needs, and they change no durable state (a restart resumes). So
-//! does `snapshots/regenerate`: it moves the next pass of a job that runs
-//! regardless, and the pass writes only data derived from the deployments.
-//! Every
-//! mutation, open or gated, records an `ops.admin_audit` row: the SQL ones
-//! in the same transaction as their write, the sync/cache ones after the
-//! effect (`audit::record_after`).
+//! an authenticated operator on a writes-off API replica can pause catch-up
+//! fleet-wide, and the pause survives restarts. Snapshot rebuild requests have
+//! the same deliberate emergency-control exemption; they persist even when
+//! no generator is enabled. Authorization and atomic audit remain mandatory. Sync, snapshot and cache requests persist
+//! fleet intent together with their audit row; a reply acknowledges that intent,
+//! while worker progress and completion are observed separately.
 //!
 //! The content server's own operations (the durable denylist over
 //! `content.denylist`, `challenge/refresh`, the `read-only` and
@@ -57,6 +54,7 @@ pub mod content;
 mod create;
 mod economy;
 mod explore;
+pub mod fleet_jobs;
 pub mod pages;
 mod rpc;
 pub mod session;
@@ -148,8 +146,8 @@ pub struct State {
     /// The sync status, the deployments cache and the denylist the reports read.
     pub content: Arc<ContentState>,
     pub jobs: Arc<Jobs>,
-    /// `None` on a node without the sync worker: the controls answer 501, as
-    /// the old default backend did.
+    /// The local worker observation, absent on API-only processes. Durable
+    /// controls remain available regardless of this local configuration.
     pub sync_control: Option<SyncControl>,
     /// The modules `/admin/api/<family>/*` calls into ([`console`]).
     pub domains: console::Domains,

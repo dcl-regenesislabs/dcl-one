@@ -1,5 +1,5 @@
 // The offer to report a freeze or a sustained low frame rate the engine detected
-// (src/perf/performance_issue_prompt.rs). A toast, not a popup: it takes no focus and never stands
+// (src/perf/performance_issue.rs). A toast, not a popup: it takes no focus and never stands
 // between the player and the world. The engine sends one issue per episode; while the offer is up,
 // later ones are dropped, and a popup opening takes it down. "Don't show this again" is stored as it
 // is ticked, so every way the toast goes away keeps the choice.

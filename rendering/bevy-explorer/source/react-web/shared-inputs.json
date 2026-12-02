@@ -14396,7 +14396,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/performance/performanceIssueToast.tsx",
-      "sha256": "2562060d8a7683614aab3e0dc4ebb691d525ecfe037c2f00dca863ce56b1495e"
+      "sha256": "27666c1aa36f29b98e03d5b9c4506b7c3ef4667430932d58529b04024e1e6275"
     },
     {
       "path": "library/ui/apps/hud/features/permissions/PermissionDialog.module.css",

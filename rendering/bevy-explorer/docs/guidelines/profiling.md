@@ -156,7 +156,8 @@ a popup is open or on an unattended run. A warning is not a benchmark exception;
 log for `[perf]` to catch a regression.
 
 The Performance section shows the detector's window, its episode latch and the last issue.
-**Simulate a freeze** (`/simulate_freeze`) feeds it a 2.5 s frame, whatever the latch.
+**Simulate a freeze** (`/simulate_freeze`) feeds it a 2.5 s frame, whatever the latch; that issue
+is logged at info level, never as a `perf` warning.
 
 ## Tracy
 

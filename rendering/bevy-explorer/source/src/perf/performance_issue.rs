@@ -42,6 +42,8 @@ pub(crate) struct PerformanceIssueDetector {
     latched: bool,
     simulated_freeze_pending: bool,
     last_issue: Option<PerformanceIssue>,
+    /// The last issue came from `/simulate_freeze`.
+    last_issue_simulated: bool,
 }
 
 impl PerformanceIssueDetector {
@@ -58,9 +60,11 @@ impl PerformanceIssueDetector {
         }
         if std::mem::take(&mut self.simulated_freeze_pending) {
             self.discard_window();
-            return self.report(PerformanceIssue::Freeze {
+            let issue = self.report(PerformanceIssue::Freeze {
                 seconds: SIMULATED_FREEZE_SECONDS as f32,
             });
+            self.last_issue_simulated = true;
+            return issue;
         }
         if frame_delta_seconds >= FREEZE_FRAME_SECONDS {
             // the freeze would drag the window's mean down and report the same event twice
@@ -94,6 +98,7 @@ impl PerformanceIssueDetector {
 
     fn report(&mut self, issue: PerformanceIssue) -> Option<PerformanceIssue> {
         self.last_issue = Some(issue);
+        self.last_issue_simulated = false;
         Some(issue)
     }
 
@@ -124,8 +129,8 @@ impl PerformanceIssueDetector {
     }
 }
 
-/// Advances the detector with the frame; logs and sends each issue. Runs after the sample
-/// advanced, in its chain.
+/// Advances the detector with the frame; sends each issue and logs it, a simulated one at info
+/// level outside the target `perf`. Runs after the sample advanced, in its chain.
 pub(crate) fn detect_performance_issue_system(
     sample: Res<PerformancePopulatingSample>,
     inputs: Res<FrameInputs>,
@@ -136,6 +141,12 @@ pub(crate) fn detect_performance_issue_system(
     let Some(issue) = detector.advance(sample.frame_sampled(), inputs.frame_delta_seconds) else {
         return;
     };
+    issues.write(PerformanceIssueDetected(issue));
+    if detector.last_issue_simulated {
+        // not a measurement: kept out of the `perf` warnings a run is judged by
+        info!("simulated performance issue sent for the report offer: {issue:?}");
+        return;
+    }
     let breakdown = describe_frame_time_breakdown(&breakdown);
     match issue {
         PerformanceIssue::Freeze { seconds } => warn!(
@@ -148,7 +159,6 @@ pub(crate) fn detect_performance_issue_system(
             "mean frame rate {fps:.1} FPS over {LOW_FRAME_RATE_WINDOW_SECONDS:.0} s of sampled time; {breakdown}",
         ),
     }
-    issues.write(PerformanceIssueDetected(issue));
 }
 
 /// Sends each detected issue to every `GetPerformanceIssueStream` subscriber (the HUD's bridge
@@ -304,6 +314,7 @@ mod tests {
             detector.advance(true, FAST_FRAME),
             Some(PerformanceIssue::Freeze { seconds: 2.5 })
         );
+        assert!(detector.last_issue_simulated);
         assert_eq!(detector.advance(true, FAST_FRAME), None);
     }
 }

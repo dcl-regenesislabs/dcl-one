@@ -723,6 +723,35 @@ fn a_mirror_weighs_place_likes_with_snapshot_scores() {
     assert_eq!(bare.explore.snapshot_score_url, "");
 }
 
+/// A node that takes user writes without a score API is warned about at
+/// startup; a stock mirror (writes off) and a node with the URL set are not.
+#[test]
+fn user_writes_without_a_score_api_are_warned_about() {
+    let db = ("DATABASE_URL", "postgres:///catalyst");
+    let writes = ("DATA_WRITES_ENABLED", "true");
+    let mirror = (ENV, "mirror");
+    let run = |pairs: &[(&str, &str)]| unscored_votes(&parsed(pairs));
+
+    for pairs in [
+        &[db, writes][..],
+        &[db, writes, ("SNAPSHOT_SCORE_URL", " ")][..],
+        &[db, writes, mirror, ("SNAPSHOT_SCORE_URL", "")][..],
+        &[db, (ENV, "journey")][..],
+    ] {
+        let warning = run(pairs).unwrap_or_else(|| panic!("{pairs:?}"));
+        assert!(warning.contains("SNAPSHOT_SCORE_URL"), "{warning}");
+    }
+    for pairs in [
+        &[db][..],
+        &[db, mirror][..],
+        &[db, (ENV, "island")][..],
+        &[db, writes, mirror][..],
+        &[db, writes, ("SNAPSHOT_SCORE_URL", "https://score.example/")][..],
+    ] {
+        assert_eq!(run(pairs), None, "{pairs:?}");
+    }
+}
+
 /// LI-9: a mirror's third-party routes are public, so it may not fall back
 /// to the chain path; island and journey keep it without a worker.
 #[test]

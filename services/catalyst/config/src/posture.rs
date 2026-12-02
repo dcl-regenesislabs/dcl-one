@@ -1080,6 +1080,19 @@ pub fn worlds_names_reader(config: &Config) -> anyhow::Result<Option<&'static st
     ))
 }
 
+/// A node that takes user writes records favorites and likes with the
+/// voter's Snapshot voting power. With `SNAPSHOT_SCORE_URL` empty every
+/// local vote carries 0 and none moves `like_rate` or `like_score`, so
+/// that combination is warned about at startup.
+pub fn unscored_votes(config: &Config) -> Option<&'static str> {
+    (config.writes.data_writes_enabled && config.explore.snapshot_score_url.trim().is_empty())
+        .then_some(
+        "DATA_WRITES_ENABLED=true but SNAPSHOT_SCORE_URL is empty: every local favorite and like \
+         is stored with 0 voting power and none weighs in like_rate or like_score; set \
+         SNAPSHOT_SCORE_URL (the mirror posture's default is https://score.snapshot.org/)",
+    )
+}
+
 /// Wearable and emote ownership is read from the nft index alone, which a
 /// node walks with `MARKETPLACE_NFT_INDEX_ENABLED` for its catalogue pair. A node that
 /// names a collections subgraph and does not walk the index gets the

@@ -1670,8 +1670,9 @@ async fn deep_sales_pages_keep_equal_timestamps_in_id_order_across_networks() {
         assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{path} {busy}");
         assert_eq!(busy["message"], "seller sales queries are busy");
     }
-    let (bought, sold) = crate::market::sale_reads::activity_sales(&state, BOB, 100).await;
-    assert!(bought.is_empty() && sold.is_empty());
+    let sales = crate::market::sale_reads::activity_sales(&state, BOB, 100).await;
+    assert!(sales.bought.is_empty() && sales.sold.is_empty());
+    assert_eq!(sales.partial, Some("busy"));
     drop((one, two, three, four));
     // Aggregates cover every published sale, including a seller beyond the
     // list's 25,000-row paging window on a single network.
@@ -2817,5 +2818,96 @@ async fn folded_marketplace_trades_reach_the_trending_signal() {
     assert_eq!(trending[&sale("3", "500").item()].sales, 1);
     assert_eq!(crate::market::shop::creator_tally(&signal)[CARL], (1000, 3));
     drop(conn);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn activity_reports_busy_and_failed_sales_and_keeps_the_other_role() {
+    use crate::market::activity::{UNAVAILABLE_SOURCES_HEADER, get_activity};
+    use crate::shared::signed_fetch::test_support::{address, signed_headers};
+    use axum::extract::{Query, State};
+    use sale_fold::test_support::{Sale, insert, publish};
+
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let mut settings = index_settings(100, 10);
+    settings.sales_enabled = true;
+    let state = state_over(db.pool.clone(), "http://127.0.0.1", settings, false);
+    for net in ChainNet::ALL {
+        publish(&db.pool, net, 100).await;
+    }
+    let recorder = dcl_metrics::PrometheusBuilder::new().build_recorder();
+    let metrics = recorder.handle();
+    let _local = dcl_metrics::set_default_local_recorder(&recorder);
+    let read = || async {
+        let headers = signed_headers(
+            "get",
+            "/v1/activity",
+            r#"{"signer":"dcl:marketplace"}"#,
+            true,
+        )
+        .await;
+        let response = get_activity(State(state.clone()), headers, Query(vec![])).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let partial = response
+            .headers()
+            .get(UNAVAILABLE_SOURCES_HEADER)
+            .is_some_and(|v| v.to_str().unwrap().split(", ").any(|s| s == "sales-index"));
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (partial, serde_json::from_slice::<Value>(&bytes).unwrap())
+    };
+    let (partial, empty) = read().await;
+    assert!(!partial, "{empty}");
+    assert_eq!(empty["total"], 0);
+
+    let held = state.sales_seller_slots.acquire_many(4).await.unwrap();
+    let (partial, _) = read().await;
+    assert!(partial, "a busy sales slot must mark the activity partial");
+    drop(held);
+
+    let me = address();
+    for (log, buyer, seller, time) in [(1, me.as_str(), BOB, i64::MAX), (2, BOB, me.as_str(), 2)] {
+        insert(
+            &db.pool,
+            &Sale {
+                net: ChainNet::Matic,
+                block: 100,
+                log,
+                ordinal: 0,
+                time,
+                execution: "order",
+                kind: "order",
+                contract: DAVE.into(),
+                token_id: Some(log.to_string()),
+                item_id: None,
+                price: "10".into(),
+                currency: None,
+                buyer: buyer.into(),
+                seller: Some(seller.into()),
+            },
+        )
+        .await;
+    }
+    // Converting only the buyer sale to milliseconds raises SQLSTATE 22003.
+    let (partial, body) = read().await;
+    assert!(partial, "{body}");
+    assert_eq!(body["total"], 1, "{body}");
+    assert_eq!(body["data"][0]["type"], "sale_seller");
+    sqlx::query("UPDATE shop.sale_execution SET block_time=1 WHERE log_index=1")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let (partial, body) = read().await;
+    assert!(!partial, "{body}");
+    assert_eq!(body["total"], 2);
+    let rendered = metrics.render();
+    for reason in ["busy", "read"] {
+        let series =
+            format!(r#"catalyst_shop_activity_partial_sales_total{{reason="{reason}"}} 1"#);
+        assert!(rendered.lines().any(|line| line == series), "{rendered}");
+    }
     db.drop().await;
 }

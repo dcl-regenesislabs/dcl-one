@@ -7,7 +7,7 @@
   border-radius: var(--dcl-radius-lg);
   background: var(--dcl-bg-surface);
   color: var(--dcl-text-primary);
-  font-family: var(--font-sans);
+  font-family: Inter, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }

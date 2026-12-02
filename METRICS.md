@@ -319,6 +319,10 @@ creation reads. Deployment contention, provider catch-up and the job's
 pass and retry intervals can extend the cutover. The historical RPC
 walk is measured separately in [Ethereum collections-v1 first walk](#ethereum-collections-v1-first-walk).
 
+## Marketplace v1 items before listing enrichment
+
+On a PostgreSQL 17.6 fixture, selecting 24 unfiltered items after joining their current listings took 585.44 s with 66,714,255 shared hits and 156,638 reads. The plan ran its per-item listing lookup 12,432 times. Selecting the ordered network, contract and numeric item IDs first reduced that to 24 lookups, 25.43 ms, 699 shared hits and 172 reads. The two queries returned the same 24 full rows in the same order. Both measurements used 16 MiB of session work memory. Sale filters, searches and sorting by listing time still use enrichment to choose the page.
+
 ## Marketplace catalogue mirror proof
 
 `catalyst_catalogue_mirror_proof_outcomes_total` counts mainnet proof

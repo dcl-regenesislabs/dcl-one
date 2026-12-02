@@ -1,7 +1,9 @@
 //! The one decision that a performance issue happened: one sampled frame of a second or more (a
 //! freeze), or 10 s of sampled frames whose mean frame rate is under 15 FPS. Each issue is logged
 //! at warn level under the target `perf`, with the frame-time breakdown, and sent as a
-//! [`PerformanceIssueDetected`] event, which the HUD's stream offers the player to report.
+//! [`PerformanceIssueDetected`] event, which the HUD's stream offers the player to report. A
+//! freeze simulated by `/simulate_freeze` is sent the same way but logged at info level, outside
+//! `perf`: it is not a measurement.
 //!
 //! - Only sampled frames count: the loading screen, a window without focus, a hidden web tab and
 //!   the first frame after any of them never read as an issue, and they discard the window.
@@ -42,29 +44,34 @@ pub(crate) struct PerformanceIssueDetector {
     latched: bool,
     simulated_freeze_pending: bool,
     last_issue: Option<PerformanceIssue>,
-    /// The last issue came from `/simulate_freeze`.
-    last_issue_simulated: bool,
+}
+
+/// An issue [`PerformanceIssueDetector::advance`] completed; `simulated` when `/simulate_freeze`
+/// fed it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DetectedIssue {
+    issue: PerformanceIssue,
+    simulated: bool,
 }
 
 impl PerformanceIssueDetector {
     /// Advances by one frame and returns the issue it completes, if any. A simulated freeze is
     /// always returned, whatever the latch, and leaves the latch as it is.
-    fn advance(
-        &mut self,
-        frame_sampled: bool,
-        frame_delta_seconds: f64,
-    ) -> Option<PerformanceIssue> {
+    fn advance(&mut self, frame_sampled: bool, frame_delta_seconds: f64) -> Option<DetectedIssue> {
         if !frame_sampled || frame_delta_seconds >= SUSPENDED_FRAME_SECONDS {
             self.discard_window();
             return None;
         }
         if std::mem::take(&mut self.simulated_freeze_pending) {
             self.discard_window();
-            let issue = self.report(PerformanceIssue::Freeze {
+            let issue = PerformanceIssue::Freeze {
                 seconds: SIMULATED_FREEZE_SECONDS as f32,
+            };
+            self.last_issue = Some(issue);
+            return Some(DetectedIssue {
+                issue,
+                simulated: true,
             });
-            self.last_issue_simulated = true;
-            return issue;
         }
         if frame_delta_seconds >= FREEZE_FRAME_SECONDS {
             // the freeze would drag the window's mean down and report the same event twice
@@ -89,17 +96,16 @@ impl PerformanceIssueDetector {
         })
     }
 
-    fn report_once(&mut self, issue: PerformanceIssue) -> Option<PerformanceIssue> {
+    /// The measured issue, unless the episode already reported one.
+    fn report_once(&mut self, issue: PerformanceIssue) -> Option<DetectedIssue> {
         if std::mem::replace(&mut self.latched, true) {
             return None;
         }
-        self.report(issue)
-    }
-
-    fn report(&mut self, issue: PerformanceIssue) -> Option<PerformanceIssue> {
         self.last_issue = Some(issue);
-        self.last_issue_simulated = false;
-        Some(issue)
+        Some(DetectedIssue {
+            issue,
+            simulated: false,
+        })
     }
 
     fn discard_window(&mut self) {
@@ -138,17 +144,18 @@ pub(crate) fn detect_performance_issue_system(
     mut detector: ResMut<PerformanceIssueDetector>,
     mut issues: EventWriter<PerformanceIssueDetected>,
 ) {
-    let Some(issue) = detector.advance(sample.frame_sampled(), inputs.frame_delta_seconds) else {
+    let Some(DetectedIssue { issue, simulated }) =
+        detector.advance(sample.frame_sampled(), inputs.frame_delta_seconds)
+    else {
         return;
     };
     issues.write(PerformanceIssueDetected(issue));
-    if detector.last_issue_simulated {
-        // not a measurement: kept out of the `perf` warnings a run is judged by
-        info!("simulated performance issue sent for the report offer: {issue:?}");
-        return;
-    }
     let breakdown = describe_frame_time_breakdown(&breakdown);
     match issue {
+        // not a measurement: kept out of the `perf` warnings a run is judged by
+        PerformanceIssue::Freeze { seconds } if simulated => {
+            info!("a simulated {seconds:.1} s freeze was sent for the report offer")
+        }
         PerformanceIssue::Freeze { seconds } => warn!(
             target: PERFORMANCE_ISSUE_LOG_TARGET,
             "a frame took {:.0} ms; {breakdown}",
@@ -216,6 +223,13 @@ pub(super) fn simulate_freeze(
 mod tests {
     use super::*;
 
+    fn measured(issue: PerformanceIssue) -> Option<DetectedIssue> {
+        Some(DetectedIssue {
+            issue,
+            simulated: false,
+        })
+    }
+
     // binary fractions, so a window's frames add up to exactly its length
     const FAST_FRAME: f64 = 1.0 / 16.0;
     const SLOW_FRAME: f64 = 0.125;
@@ -231,7 +245,7 @@ mod tests {
     fn feed_window(
         detector: &mut PerformanceIssueDetector,
         frame_delta_seconds: f64,
-    ) -> Option<PerformanceIssue> {
+    ) -> Option<DetectedIssue> {
         feed_window_but_last(detector, frame_delta_seconds);
         detector.advance(true, frame_delta_seconds)
     }
@@ -242,7 +256,7 @@ mod tests {
         assert_eq!(detector.advance(true, 0.999), None);
         assert_eq!(
             detector.advance(true, 1.0),
-            Some(PerformanceIssue::Freeze { seconds: 1.0 })
+            measured(PerformanceIssue::Freeze { seconds: 1.0 })
         );
     }
 
@@ -265,7 +279,7 @@ mod tests {
         let mut detector = PerformanceIssueDetector::default();
         assert_eq!(
             feed_window(&mut detector, SLOW_FRAME),
-            Some(PerformanceIssue::LowFrameRate { fps: 8.0 })
+            measured(PerformanceIssue::LowFrameRate { fps: 8.0 })
         );
     }
 
@@ -289,7 +303,10 @@ mod tests {
         feed_window_but_last(&mut detector, SLOW_FRAME);
         assert!(matches!(
             detector.advance(true, 2.0),
-            Some(PerformanceIssue::Freeze { .. })
+            Some(DetectedIssue {
+                issue: PerformanceIssue::Freeze { .. },
+                simulated: false
+            })
         ));
         assert_eq!(detector.advance(true, SLOW_FRAME), None);
     }
@@ -312,9 +329,24 @@ mod tests {
         assert_eq!(detector.advance(false, FAST_FRAME), None);
         assert_eq!(
             detector.advance(true, FAST_FRAME),
-            Some(PerformanceIssue::Freeze { seconds: 2.5 })
+            Some(DetectedIssue {
+                issue: PerformanceIssue::Freeze { seconds: 2.5 },
+                simulated: true,
+            })
         );
-        assert!(detector.last_issue_simulated);
         assert_eq!(detector.advance(true, FAST_FRAME), None);
+    }
+
+    #[test]
+    fn a_measured_freeze_after_a_simulated_one_is_measured() {
+        let mut detector = PerformanceIssueDetector::default();
+        detector.simulated_freeze_pending = true;
+        assert!(detector
+            .advance(true, FAST_FRAME)
+            .is_some_and(|detected| detected.simulated));
+        assert_eq!(
+            detector.advance(true, 2.0),
+            measured(PerformanceIssue::Freeze { seconds: 2.0 })
+        );
     }
 }

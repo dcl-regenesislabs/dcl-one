@@ -8,7 +8,7 @@
 //! - [`frame_time_breakdown`]: where the previous frame's wall time went;
 //! - [`profiled_scopes`]: the in-app scope profiler over Bevy's tracing spans;
 //! - [`performance_issue`]: the decision that a freeze or a low frame rate happened, logged at
-//!   warn level and offered to the player to report;
+//!   warn level (a simulated freeze at info level) and offered to the player to report;
 //! - [`benchmark_summary`]: the autopilot run's `perf_summary` log lines, from the same inputs;
 //! - [`allocation_counter`]: allocations per frame;
 //! - [`debug_panel`], [`profiler_debug_panel`]: the Performance section, and the Render and

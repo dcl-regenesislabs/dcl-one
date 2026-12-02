@@ -125,6 +125,7 @@ async fn phase(
             batch,
             poll: Duration::from_secs(1),
             max_attempts: WorkerSettings::MAX_ATTEMPTS,
+            stop_grace: WorkerSettings::STOP_GRACE,
         },
     ));
     let cancel = CancellationToken::new();

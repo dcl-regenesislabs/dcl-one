@@ -753,6 +753,7 @@ async fn a_live_render_produces_both_images_and_caches_them() {
             batch: render.batch,
             poll: WorkerSettings::POLL,
             max_attempts: WorkerSettings::MAX_ATTEMPTS,
+            stop_grace: WorkerSettings::STOP_GRACE,
         },
     ));
     let cancel = CancellationToken::new();

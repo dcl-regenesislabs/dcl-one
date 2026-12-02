@@ -25,13 +25,17 @@
 //!
 //! Several workers on one database are safe: a claim is a lease
 //! (`FOR UPDATE SKIP LOCKED`), and a worker that dies gives its jobs back
-//! when the lease ends.
+//! when the lease ends. A worker that is asked to stop lets its runs finish
+//! for [`WorkerSettings::STOP_GRACE`], then ends them and gives what they
+//! still held back uncounted and due at once, so a restart neither waits for
+//! a lease nor counts as an attempt.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dcl_metrics::{Descriptor, Unit};
+use parking_lot::Mutex;
 use serde_json::Value;
 use sqlx::PgPool;
 use sqlx::postgres::PgListener;
@@ -50,8 +54,11 @@ pub const RENDER_VERSION: u32 = 2;
 
 /// A lease outlasts its run's time limit by this much.
 const LEASE_MARGIN: Duration = Duration::from_secs(60);
-/// How long running renderers get to finish when the worker stops.
-const STOP_GRACE: Duration = Duration::from_secs(30);
+/// How long giving one stopped run's jobs back may take before the lease is
+/// left to do it.
+const GIVE_BACK_LIMIT: Duration = Duration::from_secs(5);
+/// What a job given back by a stopping worker carries as its last error.
+const STOPPED: &str = "the worker stopped during the run";
 /// How long the ceiling stays lowered after a renderer could not run.
 const LOWERED_FOR: Duration = Duration::from_secs(600);
 /// Jobs of a renderer that could not start, or of a batch whose deployments
@@ -117,11 +124,16 @@ pub struct WorkerSettings {
     pub poll: Duration,
     /// Claims of a job alone before it ends `failed`.
     pub max_attempts: i32,
+    /// How long running renderers get to finish when the worker stops.
+    pub stop_grace: Duration,
 }
 
 impl WorkerSettings {
     pub const POLL: Duration = Duration::from_secs(30);
     pub const MAX_ATTEMPTS: i32 = 3;
+    /// Shorter than the 30 s a host commonly allows a stopping process, so
+    /// the jobs of runs that did not finish are still given back.
+    pub const STOP_GRACE: Duration = Duration::from_secs(20);
 }
 
 /// What a run's slot takes.
@@ -209,6 +221,9 @@ pub struct Worker {
     cache: ImageCache,
     renderer: Arc<dyn Draw>,
     settings: WorkerSettings,
+    /// The jobs of each run in progress, by claim token: what a stopping
+    /// worker gives back.
+    holding: Mutex<HashMap<uuid::Uuid, Vec<String>>>,
 }
 
 impl Worker {
@@ -229,12 +244,13 @@ impl Worker {
                 batch: settings.batch.max(1),
                 ..settings
             },
+            holding: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Draws until `cancel` fires, then gives running renderers
-    /// [`STOP_GRACE`] to finish; what they still held returns when its lease
-    /// ends.
+    /// Draws until `cancel` fires, then gives running renderers the
+    /// settings' `stop_grace` to finish, ends those that did not and gives
+    /// their jobs back uncounted.
     pub async fn run(self: Arc<Self>, cancel: CancellationToken) {
         let mut listener: Option<PgListener> = None;
         let mut runs: JoinSet<bool> = JoinSet::new();
@@ -288,17 +304,57 @@ impl Worker {
                 () = tokio::time::sleep(self.settings.poll) => {}
             }
         }
-        let finished = tokio::time::timeout(STOP_GRACE, async {
+        let finished = tokio::time::timeout(self.settings.stop_grace, async {
             while runs.join_next().await.is_some() {}
         })
         .await;
         if finished.is_err() {
-            tracing::warn!(
-                runs = runs.len(),
-                "renderer runs stopped with the worker; their jobs return when their leases end"
-            );
+            let stopped = runs.len();
+            // Ends each run and, with it, its renderer: after this nothing
+            // of this worker touches the jobs.
             runs.shutdown().await;
+            let jobs = self.give_back_held().await;
+            tracing::warn!(
+                runs = stopped,
+                jobs,
+                "renderer runs were stopped with the worker; their jobs are queued again, uncounted"
+            );
         }
+    }
+
+    /// Gives back, uncounted and due at once, the jobs of the runs a stopping
+    /// worker ended: the next worker neither waits for their leases nor finds
+    /// a claim counted that had no outcome. A job such a run had already
+    /// closed, or that another worker took, is not under its claim any more
+    /// and stays as it is. Answers how many jobs went back; one that could
+    /// not returns when its lease ends.
+    async fn give_back_held(&self) -> u64 {
+        let held: Vec<(uuid::Uuid, Vec<String>)> = self.holding.lock().drain().collect();
+        let mut given = 0;
+        for (claim, entities) in held {
+            let back = jobs::put_back(
+                &self.pool,
+                &entities,
+                claim,
+                false,
+                Duration::ZERO,
+                STOPPED,
+                jobs::now(),
+            );
+            match tokio::time::timeout(GIVE_BACK_LIMIT, back).await {
+                Ok(Ok(jobs)) => given += jobs,
+                Ok(Err(e)) => {
+                    tracing::warn!(jobs = entities.len(), error = %e, "giving a stopped run's profile image jobs back failed; they return when their lease ends");
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        jobs = entities.len(),
+                        "giving a stopped run's profile image jobs back took too long; they return when their lease ends"
+                    );
+                }
+            }
+        }
+        given
     }
 
     /// A session subscribed to the jobs channel, or `None`: the worker then
@@ -392,13 +448,22 @@ impl Worker {
     }
 
     /// Works one claim off; answers whether the renderer could not run.
-    /// Every job of the claim ends closed, given back or failed here, each on
-    /// its own: what goes wrong for one does not hold the others.
+    /// While it does, the claim's jobs are noted as held; a run that is ended
+    /// from outside leaves the note for [`Worker::give_back_held`].
     async fn run_batch(&self, claimed: Vec<Claimed>) -> bool {
         let Some(claim) = claimed.first().map(|job| job.claim) else {
             return false;
         };
         let ids: Vec<String> = claimed.iter().map(|c| c.entity_id.clone()).collect();
+        self.holding.lock().insert(claim, ids.clone());
+        let fault = self.work_off(claimed, claim, ids).await;
+        self.holding.lock().remove(&claim);
+        fault
+    }
+
+    /// Every job of the claim ends closed, given back or failed here, each on
+    /// its own: what goes wrong for one does not hold the others.
+    async fn work_off(&self, claimed: Vec<Claimed>, claim: uuid::Uuid, ids: Vec<String>) -> bool {
         let seen = match self.look(&ids).await {
             Ok(seen) => seen,
             Err(e) => {
@@ -556,7 +621,7 @@ impl Worker {
         delay: Duration,
         error: &str,
     ) {
-        if let Err(e) = jobs::put_back(
+        let back = jobs::put_back(
             &self.pool,
             entities,
             claim,
@@ -564,9 +629,8 @@ impl Worker {
             delay,
             error,
             jobs::now(),
-        )
-        .await
-        {
+        );
+        if let Err(e) = back.await {
             tracing::warn!(jobs = entities.len(), error = %e, "giving profile image jobs back failed; they return when their lease ends");
         }
     }

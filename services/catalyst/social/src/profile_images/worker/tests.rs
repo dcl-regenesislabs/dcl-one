@@ -148,6 +148,7 @@ pub(crate) async fn fixture(stub: Stub, ceiling: usize, batch: usize) -> Option<
             batch,
             poll: Duration::from_millis(100),
             max_attempts: 3,
+            stop_grace: Duration::from_millis(200),
         },
     ));
     Some(Fixture {
@@ -797,6 +798,91 @@ async fn the_loop_draws_what_was_queued_before_and_after_it_started() {
     .unwrap();
     assert!(fresh);
 
+    cancel.cancel();
+    tokio::time::timeout(Duration::from_secs(5), running)
+        .await
+        .expect("the worker stops")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_worker_stopped_mid_run_gives_its_jobs_back_uncounted_and_the_next_draws_them_at_once() {
+    let Some(f) = fixture(Stub::held(), 2, 8).await else {
+        return;
+    };
+    let (asked, first, second, taken) = (entity("r"), entity("a"), entity("b"), entity("t"));
+    for (at, e) in [&asked, &first, &second, &taken].into_iter().enumerate() {
+        deploy(&f.pool, e, Some(&avatar()), at as i64).await;
+    }
+    ask(&f.pool, &asked).await;
+
+    // The reader's job on its slot and the three others in one shared run,
+    // both held by the renderer.
+    let cancel = CancellationToken::new();
+    let running = tokio::spawn(f.worker.clone().run(cancel.clone()));
+    started(&f.stub, 2).await;
+    let mut before = Vec::new();
+    for e in [&asked, &first, &second, &taken] {
+        let (state, attempts, alone, _) = job(&f.pool, e).await;
+        assert_eq!((state.as_str(), attempts), ("rendering", 1), "{e}");
+        before.push(alone);
+    }
+    // Another worker took one of them since (its lease had run out).
+    sqlx::query(
+        "UPDATE social.profile_image_jobs SET claim = gen_random_uuid() WHERE entity_id = $1",
+    )
+    .bind(&taken)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+
+    cancel.cancel();
+    tokio::time::timeout(Duration::from_secs(5), running)
+        .await
+        .expect("the worker stops after its grace")
+        .unwrap();
+
+    // What the stopped runs held is queued as before its claim and due now.
+    for (e, alone) in [&asked, &first, &second].into_iter().zip(&before) {
+        assert_eq!(
+            job(&f.pool, e).await,
+            ("queued".to_string(), 0, *alone, Some(STOPPED.to_string())),
+            "{e}"
+        );
+        let due: bool = sqlx::query_scalar(
+            "SELECT next_attempt_at <= timezone('UTC', now()) FROM social.profile_image_jobs \
+             WHERE entity_id = $1",
+        )
+        .bind(e)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        assert!(due, "{e} waits for no lease");
+    }
+    let (state, attempts, ..) = job(&f.pool, &taken).await;
+    assert_eq!(
+        (state.as_str(), attempts),
+        ("rendering", 1),
+        "the other worker's job is untouched"
+    );
+
+    // The next worker draws them at once, each on its first counted claim.
+    f.stub.release(8);
+    let cancel = CancellationToken::new();
+    let running = tokio::spawn(f.worker.clone().run(cancel.clone()));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        for e in [&asked, &first, &second] {
+            while status(&f.pool, e).await != "done" {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    })
+    .await
+    .expect("the restarted worker drew them without waiting for a lease");
+    for e in [&asked, &first, &second] {
+        assert_eq!(job(&f.pool, e).await.1, 1, "{e}");
+    }
+    assert_eq!(status(&f.pool, &taken).await, "rendering");
     cancel.cancel();
     tokio::time::timeout(Duration::from_secs(5), running)
         .await

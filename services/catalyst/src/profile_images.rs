@@ -64,6 +64,7 @@ pub async fn run(mut config: Config) -> anyhow::Result<()> {
         batch: render.batch,
         poll: WorkerSettings::POLL,
         max_attempts: WorkerSettings::MAX_ATTEMPTS,
+        stop_grace: WorkerSettings::STOP_GRACE,
     };
     tracing::info!(
         renderers = worker_settings.ceiling,

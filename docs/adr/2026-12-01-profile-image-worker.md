@@ -37,7 +37,9 @@ event bus and no separate service for social events.
 - **A worker process of the same binary draws.** `catalyst profile-images` claims jobs
   (`FOR UPDATE SKIP LOCKED`, a lease that runs out if the worker dies, and a token so a
   worker past its lease cannot touch a job another has taken), runs the renderer
-  and stores both pictures with the job's closing status in one transaction. It has no API
+  and stores both pictures with the job's closing status in one transaction. Asked to stop,
+  it gives its runs 20 s to finish and gives the jobs of the others back, not counted and
+  due at once, so a restart or a deploy waits for no lease and uses up no attempt. It has no API
   of its own: it reads and writes PostgreSQL and the blob store directly, as `serve` does,
   so it runs where it can open the node's `STORAGE_ROOT_FOLDER`.
 - **`serve` never starts a renderer.** With `PROFILE_IMAGES_RENDER_ENABLED`, a request that

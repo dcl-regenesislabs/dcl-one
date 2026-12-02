@@ -1528,7 +1528,12 @@ The worker's statements:
 - store and close: both `social.profile_images` rows and the job's status in one transaction,
   under the blob store's shared lock (`gc::store_for_row`);
 - a failure: one update of the run's jobs, which gives them back or counts the attempt and
-  sets the retry time.
+  sets the retry time;
+- a stop: a worker that is asked to stop gives its runs 20 s to finish, ends the others and
+  gives their jobs back by the same update, one per run, by primary key and claim token:
+  `queued`, the claim not counted, due at once. A restart or a deploy therefore waits for no
+  lease and uses up none of a job's attempts. Only a worker that is killed, or one whose
+  give-back failed, leaves its jobs `rendering` until their leases end.
 
 `serve` reads a waiting reader's job by primary key four times a second until its 25 s budget
 ends.

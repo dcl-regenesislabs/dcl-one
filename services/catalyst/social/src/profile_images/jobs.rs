@@ -254,7 +254,8 @@ pub async fn fail(
 /// Gives these jobs of `claim` back without counting the claim, due after
 /// `delay`: the run failed, not necessarily their avatars. `alone` makes each
 /// run alone next time (a shared run wrote nothing for it); a renderer that
-/// could not start leaves them as they were.
+/// could not start and a worker that stops leave them as they were. Answers
+/// how many jobs went back: one the claim no longer holds is left alone.
 pub async fn put_back(
     pool: &PgPool,
     entities: &[String],
@@ -263,8 +264,8 @@ pub async fn put_back(
     delay: Duration,
     error: &str,
     now: NaiveDateTime,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+) -> Result<u64, sqlx::Error> {
+    let back = sqlx::query(
         "UPDATE social.profile_image_jobs \
          SET status = 'queued', alone = alone OR $3, attempts = GREATEST(attempts - 1, 0), \
              next_attempt_at = $4 + make_interval(secs => $5), last_error = $6, updated_at = $4 \
@@ -278,7 +279,7 @@ pub async fn put_back(
     .bind(error)
     .execute(pool)
     .await?;
-    Ok(())
+    Ok(back.rows_affected())
 }
 
 /// The job's status, for the reader that queued it.

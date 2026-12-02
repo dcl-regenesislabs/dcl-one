@@ -483,9 +483,9 @@ async fn resume_transfer(
         // Not re-armed: either the row names another transfer, or another
         // caller holds the claim (a fresh `pending`, a concurrent re-arm, or
         // a `pending` kept from before write-ahead claims, never taken over).
-        status @ ("error" | "pending") => {
-            let same: Option<bool> = sqlx::query_scalar(
-                "SELECT registrar = $2 AND token_id = $3 AND to_address = $4 \
+        "error" | "pending" => {
+            let row: Option<(bool, bool, String)> = sqlx::query_as(
+                "SELECT registrar = $2 AND token_id = $3 AND to_address = $4, write_ahead, status \
                  FROM shop.name_transfers WHERE idempotency_key = $1",
             )
             .bind(key)
@@ -494,15 +494,24 @@ async fn resume_transfer(
             .bind(&target.to_address)
             .fetch_optional(&state.pool)
             .await?;
-            if same == Some(false) {
-                return Err(ApiError::Conflict(format!(
+            Err(ApiError::Conflict(match row {
+                Some((false, _, _)) => format!(
                     "name transfer {key:?} was claimed for another registrar, token or \
                      recipient; use a new key for this transfer"
-                )));
-            }
-            Err(ApiError::Conflict(format!(
-                "name transfer {key:?} is in flight (status {status:?}); retry once it settles"
-            )))
+                ),
+                Some((true, false, status)) if status == "pending" => format!(
+                    "name transfer {key:?} is pending from before claims recorded their \
+                     transaction first; it may have been sent and needs manual reconciliation \
+                     (see DATABASE.md, \"Recorded escrow actions and NAME transfers\")"
+                ),
+                Some((true, _, status)) if status == "error" => format!(
+                    "name transfer {key:?} was re-armed by another request; retry once it settles"
+                ),
+                Some((_, _, status)) => format!(
+                    "name transfer {key:?} is in flight (status {status:?}); retry once it settles"
+                ),
+                None => format!("name transfer {key:?} is in flight; retry once it settles"),
+            }))
         }
         other => Err(ApiError::Conflict(format!(
             "name transfer {key:?} has unexpected status {other:?}; reconcile manually"

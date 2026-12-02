@@ -162,12 +162,15 @@ pub async fn reconcile_escrow_actions_once(
     signer: &DirectSigner,
     pass_clock: NaiveDateTime,
 ) -> Result<u64, sqlx::Error> {
-    let failed = fail_stale_keyless_escrow_actions(
-        &state.pool,
-        crate::types::chain_id_column(signer.chain_id())?,
-        pass_clock,
-    )
-    .await?;
+    let chain = crate::types::chain_id_column(signer.chain_id())?;
+    // A failure here only delays the sweep to the next pass; the receipt
+    // reconciliation below still runs.
+    let failed = fail_stale_keyless_escrow_actions(&state.pool, chain, pass_clock)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "reconcile: stale keyless escrow sweep failed; will retry next tick");
+            0
+        });
     Ok(failed + reconcile_recorded_once(state, signer, Ledger::EscrowActions, pass_clock).await?)
 }
 

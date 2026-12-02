@@ -78,7 +78,7 @@ pub async fn reclaim(
         ActionTarget {
             escrow,
             collection_hex: &collection_hex(collection),
-            token_id_text: &body.token_id,
+            token_id_text: &token_id.to_string(),
             buyer_hex: None,
         },
         idem.as_deref(),
@@ -114,7 +114,7 @@ pub async fn release(
         ActionTarget {
             escrow,
             collection_hex: &collection_hex(collection),
-            token_id_text: &body.token_id,
+            token_id_text: &token_id.to_string(),
             buyer_hex: Some(&format!("{buyer:#x}")),
         },
         idem.as_deref(),
@@ -214,17 +214,8 @@ async fn broadcast_action(
                         return Ok(tx_hash);
                     }
 
-                    status @ ("error" | "pending") => {
-                        if !same_escrow_action(&state.pool, &request).await? {
-                            return Err(ApiError::Conflict(format!(
-                                "idempotencyKey {key:?} was claimed for another escrow action or item; use a new key for this {}",
-                                action.as_str()
-                            )));
-                        }
-                        return Err(ApiError::Conflict(format!(
-                            "an escrow {} for idempotencyKey {key:?} is in flight (status {status:?}); not re-broadcasting \u{2014} retry after it settles",
-                            action.as_str()
-                        )));
+                    "error" | "pending" => {
+                        return Err(refuse_unrearmed(&state.pool, &request).await?);
                     }
 
                     status => {
@@ -278,25 +269,57 @@ async fn broadcast_action(
     Ok(tx_hash)
 }
 
-/// Whether the row `claim.key` names is for the same action, collection,
-/// token, buyer and escrow as `claim` (the fields the claim's re-arm
-/// matches). A missing row counts as the same: its claim is in flight.
-async fn same_escrow_action(
+/// The 409 for a keyed claim whose `error` or `pending` row was not re-armed,
+/// read from the row as it stands: claimed for another action or item,
+/// claimed under another escrow address (the configured one changed), a
+/// `pending` row kept from before write-ahead claims (it may have been sent,
+/// so only an operator settles it), re-armed by another request, or a claim
+/// still in flight.
+async fn refuse_unrearmed(
     pool: &sqlx::PgPool,
     claim: &EscrowActionClaim<'_>,
-) -> Result<bool, ApiError> {
-    let same: Option<bool> = sqlx::query_scalar(
+) -> Result<ApiError, ApiError> {
+    let key = claim.key;
+    let action = claim.action;
+    let row: Option<(bool, Option<String>, bool, String)> = sqlx::query_as(
         "SELECT action = $2 AND collection IS NOT DISTINCT FROM $3 AND token_id IS NOT DISTINCT FROM $4 \
-           AND buyer IS NOT DISTINCT FROM $5 AND escrow_address IS NOT DISTINCT FROM $6 \
+                AND buyer IS NOT DISTINCT FROM $5, \
+                escrow_address, write_ahead, status \
          FROM shop.escrow_actions WHERE idempotency_key = $1",
     )
-    .bind(claim.key)
-    .bind(claim.action)
+    .bind(key)
+    .bind(action)
     .bind(claim.collection)
     .bind(claim.token_id)
     .bind(claim.buyer)
-    .bind(claim.escrow_address)
     .fetch_optional(pool)
     .await?;
-    Ok(same != Some(false))
+    let Some((same_item, escrow_address, write_ahead, status)) = row else {
+        return Ok(ApiError::Conflict(format!(
+            "an escrow {action} for idempotencyKey {key:?} is in flight; not re-broadcasting \u{2014} retry after it settles"
+        )));
+    };
+    Ok(ApiError::Conflict(if !same_item {
+        format!(
+            "idempotencyKey {key:?} was claimed for another escrow action or item; use a new key for this {action}"
+        )
+    } else if escrow_address.as_deref() != Some(claim.escrow_address) {
+        format!(
+            "idempotencyKey {key:?} was claimed under escrow address {}, not the configured {} (the escrow address changed); nothing was sent \u{2014} reconcile the old row manually and use a new key",
+            escrow_address.as_deref().unwrap_or("(none)"),
+            claim.escrow_address
+        )
+    } else if status == "pending" && !write_ahead {
+        format!(
+            "an escrow {action} for idempotencyKey {key:?} is pending from before claims recorded their transaction first; it may have been sent and needs manual reconciliation (see DATABASE.md, \"Recorded escrow actions and NAME transfers\")"
+        )
+    } else if status == "error" {
+        format!(
+            "an escrow {action} for idempotencyKey {key:?} was re-armed by another request; not re-broadcasting \u{2014} retry after it settles"
+        )
+    } else {
+        format!(
+            "an escrow {action} for idempotencyKey {key:?} is in flight (status {status:?}); not re-broadcasting \u{2014} retry after it settles"
+        )
+    }))
 }

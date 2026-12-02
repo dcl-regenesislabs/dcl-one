@@ -46,6 +46,28 @@ async fn age_claim(pool: &PgPool, table: &str, key: &str) {
     .unwrap();
 }
 
+/// The NAME registrar of the state's names chain, as a claim stores it.
+fn registrar_of(state: &SharedState) -> String {
+    let contracts =
+        super::super::contracts_addrs::NameContracts::for_chain(state.settings.names_chain_id)
+            .unwrap();
+    format!("{:#x}", contracts.registrar)
+}
+
+/// Whether the row under `key` is `pending`, with no `tx_hash` and
+/// `updated_at` equal to `at`.
+async fn pending_at(pool: &PgPool, table: &str, key: &str, at: chrono::NaiveDateTime) -> bool {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT status = 'pending' AND tx_hash IS NULL AND updated_at = $2 \
+         FROM shop.{table} WHERE idempotency_key = $1"
+    )))
+    .bind(key)
+    .bind(at)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
 fn noop_call() -> crate::checkout::calls::BrokerCall {
     crate::checkout::calls::BrokerCall {
         to: ESCROW.parse().unwrap(),
@@ -230,7 +252,8 @@ async fn concurrent_takeovers_of_a_stale_claim_send_once() {
 }
 
 /// A `pending` row kept from before write-ahead claims may have been sent
-/// before its record, so it is never taken over, however old.
+/// before its record, so it is never taken over, however old, and the 409
+/// says it needs manual reconciliation.
 #[tokio::test]
 async fn a_pending_row_without_write_ahead_is_never_taken_over() {
     let Some(db) = crate::test_db::OwnDatabase::create("escrow_takeover_legacy").await else {
@@ -251,9 +274,15 @@ async fn a_pending_row_without_write_ahead_is_never_taken_over() {
     .execute(&db.pool)
     .await
     .unwrap();
-    let (status, reply) = keyed_post(&router(state), RELEASE, &key, &release_body()).await;
+    let app = router(state.clone());
+    let (status, reply) = keyed_post(&app, RELEASE, &key, &release_body()).await;
     assert_eq!(status, 409, "{reply}");
+    assert!(
+        reply.to_string().contains("manual reconciliation"),
+        "{reply}"
+    );
 
+    let registrar = registrar_of(&state);
     let transfer = format!("transfer-{}", Uuid::new_v4());
     sqlx::query(
         "INSERT INTO shop.name_transfers (idempotency_key, registrar, token_id, from_address, \
@@ -261,26 +290,18 @@ async fn a_pending_row_without_write_ahead_is_never_taken_over() {
          timezone('UTC', now()) - interval '1 day'",
     )
     .bind(&transfer)
-    .bind(ESCROW)
+    .bind(&registrar)
     .bind(BUYER)
     .execute(&db.pool)
     .await
     .unwrap();
-    let claim = claim_name_transfer(
-        &db.pool,
-        &NameTransferClaim {
-            key: &transfer,
-            registrar: ESCROW,
-            token_id: "7",
-            from_address: BUYER,
-            to_address: BUYER,
-            chain_id: 1,
-        },
-        now(),
-    )
-    .await
-    .unwrap();
-    assert!(!claim.claimed && !claim.rearmed, "{claim:?}");
+    let body = json!({ "tokenId": "7", "toAddress": BUYER });
+    let (status, reply) = keyed_post(&app, TRANSFER, &transfer, &body).await;
+    assert_eq!(status, 409, "{reply}");
+    assert!(
+        reply.to_string().contains("manual reconciliation"),
+        "{reply}"
+    );
 
     assert!(chain.accepted_hashes().is_empty(), "nothing was sent");
     for (table, key) in [("escrow_actions", &key), ("name_transfers", &transfer)] {
@@ -400,5 +421,183 @@ async fn a_stale_keyless_escrow_action_is_marked_error_by_the_reconciler() {
         assert_eq!(status, want, "row {id}");
     }
     assert!(chain.accepted_hashes().is_empty());
+    db.drop().await;
+}
+
+/// The fence the takeover relies on is the claim time alone: a claim re-armed
+/// at T1 and not yet recorded is still `pending` with no `tx_hash`, so only
+/// `updated_at = claimed_at` stops the abandoned caller. Its send records and
+/// sends nothing and leaves the row as T1's claimant holds it; T1's own send
+/// then goes out once. The same holds for a NAME transfer, and for a keyless
+/// escrow action the reconciler marked `error`.
+#[tokio::test]
+async fn the_claim_time_alone_fences_the_abandoned_caller() {
+    let Some(db) = crate::test_db::OwnDatabase::create("takeover_fence").await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    let state = scripted_escrow_state(&db.pool, chain.clone()).await;
+    let polygon = state.transaction.direct_signer().unwrap();
+
+    let key = format!("release:{}", Uuid::new_v4());
+    let abandoned_at = now() - chrono::Duration::minutes(5);
+    assert!(claim_release(&db.pool, &key, abandoned_at).await.claimed);
+    let t1 = now();
+    assert!(claim_release(&db.pool, &key, t1).await.rearmed);
+    let id = recorded::id_of(&db.pool, Ledger::EscrowActions, &key)
+        .await
+        .unwrap();
+    let late = recorded::send_recorded(
+        &db.pool,
+        polygon,
+        Ledger::EscrowActions,
+        id,
+        abandoned_at,
+        noop_call(),
+    )
+    .await;
+    assert!(matches!(late, Err(ApiError::Conflict(_))), "{late:?}");
+    assert!(chain.accepted_hashes().is_empty(), "nothing was sent");
+    assert!(
+        pending_at(&db.pool, "escrow_actions", &key, t1).await,
+        "T1's claim is untouched"
+    );
+    let sent = recorded::send_recorded(
+        &db.pool,
+        polygon,
+        Ledger::EscrowActions,
+        id,
+        t1,
+        noop_call(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(chain.accepted_hashes(), vec![sent]);
+
+    let eth = state.eth_signer.as_ref().unwrap();
+    let transfer = format!("transfer-{}", Uuid::new_v4());
+    let registrar = registrar_of(&state);
+    let claim = |at| {
+        let pool = db.pool.clone();
+        let transfer = transfer.clone();
+        let registrar = registrar.clone();
+        async move {
+            claim_name_transfer(
+                &pool,
+                &NameTransferClaim {
+                    key: &transfer,
+                    registrar: &registrar,
+                    token_id: "7",
+                    from_address: BUYER,
+                    to_address: BUYER,
+                    chain_id: 1,
+                },
+                at,
+            )
+            .await
+            .unwrap()
+        }
+    };
+    assert!(claim(abandoned_at).await.claimed);
+    let t1 = now();
+    assert!(claim(t1).await.rearmed);
+    let id = recorded::id_of(&db.pool, Ledger::NameTransfers, &transfer)
+        .await
+        .unwrap();
+    let late = recorded::send_recorded(
+        &db.pool,
+        eth,
+        Ledger::NameTransfers,
+        id,
+        abandoned_at,
+        noop_call(),
+    )
+    .await;
+    assert!(matches!(late, Err(ApiError::Conflict(_))), "{late:?}");
+    assert_eq!(chain.accepted_hashes().len(), 1, "nothing more was sent");
+    assert!(pending_at(&db.pool, "name_transfers", &transfer, t1).await);
+    recorded::send_recorded(&db.pool, eth, Ledger::NameTransfers, id, t1, noop_call())
+        .await
+        .unwrap();
+    assert_eq!(
+        chain.accepted_hashes().len(),
+        2,
+        "T1's transfer went out once"
+    );
+
+    let keyless: i64 = sqlx::query_scalar(
+        "INSERT INTO shop.escrow_actions (action, chain_id, status, write_ahead, created_at, \
+         updated_at) VALUES ('reclaim', 137, 'pending', true, $1, $1) RETURNING id",
+    )
+    .bind(abandoned_at)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        crate::checkout::reconcile::reconcile_escrow_actions_once(&state, polygon, now())
+            .await
+            .unwrap(),
+        1
+    );
+    let late = recorded::send_recorded(
+        &db.pool,
+        polygon,
+        Ledger::EscrowActions,
+        keyless,
+        abandoned_at,
+        noop_call(),
+    )
+    .await;
+    assert!(matches!(late, Err(ApiError::Conflict(_))), "{late:?}");
+    assert_eq!(chain.accepted_hashes().len(), 2, "nothing more was sent");
+    let (status, hash): (String, Option<String>) =
+        sqlx::query_as("SELECT status, tx_hash FROM shop.escrow_actions WHERE id = $1")
+            .bind(keyless)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!((status.as_str(), hash), ("error", None));
+    db.drop().await;
+}
+
+/// The escrow claim stores the token id in canonical decimal, so a retry
+/// spelling it with leading zeros names the same row; a row claimed under
+/// another escrow address is refused with a message naming the change, and
+/// nothing is sent.
+#[tokio::test]
+async fn escrow_claims_compare_the_normalized_token_and_name_an_escrow_change() {
+    let Some(db) = crate::test_db::OwnDatabase::create("escrow_rearm_token").await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    let state = scripted_escrow_state(&db.pool, chain.clone()).await;
+    let app = router(state.clone());
+
+    let key = format!("release:{}", Uuid::new_v4());
+    assert!(claim_release(&db.pool, &key, now()).await.claimed);
+    age_claim(&db.pool, "escrow_actions", &key).await;
+    let padded = json!({ "collection": CLAIM_COLLECTION, "tokenId": "007", "buyer": BUYER });
+    let (status, reply) = keyed_post(&app, RELEASE, &key, &padded).await;
+    assert_eq!(status, 200, "007 names token 7: {reply}");
+    assert_eq!(chain.accepted_hashes().len(), 1);
+
+    let moved = format!("release:{}", Uuid::new_v4());
+    assert!(claim_release(&db.pool, &moved, now()).await.claimed);
+    sqlx::query(
+        "UPDATE shop.escrow_actions SET status = 'error', escrow_address = $2 \
+         WHERE idempotency_key = $1",
+    )
+    .bind(&moved)
+    .bind(BUYER)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let (status, reply) = keyed_post(&app, RELEASE, &moved, &release_body()).await;
+    assert_eq!(status, 409, "{reply}");
+    assert!(
+        reply.to_string().contains("escrow address changed"),
+        "{reply}"
+    );
+    assert_eq!(chain.accepted_hashes().len(), 1, "nothing more was sent");
     db.drop().await;
 }

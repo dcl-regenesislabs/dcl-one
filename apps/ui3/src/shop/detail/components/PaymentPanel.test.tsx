@@ -11,7 +11,7 @@ import { nameRegistration, parcelResale, SIGNED_OUT, storeMint, wearableResale, 
 import { ruleFor } from "@shop/payment/rule";
 import { withCreditsOutage } from "../fixtures";
 import type { OffersStatus } from "@shop/checkout/offer-source";
-import type { GuidanceRevalidation } from "../../wallet/ManaGuidance";
+import type { GuidanceRevalidation } from "../../../../../sites/src/features/shop/wallet/ManaGuidance";
 import { primeRemoteFlags } from "../../discovery/lib/remoteFlags";
 import PaymentPanel, { type ListingPrice, type WalletView } from "./PaymentPanel";
 

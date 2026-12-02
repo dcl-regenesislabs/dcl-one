@@ -22,7 +22,7 @@ import {
 import { MetaTransactionError, sendMetaTransaction } from "./metaTx";
 import { readContract } from "./rpc";
 import { chainSalt, declined, READ_TIMEOUT_MS, sendCall, signTypedData, waitForReceipt, walletAccount, type WaitOptions } from "./tx";
-import { shopClient } from "../../api/host";
+import { shopClient } from "../../../../../bevy-explorer/src/play/shop/api/host";
 
 export const TRADE_ASSET = { ERC20: 1, USD_PEGGED_MANA: 2, ERC721: 3, COLLECTION_ITEM: 4 } as const;
 export type TradeAssetType = (typeof TRADE_ASSET)[keyof typeof TRADE_ASSET];

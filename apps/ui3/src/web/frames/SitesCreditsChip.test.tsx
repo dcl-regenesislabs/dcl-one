@@ -2,8 +2,8 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 
-import { createShopClient } from "../../shop/api";
-import { ShopServicesProvider } from "../../shop/checkout/services";
+import { createShopClient } from "../../../../bevy-explorer/src/play/shop/api";
+import { ShopServicesProvider } from "@dcl/one-ui/apps/shop/checkout/services";
 import { catalogTransport } from "../../shop/discovery/fixtures";
 import SitesCreditsChip from "./SitesCreditsChip";
 

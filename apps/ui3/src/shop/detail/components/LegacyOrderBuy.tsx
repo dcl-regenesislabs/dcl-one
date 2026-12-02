@@ -22,7 +22,7 @@ import { executeLegacyOrder, type OrderPhase } from "../../market/purchase/execu
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { landCategoryOf } from "@shop/land/contracts";
 import { readEstateFingerprint } from "@shop/land/estate";
-import { rpcReader, type ChainReader } from "../../land/evm";
+import { rpcReader, type ChainReader } from "@dcl/one-ui/apps/shop/land/evm";
 import type { LegacyOrderRef } from "@shop/detail/api";
 import ConfirmingNotice from "./ConfirmingNotice";
 import "./legacyorderbuy.css";

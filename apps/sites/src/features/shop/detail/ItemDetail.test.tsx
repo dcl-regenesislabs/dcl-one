@@ -10,7 +10,7 @@ import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { COLLECTION, CREATOR, ITEM_ID, ITEM_META, L1_MINT, PRIMARY_WEARABLE, RESALE_WEARABLE, tokenNft, RESELLER, ShopHarness, TOKEN_ID, catalogClient, catalogTransport, defaultAnswers, fixtureHost, type CatalogAnswers, type CatalogScenario, type SessionKind } from "@ui/shop/discovery/fixtures";
 import type { TransportRequest } from "@shop/api/signer";
 import { encodeTokenId, itemIdFromTokenId } from "@shop/detail/lib/token-id";
-import { createShopClient, type ShopClient } from "@ui/shop/api";
+import { createShopClient, type ShopClient } from "@play/shop/api";
 import { BOOK } from "@shop/payment/fixtures";
 import { fixtureOfferSource, type OfferScenario } from "@ui/shop/detail/fixtures";
 import { ItemDetailRoute } from "./ItemDetail";
@@ -24,7 +24,7 @@ import type { EvmAddress } from "@shop/model/address";
 import { CHAIN } from "@shop/model/chain";
 import { requireContracts } from "@/data/lib/shop/checkout/chain/contracts";
 import { setShopChainReader } from "@/data/lib/shop/checkout/chain/rpc";
-import { createFakeChain } from "@ui/shop/checkout/fakes";
+import { createFakeChain } from "@dcl/one-ui/apps/shop/checkout/fakes";
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("[]", { status: 200, headers: { "content-type": "application/json" } })));

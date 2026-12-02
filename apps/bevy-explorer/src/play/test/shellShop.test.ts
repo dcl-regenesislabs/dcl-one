@@ -5,8 +5,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Eip1193Provider } from '@ui/data/auth/wallet'
 import type { CartGroup } from '@shop/cart/partition'
-import { createFakeShop, createFakeWallet, creatorTrade, type FakeWallet } from '@ui/shop/checkout/fakes'
-import type { CheckoutDeps, GroupResult } from '@ui/shop/checkout/purchase/executor'
+import { createFakeShop, createFakeWallet, creatorTrade, type FakeWallet } from '@dcl/one-ui/apps/shop/checkout/fakes'
+import type { CheckoutDeps, GroupResult } from '@dcl/one-ui/apps/shop/checkout/purchase/executor'
 import type { CatalogItem } from '@shop/discovery/lib/catalogItem'
 import type { UsdCents } from '@shop/model/money'
 import type { GroupProgress } from '@shop/model/purchase'
@@ -17,8 +17,8 @@ import { claimLock, createShellShop, creditRecordOutcome, type ShellPurchaseHand
 import { NAME_SIMULATION_MS } from '../shell/shop/namePurchase'
 import { createLedger, type OperationRecord } from '../shell/shop/ledger'
 import type { PurchaseIntent } from '../shell/shop/walletGuard'
-import { encodeUseCredits, idToSalt, type UseCreditsArgs } from '@ui/shop/checkout/purchase/encoding'
-import type { BuiltUseCredits } from '@ui/shop/checkout/purchase/credits'
+import { encodeUseCredits, idToSalt, type UseCreditsArgs } from '@dcl/one-ui/apps/shop/checkout/purchase/encoding'
+import type { BuiltUseCredits } from '@dcl/one-ui/apps/shop/checkout/purchase/credits'
 import { keccak256, type Hex } from 'viem'
 
 const BUYER = BOOK.buyer.toLowerCase()

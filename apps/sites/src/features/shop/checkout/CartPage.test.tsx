@@ -10,14 +10,14 @@ import { rarityCardPalette } from "@shop/discovery/lib/rarity";
 import { creatorOrder, storeMint, wearableResale, parcelResale, BOOK } from "@shop/payment/fixtures";
 import { marketplaceOn } from "../market/testing-flags";
 import CartPage from "./CartPage";
-import { batchAuthorization, creatorTrade } from "@ui/shop/checkout/fakes";
-import { createDemo, DemoShell, type DemoLine, type DemoScenario } from "@ui/shop/checkout/demo";
+import { batchAuthorization, creatorTrade } from "@dcl/one-ui/apps/shop/checkout/fakes";
+import { createDemo, DemoShell, type DemoLine, type DemoScenario } from "@/features/shop/checkout/demo";
 import { cartPicturesScript } from "@web-core/cartPictures";
 import { CART_PICTURES, PRIORITY_LINE_COUNT } from "@shop/cart/pictureConfig";
-import { preloaded, preloads, SIGNED_OUT } from "@ui/shop/cart/pictures.test-helper";
-import { resetIapModeCache } from "@ui/shop/credits/iap";
+import { preloaded, preloads, SIGNED_OUT } from "@/features/shop/cart/pictures.test-helper";
+import { resetIapModeCache } from "@/features/shop/credits/iap";
 import { takeTopUpReturn } from "../credits/returns";
-import { RESUME_CART_KEY } from "@ui/shop/checkout/purchase/cart";
+import { RESUME_CART_KEY } from "@dcl/one-ui/apps/shop/checkout/purchase/cart";
 
 function renderCart(s: DemoScenario, tweak?: (demo: ReturnType<typeof createDemo>) => void) {
   const demo = createDemo(s);

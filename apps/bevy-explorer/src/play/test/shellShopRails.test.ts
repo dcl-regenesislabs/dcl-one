@@ -3,7 +3,7 @@
 // the checkout's fakes; a credit is issued for a dedicated CreditsManager, as the server requires.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Hex } from 'viem'
-import { batchAuthorization, createFakeChain, createFakeRelay, createFakeShop, createFakeWallet } from '@ui/shop/checkout/fakes'
+import { batchAuthorization, createFakeChain, createFakeRelay, createFakeShop, createFakeWallet } from '@dcl/one-ui/apps/shop/checkout/fakes'
 import type { CatalogItem } from '@shop/discovery/lib/catalogItem'
 import type { UsdCents } from '@shop/model/money'
 import { BOOK, ITEM, storeMint } from '@shop/payment/fixtures'

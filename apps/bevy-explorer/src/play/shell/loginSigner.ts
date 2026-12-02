@@ -2,7 +2,7 @@
 // in-world Shop's purchases (./shop/purchase) and Donate's tip forward (./donate/donation). A small module of its
 // own, so Donate reaches it without loading the Shop's purchase code.
 import type { AuthIdentity as SignerIdentity } from '@web-core/auth/identity'
-import { identitySigner } from '@ui/shop/api/host'
+import { identitySigner } from '../shop/api/host'
 import type { ShopSigner } from '@shop/api/signer'
 import { loginExpired, rootAddress, type StoredLogin } from '@explorer-core/features/auth/sso'
 

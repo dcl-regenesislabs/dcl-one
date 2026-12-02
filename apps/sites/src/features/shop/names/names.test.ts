@@ -2,7 +2,7 @@
 import "../test-setup";
 import { describe, expect, it, vi } from "vitest";
 
-import { erc20Abi, rpcReader } from "@ui/shop/land/evm";
+import { erc20Abi, rpcReader } from "@dcl/one-ui/apps/shop/land/evm";
 import { fakeWallet, pollCountedWait, stubClient } from "../land/testkit";
 import { CHAIN } from "@shop/model/chain";
 import { manaUsdRate, usdCents } from "@shop/model/money";

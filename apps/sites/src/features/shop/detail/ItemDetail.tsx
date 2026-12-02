@@ -72,7 +72,7 @@ import { itemUrn } from "@shop/detail/lib/urn";
 import { fetchVrmExportBlocked } from "@ui/shop/detail/lib/wearable-rules";
 import { offerQueryKey, offersRevalidation, useOffers, type OfferQuery } from "./offers";
 import { EnsureQueryClient, useShopServices } from "../checkout/services";
-import { useManaBalance } from "@ui/shop/credits/hooks";
+import { useManaBalance } from "@/features/shop/credits/hooks";
 import { useBuysInPlace, usePurchaseLauncher } from "./purchase";
 import { takeBuyNowReturn, type BuyNowReturn } from "../credits/returns";
 import { listingTypeFor } from "@shop/market/access-rule";

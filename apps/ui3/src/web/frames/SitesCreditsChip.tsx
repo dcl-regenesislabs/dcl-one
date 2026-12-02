@@ -3,8 +3,8 @@
 import { NavCreditsBalance } from "@dcl/one-ui";
 import { Link } from "react-router";
 
-import { EnsureQueryClient } from "../../shop/checkout/services";
-import { useBalance } from "../../shop/credits/hooks";
+import { EnsureQueryClient } from "@dcl/one-ui/apps/shop/checkout/services";
+import { useBalance } from "../../../../sites/src/features/shop/credits/hooks";
 import { formatCreditsBalance } from "@shop/credits/balance-query";
 import { SHOP_BASE } from "@shop/route-aliases";
 

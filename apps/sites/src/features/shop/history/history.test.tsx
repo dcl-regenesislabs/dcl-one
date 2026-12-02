@@ -3,7 +3,7 @@ import "../test-setup";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { createDemo, DemoShell, type DemoScenario } from "@ui/shop/checkout/demo";
+import { createDemo, DemoShell, type DemoScenario } from "@/features/shop/checkout/demo";
 import { BOOK } from "@shop/payment/fixtures";
 import ActivityPage from "./ActivityPage";
 import BuyStatusPage from "./BuyStatusPage";

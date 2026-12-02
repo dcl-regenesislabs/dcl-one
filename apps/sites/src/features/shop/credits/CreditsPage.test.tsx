@@ -4,13 +4,13 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createDemo, DemoShell, type DemoScenario } from "@ui/shop/checkout/demo";
-import type { FakeHandlers } from "@ui/shop/checkout/fakes";
+import { createDemo, DemoShell, type DemoScenario } from "@/features/shop/checkout/demo";
+import type { FakeHandlers } from "@dcl/one-ui/apps/shop/checkout/fakes";
 import { BOOK } from "@shop/payment/fixtures";
 import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";
 import CreditsPage from "./CreditsPage";
-import { ORDER_NOT_FOUND } from "@ui/shop/credits/payments-stripe";
-import { RESUME_CART_KEY } from "@ui/shop/checkout/purchase/cart";
+import { ORDER_NOT_FOUND } from "@dcl/one-ui/apps/shop/credits/payments-stripe";
+import { RESUME_CART_KEY } from "@dcl/one-ui/apps/shop/checkout/purchase/cart";
 import { bindBuyNowTopUp, bindTopUpReturn, stashBuyNowTopUp, stashTopUpReturn, takeTopUpReturn } from "./returns";
 
 afterEach(() => sessionStorage.clear());

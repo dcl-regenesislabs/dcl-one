@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Hex } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { erc20Abi } from "@ui/shop/land/evm";
+import { erc20Abi } from "@dcl/one-ui/apps/shop/land/evm";
 import { estateRegistryAbi } from "@shop/land/estate";
 import { estateResult, nameResult, NET, OWNER, parcelResult, rentalListing, sampleTiles, saleOrder, TENANT } from "./fixtures";
 import LandsPage from "./LandsPage";
@@ -18,7 +18,7 @@ import { rentalsAbi } from "./rentals";
 import { fakeWallet, stubClient, type Answer } from "./testkit";
 import { ShopHarness, type SessionKind } from "./testkit-react";
 import { MapNotReadyError } from "./tiles";
-import { erc721Abi } from "@ui/shop/land/evm";
+import { erc721Abi } from "@dcl/one-ui/apps/shop/land/evm";
 
 const MANA = 10n ** 18n;
 const timing = { poll: { retries: 2, delayMs: 0 }, wait: { pollMs: 0, timeoutMs: 50 } };

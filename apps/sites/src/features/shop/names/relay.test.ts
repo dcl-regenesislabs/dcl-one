@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { requireContracts } from "@/data/lib/shop/checkout/chain/contracts";
 import { OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
-import { createFakeChain, createFakeRelay, createFakeWallet } from "@ui/shop/checkout/fakes";
+import { createFakeChain, createFakeRelay, createFakeWallet } from "@dcl/one-ui/apps/shop/checkout/fakes";
 import { CHAIN } from "@shop/model/chain";
 import { relayedUseCreditsSubmitter, type NameUseCreditsArgs } from "./names";
 

@@ -3,7 +3,7 @@
 // it (VITE_SHOP_CREDITS_MANAGER on the chain VITE_SHOP_CHAIN_ID names), else the chain's registry one; none
 // on a chain without a manager.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { chainContracts, requireContracts } from '@ui/shop/checkout/chain/contracts'
+import { chainContracts, requireContracts } from '@dcl/one-ui/apps/shop/checkout/chain/contracts'
 import { trustedCreditsManager } from '../shell/shop/config'
 
 const DEDICATED = '0x' + 'De'.repeat(20)

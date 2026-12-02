@@ -10,7 +10,7 @@ import { useState, type RefObject } from "react";
 import { Button, Modal } from "@dcl/one-ui";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ShopClient } from "@shop/api/shop";
-import { txHref } from "@ui/shop/land/evm";
+import { txHref } from "@dcl/one-ui/apps/shop/land/evm";
 import { type RentalListing } from "@shop/land/rentalTerms";
 import { claimAsset, removeRental, type RentalTxStage } from "./rentals";
 import { txOutcome, type TxOutcome } from "./txText";

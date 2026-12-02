@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { encodeAbiParameters, encodeEventTopics, keccak256, parseAbiItem, type Hex } from 'viem'
 import { boundedReader, createManaEvidence, decodeExecution, manaIncluded, resolveMana, type ManaEvidence, type ManaExecution } from '../shell/shop/manaEvidence'
-import { createRpcReader } from '@ui/shop/checkout/chain/rpc'
+import { createRpcReader } from '@dcl/one-ui/apps/shop/checkout/chain/rpc'
 import type { ManaAttemptRecord } from '../shell/shop/manaPurchase'
 
 const STORE = '0x214ffc0f0103735728dc66b61a22e4f163e275ae'

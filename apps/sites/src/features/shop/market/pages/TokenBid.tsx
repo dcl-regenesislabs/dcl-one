@@ -15,7 +15,7 @@ import type { CatalogItem } from "@catalyst-api/market/CatalogItem";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import type { WalletGuidance } from "@shop/model/settlement";
 import { shopPath } from "@shop/route-pages";
-import ManaGuidance from "@ui/shop/wallet/ManaGuidance";
+import ManaGuidance from "@/features/shop/wallet/ManaGuidance";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { fetchBidsByAsset } from "@shop/market/lib/api";
 import { parseManaInput, readManaBalance } from "@ui/shop/market/lib/mana";

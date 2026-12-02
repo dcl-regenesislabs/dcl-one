@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { setSplitPaymentForTests } from "@shop/payment/present";
 
 import { LAND_NETWORKS } from "@shop/land/contracts";
-import { erc20Abi } from "@ui/shop/land/evm";
+import { erc20Abi } from "@dcl/one-ui/apps/shop/land/evm";
 import { NET, nameResult } from "../land/fixtures";
 import { fakeWallet, stubClient, type Answer } from "../land/testkit";
 import { ShopHarness, type SessionKind } from "../land/testkit-react";

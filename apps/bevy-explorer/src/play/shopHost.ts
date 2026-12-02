@@ -4,15 +4,15 @@
 
 import type { ShopHostContract } from '@dcl/one-ui/apps/shop/hostContract'
 import type { ShopWalletKind } from '@dcl/one-ui/apps/shop/shopProtocol'
-import { shopClient as webShopClient } from '@ui/shop/api/host'
+import { shopClient as webShopClient } from './shop/api/host'
 import { ShopCreditMark } from '@dcl/one-ui'
 import { shopReads as webShopReads } from '@ui/shop/discovery/reads'
 import { hostOr as webHostOr } from '@ui/shop/discovery/flags'
 import { primeRemoteFlags as webPrimeRemoteFlags, readRemoteFlags as webReadRemoteFlags } from '@ui/shop/discovery/lib/remoteFlags'
-import { landChainId as webLandChainId } from '@ui/shop/land/chain'
-import { rpcReader as webRpcReader } from '@ui/shop/land/evm'
+import { landChainId as webLandChainId } from '@dcl/one-ui/apps/shop/land/chain'
+import { rpcReader as webRpcReader } from '@dcl/one-ui/apps/shop/land/evm'
 import { readBannedNames as webReadBannedNames } from '@ui/shop/names/reads'
-import type { WalletKind } from '@ui/shop/wallet/session'
+import type { WalletKind } from '@dcl/one-ui/apps/shop/session'
 
 /** This page's host, checked against the contract. */
 const shopHost: ShopHostContract = {

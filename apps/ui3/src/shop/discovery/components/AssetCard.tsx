@@ -11,7 +11,7 @@ import { CardLink, DetailItem } from "./CardLink";
 import { shopCartDrawer } from "@shop/cart/drawer";
 import { cartLineId } from "@shop/cart/store";
 import { shopCart, useCart, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
-import { shopClient } from "../../api/host";
+import { shopClient } from "../../../../../bevy-explorer/src/play/shop/api/host";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";
 import { fetchFavoriteStats } from "../../market/lib/favoriteStats";
 import { favoriteKey } from "@shop/market/lib/favorites";
@@ -38,7 +38,7 @@ import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import { sameOriginContentUrl } from "@web-core/catalyst/profile";
 import coin from "./assets/credits-coin.svg?url";
 import "./assetcard.css";
-import accessibility from "../../accessibility.module.css";
+import accessibility from "../../../../../sites/src/features/shop/ShopAccessibility.module.css";
 
 export type CardSource =
   "grid" | "trending" | "deals" | "new_creations" | "suggested" | "related" | "recently_viewed" | "collection" | "creator" | "search";

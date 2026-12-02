@@ -24,13 +24,13 @@
 // still the one confirmed. Anything else is refused before it reaches the wallet.
 
 import { decodeAbiParameters, decodeFunctionData, getAbiItem, toFunctionSelector, type Hex } from 'viem'
-import { idToSalt } from '@ui/shop/checkout/purchase/encoding'
+import { idToSalt } from '@dcl/one-ui/apps/shop/checkout/purchase/encoding'
 import type { Eip1193Provider } from '@ui/data/auth/wallet'
 import { COLLECTION_STORE_ABI, CREDITS_MANAGER_ABI, ERC20_ABI, MARKETPLACE_ABI } from '@shop/checkout/chain/abi'
-import { requireContracts, type ContractInfo } from '@ui/shop/checkout/chain/contracts'
-import { chainIdSalt, DOMAIN_TYPE, metaTxType } from '@ui/shop/checkout/chain/metatx'
-import { RefusedBeforeWallet } from '@ui/shop/checkout/chain/wallet'
-import { ASSET_TYPE } from '@ui/shop/checkout/purchase/encoding'
+import { requireContracts, type ContractInfo } from '@dcl/one-ui/apps/shop/checkout/chain/contracts'
+import { chainIdSalt, DOMAIN_TYPE, metaTxType } from '@dcl/one-ui/apps/shop/checkout/chain/metatx'
+import { RefusedBeforeWallet } from '@dcl/one-ui/apps/shop/checkout/chain/wallet'
+import { ASSET_TYPE } from '@dcl/one-ui/apps/shop/checkout/purchase/encoding'
 import type { ChainId } from '@shop/model/chain'
 import { AMOY_ADD_PARAMS } from '@shop/checkout/chain/wallet-network'
 import type { TrustedManager } from './config'

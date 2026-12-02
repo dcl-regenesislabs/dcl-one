@@ -12,24 +12,24 @@ import { setSplitPaymentForTests } from "@shop/payment/present";
 
 import { CREDITS_MANAGER_ABI, OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
 
-import { requireContracts } from "../../checkout/chain/contracts";
-import { batchAuthorization, type createFakeLocks, creatorTrade, relayedApproval, splitSaleTransaction, type FakeHandlers } from "../../checkout/fakes";
-import { encodeExecuteMetaTransaction } from "../../checkout/chain/metatx";
-import { encodeAuthorizationCall, exactGrantLock, getManaSpendingAuthorization, metaTxTargetFor } from "../../checkout/lib/authorizations";
+import { requireContracts } from "@dcl/one-ui/apps/shop/checkout/chain/contracts";
+import { batchAuthorization, type createFakeLocks, creatorTrade, relayedApproval, splitSaleTransaction, type FakeHandlers } from "@dcl/one-ui/apps/shop/checkout/fakes";
+import { encodeExecuteMetaTransaction } from "@dcl/one-ui/apps/shop/checkout/chain/metatx";
+import { encodeAuthorizationCall, exactGrantLock, getManaSpendingAuthorization, metaTxTargetFor } from "@dcl/one-ui/apps/shop/checkout/lib/authorizations";
 import { webLock } from "@web-core/web-lock";
 import { evmAddress } from "@shop/model/address";
 import { tokenAsset } from "@shop/model/asset";
 import { CHAIN } from "@shop/model/chain";
-import { createDemo, demoIdentity, DemoShell } from "../../checkout/demo";
+import { createDemo, demoIdentity, DemoShell } from "../../../../../sites/src/features/shop/checkout/demo";
 import { usdCents } from "@shop/model/money";
 import { presentPayment, type MixedPayment } from "@shop/payment/present";
 import { BOOK, creatorOrder, storeMint } from "@shop/payment/fixtures";
 import type { ManaWei } from "@shop/model/money";
 import type { PurchaseOffer } from "@shop/model/purchase";
-import { ASSET_TYPE } from "../../checkout/purchase/encoding";
+import { ASSET_TYPE } from "@dcl/one-ui/apps/shop/checkout/purchase/encoding";
 import { SHOP_QUERY_KEYS } from "@shop/checkout/lib/after-purchase";
-import { readSplitHold, readSplitHoldRecord, SPLIT_EXPIRY_CONFIRM_MS, SPLIT_HOLD_MS, splitHoldLine, type SplitHold } from "../../checkout/purchase/splitHold";
-import { splitEnvelope, type SplitSale } from "../../checkout/purchase/splitEvidence";
+import { readSplitHold, readSplitHoldRecord, SPLIT_EXPIRY_CONFIRM_MS, SPLIT_HOLD_MS, splitHoldLine, type SplitHold } from "@dcl/one-ui/apps/shop/checkout/purchase/splitHold";
+import { splitEnvelope, type SplitSale } from "@dcl/one-ui/apps/shop/checkout/purchase/splitEvidence";
 import CombinedBuy from "./CombinedBuy";
 
 afterEach(() => {

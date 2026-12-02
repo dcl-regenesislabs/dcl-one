@@ -46,7 +46,7 @@ use crate::storage::Storage;
 
 /// Part of every avatar hash. Raise it when the renderer's cameras, pose or
 /// lighting change, so pictures of the old look are not handed to new profiles.
-pub const RENDER_VERSION: u32 = 1;
+pub const RENDER_VERSION: u32 = 2;
 
 /// A lease outlasts its run's time limit by this much.
 const LEASE_MARGIN: Duration = Duration::from_secs(60);

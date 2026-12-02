@@ -114,6 +114,10 @@ event bus and no separate service for social events.
 - A picture drawn here does not age out: `PROFILE_IMAGES_CACHE_TTL_SECONDS` now applies to
   copies of the origin's pictures only. `PROFILE_IMAGES_CACHE_MAX_BYTES` still bounds both
   kinds, oldest first, and a picture it drops is drawn again when it is next asked for.
+  That budget is unbounded by default, so a node that runs a worker should set it.
+- A reader can reopen a failed job only an hour after it failed, and twice as long after
+  each further failure, so profiles the renderer cannot draw cannot be used to keep its
+  slots busy.
 - A request for the pictures of a replaced profile that are neither stored nor at the
   origin answers 404, where `serve` used to render them.
 - This is a second process of the `catalyst` binary, as `index` and `pulse` are, with one

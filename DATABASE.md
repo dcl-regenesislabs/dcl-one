@@ -1415,8 +1415,9 @@ Writers, all through `social.enqueue_profile_image_job`:
   `PROFILE_IMAGES_RENDER_ENABLED` is set, priority 0, and only for the profile its address has
   now (`deleter_deployment IS NULL`): anyone can name the entity id of a replaced profile, so
   one is served while its pictures are stored or the origin has them and queues nothing after
-  that. It raises a queued job's priority and reopens a closed one (a `failed` one only after
-  an hour, and for one more attempt);
+  that. It raises a queued job's priority and reopens a closed one. A `failed` one it reopens
+  for one more attempt, and only an hour after it failed, twice as long after each further
+  failure (`failures`, up to about ten days);
 - `catalyst profile-images-backfill`, priority 2: it pages `content.active_pointers` by `pointer`
   (its primary key) for `entity_type = 'profile'`, joined to `content.deployments` on
   `entity_id`. A profile that has a job keeps it, so the command can be stopped and run again.
@@ -1435,7 +1436,8 @@ The worker's statements:
 - per claim, one read of `content.deployments` by `entity_id` (`entity_type`,
   `deleter_deployment`, the first avatar of `entity_metadata`) with the keys of the entity's
   `content.content_files`, and per entity a read of its stored pictures, rows and blobs;
-- the reuse probe: `avatar_hash` over `profile_image_jobs_avatar_hash_idx` (drawn jobs only);
+- the reuse probe: `avatar_hash` over `profile_image_jobs_avatar_hash_idx` (drawn jobs only),
+  and for each match a count of its `social.profile_images` rows that are still `render` ones;
 - store and close: both `social.profile_images` rows and the job's status in one transaction,
   under the blob store's shared lock (`gc::store_for_row`);
 - a failure: one update of the run's jobs, which gives them back or counts the attempt and
@@ -1462,7 +1464,9 @@ Invariants:
   seven more days;
 - a picture drawn here does not age out: `PROFILE_IMAGES_CACHE_TTL_SECONDS` applies to copies
   of the origin's pictures (`source = 'origin'`), which the origin may have drawn again. The
-  byte budget `PROFILE_IMAGES_CACHE_MAX_BYTES` bounds both, oldest first;
+  byte budget `PROFILE_IMAGES_CACHE_MAX_BYTES` bounds both, oldest first. It is 0, unbounded, by
+  default: where a worker runs, set it, or every profile ever drawn keeps its two rows and
+  blobs (the blob collector counts `blob_cid` as a reference);
 - the pictures of a job commit with its `done` or `reused` status, never after it;
 - the workload reads `content.deployments`, `content.content_files` and
   `content.active_pointers` and writes none of them. The trigger is the one object it adds to

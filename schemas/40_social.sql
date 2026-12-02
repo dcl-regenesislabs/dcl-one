@@ -1309,7 +1309,7 @@ CREATE TABLE social.profile_images (
 -- job back when the lease ends; what ends a claim names the token, so a
 -- worker past its lease cannot touch a job another has taken since.
 -- alone: the job runs in a renderer run of its own, after a shared run wrote
--- nothing for it. avatar_hash: what the pictures were drawn from, so a
+-- nothing for it. failures: how often the job ended `failed`. avatar_hash: what the pictures were drawn from, so a
 -- profile with the same avatar takes them without a render.
 CREATE TABLE social.profile_image_jobs (
     entity_id text NOT NULL,
@@ -1318,6 +1318,7 @@ CREATE TABLE social.profile_image_jobs (
     priority smallint NOT NULL,
     status text NOT NULL DEFAULT 'queued',
     attempts integer NOT NULL DEFAULT 0,
+    failures integer NOT NULL DEFAULT 0,
     alone boolean NOT NULL DEFAULT false,
     next_attempt_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
     claim uuid,
@@ -1328,6 +1329,7 @@ CREATE TABLE social.profile_image_jobs (
     CONSTRAINT profile_image_jobs_pkey PRIMARY KEY (entity_id),
     CONSTRAINT profile_image_jobs_priority_check CHECK (priority BETWEEN 0 AND 2),
     CONSTRAINT profile_image_jobs_attempts_check CHECK (attempts >= 0),
+    CONSTRAINT profile_image_jobs_failures_check CHECK (failures >= 0),
     CONSTRAINT profile_image_jobs_status_check
         CHECK (status IN ('queued', 'rendering', 'done', 'reused', 'skipped', 'superseded', 'failed'))
 );
@@ -1355,9 +1357,11 @@ CREATE TABLE social.profile_image_worker (
 -- The one write path into the jobs. A known entity keeps its row; a more
 -- urgent request raises its priority; a reader (priority 0) reopens a closed
 -- job, since it asks only after finding no stored picture. A failed one it
--- reopens only after an hour and for one more attempt, so a profile the
--- renderer cannot draw costs one run an hour at most. The message carries no
--- payload, so every call of one transaction folds into one wake-up.
+-- reopens for one more attempt, and only an hour after the job failed, twice
+-- as long after each further failure (up to about ten days): a profile the
+-- renderer cannot draw costs fewer and fewer runs, whoever keeps asking. The
+-- message carries no payload, so every call of one transaction folds into
+-- one wake-up.
 CREATE FUNCTION social.enqueue_profile_image_job(
     p_entity_id text, p_pointer text, p_entity_timestamp timestamp without time zone, p_priority smallint
 ) RETURNS void LANGUAGE plpgsql AS $$
@@ -1378,7 +1382,8 @@ BEGIN
         WHERE (j.status IN ('queued', 'rendering') AND j.priority > EXCLUDED.priority)
            OR (EXCLUDED.priority = 0 AND j.status IN ('done', 'reused', 'skipped', 'superseded'))
            OR (EXCLUDED.priority = 0 AND j.status = 'failed'
-               AND j.updated_at < timezone('UTC', now()) - interval '1 hour');
+               AND j.updated_at < timezone('UTC', now())
+                   - interval '1 hour' * power(2, LEAST(GREATEST(j.failures, 1) - 1, 8)));
     PERFORM pg_notify('profile_image_jobs', '');
 END;
 $$;

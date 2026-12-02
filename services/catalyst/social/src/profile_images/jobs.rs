@@ -231,6 +231,7 @@ pub async fn fail(
         "UPDATE social.profile_image_jobs \
          SET status = CASE WHEN attempts >= $3 THEN 'failed' ELSE 'queued' END, alone = true, \
              attempts = LEAST(attempts, $3), \
+             failures = failures + CASE WHEN attempts >= $3 THEN 1 ELSE 0 END, \
              next_attempt_at = $4 + make_interval( \
                  secs => $6 * power(2, LEAST(GREATEST(attempts, 1) - 1, $7))), \
              last_error = $5, updated_at = $4 \
@@ -286,16 +287,21 @@ pub async fn status(pool: &PgPool, entity: &str) -> Result<Option<String>, sqlx:
         .await
 }
 
-/// Drawn entities with this avatar, the newest first.
+/// Entities drawn with this avatar whose two stored pictures are still the
+/// drawn ones, the newest first. A picture the byte budget dropped and a
+/// reader then filled from the origin is a copy of the origin's: it ages
+/// out, so it is not handed on as a drawn one.
 pub async fn drawn_with(
     pool: &PgPool,
     avatar_hash: &str,
     not_entity: &str,
 ) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT entity_id FROM social.profile_image_jobs \
-         WHERE avatar_hash = $1 AND status IN ('done', 'reused') AND entity_id <> $2 \
-         ORDER BY updated_at DESC LIMIT 4",
+        "SELECT j.entity_id FROM social.profile_image_jobs j \
+         WHERE j.avatar_hash = $1 AND j.status IN ('done', 'reused') AND j.entity_id <> $2 \
+           AND (SELECT count(*) FROM social.profile_images p \
+                WHERE p.entity_id = j.entity_id AND p.source = 'render') = 2 \
+         ORDER BY j.updated_at DESC LIMIT 4",
     )
     .bind(avatar_hash)
     .bind(not_entity)
@@ -673,11 +679,33 @@ mod tests {
         );
         drop(conn);
         assert_eq!(row(&pool, &e).await.unwrap().0, "done");
+        // Its pictures are handed on only while both stored ones are the
+        // drawn ones, not a copy of the origin's that ages out.
+        assert!(drawn_with(&pool, "hash", "other").await.unwrap().is_empty());
+        for kind in ["face", "body"] {
+            sqlx::query(
+                "INSERT INTO social.profile_images (entity_id, kind, blob_cid, byte_size, source, stored_at) \
+                 VALUES ($1, $2, 'bafkreiblob', 10, 'render', timezone('UTC', now()))",
+            )
+            .bind(&e)
+            .bind(kind)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
         assert_eq!(
             drawn_with(&pool, "hash", "other").await.unwrap(),
             vec![e.clone()]
         );
         assert!(drawn_with(&pool, "hash", &e).await.unwrap().is_empty());
+        sqlx::query(
+            "UPDATE social.profile_images SET source = 'origin' WHERE entity_id = $1 AND kind = 'face'",
+        )
+        .bind(&e)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(drawn_with(&pool, "hash", "other").await.unwrap().is_empty());
 
         enqueue(&pool, &e, "0x1", t, PRIORITY_BACKFILL)
             .await
@@ -796,6 +824,31 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(row(&pool, &lonely).await.unwrap().0, "failed");
+
+        // It failed twice now: the next reopen waits two hours, not one.
+        let failures: i32 = sqlx::query_scalar(
+            "SELECT failures FROM social.profile_image_jobs WHERE entity_id = $1",
+        )
+        .bind(&lonely)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(failures, 2);
+        for (age, state) in [("90 minutes", "failed"), ("90 minutes", "queued")] {
+            sqlx::query(
+                "UPDATE social.profile_image_jobs SET updated_at = updated_at - $2::interval \
+                 WHERE entity_id = $1",
+            )
+            .bind(&lonely)
+            .bind(age)
+            .execute(&pool)
+            .await
+            .unwrap();
+            enqueue(&pool, &lonely, "0x2", t, PRIORITY_READER)
+                .await
+                .unwrap();
+            assert_eq!(row(&pool, &lonely).await.unwrap().0, state);
+        }
     }
 
     #[tokio::test]

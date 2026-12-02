@@ -1349,8 +1349,8 @@ fn resolve_playback<'a>(
     Ok((emote, clip, duration))
 }
 
-/// An emote prop's wrapper, its scene instance under it: the avatar's bone searches
-/// (`find_bone`) pass it, since an emote GLB carries the avatar's armature too.
+/// Marks an emote prop's wrapper. `find_bone` skips it, since an emote GLB carries its own copy
+/// of the avatar's armature.
 #[derive(Component)]
 pub(crate) struct EmoteProp;
 

@@ -1825,10 +1825,6 @@ fn prop_emote_gltf(world: &mut World, avatar_clip: &str) -> Gltf {
     gltf
 }
 
-/// The play systems.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-struct Play;
-
 /// The play systems in their frame order, and the player with a body animation player and no
 /// emote yet.
 fn app_with_emote_player() -> (App, Entity, Entity) {
@@ -1837,7 +1833,7 @@ fn app_with_emote_player() -> (App, Entity, Entity) {
         .init_asset::<bevy_kira_audio::AudioSource>()
         .init_resource::<common::structs::SceneDrivenAnimationFeedback>()
         .register_type::<AnimationPlayer>()
-        .add_systems(Update, animate::play_systems().in_set(Play));
+        .add_systems(Update, animate::play_systems());
     let world = app.world_mut();
     let player = spawn_preloading_player(world, &[], TEST_BODY_SHAPE);
     let graph = world
@@ -1866,17 +1862,13 @@ fn request_emote(app: &mut App, player: Entity, urn: &EmoteUrn) {
     app.world_mut().entity_mut(player).insert(request);
 }
 
-/// The wrappers of the props that play a clip, and their visibility.
-fn playing_props(world: &mut World, body: Entity) -> Vec<(Entity, Visibility)> {
-    let wrappers: Vec<Entity> = world
+/// The wrappers of the props that play a clip.
+fn playing_props(world: &mut World, body: Entity) -> Vec<Entity> {
+    world
         .query::<(Entity, &AnimationPlayer, &ChildOf)>()
         .iter(world)
         .filter(|(entity, player, _)| *entity != body && player.playing_animations().count() > 0)
         .map(|(_, _, wrapper)| wrapper.parent())
-        .collect();
-    wrappers
-        .into_iter()
-        .map(|wrapper| (wrapper, *world.get::<Visibility>(wrapper).unwrap()))
         .collect()
 }
 
@@ -1900,7 +1892,7 @@ fn the_ik_rigs_take_the_bodys_bones_with_a_prop_under_the_avatar() {
 
     // the prop's armature has the bones the IK rigs look for, as an emote GLB's does
     let world = app.world_mut();
-    let prop = props[0].0;
+    let prop = props[0];
     for name in [
         "Avatar_LeftUpLeg",
         "Avatar_LeftLeg",

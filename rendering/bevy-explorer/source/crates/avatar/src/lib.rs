@@ -2508,8 +2508,8 @@ fn scale_below(
 }
 
 /// The first entity under `root`, `root` included, whose lowercased name is `target_lower`,
-/// depth first and past the emote props under it (`EmoteProp`), which carry an armature of their
-/// own: how the IK rigs find the avatar's bones.
+/// depth first and skipping the emote props under it (`EmoteProp`), which carry an armature of
+/// their own: how the IK rigs find the avatar's bones.
 pub(crate) fn find_bone(
     root: Entity,
     target_lower: &str,

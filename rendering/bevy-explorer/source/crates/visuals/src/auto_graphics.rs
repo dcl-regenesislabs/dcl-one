@@ -265,10 +265,12 @@ impl Controller {
                 if helped(from_ms, frame_ms) || at_target {
                     self.phase = Phase::Steady;
                     self.lower_hold_seconds = FIRST_HOLD_SECONDS;
-                    if self.provisional_top.is_some_and(|top| self.steps < top) {
-                        // lowering worked below a rung a blocked climb had kept: that climb is
-                        // undone
-                        self.provisional_top = None;
+                    let provisional_top = self.provisional_top.take();
+                    if provisional_top.is_some_and(|top| self.steps < top)
+                        && frame_ms > limits.target_ms * HEADROOM
+                    {
+                        // lowering worked below a rung a blocked climb had kept, and the frame
+                        // has no headroom: that climb is undone
                         self.higher_hold_until = now + self.higher_hold_seconds;
                         self.higher_hold_seconds =
                             (self.higher_hold_seconds * 2.0).min(LONGEST_HOLD_SECONDS);

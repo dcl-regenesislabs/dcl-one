@@ -306,10 +306,14 @@ function TrackView({ track, depth = 0 }: { track: Track; depth?: number }) {
 
 function SectionView({
   section,
-  machineTitle
+  machineTitle,
+  openTip,
+  onTipChange
 }: {
   section: FlowSection
   machineTitle?: (m: string) => string
+  openTip: string | null
+  onTipChange: (id: string, open: boolean) => void
 }) {
   return (
     <section className={styles.section} id={section.id} aria-labelledby={`${section.id}-h`}>
@@ -323,22 +327,27 @@ function SectionView({
         </h2>
         {section.machines && (
           <span className={styles.machines}>
-            {section.machines.map((m) => (
-              <Tooltip
-                key={m}
-                content={
-                  <code className={styles.machineTip}>{machineTitle ? machineTitle(m) : m}</code>
-                }
-                side="bottom"
-                portal
-                keepInViewport
-                maxWidth={420}
-              >
-                <code className={styles.machine} tabIndex={0}>
-                  {m}
-                </code>
-              </Tooltip>
-            ))}
+            {section.machines.map((m) => {
+              const id = `${section.id}/${m}`
+              return (
+                <Tooltip
+                  key={m}
+                  open={openTip === id}
+                  onOpenChange={(open) => onTipChange(id, open)}
+                  content={
+                    <code className={styles.machineTip}>{machineTitle ? machineTitle(m) : m}</code>
+                  }
+                  side="bottom"
+                  portal
+                  keepInViewport
+                  maxWidth={420}
+                >
+                  <code className={styles.machine} tabIndex={0}>
+                    {m}
+                  </code>
+                </Tooltip>
+              )
+            })}
           </span>
         )}
       </header>
@@ -497,6 +506,11 @@ export default function FlowMapPage({
   copy
 }: FlowMapPageProps) {
   const [active, setActive] = useState<string | null>(null)
+  const [openTip, setOpenTip] = useState<string | null>(null)
+  const onTipChange = (id: string, open: boolean) => {
+    if (open) setOpenTip(id)
+    else setOpenTip((current) => (current === id ? null : current))
+  }
   const ctx = useMemo(() => ({ active, setActive }), [active])
 
   return (
@@ -551,7 +565,13 @@ export default function FlowMapPage({
 
           <main className={styles.map}>
             {sections.map((s) => (
-              <SectionView key={s.id} section={s} machineTitle={copy.machineTitle} />
+              <SectionView
+                key={s.id}
+                section={s}
+                machineTitle={copy.machineTitle}
+                openTip={openTip}
+                onTipChange={onTipChange}
+              />
             ))}
           </main>
 

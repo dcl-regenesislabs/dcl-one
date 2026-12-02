@@ -156,6 +156,34 @@ describe('FlowMapPage', () => {
     })
   })
 
+  describe('when one source chip has keyboard focus', () => {
+    beforeEach(async () => {
+      renderPage([
+        { ...SECTIONS[0]!, machines: ['Gate', 'Session'] },
+        { ...SECTIONS[1]!, machines: ['Gate'] }
+      ])
+      for (let i = 0; i < 4; i += 1) await user.tab()
+    })
+
+    it('should show only the hovered path while leaving keyboard focus on the first chip', async () => {
+      await user.hover(screen.getByText('Session'))
+      expect(screen.getByRole('tooltip')).toHaveTextContent('library/Session.tsx')
+      expect(screen.getAllByText('Gate')[0]).toHaveFocus()
+      await user.keyboard('{Escape}')
+      expect(screen.queryByRole('tooltip')).toBeNull()
+      await user.tab()
+      expect(screen.getByRole('tooltip')).toHaveTextContent('library/Session.tsx')
+    })
+
+    it('should distinguish chips with the same name in different sections', async () => {
+      const otherSection = screen.getByRole('region', { name: 'Boot' })
+      const otherChip = within(otherSection).getByText('Gate')
+      await user.hover(otherChip)
+      expect(screen.getByRole('tooltip')).toHaveTextContent('library/Gate.tsx')
+      expect(otherChip.parentElement).toHaveAccessibleDescription('library/Gate.tsx')
+    })
+  })
+
   describe('when no source path is given for a chip', () => {
     it('should show the chip name as its tip', async () => {
       render(

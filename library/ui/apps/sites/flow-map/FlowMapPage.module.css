@@ -391,6 +391,9 @@
 }
 
 .edge {
+  max-width: 100%;
+  text-align: center;
+  overflow-wrap: anywhere;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
@@ -461,7 +464,6 @@
   border-bottom-width: 3px;
   border-radius: var(--dcl-radius-xs);
   padding: var(--dcl-space-4) var(--dcl-space-8);
-  white-space: nowrap;
   transition:
     box-shadow 0.18s,
     background 0.18s;
@@ -474,7 +476,6 @@
   font-size: var(--dcl-font-size-body-xs);
   font-style: italic;
   color: var(--fm-ink-3);
-  white-space: nowrap;
 }
 
 .hourglass {

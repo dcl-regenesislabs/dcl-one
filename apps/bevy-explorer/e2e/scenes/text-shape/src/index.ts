@@ -202,40 +202,58 @@ export function main() {
   // ── rich text (y=4.1..5.1, beside the align grid) ────────────────────────
   // TextMeshPro's markup, read in the text itself. Left: colour forms and
   // sizes. Right: text that is not a tag stays as written, and tags the
-  // explorer doesn't draw yet hide without their effect.
+  // explorer doesn't draw yet hide without their effect. Each sits on a light
+  // backdrop, so the dark text and every colour read against the same plain
+  // ground instead of the trees behind the scene.
   const richHigh = 5.05
   const richLow = 4.15
+  const richPanelWidth = 5.2
+  const richPanelHeight = 0.8
   const richTexts: { x: number; y: number; text: string; hint: string }[] = [
     {
-      x: 3.8,
+      x: 3.65,
       y: richHigh,
       text: '<color=red>red</color> <#00A000>green</color> <color=#00F8>blue</color> <color="orange">orange</color>',
       hint: 'rich text · <color> name, <#RRGGBB>, #RGBA (half alpha), quoted name',
     },
     {
-      x: 3.8,
+      x: 3.65,
       y: richLow,
       text: 'base <size=2em>2em</size> <size=50%>half</size> <size=+1>+1</size>',
       hint: 'rich text · <size> in em, % and +n',
     },
     {
-      x: 12.2,
+      x: 12.35,
       y: richHigh,
       text: 'I <3 DCL <foo> <color=pink>x</color>',
       hint: 'rich text · not tags: shown as written',
     },
     {
-      x: 12.2,
+      x: 12.35,
       y: richLow,
       text: 'hidden <align=center>align</align> <sup>2</sup>',
       hint: 'rich text · tags not drawn yet: hidden, no effect',
     },
   ]
   for (const r of richTexts) {
+    const backdrop = engine.addEntity()
+    Transform.create(backdrop, {
+      position: Vector3.create(r.x, r.y, zRow + 0.01),
+      scale: Vector3.create(richPanelWidth, richPanelHeight, 1),
+    })
+    MeshRenderer.setPlane(backdrop)
+    MeshCollider.setPlane(backdrop)
+    Material.setPbrMaterial(backdrop, {
+      albedoColor: Color4.create(0.88, 0.88, 0.9, 1),
+      roughness: 0.9,
+      metallic: 0,
+    })
+    attachHint(backdrop, `Rich text backdrop · ${r.hint}`)
+
     makeText({
       pos: Vector3.create(r.x, r.y, zRow),
       text: r.text,
-      fontSize: 1.5,
+      fontSize: 2,
       textColor: TEXT_DARK,
       hint: r.hint,
     })

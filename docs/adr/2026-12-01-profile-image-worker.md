@@ -102,8 +102,9 @@ event bus and no separate service for social events.
 - Profiles deployed while no worker served the database have no job until
   `catalyst profile-images-backfill` queues them or a reader asks.
 - The worker needs the node's blob store directory and a Vulkan device, hardware or
-  software. The `apis` image does not carry `avatar_render`; packaging the renderer with
-  the binary is separate work.
+  software. Software Vulkan works and is slow: about 5,000 profiles a day on a 16-core host
+  against about 230,000 on a laptop GPU (see "Measured throughput"). The `apis` image does
+  not carry `avatar_render`; packaging the renderer with the binary is separate work.
 - The worker loads no content denylist. It can draw a profile the store withholds; `serve`
   still refuses to serve it.
 - `PROFILE_IMAGES_RENDER_MAX_CONCURRENT=0`, the default, means a quarter of the host's
@@ -154,6 +155,30 @@ running:
   (166 a second): the renderer is the limit, not the queue.
 - In a backlog the median profile has its pictures 8 to 16 s after the worker starts on it.
 
-The workflow *Profile images / Benchmark* runs the same benchmark on a Linux runner without a GPU, under
-software Vulkan, when a pull request gets the label `profile-images-benchmark`; its report is the run's
-summary.
+On a GitHub Actions Linux runner without a GPU (Intel Xeon Platinum 8573C, 16 cores, 62 GB; software
+Vulkan, llvmpipe), drawing the 12 newest profiles:
+
+| One profile, from its deployment row to its stored pictures | Seconds |
+| --- | --- |
+| Empty engine data (every wearable downloaded) | 17.4 |
+| Kept engine data | 8.4 |
+
+| Ceiling | Runs drawing the backlog (avatars in each) | 12 profiles drained in | Avatars per second |
+| --- | --- | --- | --- |
+| 1 | 8, then 4 | 347 s | 0.035 |
+| 3 | 6 and 6 side by side | 356 s | 0.034 |
+| 5 | 3, 3, 3 and 3 side by side | 197 s | 0.061 |
+
+- Without a GPU a backlog of 12 at ceiling 5 takes 197 s where the laptop took 14.8 s for a backlog of
+  the same size, 13 times longer: about 5,000 profiles a day.
+- One profile alone still fits the reader's 25 s budget: 8.4 s with kept engine data, 17.4 s without.
+- An avatar costs more in a batch than alone: one profile alone takes 8.4 s, but a run of eight followed
+  by a run of four took 347 s, 29 s an avatar. On such a host small runs should draw more than large
+  ones; one avatar to a run (`PROFILE_IMAGES_RENDER_BATCH=1`) is not measured yet.
+- Two runs side by side drew no faster than one after the other: the software rasteriser already uses
+  the cores, so more processes add little there.
+- With a stand-in renderer the worker and the stores close 650 jobs a second.
+
+The second set comes from the workflow *Profile images / Benchmark*, which runs the benchmark on such a
+runner when a pull request gets the label `profile-images-benchmark` and writes its report to the run's
+summary. The two hosts drew different profiles, the newest at the time of each run.

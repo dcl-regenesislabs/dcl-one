@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Hex } from 'viem';
-import IconButton from '@ui/atoms/IconButton';
-import { SelectOption } from '@ui/atoms/Select';
+import IconButton from '/@/atoms/IconButton';
+import { SelectOption } from '/@/atoms/Select';
 
 import { useDispatch, useSelector } from '#store';
 import { useAuth } from '/@/hooks/useAuth';

@@ -1,8 +1,8 @@
 import { cx } from '/@/lib/cx';
-import Alert, { type AlertProps, type AlertSeverity } from '@ui/atoms/Alert';
-import IconButton from '@ui/atoms/IconButton';
+import Alert, { type AlertProps, type AlertSeverity } from '/@/atoms/Alert';
+import IconButton from '/@/atoms/IconButton';
 
-import { CloseIcon } from '@ui/atoms/icons-material';
+import { CloseIcon } from '/@/atoms/icons-material';
 
 import styles from './Alert.module.css';
 

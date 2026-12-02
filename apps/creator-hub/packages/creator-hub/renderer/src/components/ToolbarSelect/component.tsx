@@ -1,5 +1,5 @@
 import { cx } from '/@/lib/cx';
-import { Select, type SelectProps } from '@ui/atoms/Select';
+import { Select, type SelectProps } from '/@/atoms/Select';
 
 import './styles.css';
 

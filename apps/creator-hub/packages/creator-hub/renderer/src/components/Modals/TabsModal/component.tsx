@@ -1,10 +1,10 @@
 import { useId } from 'react';
 import { cx } from '/@/lib/cx';
-import Dialog from '@ui/atoms/Dialog';
-import IconButton from '@ui/atoms/IconButton';
-import { CloseRoundedIcon } from '@ui/atoms/icons-material';
-import { Tab, Tabs } from '@ui/atoms/Tabs';
-import Text from '@ui/atoms/Text';
+import Dialog from '/@/atoms/Dialog';
+import IconButton from '/@/atoms/IconButton';
+import { CloseRoundedIcon } from '/@/atoms/icons-material';
+import { Tab, Tabs } from '/@/atoms/Tabs';
+import Text from '/@/atoms/Text';
 
 import { t } from '/@/modules/store/translation/utils';
 

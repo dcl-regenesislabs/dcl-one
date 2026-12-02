@@ -3,7 +3,7 @@ import { useCallback } from 'react';
 import { misc } from '#preload';
 
 import { t } from '/@/modules/store/translation/utils';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import { type Props } from './types';
 

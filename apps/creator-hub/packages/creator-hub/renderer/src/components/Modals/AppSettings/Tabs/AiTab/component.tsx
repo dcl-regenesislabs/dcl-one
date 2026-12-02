@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import Button from '@ui/atoms/Button';
-import Checkbox from '@ui/atoms/Checkbox';
-import IconButton from '@ui/atoms/IconButton';
-import Spinner from '@ui/atoms/Spinner';
-import Text from '@ui/atoms/Text';
-import TextField from '@ui/atoms/TextField';
+import Button from '/@/atoms/Button';
+import Checkbox from '/@/atoms/Checkbox';
+import IconButton from '/@/atoms/IconButton';
+import Spinner from '/@/atoms/Spinner';
+import Text from '/@/atoms/Text';
+import TextField from '/@/atoms/TextField';
 import { Tooltip } from '@dcl/one-ui';
 
 import { ai, misc } from '#preload';
 
 import { cliSetup, type AiProviderInfo } from '/shared/types/ai';
 import { t } from '/@/modules/store/translation/utils';
-import { ContentCopyIcon, KeyboardArrowDownIcon } from '@ui/atoms/icons-material';
+import { ContentCopyIcon, KeyboardArrowDownIcon } from '/@/atoms/icons-material';
 import { useCliSignIn } from '/@/hooks/useCliSignIn';
 import { SignInCodeField } from '/@/components/SignInCodeField';
 import { ToggleRow } from '../../ToggleRow';

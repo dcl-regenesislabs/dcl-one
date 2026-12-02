@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { cx } from '/@/lib/cx';
-import { CheckIcon, CloseIcon } from '@ui/atoms/icons-material';
+import { CheckIcon, CloseIcon } from '/@/atoms/icons-material';
 
 import type { Step as StepProps } from './types';
 

@@ -1,11 +1,11 @@
 import { useCallback, useId } from 'react';
-import Checkbox from '@ui/atoms/Checkbox';
-import IconButton from '@ui/atoms/IconButton';
-import Select, { SelectOption } from '@ui/atoms/Select';
-import Spinner from '@ui/atoms/Spinner';
-import Text from '@ui/atoms/Text';
+import Checkbox from '/@/atoms/Checkbox';
+import IconButton from '/@/atoms/IconButton';
+import Select, { SelectOption } from '/@/atoms/Select';
+import Spinner from '/@/atoms/Spinner';
+import Text from '/@/atoms/Text';
 
-import { CheckIcon, DeleteIcon } from '@ui/atoms/icons-material';
+import { CheckIcon, DeleteIcon } from '/@/atoms/icons-material';
 
 import type { EditorConfig } from '/shared/types/config';
 import { t } from '/@/modules/store/translation/utils';

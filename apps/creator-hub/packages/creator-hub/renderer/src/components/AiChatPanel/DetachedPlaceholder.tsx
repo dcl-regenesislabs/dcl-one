@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
-import { OpenInNewIcon } from '@ui/atoms/icons-material';
-import Button from '@ui/atoms/Button';
+import { OpenInNewIcon } from '/@/atoms/icons-material';
+import Button from '/@/atoms/Button';
 
 import { useSelector } from '#store';
 import { t } from '/@/modules/store/translation/utils';

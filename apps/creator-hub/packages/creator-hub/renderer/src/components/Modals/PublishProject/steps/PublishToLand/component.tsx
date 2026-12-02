@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SceneParcels } from '@dcl/schemas';
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 
 import { useSelector } from '#store';
 
@@ -10,7 +10,7 @@ import { selectors as landSelectors } from '/@/modules/store/land';
 import { Lands } from '/@/lib/land';
 import { useEditor } from '/@/hooks/useEditor';
 import { useWorkspace } from '/@/hooks/useWorkspace';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 import { Atlas } from '/@/components/WorldAtlas/Atlas';
 import { useMultiplayerStorage } from '/@/hooks/useMultiplayerStorage';
 import { COLORS, type Props, type Coordinate } from '../../types';

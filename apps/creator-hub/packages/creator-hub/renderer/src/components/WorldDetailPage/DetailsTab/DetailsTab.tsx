@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import IconButton from '@ui/atoms/IconButton';
+import IconButton from '/@/atoms/IconButton';
 
 import { SceneCategory, type WorldSettings } from '/@/lib/worlds';
 import { t } from '/@/modules/store/translation/utils';

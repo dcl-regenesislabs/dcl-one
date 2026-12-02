@@ -18,10 +18,10 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': resolve(__dirname, './src'),
-      '@ui': resolve(__dirname, '../../../ui3/src'),
+      '@atoms': resolve(__dirname, '../creator-hub/renderer/src/atoms'),
       '@dcl/one-ui': resolve(__dirname, '../../../../library/ui'),
     },
-    // The ui3 sources sit outside this workspace and must use the React installed here.
+    // The atom and library sources sit outside this package and must use the React installed here.
     dedupe: ['react', 'react-dom'],
   },
   optimizeDeps: {

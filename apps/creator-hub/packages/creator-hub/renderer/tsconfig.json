@@ -15,7 +15,6 @@
       "/@/*": ["./src/*"],
       "/shared/*": ["../shared/*"],
       "@shop/land/tiles": ["../../../../../library/shop/land/tiles"],
-      "@ui/*": ["../../../../ui3/src/*"],
       "@dcl/one-ui": ["../../../../../library/ui/apps/creatorHub.ts"]
     },
     "lib": ["ESNext", "dom", "dom.iterable"],
@@ -24,6 +23,6 @@
     "esModuleInterop": true
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "types/**/*.d.ts", "../types/**/*.d.ts"],
-  "exclude": ["**/*.spec.ts", "**/*.test.ts"],
-  "references": [{ "path": "./tsconfig.ui3.json" }]
+  "exclude": ["**/*.spec.ts", "**/*.test.ts", "src/atoms/**/*.test.tsx"],
+  "references": [{ "path": "./tsconfig.library.json" }]
 }

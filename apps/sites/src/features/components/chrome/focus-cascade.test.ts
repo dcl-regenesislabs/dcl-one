@@ -14,7 +14,7 @@ const read = (file: string) =>
 // draw their own focus indicator. Module class names stay unhashed in a plain stylesheet.
 const css = [
   read("library/ui/foundations/colors/colors.css"),
-  read("apps/ui3/src/atoms/surface-tokens.css"),
+  read("library/ui/apps/sites/surface-tokens.css"),
   read("apps/ui3/src/components/surface.css").replace(/^@import .*$/m, ""),
   read("library/ui/components/InputField/InputField.module.css"),
   read("library/ui/components/PlaceCard/PlaceCard.module.css"),

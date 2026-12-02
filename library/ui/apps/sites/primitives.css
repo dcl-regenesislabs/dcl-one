@@ -1,4 +1,4 @@
-@import "@dcl/one-ui/apps/sites/inter.css";
+@import "./inter.css";
 
 :root {
   color-scheme: dark;

@@ -17,15 +17,15 @@ import {
   ContentCopyIcon,
   OpenInNewIcon,
   DeleteOutlineIcon,
-} from '@ui/atoms/icons-material';
+} from '/@/atoms/icons-material';
 import { cx } from '/@/lib/cx';
 import Markdown, { type MarkdownToJSX } from 'markdown-to-jsx';
-import Button from '@ui/atoms/Button';
-import IconButton from '@ui/atoms/IconButton';
-import { Menu, MenuItem, MenuSeparator } from '@ui/atoms/Menu';
-import { Select, SelectOption } from '@ui/atoms/Select';
-import Spinner from '@ui/atoms/Spinner';
-import TextField from '@ui/atoms/TextField';
+import Button from '/@/atoms/Button';
+import IconButton from '/@/atoms/IconButton';
+import { Menu, MenuItem, MenuSeparator } from '/@/atoms/Menu';
+import { Select, SelectOption } from '/@/atoms/Select';
+import Spinner from '/@/atoms/Spinner';
+import TextField from '/@/atoms/TextField';
 import { Tooltip } from '@dcl/one-ui';
 
 import type {

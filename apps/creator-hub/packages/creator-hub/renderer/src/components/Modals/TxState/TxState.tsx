@@ -1,4 +1,4 @@
-import { CheckCircleIcon, WarningAmberIcon } from '@ui/atoms/icons-material';
+import { CheckCircleIcon, WarningAmberIcon } from '/@/atoms/icons-material';
 import type { Hex } from 'viem';
 
 import { config } from '/@/config';

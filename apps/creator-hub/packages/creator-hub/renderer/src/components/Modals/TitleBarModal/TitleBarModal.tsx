@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from 'react';
-import Dialog from '@ui/atoms/Dialog';
-import IconButton from '@ui/atoms/IconButton';
-import { CloseIcon } from '@ui/atoms/icons-material';
+import Dialog from '/@/atoms/Dialog';
+import IconButton from '/@/atoms/IconButton';
+import { CloseIcon } from '/@/atoms/icons-material';
 
 import { t } from '/@/modules/store/translation/utils';
 

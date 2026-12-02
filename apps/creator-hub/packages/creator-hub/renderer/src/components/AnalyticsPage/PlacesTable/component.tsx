@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 
-import { PushPinIcon, FileDownloadOutlinedIcon as DownloadIcon } from '@ui/atoms/icons-material';
+import { PushPinIcon, FileDownloadOutlinedIcon as DownloadIcon } from '/@/atoms/icons-material';
 
 import type { PlaceAnalyticsSummary } from '/shared/types/place-analytics';
 

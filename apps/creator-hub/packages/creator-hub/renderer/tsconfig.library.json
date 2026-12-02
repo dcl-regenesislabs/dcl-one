@@ -12,8 +12,8 @@
     "declaration": true,
     "emitDeclarationOnly": true,
     "rootDir": "../../../../..",
-    "outDir": "../node_modules/.cache/ui3-types",
-    "tsBuildInfoFile": "../node_modules/.cache/ui3-types/tsconfig.ui3.tsbuildinfo",
+    "outDir": "../node_modules/.cache/library-types",
+    "tsBuildInfoFile": "../node_modules/.cache/library-types/tsconfig.library.tsbuildinfo",
     "types": ["vite/client"],
     "paths": {
       "@dcl/one-ui": ["../../../../../library/ui/apps/creatorHub.ts"],
@@ -25,16 +25,7 @@
     }
   },
   "include": [
-    "../../../../ui3/src/atoms/**/*.ts",
-    "../../../../ui3/src/atoms/**/*.tsx",
     "../../../../../library/shop/land/tiles.ts",
-    "../../../../ui3/src/shop/land/chain.ts",
-    "../../../../ui3/src/shop/checkout/chain/config.ts",
-    "../../../../ui3/src/shop/pageOverride.ts",
-    "../../../../ui3/src/data/site.ts",
-    "../../../../ui3/src/data/catalyst/client.ts",
-    "../../../../ui3/src/data/catalyst/landListing.ts",
-    "../../../../ui3/src/generated/bridge/*.ts",
     "../../../../../library/ui/apps/creatorHub.ts",
     "../../../../../library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
     "../../../../../library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
@@ -50,8 +41,6 @@
     "../../../../../library/shop/model/address.ts",
     "../../../../../library/shop/model/chain.ts",
     "../../../../../library/shop/model/decimal.ts",
-    "../../../../../library/shop/model/money.ts",
-    "types/ui3-land-map.d.ts"
-  ],
-  "exclude": ["../../../../ui3/src/**/*.test.*", "../../../../ui3/src/**/*.spec.*"]
+    "../../../../../library/shop/model/money.ts"
+  ]
 }

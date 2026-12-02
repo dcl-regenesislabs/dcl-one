@@ -330,7 +330,7 @@ export interface ModalBackdropProps extends Omit<HTMLAttributes<HTMLDivElement>,
  * (1 without one), so content sized in reference pixels is centred and scaled with the rest of the HUD. It is
  * presentational: its host owns the stack, the focus trap, Escape and what a click on it does.
  *
- * Any host's `--ui-scale` applies, not only the HUD's: `apps/ui3`'s `primitives.css` sets 0.85 on `:root`, so a page
+ * Any host's `--ui-scale` applies, not only the HUD's: Sites' `primitives.css` (`library/ui/apps/sites`) sets 0.85 on `:root`, so a page
  * under it that wants the scrim and its content unscaled passes `fixed`.
  */
 export function ModalBackdrop({ children, tone = 'dim', fixed = false, className = '', ref, ...rest }: ModalBackdropProps) {

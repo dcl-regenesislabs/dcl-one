@@ -16,7 +16,7 @@ import "@dcl/one-ui/foundations/colors/colors.css";
 import "@dcl/one-ui/foundations/spacing/spacing.css";
 import "@dcl/one-ui/foundations/layout/layout.css";
 import "@dcl/one-ui/apps/sites/profile-tokens.css";
-import "@ui/atoms/primitives.css";
+import "@dcl/one-ui/apps/sites/primitives.css";
 import {
   dclLogoUrl as logo,
   StatusPage,

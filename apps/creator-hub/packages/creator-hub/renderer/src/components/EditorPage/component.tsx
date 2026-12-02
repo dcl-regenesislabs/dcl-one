@@ -7,9 +7,9 @@ import {
   SpeedOutlinedIcon,
   PublicIcon,
   RefreshIcon,
-} from '@ui/atoms/icons-material';
-import IconButton from '@ui/atoms/IconButton';
-import Spinner from '@ui/atoms/Spinner';
+} from '/@/atoms/icons-material';
+import IconButton from '/@/atoms/IconButton';
+import Spinner from '/@/atoms/Spinner';
 import { Tooltip } from '@dcl/one-ui';
 
 import { isClientNotInstalledError } from '/shared/types/client';
@@ -54,7 +54,7 @@ import {
   createCustomNotification,
   createGenericNotification,
 } from '/@/modules/store/snackbar/utils';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 import { Header } from '../Header';
 import { Row } from '../Row';
 import { SplitButton } from '../SplitButton';

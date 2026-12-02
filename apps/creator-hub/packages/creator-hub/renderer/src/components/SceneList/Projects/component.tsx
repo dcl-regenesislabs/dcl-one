@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 
 import type { Project } from '/shared/types/projects';
 import { misc } from '#preload';

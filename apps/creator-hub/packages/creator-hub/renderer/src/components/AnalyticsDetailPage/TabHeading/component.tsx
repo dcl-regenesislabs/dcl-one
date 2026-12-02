@@ -1,4 +1,4 @@
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 
 import './styles.css';
 

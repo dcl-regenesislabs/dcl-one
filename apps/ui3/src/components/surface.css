@@ -1,4 +1,4 @@
-@import "../atoms/surface-tokens.css";
+@import "@dcl/one-ui/apps/sites/surface-tokens.css";
 
 :where(.ui-surface, .xc:not(.xc--hud), .st, .ch) {
   --ctl-weight: 600;

@@ -52,7 +52,7 @@ vi.mock('../Modals', async importOriginal => ({
   }) => (open ? <div className={className}>{children}</div> : null),
 }));
 // The dialogs of the join steps render in the page, as the modals above, so the page queries reach them.
-vi.mock('@ui/atoms/Dialog', () => ({
+vi.mock('/@/atoms/Dialog', () => ({
   default: ({
     open,
     children,

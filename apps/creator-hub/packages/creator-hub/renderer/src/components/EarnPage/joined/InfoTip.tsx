@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 
 import { Tooltip } from '@dcl/one-ui';
-import { useDismiss } from '@ui/atoms/useDismiss';
+import { useDismiss } from '/@/atoms/useDismiss';
 
 import { misc } from '#preload';
 import type { TranslationPath } from '/@/modules/store/translation/types';

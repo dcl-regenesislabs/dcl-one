@@ -288,7 +288,7 @@ class TokensReportTest(unittest.TestCase):
         self.assertEqual(ui_standards.floor_issues(floor, {'a.css': {'tokens': 4, 'primitives': 0}}), [])
         self.assertEqual(len(ui_standards.floor_issues(floor, {'a.css': {'tokens': 2, 'primitives': 2}})), 2)
         self.assertEqual(ui_standards.floor_issues({}, {'new.css': {'tokens': 0, 'primitives': 1}}),
-                         ['new.css: 1 uses of atoms/primitives.css properties, the ceiling is 0'])
+                         ['new.css: 1 uses of primitives.css properties, the ceiling is 0'])
 
     def test_token_floor_fails_on_an_entry_whose_stylesheet_is_gone(self):
         floor = {'moved.css': {'tokens': 3, 'primitives': 0}, 'kept.css': {'tokens': 1, 'primitives': 0}}

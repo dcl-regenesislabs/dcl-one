@@ -1,7 +1,7 @@
 import { cx } from '/@/lib/cx';
-import IconButton from '@ui/atoms/IconButton';
-import Text from '@ui/atoms/Text';
-import { ArrowBackIosNewRoundedIcon } from '@ui/atoms/icons-material';
+import IconButton from '/@/atoms/IconButton';
+import Text from '/@/atoms/Text';
+import { ArrowBackIosNewRoundedIcon } from '/@/atoms/icons-material';
 
 import { t } from '/@/modules/store/translation/utils';
 

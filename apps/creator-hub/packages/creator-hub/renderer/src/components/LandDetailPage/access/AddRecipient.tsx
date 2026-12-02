@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { AddIcon } from '@ui/atoms/icons-material';
+import { AddIcon } from '/@/atoms/icons-material';
 
 import { useAuth } from '/@/hooks/useAuth';
 import { t } from '/@/modules/store/translation/utils';
 
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 import { RecipientField, type Recipient } from '../../ManagePage/RecipientField';
 import { AddButton, AddRow, Notice } from './access.styled';
 

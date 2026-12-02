@@ -84,13 +84,11 @@ describe('the env read check', () => {
   });
 });
 
-// Everything the renderer bundles: its own source, `/shared`, and the `@ui`, `@shop`,
-// `@web-core` and `@dcl/one-ui` aliases (vite.config.js). All of ui3 is checked: its Sites
-// builds leak the same way.
+// Everything the renderer bundles: its own source, `/shared`, and the `@shop`, `@web-core`
+// and `@dcl/one-ui` aliases (vite.config.js).
 describe.each([
   ['apps/creator-hub/packages/creator-hub/renderer/src'],
   ['apps/creator-hub/packages/creator-hub/shared'],
-  ['apps/ui3/src'],
   ['library/shop'],
   ['library/web-core'],
   ['library/ui'],

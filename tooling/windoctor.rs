@@ -307,7 +307,7 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
         fn probe(&self, root_path: &Path) -> ProbeResult {
             match self.kind.as_deref() {
                 Some("rustup") => rust_toolchain(self),
-                Some("cef") => cef_build(),
+                Some("cef") => cef_build(&self.version),
                 Some("chrome") => chrome(),
                 Some("git-bash") => match git_bash() {
                     Some(path) => version_of(&[&path.to_string_lossy(), "--version"], root_path),
@@ -345,16 +345,24 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
                 );
             };
             let Some(dir) = env::var_os(variable).filter(|dir| !dir.is_empty()) else {
-                let on_path = self
+                // The probe's program on PATH counts only when `file` sits beside it or one level up.
+                let found_beside_program = self
                     .probe
                     .as_deref()
                     .and_then(|probe| probe.split_whitespace().next())
-                    .is_some_and(|name| find_program(name).is_some());
+                    .and_then(find_program)
+                    .is_some_and(|program| {
+                        program
+                            .ancestors()
+                            .skip(1)
+                            .take(2)
+                            .any(|dir| dir.join(file).is_file())
+                    });
                 let in_default_dir = self
                     .default_dir
                     .as_ref()
                     .is_some_and(|default_dir| Path::new(default_dir).join(file).is_file());
-                return if on_path || in_default_dir {
+                return if found_beside_program || in_default_dir {
                     ProbeResult::Unconfigured(format!("{variable} is not set"))
                 } else {
                     ProbeResult::Absent
@@ -808,15 +816,29 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
         home().map(|home| home.join(".local").join("share").join("cef"))
     }
 
-    fn cef_build() -> ProbeResult {
-        let Some(dir) = cef_directory().filter(|dir| dir.is_dir()) else {
+    fn cef_build(pinned_build: &str) -> ProbeResult {
+        let Some(dir) = cef_directory() else {
             return ProbeResult::Absent;
         };
+        let not_a_cef_directory = || {
+            ProbeResult::Unconfigured(format!(
+                "{} is not a CEF install; point CEF_PATH at an empty or CEF directory",
+                dir.display()
+            ))
+        };
+        // Neither is offered to the installer, which replaces its destination.
+        if dir.parent().is_none() {
+            return not_a_cef_directory();
+        }
+        if !dir.is_dir() {
+            return ProbeResult::Absent;
+        }
         let Ok(archive) = fs::read_to_string(dir.join("archive.json")) else {
-            return ProbeResult::Unusable(format!("{} has no archive.json", dir.display()));
+            return not_a_cef_directory();
         };
         match cef_archive_build(&archive) {
             None => ProbeResult::Unusable("archive.json names no CEF build".into()),
+            Some(build) if build != pinned_build => ProbeResult::Version(build.to_string()),
             Some(build) if env::var_os("CEF_PATH").is_none_or(|path| path.is_empty()) => {
                 ProbeResult::Unconfigured(format!(
                     "CEF_PATH is not set ({} holds {build})",

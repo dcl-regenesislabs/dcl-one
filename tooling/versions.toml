@@ -31,20 +31,20 @@ e2e = "the Explorer end-to-end suite (apps/bevy-explorer/e2e)"
 areas = ["core"]
 version = "any"
 probe = "git --version"
-install = "winget install --id Git.Git -e"
+install = "winget install --source winget --id Git.Git -e"
 
 [tools.git-lfs]
 areas = ["core"]
 version = "any"
 probe = "git-lfs --version"
-install = "winget install --id GitHub.GitLFS -e"
+install = "winget install --source winget --id GitHub.GitLFS -e"
 hint = "then run `git lfs install --local && git lfs pull` in the checkout"
 
 [tools.git-bash]
 areas = ["core"]
 version = "any"
 kind = "git-bash"
-install = "winget install --id Git.Git -e"
+install = "winget install --source winget --id Git.Git -e"
 hint = "Git for Windows ships Git Bash; `make`, `just` and the shell scripts run from it"
 
 [tools.python]
@@ -52,7 +52,7 @@ areas = ["core"]
 version = "3.12"
 match = "at-least"
 probe = "python --version"
-install = "winget install --id Python.Python.{version} -e"
+install = "winget install --source winget --id Python.Python.{version} -e"
 
 # The make targets run `python3`; the python.org installer ships only python.exe and py.exe.
 [tools.python3-command]
@@ -66,7 +66,7 @@ areas = ["core", "sites", "e2e"]
 version = "24.16.0"
 match = "major"
 probe = "node --version"
-install = "winget install --id OpenJS.NodeJS.LTS -e --version {version}"
+install = "winget install --source winget --id OpenJS.NodeJS.LTS -e --version {version}"
 hint = "with nvm-windows: `nvm install {version} && nvm use {version}`"
 
 [tools.corepack]
@@ -89,7 +89,7 @@ hint = "corepack runs the pnpm each package.json pins; remove another pnpm earli
 areas = ["core"]
 version = "any"
 probe = "rustup --version"
-install = "winget install --id Rustlang.Rustup -e"
+install = "winget install --source winget --id Rustlang.Rustup -e"
 hint = "see https://rustup.rs; Rust's MSVC target needs msvc-build-tools"
 
 # A running rust-script cannot replace itself, so it has no install command here.
@@ -123,7 +123,7 @@ areas = ["catalyst", "explorer"]
 version = "any"
 kind = "vswhere"
 requires = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
-install = "winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override \"--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended\""
+install = "winget install --source winget --id Microsoft.VisualStudio.2022.BuildTools -e --override \"--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended\""
 hint = "an existing Visual Studio installation counts when it has the C++ build tools; without them, add Desktop development with C++ in the Visual Studio Installer (winget does not change an installed edition)"
 
 [tools.windows-sdk]
@@ -137,14 +137,14 @@ hint = "add a Windows 11 SDK in the Visual Studio Installer (msvc-build-tools in
 areas = ["explorer"]
 version = "any"
 probe = "cmake --version"
-install = "winget install --id Kitware.CMake -e"
+install = "winget install --source winget --id Kitware.CMake -e"
 hint = "Visual Studio ships one under Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin"
 
 [tools.ninja]
 areas = ["explorer"]
 version = "any"
 probe = "ninja --version"
-install = "winget install --id Ninja-build.Ninja -e"
+install = "winget install --source winget --id Ninja-build.Ninja -e"
 hint = "Visual Studio ships one under Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\Ninja"
 
 # bindgen loads libclang from LIBCLANG_PATH.
@@ -155,7 +155,7 @@ kind = "env-dir"
 env = "LIBCLANG_PATH"
 file = "libclang.dll"
 default_dir = "C:\\Program Files\\LLVM\\bin"
-install = "winget install --id LLVM.LLVM -e"
+install = "winget install --source winget --id LLVM.LLVM -e"
 hint = "then set LIBCLANG_PATH to the LLVM bin directory (C:\\Program Files\\LLVM\\bin by default)"
 
 # The shared build the Explorer's video crates link: FFMPEG_DIR names it, its bin is on PATH.
@@ -223,5 +223,5 @@ hint = "set CEF_PATH to the CEF directory; `just setup-cef` in rendering/bevy-ex
 areas = ["explorer-web", "e2e"]
 version = "any"
 kind = "chrome"
-install = "winget install --id Google.Chrome -e"
+install = "winget install --source winget --id Google.Chrome -e"
 hint = "CHROME_PATH names another chrome.exe"

@@ -28,8 +28,9 @@
 //!   place-rating,world-highlight,world-rating}`): the decision recorded in
 //!   `explore.place_moderation` and projected onto the row
 //!   (`explore::places::moderation`), which the places mirror re-applies. A
-//!   highlight's optional `highlighted_image` (a URL, `null` to clear) follows
-//!   the admin route's rule and lands in the same transaction.
+//!   highlight's optional `highlighted_image` (a URL, `null` or
+//!   `clear_highlighted_image: true` to clear) follows the admin route's rule
+//!   and lands in the same transaction.
 //! - Event moderation and creation (`events/{moderate,create}`): the old admin
 //!   patch rules, and the old admin create (pending approval, created by
 //!   `admin`), each with its `events_local` audit
@@ -537,13 +538,17 @@ fn rating(body: &Value) -> Result<Decision, Response> {
     Decision::rating(&raw).map_err(IntoResponse::into_response)
 }
 
-/// `{ highlighted, highlighted_image? }`: the image under the admin route's
-/// rule (`validate::HIGHLIGHTED_IMAGE_FIELD`), `null` to clear it.
+/// `{ highlighted, highlighted_image?, clear_highlighted_image? }`: the image
+/// under the admin route's rule (`validate::HIGHLIGHTED_IMAGE_FIELD`), `null`
+/// to clear it. The console form leaves a blank field out of the body, so it
+/// clears with `clear_highlighted_image: true` instead, which refuses an
+/// image beside it.
 fn highlighted(body: &Value) -> Result<PlaceDecision, Response> {
     let refused = || {
         crate::shared::errors::ApiError::bad_request(
-            "Invalid highlight body. Expected { highlighted: boolean, highlighted_image?: string | null } \
-             with highlighted_image an https:// URL or a root-relative path of at most 2048 characters.",
+            "Invalid highlight body. Expected { highlighted: boolean, highlighted_image?: string | null, \
+             clear_highlighted_image?: boolean } with highlighted_image an https:// URL or a root-relative \
+             path of printable ASCII, at most 2048 characters, and no image beside a clear.",
         )
         .into_response()
     };
@@ -553,9 +558,18 @@ fn highlighted(body: &Value) -> Result<PlaceDecision, Response> {
     {
         return Err(refused());
     }
+    let clear = match body.get("clear_highlighted_image") {
+        None => false,
+        Some(_) => bool_field(body, "clear_highlighted_image").ok_or_else(refused)?,
+    };
     let image = body
         .get("highlighted_image")
         .map(|v| v.as_str().map(str::to_string));
+    let image = match (clear, image) {
+        (false, image) => image,
+        (true, None | Some(None)) => Some(None),
+        (true, Some(Some(_))) => return Err(refused()),
+    };
     Ok((Decision::Highlighted(highlighted), image))
 }
 
@@ -651,7 +665,8 @@ pub async fn places_report_resolve(
     .await
 }
 
-/// `POST /admin/api/places/place-highlight` `{place_id, highlighted, highlighted_image?}`.
+/// `POST /admin/api/places/place-highlight` `{place_id, highlighted,
+/// highlighted_image?, clear_highlighted_image?}`.
 pub async fn place_highlight(
     session: AdminSession,
     State(state): State<SharedState>,
@@ -687,8 +702,9 @@ pub async fn place_rating(
     .await
 }
 
-/// `POST /admin/api/places/world-highlight` `{world_id, highlighted, highlighted_image?}` (the
-/// catalogue id or the world name).
+/// `POST /admin/api/places/world-highlight` `{world_id, highlighted,
+/// highlighted_image?, clear_highlighted_image?}` (the catalogue id or the
+/// world name).
 pub async fn world_highlight(
     session: AdminSession,
     State(state): State<SharedState>,

@@ -1849,38 +1849,57 @@ async fn place_world_and_event_moderation_record_the_operator_and_survive_the_mi
         (StatusCode::OK, Some(true)),
         "a world by its name: {body}"
     );
-    for (image, expected) in [
+    // What the console form sends: every select as a string, a blank image
+    // left out of the body.
+    let image = "https://images.example.org/world.jpg";
+    for (form, expected, why) in [
         (
-            json!("https://images.example.org/world.jpg"),
-            json!("https://images.example.org/world.jpg"),
+            json!({ "world_id": world_name, "highlighted": "true", "highlighted_image": image, "clear_highlighted_image": "false" }),
+            json!(image),
+            "set",
         ),
-        (Value::Null, Value::Null),
-    ] {
-        let (status, body) = post(
-            &app,
-            &cookie,
-            "/admin/api/places/world-highlight",
+        (
+            json!({ "world_id": world_name, "highlighted": "true", "clear_highlighted_image": "false" }),
+            json!(image),
+            "a blank image keeps it",
+        ),
+        (
+            json!({ "world_id": world_name, "highlighted": "true", "clear_highlighted_image": "true" }),
+            Value::Null,
+            "the clear option clears it",
+        ),
+        (
             json!({ "world_id": world_name, "highlighted": true, "highlighted_image": image }),
-        )
-        .await;
+            json!(image),
+            "set again",
+        ),
+        (
+            json!({ "world_id": world_name, "highlighted": true, "highlighted_image": null }),
+            Value::Null,
+            "null clears it too",
+        ),
+    ] {
+        let (status, body) = post(&app, &cookie, "/admin/api/places/world-highlight", form).await;
         assert_eq!(
             (status, body["body"]["data"]["highlighted_image"].clone()),
             (StatusCode::OK, expected),
-            "the image is set, then cleared: {body}"
+            "{why}: {body}"
         );
     }
-    let (status, _) = post(
-        &app,
-        &cookie,
-        "/admin/api/places/world-highlight",
+    for form in [
         json!({ "world_id": world_name, "highlighted": true, "highlighted_image": "//cdn.example.org/a.jpg" }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "the admin route's image rule"
-    );
+        json!({ "world_id": world_name, "highlighted": "true", "highlighted_image": image, "clear_highlighted_image": "true" }),
+        json!({ "world_id": world_name, "highlighted": "true", "clear_highlighted_image": "yes" }),
+    ] {
+        let (status, _) = post(
+            &app,
+            &cookie,
+            "/admin/api/places/world-highlight",
+            form.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{form}");
+    }
     let (status, _) = post(
         &app,
         &cookie,
@@ -2016,6 +2035,9 @@ async fn place_world_and_event_moderation_record_the_operator_and_survive_the_mi
             ("events.moderate", "error"),
             ("events.moderate", "ok"),
             ("places.world.rating", "error"),
+            ("places.world.highlight", "ok"),
+            ("places.world.highlight", "ok"),
+            ("places.world.highlight", "ok"),
             ("places.world.highlight", "ok"),
             ("places.world.highlight", "ok"),
             ("places.world.highlight", "ok"),

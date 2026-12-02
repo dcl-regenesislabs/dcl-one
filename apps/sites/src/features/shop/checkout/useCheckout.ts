@@ -15,7 +15,7 @@ import { presentPayment, presentUnpriced, type PaymentPresentation } from "@shop
 import { ruleFor } from "@shop/payment/rule";
 import { assetKindOf } from "@shop/discovery/cardPrice";
 import { cancelUsdIntents, type UsdBalance } from "@shop/credits/credits";
-import { useBalance, useManaBalance } from "@/features/shop/credits/hooks";
+import { useBalance, useManaBalance } from "../credits/hooks";
 import { bindTopUpReturn, stashTopUpReturn } from "../credits/returns";
 import { settlementChainId } from "@/data/lib/shop/checkout/chain/config";
 import { stashResumeIntent, takeResumeIntent } from "@web-core/shop-auth-return";

@@ -2,7 +2,7 @@
 import "../test-setup";
 import { expect, test } from "vitest";
 import itemDetailCss from "./itemdetail.css?raw";
-import paymentPanelCss from "@/features/shop/detail/components/paymentpanel.css?raw";
+import paymentPanelCss from "./components/paymentpanel.css?raw";
 
 function phoneRules(css: string, selector: string): CSSStyleDeclaration[] {
   const style = document.createElement("style");

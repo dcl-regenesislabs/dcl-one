@@ -11,7 +11,7 @@ import type { ReactNode } from "react";
 
 import { fetchShopItems } from "@shop/discovery/api";
 import { setShopClient } from "@shop/api/document-client";
-import { catalogClient, PRIMARY_WEARABLE, RESALE_WEARABLE, saleWearable, ShopHarness, type CatalogAnswers, type CatalogScenario, type SessionKind } from "@/features/shop/discovery/fixtures";
+import { catalogClient, PRIMARY_WEARABLE, RESALE_WEARABLE, saleWearable, ShopHarness, type CatalogAnswers, type CatalogScenario, type SessionKind } from "../fixtures";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { shopReadsAfter } from "@/data/lib/shop/reads";

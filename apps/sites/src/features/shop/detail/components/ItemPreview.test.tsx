@@ -7,7 +7,7 @@ import "../../test-setup";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { AvatarStatus } from "@/features/wearable-preview/avatar";
+import type { AvatarStatus } from "../../../wearable-preview/avatar";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import ItemPreview from "./ItemPreview";

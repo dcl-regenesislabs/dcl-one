@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createShopClient } from "@shop/api/shop";
 import { resetShopQueries } from "@shop/discovery/queryCache";
-import { catalogTransport, ShopHarness, type CatalogAnswers, type SessionKind } from "@/features/shop/discovery/fixtures";
+import { catalogTransport, ShopHarness, type CatalogAnswers, type SessionKind } from "../fixtures";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import OutfitStudio from "./OutfitStudio";
 import { parseOutfitImport, toggleOutfitItem } from "./outfits";

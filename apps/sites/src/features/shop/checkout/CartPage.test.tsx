@@ -11,11 +11,11 @@ import { creatorOrder, storeMint, wearableResale, parcelResale, BOOK } from "@sh
 import { marketplaceOn } from "../market/testing-flags";
 import CartPage from "./CartPage";
 import { batchAuthorization, creatorTrade } from "@dcl/one-ui/apps/shop/checkout/fakes";
-import { createDemo, DemoShell, type DemoLine, type DemoScenario } from "@/features/shop/checkout/demo";
+import { createDemo, DemoShell, type DemoLine, type DemoScenario } from "./demo";
 import { cartPicturesScript } from "@web-core/cartPictures";
 import { CART_PICTURES, PRIORITY_LINE_COUNT } from "@shop/cart/pictureConfig";
-import { preloaded, preloads, SIGNED_OUT } from "@/features/shop/cart/pictures.test-helper";
-import { resetIapModeCache } from "@/features/shop/credits/iap";
+import { preloaded, preloads, SIGNED_OUT } from "../cart/pictures.test-helper";
+import { resetIapModeCache } from "../credits/iap";
 import { takeTopUpReturn } from "../credits/returns";
 import { RESUME_CART_KEY } from "@dcl/one-ui/apps/shop/checkout/purchase/cart";
 

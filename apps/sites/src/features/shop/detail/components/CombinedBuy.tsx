@@ -22,7 +22,7 @@ import { authorizeUsdCredit, cancelUsdIntents } from "@shop/credits/credits";
 import { invalidateAfterPurchase } from "@shop/checkout/lib/after-purchase";
 import { isSignatureDeclined } from "@dcl/one-ui/apps/shop/checkout/chain/metatx";
 import { isPendingTxError, isRevertedTxError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
-import AuthorizeStep from "@/features/shop/checkout/components/AuthorizeStep";
+import AuthorizeStep from "../../checkout/components/AuthorizeStep";
 import {
   exactAllowanceReady,
   ExactGrantUnavailableError,

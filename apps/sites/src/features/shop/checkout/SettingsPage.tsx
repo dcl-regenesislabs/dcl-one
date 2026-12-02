@@ -33,7 +33,7 @@ import { friendlyError, isRejection } from "@shop/checkout/lib/errors";
 import { isWrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import { showsWalletConfirmations } from "@shop/checkout/lib/wallet-kind";
 import { ShopFlowBanner as FlowBanner } from "@dcl/one-ui";
-import Blockie from "@/features/shop/checkout/settings/Blockie";
+import Blockie from "./settings/Blockie";
 import { EnsureQueryClient, useShopServices } from "./services";
 import "./settingspage.css";
 

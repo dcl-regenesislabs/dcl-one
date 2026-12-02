@@ -11,8 +11,8 @@ import { Button } from "@dcl/one-ui";
 import { sameAddress } from "@shop/model/address";
 import { shopPath } from "@shop/route-pages";
 import type { Bid } from "@shop/market/lib/api";
-import { bidPrice, cancelBid, isBidExpired } from "@/features/shop/market/purchase/bids";
-import { archiveBid, unarchiveBid } from "@/features/shop/market/store/archivedBids";
+import { bidPrice, cancelBid, isBidExpired } from "../purchase/bids";
+import { archiveBid, unarchiveBid } from "../store/archivedBids";
 import { formatDate, ManaAmount, manaNetworkOf, shortAddr, useShopProvider, useWrite, WriteStatus } from "./kit";
 
 export default function BidRow({ bid, viewer, archived = false }: { bid: Bid; viewer: string; archived?: boolean }) {

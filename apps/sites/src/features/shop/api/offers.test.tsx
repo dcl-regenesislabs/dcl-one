@@ -4,7 +4,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { createDemo, DemoShell } from "@/features/shop/checkout/demo";
+import { createDemo, DemoShell } from "../checkout/demo";
 import { ShopServicesProvider } from "../checkout/services";
 import { useCheckout } from "../checkout/useCheckout";
 import { useOffers, type OfferQuery } from "../detail/offers";

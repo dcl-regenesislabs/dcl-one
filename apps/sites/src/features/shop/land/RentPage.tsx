@@ -17,7 +17,7 @@ import type { PurchaseOffer } from "@shop/model/purchase";
 import { present, restrictions } from "@shop/payment/rule";
 import { presentPayment, presentUnpriced } from "@shop/payment/present";
 import { optionStateText } from "@shop/payment/copy";
-import ManaGuidance, { type GuidanceRevalidation } from "@/features/shop/wallet/ManaGuidance";
+import ManaGuidance, { type GuidanceRevalidation } from "../wallet/ManaGuidance";
 import { BackLink, LandTokenDetails, LandTokenHighlights, LandTokenMap } from "../detail/components/LandBranch";
 import { fetchNftResult, indexOutage, landData } from "@shop/land/api";
 import { landCategoryOf, landNetwork } from "@shop/land/contracts";

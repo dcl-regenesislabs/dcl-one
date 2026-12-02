@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHAIN } from "@shop/model/chain";
 import { settlementChainId } from "@dcl/one-ui/apps/shop/checkout/chain/config";
 import { landChainId } from "@dcl/one-ui/apps/shop/land/chain";
-import { relayBase } from "@/features/shop/market/lib/metaTx";
-import { rpcUrl } from "@/features/shop/market/lib/rpc";
+import { relayBase } from "./market/lib/metaTx";
+import { rpcUrl } from "./market/lib/rpc";
 
 type Page = Window & { __SHOP_CHAIN__?: unknown; __SHOP_RELAY__?: unknown; __SHOP_RPC__?: unknown; __SHOP_ETHEREUM_CHAIN_ID__?: unknown };
 const page = window as Page;

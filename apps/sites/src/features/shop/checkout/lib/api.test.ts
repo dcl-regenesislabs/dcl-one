@@ -2,7 +2,7 @@
 import "../../test-setup";
 import { describe, expect, it } from "vitest";
 
-import { catalogClient, catalogTransport, COLLECTION, ITEM_ID, PRIMARY_WEARABLE, RESALE_WEARABLE, STORE_EMOTE } from "@/features/shop/discovery/fixtures";
+import { catalogClient, catalogTransport, COLLECTION, ITEM_ID, PRIMARY_WEARABLE, RESALE_WEARABLE, STORE_EMOTE } from "../../discovery/fixtures";
 import { createShopClient } from "@shop/api/shop";
 import { fetchStoreMintState, fetchTradeForItem } from "@shop/checkout/lib/api";
 

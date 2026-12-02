@@ -10,7 +10,7 @@ import { useShopServices } from "../checkout/services";
 import { assetKey, type AssetId } from "@shop/model/asset";
 import type { CartLine, CartListingRef, PurchaseOffer } from "@shop/model/purchase";
 import type { Session } from "@shop/model/settlement";
-import type { GuidanceRevalidation } from "@/features/shop/wallet/ManaGuidance";
+import type { GuidanceRevalidation } from "../wallet/ManaGuidance";
 
 export function useOfferSource(): OfferSource {
   const { client, offerSource } = useShopServices();

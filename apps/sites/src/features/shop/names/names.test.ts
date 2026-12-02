@@ -36,7 +36,7 @@ import {
 import { interimNameOffer, NameAlreadyRegisteredError, serverNameOffer } from "./offer";
 import { fetchBannedNames, fetchNameResales, type NameResaleQuery } from "@shop/names/api";
 import type { ShopClient } from "@shop/api/shop";
-import { listsTransport } from "@/features/shop/names/reads";
+import { listsTransport } from "./reads";
 import { encodePurchaseOffer } from "@shop/model/wire";
 import { nameRegistration } from "@shop/payment/fixtures";
 

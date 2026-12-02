@@ -8,7 +8,7 @@ import { Navigate, useNavigate, useSearchParams } from "react-router";
 
 import { Button, Pager, ShopSkeletonCards, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, type ShopFilterChip as FilterChip, ShopLoadMore as LoadMore, ShopIndexNotice as IndexNotice, useInfiniteShopQuery, useShopQuery } from "@dcl/one-ui";
 import { SHOP_BASE } from "@shop/route-aliases";
-import AssetCard from "@/features/shop/discovery/components/AssetCard";
+import AssetCard from "../components/AssetCard";
 import Filters from "../components/Filters";
 import { type FilterStatus } from "@shop/discovery/lib/itemsGrid";
 import { useCollectionName, useCreatorNames } from "../components/PickerFilters";
@@ -27,7 +27,7 @@ import { RARITIES, rarityLabel } from "@shop/discovery/lib/rarity";
 import { NAMES_ROUTE } from "@shop/discovery/lib/routes";
 import searchEmpty from "./assets/search-empty.svg?url";
 import "../components/browselayout.css";
-import "@/features/shop/discovery/pages/items.css";
+import "./items.css";
 import { shopReads } from "@/data/lib/shop/reads";
 
 const SEO_TITLE = "Browse Collectibles";

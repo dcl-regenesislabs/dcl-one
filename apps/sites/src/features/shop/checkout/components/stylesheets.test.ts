@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
 
-import paymentPanelCss from "@/features/shop/detail/components/paymentpanel.css?raw";
+import paymentPanelCss from "../../detail/components/paymentpanel.css?raw";
 
 const paymentChoiceCss = readFileSync(resolve(__dirname, "../../../../../../../library/ui/apps/shop/ShopPaymentChoice.module.css"), "utf8");
 

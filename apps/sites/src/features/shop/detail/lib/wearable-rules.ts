@@ -7,7 +7,7 @@
 import type { WearableRule } from "@shop/detail/lib/wearableRules";
 import { shopPeers } from "@web-core/shop-content";
 import { peerUrlFor } from "@shop/detail/lib/urn";
-import { fetchEntities, type Entity } from "@/features/wearable-preview/outfit";
+import { fetchEntities, type Entity } from "../../../wearable-preview/outfit";
 
 /** The Catalyst the item's entities are read from: the item's network's peer, else the host's base. */
 export function entityBase(urns: string[]): string {

@@ -34,7 +34,7 @@ vi.mock("@dcl/one-ui/components/AnimatedBackground/AnimatedBackground", () => ({
   AnimatedBackground: (props: { patternTiling?: number }) => <div data-testid="backdrop" data-tiling={props.patternTiling} />,
 }));
 
-import { resetMeasuredLinkForTests } from "@/features/shop/detail/lib/previewDevice";
+import { resetMeasuredLinkForTests } from "../../detail/lib/previewDevice";
 import LivePromo from "./LivePromo";
 
 type Observed = { cb: IntersectionObserverCallback; el?: Element; init?: IntersectionObserverInit };

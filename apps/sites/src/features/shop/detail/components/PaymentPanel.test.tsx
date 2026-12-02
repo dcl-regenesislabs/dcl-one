@@ -13,7 +13,7 @@ import { nameRegistration, parcelResale, SIGNED_OUT, storeMint, wearableResale, 
 import { ruleFor } from "@shop/payment/rule";
 import { withCreditsOutage } from "../fixtures";
 import type { OffersStatus } from "@shop/checkout/offer-source";
-import type { GuidanceRevalidation } from "@/features/shop/wallet/ManaGuidance";
+import type { GuidanceRevalidation } from "../../wallet/ManaGuidance";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 import PaymentPanel, { type ListingPrice, type WalletView } from "./PaymentPanel";
 

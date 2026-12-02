@@ -10,7 +10,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 
 import { shortAddress } from "@shop/model/address";
-import { ManaAmount } from "@/features/shop/discovery/components/PriceTag";
+import { ManaAmount } from "../../discovery/components/PriceTag";
 import { t } from "@shop/discovery/intl";
 import { tokenRoute } from "@shop/discovery/lib/routes";
 import { useShopQuery, Pager } from "@dcl/one-ui";

@@ -8,7 +8,7 @@ import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
 import { requireContracts } from "@/data/lib/shop/checkout/chain/contracts";
 import { relayedApproval } from "@dcl/one-ui/apps/shop/checkout/fakes";
-import { createDemo, DemoShell, type DemoScenario } from "@/features/shop/checkout/demo";
+import { createDemo, DemoShell, type DemoScenario } from "./demo";
 import SettingsPage from "./SettingsPage";
 
 function renderSettings(s: Partial<DemoScenario> = {}) {

@@ -5,7 +5,7 @@ import "../../test-setup";
 // that aren't sales; any other refusal keeps its own copy.
 import { describe, expect, it } from "vitest";
 import { GaslessUnavailableError } from "@dcl/one-ui/apps/shop/checkout/chain/metatx";
-import { MetaTransactionError } from "@/features/shop/market/lib/metaTx";
+import { MetaTransactionError } from "../../market/lib/metaTx";
 import { friendlyError, relayLimitText } from "@shop/checkout/lib/errors";
 
 const NOW = new Date(2026, 10, 19, 10, 0, 0);

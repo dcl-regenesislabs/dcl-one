@@ -22,7 +22,7 @@ import { webLock } from "@web-core/web-lock";
 import { evmAddress } from "@shop/model/address";
 import { tokenAsset } from "@shop/model/asset";
 import { CHAIN } from "@shop/model/chain";
-import { createDemo, demoIdentity, DemoShell } from "@/features/shop/checkout/demo";
+import { createDemo, demoIdentity, DemoShell } from "../../checkout/demo";
 import { usdCents } from "@shop/model/money";
 import { presentPayment, type MixedPayment } from "@shop/payment/present";
 import { BOOK, creatorOrder, storeMint } from "@shop/payment/fixtures";

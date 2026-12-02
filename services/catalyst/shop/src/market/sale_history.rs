@@ -20,7 +20,36 @@ pub const REPAIR_FAILURES: dcl_metrics::CounterFamily<2> = dcl_metrics::CounterF
     Some(dcl_metrics::Unit::Count),
     &["indexer", "network"],
 );
-pub const FAMILIES: &[dcl_metrics::Descriptor] = &[REPAIR_FAILURES.descriptor];
+pub(super) const FULL_REPLAYS: dcl_metrics::CounterFamily<2> = dcl_metrics::CounterFamily::new(
+    "catalyst_index_sales_full_replays_total",
+    "Committed sales accounting replays from the network start, by cause.",
+    Some(dcl_metrics::Unit::Count),
+    &["network", "reason"],
+);
+pub const FAMILIES: &[dcl_metrics::Descriptor] =
+    &[REPAIR_FAILURES.descriptor, FULL_REPLAYS.descriptor];
+
+/// The caller still holds the cursor in the transaction that changed its
+/// version. Compose only consecutive changes to the unacknowledged history.
+pub(super) async fn record_change(
+    conn: &mut sqlx::PgConnection,
+    indexer: &str,
+    net: ChainNet,
+    prior_epoch: Option<uuid::Uuid>,
+    through: i64,
+    hash: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query(include_str!("sale_input_change.sql"))
+        .bind(indexer)
+        .bind(net.db_name())
+        .bind(prior_epoch)
+        .bind(through)
+        .bind(hash)
+        .bind(&INPUTS[..])
+        .execute(conn)
+        .await?;
+    Ok(())
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("sales history repair starting at block {from} after {requests} requests")]
@@ -30,9 +59,11 @@ pub struct RepairAttempt {
 }
 
 pub const VERSION: i32 = 1;
+// Positions in the persisted sales publication's epoch and revision arrays.
+pub(super) const INPUTS: [&str; 3] = [INDEXER_NFT, INDEXER_SALES, INDEXER_TRADE_EVENTS];
 
 pub fn required(indexer: &str) -> bool {
-    matches!(indexer, INDEXER_NFT | INDEXER_SALES | INDEXER_TRADE_EVENTS)
+    INPUTS.contains(&indexer)
 }
 
 /// Reject an incomplete economic event before its block can extend verified coverage.
@@ -272,19 +303,42 @@ pub async fn repair(
     )
     .await
     {
-        let failed_requests = match error.downcast_ref::<RpcError>() {
-            Some(RpcError::Counted { requests, .. } | RpcError::Budget { requests, .. }) => {
-                *requests
-            }
-            Some(_) => 1, // A single header request.
-            None => 0,
-        };
+        let failed_requests = error.downcast_ref::<RpcError>().map_or(0, error_requests);
         return Err(error.context(RepairAttempt {
             from,
             requests: used.requests + failed_requests,
         }));
     }
     Ok(used)
+}
+
+fn error_requests(error: &RpcError) -> usize {
+    match error {
+        RpcError::Counted { requests, .. } | RpcError::Budget { requests, .. } => *requests,
+        _ => 1,
+    }
+}
+
+/// A provider may retain current chain history but lack the header before
+/// the first changed block. The ordinary replay path needs no such witness.
+pub(super) async fn read_predecessor(
+    source: &dyn LogSource,
+    owner: &Owner,
+    height: u64,
+) -> Result<(Option<String>, usize), RpcError> {
+    match source.header(height).await {
+        Ok(header) => Ok((Some(header.value.hash), header.requests)),
+        Err(RpcError::BlockUnavailable(_)) => {
+            tracing::debug!(
+                network = owner.net.db_name(),
+                indexer = owner.indexer,
+                block = height,
+                "sales input predecessor unavailable"
+            );
+            Ok((None, 1))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 async fn repair_window(
@@ -309,11 +363,19 @@ async fn repair_window(
     if width == 0 {
         return Ok(());
     }
-    let upper: Option<i64> = sqlx::query_scalar(
-        "SELECT sale_repair_upper FROM shop.chain_cursor WHERE indexer=$1 AND network=$2",
+    let (upper, needs_anchor): (Option<i64>, bool) = sqlx::query_as(
+        "SELECT sale_repair_upper, EXISTS (SELECT FROM shop.sale_publication m WHERE m.network=c.network)
+            AND NOT EXISTS (SELECT FROM shop.sale_input_change p JOIN shop.sale_publication m USING(network)
+                WHERE p.network=c.network AND p.indexer=c.indexer AND p.through_block <= $3
+                AND p.through_hash IS NOT NULL AND p.end_epoch=c.sale_input_epoch AND p.end_revision=c.sale_history_revision
+                AND p.base_epoch=m.input_epochs[array_position($4::text[],c.indexer)]
+                AND p.base_revision=m.input_revisions[array_position($4::text[],c.indexer)])
+         FROM shop.chain_cursor c WHERE indexer=$1 AND network=$2",
     )
     .bind(owner.indexer)
     .bind(owner.net.db_name())
+    .bind(next - 1)
+    .bind(&INPUTS[..])
     .fetch_one(pool)
     .await?;
     let to = anchor.min(from.saturating_add(width as u64 - 1)).min(
@@ -433,6 +495,16 @@ async fn repair_window(
     }
     let times = source.block_times(&window.logs).await?;
     used.read(times.requests);
+    // Spend only spare RPC budget. The immutable block before the repaired
+    // range is bracketed by the same anchor checks as the logs. On a tight
+    // budget an earlier pending proof can still cover this later window.
+    let predecessor = if needs_anchor && from > 0 && budget.saturating_sub(used.charge) > 1 {
+        let (hash, requests) = read_predecessor(source, owner, from - 1).await?;
+        used.read(requests);
+        hash
+    } else {
+        None
+    };
     let after = source.header(anchor).await?;
     used.read(after.requests);
     ensure!(
@@ -510,6 +582,15 @@ async fn repair_window(
         .bind(owner.indexer).bind(owner.net.db_name()).bind(VERSION).bind(i64::try_from(window.reached)?)
         .bind(i64::try_from(anchor)?).bind(hash).bind(next).execute(&mut *tx).await?.rows_affected();
     ensure!(count == 1, "sales repair coverage changed");
+    record_change(
+        &mut tx,
+        owner.indexer,
+        owner.net,
+        None,
+        next - 1,
+        predecessor.as_deref(),
+    )
+    .await?;
     if !cursor_first {
         owner.check(&mut tx).await?;
     }

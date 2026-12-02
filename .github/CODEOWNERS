@@ -76,6 +76,7 @@
 /library/dcl-scene-build/ @decentraland/client
 /library/dcl-preview-tunnel/ @decentraland/client
 /library/dcl-preview-tunnel-protocol/ @decentraland/client
+/.github/workflows/dcl-scene-cli.yml @decentraland/client
 
 # comms
 /services/catalyst/comms/ @decentraland/apis

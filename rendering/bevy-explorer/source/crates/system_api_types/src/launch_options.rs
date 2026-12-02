@@ -69,7 +69,8 @@ pub struct LaunchOptions {
     pub portables: Option<String>,
 
     /// The portables the build ships, run when `portables` is absent. Set by the host page;
-    /// natively, the movement scene's export the binary finds in `assets/movement-scene`
+    /// natively, by the desktop client's lookup of the movement scene's export in
+    /// `assets/movement-scene`
     #[arg(long, value_name = "a;b", help_heading = HOST)]
     pub bundled_portables: Option<String>,
 

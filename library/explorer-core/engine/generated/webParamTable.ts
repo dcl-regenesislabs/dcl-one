@@ -210,7 +210,7 @@ export const WEB_PARAMS: WebParam[] = [
     "name": "bundledPortables",
     "kind": "string",
     "delivery": "host",
-    "doc": "The portables the build ships, run when `portables` is absent. Set by the host page; natively, the movement scene's export the binary finds in `assets/movement-scene`"
+    "doc": "The portables the build ships, run when `portables` is absent. Set by the host page; natively, by the desktop client's lookup of the movement scene's export in `assets/movement-scene`"
   },
   {
     "name": "contentServer",

@@ -60,7 +60,7 @@ What else changes:
   `publish`, `shared/urls.ts`), and GitHub has one "Latest" release per repository, which the
   updater follows. A GitHub App installed on that repository gives `creator-hub-desktop.yml` and
   `creator-hub-drop.yml` their token. The desktop workflow tags `creator-hub@X.Y.Z` here, from
-  which `semantic-version` (`change_path: apps/creator-hub apps/ui3/src/atoms`) computes the
+  which `semantic-version` (`change_path: apps/creator-hub` and the library paths the renderer bundles) computes the
   next version. That repository is not archived: an archived repository takes no new releases.
 - **Promotion.** A merge publishes a pre-release, which no installed app sees, only when its pull
   request has the `release:creator-hub` label; a manual run of `creator-hub-ci.yml` on `main` with

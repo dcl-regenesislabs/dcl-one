@@ -147,7 +147,9 @@ use crate::{renderer_context::RendererSceneContext, ContainingScene, SceneEntity
 use super::{
     fonts::{FamilyKey, SceneFontServer, TextFontFamily},
     glyph_sdf::sdf_from_mask,
-    rich_text::{apply_case, read_tag, replace_character_tags, Case, Markup, SMALL_CAPS_SCALE},
+    rich_text::{
+        apply_case, no_break, read_tag, replace_character_tags, Case, Markup, SMALL_CAPS_SCALE,
+    },
     AddCrdtInterfaceExt,
 };
 
@@ -1238,6 +1240,7 @@ impl GlyphAtlas {
 fn auto_fit_point_size(
     text_shape: &PbTextShape,
     spans: &[TextSpanData],
+    line_gap: f32,
     text_pipeline: &mut TextPipeline,
     fonts: &SceneFontServer,
     font_system: &mut CosmicFontSystem,
@@ -1270,6 +1273,12 @@ fn auto_fit_point_size(
         )
         .ok()?
         .max;
+    // the gap between lines grows with the block, as the lines do
+    let lines = computed.buffer().layout_runs().count();
+    let natural = Vec2::new(
+        natural.x,
+        natural.y + lines.saturating_sub(1) as f32 * line_gap,
+    );
 
     if natural.x <= 0.0 || natural.y <= 0.0 {
         return Some(AUTO_MIN_PT);
@@ -1341,6 +1350,7 @@ pub fn layout_text(
     linebreak: LineBreak,
     width: Option<f32>,
     line_count: Option<i32>,
+    line_gap: f32,
     effective_pt: f32,
     opaque: bool,
     text_pipeline: &mut TextPipeline,
@@ -1365,13 +1375,19 @@ pub fn layout_text(
     };
     update(width, &mut computed)?;
 
+    // `line_gap` pixels go between each line and the next, so each line moves down by its
+    // index times the gap
     let block_size = |buffer: &CosmicBuffer| {
-        buffer.layout_runs().fold(Vec2::ZERO, |size, run| {
-            Vec2::new(
-                size.x.max(run.line_w),
-                size.y.max(run.line_top + run.line_height),
-            )
-        })
+        buffer
+            .layout_runs()
+            .enumerate()
+            .fold(Vec2::ZERO, |size, (line, run)| {
+                Vec2::new(
+                    size.x.max(run.line_w),
+                    size.y
+                        .max(run.line_top + line as f32 * line_gap + run.line_height),
+                )
+            })
     };
     let mut size = block_size(computed.buffer());
     if width.is_none() && justify != JustifyText::Left && computed.buffer().lines.len() > 1 {
@@ -1396,7 +1412,13 @@ pub fn layout_text(
         None | Some(0) => usize::MAX,
         Some(count) => count.max(1) as usize,
     };
-    for run in computed.buffer().layout_runs().take(visible_lines) {
+    for (line, run) in computed
+        .buffer()
+        .layout_runs()
+        .enumerate()
+        .take(visible_lines)
+    {
+        let gap = line as f32 * line_gap;
         // extras cover the run's glyphs of each span, as one segment per span
         let mut segment: Option<(usize, f32, f32)> = None;
         let flush = |segment: Option<(usize, f32, f32)>, quads: &mut Vec<TextQuad>| {
@@ -1407,7 +1429,7 @@ pub fn layout_text(
                 return;
             };
             let mut bar = |top: f32, height: f32, z: f32, color: Color| {
-                let top = run.line_top + run.line_height * top;
+                let top = run.line_top + gap + run.line_height * top;
                 quads.push(TextQuad {
                     min: Vec2::new(start, top),
                     max: Vec2::new(end, top + (run.line_height * height).max(1.0)),
@@ -1452,7 +1474,10 @@ pub fn layout_text(
 
             out.glyphs.push(LaidOutGlyph {
                 key: physical.cache_key,
-                pen: Vec2::new(physical.x as f32, run.line_y.round() + physical.y as f32),
+                pen: Vec2::new(
+                    physical.x as f32,
+                    (run.line_y + gap).round() + physical.y as f32,
+                ),
                 color: color.0.to_linear(),
             });
         }
@@ -1772,7 +1797,6 @@ fn update_text_shapes(
                     source,
                     RASTER_FONT_SIZE,
                     text_shape.0.font_size.unwrap_or(10.0),
-                    text_shape.0.line_spacing.unwrap_or(0.0),
                     text_shape
                         .0
                         .text_color
@@ -1789,6 +1813,17 @@ fn update_text_shapes(
                     continue;
                 }
 
+                // `lineSpacing` adds hundredths of the text's font size between lines; one that
+                // isn't a finite number adds nothing
+                let line_gap = text_shape
+                    .0
+                    .line_spacing
+                    .filter(|spacing| spacing.is_finite())
+                    .unwrap_or(0.0)
+                    / 100.0
+                    * RASTER_FONT_SIZE
+                    * FONT_SIZE_SCALE;
+
                 let opaque = spans.iter().all(|(_, _, color, extras)| {
                     color.0.alpha() >= 1.0
                         && extras
@@ -1803,6 +1838,7 @@ fn update_text_shapes(
                     match auto_fit_point_size(
                         &text_shape.0,
                         &spans,
+                        line_gap,
                         &mut text_pipeline,
                         &scene_fonts,
                         &mut font_system,
@@ -1839,6 +1875,7 @@ fn update_text_shapes(
                     },
                     wrap_width,
                     text_shape.0.line_count,
+                    line_gap,
                     effective_pt,
                     opaque,
                     &mut text_pipeline,
@@ -2390,12 +2427,29 @@ pub type TextSpanData = (TextSpan, TextFont, TextColor, Option<TextExtras>);
 
 /// A `<size>` draws at most this many times the text's own font size.
 const MAX_SIZE_SCALE: f32 = 10.0;
+/// A `<size>` draws in steps of this share of the text's own font size.
+const SIZE_STEPS: f32 = 8.0;
+/// What a `<size>` of zero or less draws at, as a share of the text's own font size.
+const MIN_SIZE_SCALE: f32 = 0.01;
+
+/// The font size a span of `span_size` draws at, in a text whose own size `base_size` draws at
+/// `font_size`. Glyphs are rastered at the span's size into an atlas every scene shares, so the
+/// share of the text's size is kept to steps of 1/8 up to 10 times; an untagged span draws at
+/// exactly `font_size`.
+fn span_font_size(font_size: f32, base_size: f32, span_size: f32) -> f32 {
+    let share = span_size / base_size;
+    let share = if share >= 0.5 / SIZE_STEPS {
+        ((share * SIZE_STEPS).round() / SIZE_STEPS).min(MAX_SIZE_SCALE)
+    } else {
+        MIN_SIZE_SCALE
+    };
+    font_size * share * FONT_SIZE_SCALE
+}
 
 fn build_text_spans(
     text: &str,
     font_size: f32,
     base_size: f32,
-    line_spacing: f32,
     color: Color,
     family: &TextFontFamily,
     fonts: &mut SceneFontServer,
@@ -2412,8 +2466,8 @@ fn build_text_spans(
     let text = replace_character_tags(&text.replace("\\n", "\n")).replace('\r', "");
 
     // `font_size` is what the spans are drawn at for a text whose own font size is `base_size`:
-    // a `<size>` value is in the text's units. A size or spacing that isn't a finite number
-    // falls back to the default.
+    // a `<size>` value is in the text's units. A size that isn't a finite number falls back to
+    // the default.
     let base_size = if base_size.is_finite() && base_size > 0.0 {
         base_size
     } else {
@@ -2424,12 +2478,6 @@ fn build_text_spans(
     } else {
         base_size
     };
-    let line_spacing = if line_spacing.is_finite() {
-        line_spacing
-    } else {
-        0.0
-    };
-    let scale = font_size / base_size;
     let font_line_height = fonts.metrics(family).line_height;
 
     let mut b_count = 0usize;
@@ -2443,7 +2491,7 @@ fn build_text_spans(
     let mut link_data = Vec::<String>::default();
     let mut alpha = None::<f32>;
     let (mut upper_count, mut lower_count, mut small_caps_count) = (0usize, 0usize, 0usize);
-    let mut no_break = false;
+    let mut in_no_break = false;
     let mut no_parse = false;
 
     let mut spans: Vec<TextSpanData> = Vec::default();
@@ -2492,7 +2540,7 @@ fn build_text_spans(
                         count.saturating_sub(1)
                     };
                 }
-                Markup::NoBreak(open) => no_break = open,
+                Markup::NoBreak(open) => in_no_break = open,
                 Markup::NoParse => no_parse = true,
                 Markup::EndNoParse => no_parse = false,
                 Markup::Size(size) => sizes.push(size.resolve(base_size)),
@@ -2533,23 +2581,11 @@ fn build_text_spans(
             maybe_extras.get_or_insert_default().mark = Some(**mark);
         }
 
-        // the span's own size, at least a sliver (a `<size>` of zero or less draws nothing) and
-        // at most `MAX_SIZE_SCALE` times the text's, since glyphs are rastered at it
-        let span_size = sizes
-            .last()
-            .copied()
-            .unwrap_or(base_size)
-            .min(base_size * MAX_SIZE_SCALE)
-            .max(0.01);
-        // `lineSpacing` adds hundredths of the text's font size between lines; a line never
-        // closes up entirely
-        let line_height = LineHeight::RelativeToFont(
-            (font_line_height + line_spacing / 100.0 * base_size / span_size).max(0.01),
-        );
+        let span_size = sizes.last().copied().unwrap_or(base_size);
         let font = TextFont {
             font: fonts.face(family, weight),
-            font_size: span_size * scale * FONT_SIZE_SCALE,
-            line_height,
+            font_size: span_font_size(font_size, base_size, span_size),
+            line_height: LineHeight::RelativeToFont(font_line_height),
             ..Default::default()
         };
 
@@ -2569,8 +2605,8 @@ fn build_text_spans(
             .unwrap_or(text.len());
 
         let mut section = text[section_start..section_end].to_owned();
-        if no_break {
-            section = section.replace(' ', "\u{A0}");
+        if in_no_break {
+            section = no_break(&section);
         }
         let link = link_data.last().cloned();
 
@@ -2642,12 +2678,10 @@ pub fn make_text_section(
     wrapping: bool,
     unrecognized_tags: &mut UnrecognisedTags,
 ) -> (impl Bundle, Vec<(usize, String)>) {
-    // UiText has no line spacing
     let (spans, links) = build_text_spans(
         text,
         font_size,
         font_size,
-        0.0,
         color,
         family,
         fonts,
@@ -2678,4 +2712,45 @@ pub fn make_text_section(
         ),
         links,
     )
+}
+
+#[cfg(test)]
+mod span_size_tests {
+    use super::*;
+
+    const RASTER: f32 = RASTER_FONT_SIZE * FONT_SIZE_SCALE;
+
+    #[test]
+    fn untagged_text_draws_at_the_raster_size() {
+        for base in [10.0, 1.7, 2.9, 1e-6, 1e6] {
+            assert_eq!(span_font_size(RASTER_FONT_SIZE, base, base), RASTER);
+        }
+    }
+
+    #[test]
+    fn a_size_draws_in_bounded_steps() {
+        assert_eq!(span_font_size(RASTER_FONT_SIZE, 10.0, 20.0), RASTER * 2.0);
+        // close sizes share a step
+        assert_eq!(
+            span_font_size(RASTER_FONT_SIZE, 10.0, 9.91),
+            span_font_size(RASTER_FONT_SIZE, 10.0, 9.92)
+        );
+        assert_eq!(
+            span_font_size(RASTER_FONT_SIZE, 10.0, 99999.0),
+            RASTER * MAX_SIZE_SCALE
+        );
+        // a tiny text's size is bounded by its own size, not an absolute floor
+        assert_eq!(
+            span_font_size(RASTER_FONT_SIZE, 1e-6, 0.01),
+            RASTER * MAX_SIZE_SCALE
+        );
+        assert_eq!(
+            span_font_size(RASTER_FONT_SIZE, 10.0, 0.0),
+            RASTER * MIN_SIZE_SCALE
+        );
+        assert_eq!(
+            span_font_size(RASTER_FONT_SIZE, 10.0, -5.0),
+            RASTER * MIN_SIZE_SCALE
+        );
+    }
 }

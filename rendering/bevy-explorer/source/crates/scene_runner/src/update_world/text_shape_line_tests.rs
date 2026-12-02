@@ -35,6 +35,17 @@ impl LayoutHarness {
         width: Option<f32>,
         justify: JustifyText,
     ) -> LaidOutText {
+        self.shape_spaced(text, line_count, width, justify, 0.0)
+    }
+
+    fn shape_spaced(
+        &mut self,
+        text: &str,
+        line_count: Option<i32>,
+        width: Option<f32>,
+        justify: JustifyText,
+        line_gap: f32,
+    ) -> LaidOutText {
         let spans = [(
             TextSpan::new(text),
             TextFont {
@@ -60,6 +71,7 @@ impl LayoutHarness {
             },
             width,
             line_count,
+            line_gap,
             10.0,
             true,
             &mut self.pipeline,
@@ -158,4 +170,34 @@ fn line_count_counts_empty_visual_lines() {
     );
     assert_eq!(limited.bars.len(), 3);
     assert_visible_prefix(&limited, &complete);
+}
+
+#[test]
+fn line_spacing_goes_between_lines_only() {
+    let mut harness = LayoutHarness::new();
+    let gap = 7.0;
+
+    // one line: nothing moves and the block keeps its size
+    let plain = harness.shape("first", None, None, JustifyText::Left);
+    let spaced = harness.shape_spaced("first", None, None, JustifyText::Left, gap);
+    assert_visible_prefix(&spaced, &plain);
+
+    // two lines: the second line, its glyphs and bars move down by the gap, and the block grows
+    // by it
+    let plain = harness.shape("A\nB", None, None, JustifyText::Left);
+    let spaced = harness.shape_spaced("A\nB", None, None, JustifyText::Left, gap);
+    assert_eq!(spaced.size, plain.size + Vec2::new(0.0, gap));
+    assert_eq!(spaced.glyphs[0].pen, plain.glyphs[0].pen);
+    assert_eq!(
+        spaced.glyphs[1].pen,
+        plain.glyphs[1].pen + Vec2::new(0.0, gap)
+    );
+    for (spaced, plain) in spaced.bars[..3].iter().zip(&plain.bars[..3]) {
+        assert_eq!(spaced.min, plain.min);
+        assert_eq!(spaced.max, plain.max);
+    }
+    for (spaced, plain) in spaced.bars[3..].iter().zip(&plain.bars[3..]) {
+        assert_eq!(spaced.min, plain.min + Vec2::new(0.0, gap));
+        assert_eq!(spaced.max, plain.max + Vec2::new(0.0, gap));
+    }
 }

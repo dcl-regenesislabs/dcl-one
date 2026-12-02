@@ -6,8 +6,9 @@
 //! from the reference client.
 
 use bevy::color::{Color, Srgba};
+use unicode_segmentation::UnicodeSegmentation;
 
-/// At most this many characters between `<` and `>` make a tag.
+/// A tag has fewer than this many characters between `<` and `>`.
 const MAX_TAG_CHARS: usize = 128;
 
 /// What a tag at the start of `text` (which begins with `<`) does.
@@ -96,7 +97,9 @@ pub(crate) fn read_tag(text: &str) -> Option<(Markup, usize)> {
 
 /// The markup of a tag's content (between `<` and `>`), or None when the tag is drawn as text.
 fn parse_tag(raw: &str) -> Option<Markup> {
-    let tag = raw.trim();
+    // only spaces are trimmed: a line break or other space a character tag put here keeps the
+    // tag from being read
+    let tag = raw.trim_matches(' ');
     // the short color form, `<#FF8000>`
     if let Some(hex) = tag.strip_prefix('#') {
         return hex_color(hex).map(Markup::Color);
@@ -257,6 +260,23 @@ fn tag_name(text: &str) -> &str {
     &body[..end]
 }
 
+/// `text` as `<nobr>` draws it: a space doesn't break the line, and neither does anything else,
+/// so a word joiner goes between each two characters (`-` and `/` would otherwise break).
+pub(crate) fn no_break(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 2);
+    for (ix, grapheme) in text.grapheme_indices(true) {
+        if ix > 0 {
+            out.push('\u{2060}');
+        }
+        if grapheme == " " {
+            out.push('\u{A0}');
+        } else {
+            out.push_str(grapheme);
+        }
+    }
+    out
+}
+
 /// `text` as the open case tags draw it, in pieces of normal and small-capital size (true).
 pub(crate) fn apply_case(
     text: &str,
@@ -264,7 +284,7 @@ pub(crate) fn apply_case(
     lower: bool,
     small_caps: bool,
 ) -> Vec<(String, bool)> {
-    // a letter changes only where it has a one-letter counterpart, as in C#
+    // a letter changes only where it has a one-letter counterpart (`ß` stays `ß`)
     let to_upper = |c: char| {
         let mut up = c.to_uppercase();
         match (up.next(), up.next()) {
@@ -546,9 +566,8 @@ mod tests {
         assert_eq!(parse_tag("/page"), None);
         assert_eq!(parse_tag("/br"), None);
         assert_eq!(parse_tag("/margin-left"), None);
-        // known tags that never draw
+        // tags that are read and always refused, so they show as written
         assert_eq!(parse_tag("class=x"), None);
-        assert_eq!(parse_tag("table"), None);
     }
 
     #[test]
@@ -565,6 +584,23 @@ mod tests {
             replace_character_tags("<noparse><br></noparse><br>"),
             "<noparse><br></noparse>\n"
         );
+    }
+
+    #[test]
+    fn a_character_tag_never_makes_a_tag() {
+        let text = replace_character_tags("<<br>b>x");
+        assert_eq!(text, "<\nb>x");
+        assert_eq!(read_tag(&text), None);
+        assert_eq!(read_tag("< b >"), Some((Markup::Bold(true), 5)));
+    }
+
+    #[test]
+    fn nothing_breaks_inside_nobr() {
+        assert_eq!(
+            no_break("a b-c"),
+            "a\u{2060}\u{A0}\u{2060}b\u{2060}-\u{2060}c"
+        );
+        assert_eq!(no_break(""), "");
     }
 
     #[test]

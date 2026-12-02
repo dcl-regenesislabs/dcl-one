@@ -1502,29 +1502,27 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   `ParticipantRemoved`, which unity-explorer also reads as another device, stays a retryable drop
   here: Pulse's `DuplicateSession` is what tells this client. The dialog is drawn as
   unity-explorer's error popup with its connection-lost icon.
-- **Rich text draws part of TextMeshPro's tags.** `TextShape` and `UiText` draw `<b>`, `<i>`,
-  `<s>`, `<u>`, `<mark>`, `<color>` (every form TextMeshPro reads, `<#RRGGBB>` and its ten names
-  included), `<alpha>`, `<size>`, `<uppercase>`/`<allcaps>`, `<lowercase>`, `<smallcaps>`
-  (capitals at 80%), `<nobr>` and `<noparse>`, and replace `<br>`, `<nbsp>`, `<zwsp>`, `<zwj>`
-  and `<shy>` with their characters; `TextShape` adds `lineSpacing` in hundredths of its font
-  size, as TextMeshPro does (`update_world/rich_text.rs`). `<link>` gives a `UiText` span its
-  pointer label; on a `TextShape` it only hides. Like TextMeshPro, a tag it doesn't know, a
-  closing tag it doesn't read (`</page>`, `</alpha>`), or a value it refuses stays in the text as
-  written, and a colour is never more opaque than the text's own. `<font-weight>` hides with no
+- **Rich text draws part of TextMeshPro's tags.** `TextShape` and `UiText` read them in
+  `update_world/rich_text.rs`, and `TextShape`'s `lineSpacing` is applied in
+  `update_world/text_shape.rs`, in hundredths of its font size between lines, as TextMeshPro
+  does. A tag TextMeshPro doesn't know, a closing tag it doesn't read (`</page>`), or a value it
+  refuses stays in the text as written, except `<mark>` with a refused colour, which draws the
+  default highlight, and `<link>` with no label, which hides. `<font-weight>` hides with no
   effect: unity-explorer's three `TextShape` fonts have no weight variants, so TextMeshPro draws
   it the same. Differences:
-  - A span's `<size>` is kept between 0.01 and 10 times the text's font size, and a size that
-    isn't a finite number shows as text: glyphs are rastered at the span's size, so an unbounded
-    one could exhaust memory. TextMeshPro has no bound.
-  - A `lineSpacing` or `fontSize` that isn't a finite number is ignored, and a line height never
-    falls to zero or below, where TextMeshPro would overlap or reverse the lines.
-  - `<cr>` is stripped with every carriage return, where TextMeshPro returns to the line's start
-    and draws over it.
+  - A span's `<size>` draws in steps of 1/8 of the text's font size, from 1/100 (for a size of
+    zero or less) to 10 times; a size that isn't a finite number shows as text. Glyphs are
+    rastered at the span's size into an atlas every scene shares, so an unbounded or
+    finely varied size could exhaust memory or crowd out other scenes' glyphs. TextMeshPro
+    rasters once and scales, so it needs no bound.
+  - A `lineSpacing` or `fontSize` that isn't a finite number is ignored, as there is no size to
+    draw it at.
+  - `<cr>` is stripped like every carriage return: drawing a line over itself, as TextMeshPro
+    does, isn't supported by the layout.
   - The other tags TextMeshPro knows (`<align>`, `<sup>`, `<sprite>` and the rest) hide without
-    an effect, and their values are not checked, where TextMeshPro would show one with a value it
-    refuses.
+    an effect and without checking their values, until they are drawn (#2621).
   - An absolute `<size>` on an auto-sized `TextShape` is taken against its `fontSize`, not the
-    size the fit chose.
+    size the fit chose, because the spans are built before the fit.
 
 ## Deliberate choices that look like mistakes
 

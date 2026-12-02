@@ -345,15 +345,29 @@ function isSymlink(p: string): boolean {
 // sdk-skills checkout) must never be destroyed, so ownership is an exact cache-path
 // match, not a name heuristic.
 function isOwnedLink(linkPath: string, cacheSkillsDir: string): boolean {
-  let target: string;
+  const target = linkTarget(linkPath);
+  const cache = normalizeDir(cacheSkillsDir);
+  return target !== null && (target === cache || target.startsWith(cache + path.sep));
+}
+
+// Whether the link already points at `target`. Re-creating such a link changes nothing for
+// the assistant, but a file watcher in the scene (the scene's bundler) sees every skill file
+// in it appear again and rebuilds, which reloads the scene in the editor.
+function linksTo(linkPath: string, target: string): boolean {
+  return linkTarget(linkPath) === normalizeDir(target);
+}
+
+function linkTarget(linkPath: string): string | null {
   try {
-    target = fs.readlinkSync(linkPath);
+    return normalizeDir(fs.readlinkSync(linkPath).replace(/^\\\\\?\\/, ''));
   } catch {
-    return false;
+    return null;
   }
-  const norm = path.normalize(target.replace(/^\\\\\?\\/, '')).replace(/[\\/]+$/, '');
-  const cache = path.normalize(cacheSkillsDir).replace(/[\\/]+$/, '');
-  return norm === cache || norm.startsWith(cache + path.sep);
+}
+
+// A Windows junction reads back with a `\\?\` prefix and, at times, a trailing separator.
+function normalizeDir(dir: string): string {
+  return path.normalize(dir).replace(/[\\/]+$/, '');
 }
 
 // Link the cached skills into one agent dir of the project (.claude or .agents).
@@ -374,7 +388,8 @@ function linkAgentDir(
       logger(`${agentDir}/skills is a user-made symlink — leaving it alone`);
       return;
     }
-    removeLink(skillsPath); // ours from a previous open — repoint in case the cache moved
+    if (linksTo(skillsPath, cacheSkillsDir)) return;
+    removeLink(skillsPath); // ours from a previous open, and the cache moved since
   }
   if (!fs.existsSync(skillsPath)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -396,6 +411,7 @@ function linkAgentDir(
     const linkPath = path.join(skillsPath, name);
     if (isSymlink(linkPath)) {
       if (!isOwnedLink(linkPath, cacheSkillsDir)) continue; // their symlink
+      if (linksTo(linkPath, path.join(cacheSkillsDir, name))) continue;
       removeLink(linkPath);
     } else if (fs.existsSync(linkPath)) {
       continue; // their own skill of the same name

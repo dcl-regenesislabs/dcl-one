@@ -4,6 +4,7 @@ import type { SceneBuildEvent } from '../../logic/scene-build-events';
 import {
   createBuildReloadBridge,
   isEditorOutput,
+  isOutsideSceneCode,
   type BuildReloadBridge,
 } from './build-reload-bridge';
 
@@ -23,6 +24,26 @@ describe('isEditorOutput', () => {
   it('should not claim source files or nested look-alikes', () => {
     expect(isEditorOutput(CODE)).toBe(false);
     expect(isEditorOutput('vendor/assets/scene/main.composite')).toBe(false);
+  });
+});
+
+describe('isOutsideSceneCode', () => {
+  it('should recognise files under a dot-folder in any slash style', () => {
+    expect(isOutsideSceneCode('.agents/skills/promote-scene/scripts/video/src/Root.tsx')).toBe(
+      true,
+    );
+    expect(isOutsideSceneCode('.claude\\skills\\a\\index.ts')).toBe(true);
+    expect(isOutsideSceneCode('./src/.generated/types.ts')).toBe(true);
+  });
+
+  it('should not claim scene code', () => {
+    expect(isOutsideSceneCode(CODE)).toBe(false);
+    expect(isOutsideSceneCode(UI_ROOT)).toBe(false);
+  });
+
+  it('should not judge an absolute path, which may pass through a hidden folder above the scene', () => {
+    expect(isOutsideSceneCode('/Users/someone/.decentraland/scene/src/index.ts')).toBe(false);
+    expect(isOutsideSceneCode('C:\\Users\\someone\\.scenes\\scene\\src\\index.ts')).toBe(false);
   });
 });
 
@@ -146,6 +167,14 @@ describe('createBuildReloadBridge', () => {
       expect(reload).not.toHaveBeenCalled();
       expect(bridge.takeDeferredReload()).toBe(true);
       expect(bridge.takeDeferredReload()).toBe(false);
+    });
+  });
+
+  describe('when a rebuild was triggered only by files under a dot-folder', () => {
+    it('should not reload', () => {
+      cycle('.agents/skills/a/index.ts', '.claude/skills/a/index.ts');
+      vi.advanceTimersByTime(QUIET_MS * 2);
+      expect(reload).not.toHaveBeenCalled();
     });
   });
 

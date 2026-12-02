@@ -294,17 +294,7 @@ export async function bundleSingleProject(components: BundleComponents, options:
     const root = path.resolve(options.workingDirectory)
     const outputFile = path.resolve(options.outputFile)
     const watcher = watch(root, {
-      ignored: (file: string) => {
-        const absolute = path.resolve(root, file)
-        const parts = path.relative(root, absolute).split(path.sep)
-        return (
-          parts.includes('node_modules') ||
-          parts.includes('dist') ||
-          absolute.endsWith('.crdt') ||
-          absolute.endsWith('.d.ts') ||
-          absolute === outputFile
-        )
-      },
+      ignored: bundleWatchIgnored(root, outputFile),
       ignoreInitial: true
     })
 
@@ -755,4 +745,29 @@ export async function generateInitializeScriptsModule(
   )
 
   return { contents, watchFiles: scriptData.watchFiles }
+}
+
+/**
+ * The bundle watcher's `ignored` test. Besides dependencies and build output it skips every
+ * file and folder whose name starts with a dot (`.git`, `.claude`, `.agents`, `.editor`), as
+ * `.dclignore` does for the published scene: no scene code lives there, and tools that sync
+ * into them, such as agent skills, would otherwise rebuild the scene on every sync.
+ */
+export function bundleWatchIgnored(root: string, outputFile: string) {
+  return (file: string) => {
+    const absolute = path.resolve(root, file)
+    const relative = path.relative(root, absolute)
+    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+      return false
+    }
+    const parts = relative.split(path.sep)
+    return (
+      parts.includes('node_modules') ||
+      parts.includes('dist') ||
+      parts.some((part) => part.startsWith('.')) ||
+      absolute.endsWith('.crdt') ||
+      absolute.endsWith('.d.ts') ||
+      absolute === outputFile
+    )
+  }
 }

@@ -2,7 +2,7 @@ import esbuild from 'esbuild'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'fs'
 import os from 'os'
 import path from 'path'
-import { rebuildToDisk } from '../../../packages/@dcl/sdk-commands/src/logic/bundle'
+import { bundleWatchIgnored, rebuildToDisk } from '../../../packages/@dcl/sdk-commands/src/logic/bundle'
 
 describe('rebuildToDisk', () => {
   let directory: string
@@ -55,5 +55,42 @@ describe('rebuildToDisk', () => {
     writeFileSync(source, 'export const scene = "second"\n')
     await rebuildToDisk(context)
     expect(readFileSync(bundle, 'utf8')).toContain('"second"')
+  })
+})
+
+describe('bundleWatchIgnored', () => {
+  const root = path.resolve('/scene')
+  const ignored = bundleWatchIgnored(root, path.join(root, 'bin', 'index.js'))
+
+  it('watches scene code and composites', () => {
+    expect(ignored(path.join(root, 'src', 'index.ts'))).toBe(false)
+    expect(ignored(path.join(root, 'assets', 'scene', 'main.composite'))).toBe(false)
+  })
+
+  it('skips folders that start with a dot, such as synced agent skills', () => {
+    expect(ignored(path.join(root, '.claude'))).toBe(true)
+    expect(ignored(path.join(root, '.agents', 'skills', 'promote-scene', 'scripts', 'video', 'src', 'Root.tsx'))).toBe(
+      true
+    )
+    expect(ignored(path.join(root, 'assets', '.cache', 'thing.ts'))).toBe(true)
+  })
+
+  it('skips dependencies, build output and generated files', () => {
+    expect(ignored(path.join(root, 'node_modules', 'x', 'index.ts'))).toBe(true)
+    expect(ignored(path.join(root, 'dist', 'index.js'))).toBe(true)
+    expect(ignored(path.join(root, 'bin', 'index.js'))).toBe(true)
+    expect(ignored(path.join(root, 'main.crdt'))).toBe(true)
+    expect(ignored(path.join(root, 'types.d.ts'))).toBe(true)
+  })
+
+  it('does not skip the scene root itself', () => {
+    expect(ignored(root)).toBe(false)
+  })
+
+  it('does not skip a scene whose own path passes through a dot folder', () => {
+    const hidden = path.resolve('/home/.scenes/my-scene')
+    expect(bundleWatchIgnored(hidden, path.join(hidden, 'bin', 'index.js'))(path.join(hidden, 'src', 'index.ts'))).toBe(
+      false
+    )
   })
 })

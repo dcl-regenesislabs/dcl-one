@@ -16,6 +16,35 @@ export type Script = ScriptItem & {
 }
 
 const COMPOSITE_FILE_MAX_BYTES = 16 * 1024 * 1024 // 16 MB — sanity cap on hand-authored composites; rejects DoS-shaped inputs without bothering legitimate ones.
+/**
+ * The editor's save writes a composite in place, and the watcher rebuilds as soon as the file
+ * changes, so a read can catch it half-written. Such a read fails to parse; wait this long and
+ * read it once more before reporting the composite as broken.
+ */
+export const PARTIAL_READ_RETRY_MS = 100
+
+async function readComposite(
+  components: CompositeComponents,
+  filePath: string,
+  file: string
+): Promise<Composite.Definition> {
+  const read = async () => {
+    const fileBuffer = await components.fs.readFile(filePath)
+    if (fileBuffer.length > COMPOSITE_FILE_MAX_BYTES) {
+      throw new Error(
+        `Composite file '${file}' is ${fileBuffer.length} bytes (cap ${COMPOSITE_FILE_MAX_BYTES}); refusing to parse.`
+      )
+    }
+    return Composite.fromJson(JSON.parse(new TextDecoder().decode(fileBuffer)))
+  }
+  try {
+    return await read()
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err
+    await new Promise((resolve) => setTimeout(resolve, PARTIAL_READ_RETRY_MS))
+    return read()
+  }
+}
 
 export async function getAllComposites(
   components: CompositeComponents,
@@ -38,17 +67,9 @@ export async function getAllComposites(
   if (watchFiles.length > 0) components.logger.debug(`[composite]   .composite: ${watchFiles.join(', ')}`)
   const scripts = new Map<string, Script[]>()
 
-  const textDecoder = new TextDecoder()
   for (const file of watchFiles) {
     try {
-      const fileBuffer = await components.fs.readFile(path.join(workingDirectory, file))
-      if (fileBuffer.length > COMPOSITE_FILE_MAX_BYTES) {
-        throw new Error(
-          `Composite file '${file}' is ${fileBuffer.length} bytes (cap ${COMPOSITE_FILE_MAX_BYTES}); refusing to parse.`
-        )
-      }
-      const json = JSON.parse(textDecoder.decode(fileBuffer))
-      composites[file] = Composite.fromJson(json)
+      composites[file] = await readComposite(components, path.join(workingDirectory, file), file)
     } catch (err: any) {
       printError(
         components.logger,

@@ -77,6 +77,45 @@ describe('linkSkillsIntoProject', () => {
     ).toBe('# a');
   });
 
+  it('leaves links that already point at the cache in place', () => {
+    // Replacing them would make the scene's bundler see every skill file appear again,
+    // rebuild, and reload the scene in the editor.
+    const { cache, project } = setup();
+    linkSkillsIntoProject(project, cache, noop);
+    const unlink = vi.spyOn(fs, 'unlinkSync');
+    const symlink = vi.spyOn(fs, 'symlinkSync');
+
+    linkSkillsIntoProject(project, cache, noop);
+
+    expect(unlink).not.toHaveBeenCalled();
+    expect(symlink).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it('leaves per-skill links that already point at the cache in place', () => {
+    const { cache, project } = setup();
+    fs.mkdirSync(path.join(project, '.claude', 'skills', 'my-skill'), { recursive: true });
+    linkSkillsIntoProject(project, cache, noop);
+    const unlink = vi.spyOn(fs, 'unlinkSync');
+    const symlink = vi.spyOn(fs, 'symlinkSync');
+
+    linkSkillsIntoProject(project, cache, noop);
+
+    expect(unlink).not.toHaveBeenCalled();
+    expect(symlink).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it('repoints one of its links that points elsewhere in the cache', () => {
+    const { cache, project } = setup();
+    fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
+    fs.symlinkSync(path.join(cache, 'skill-a'), path.join(project, '.claude', 'skills'), 'dir');
+
+    linkSkillsIntoProject(project, cache, noop);
+
+    expect(fs.realpathSync(path.join(project, '.claude', 'skills'))).toBe(fs.realpathSync(cache));
+  });
+
   it('merges into a user-owned real skills dir without touching their skills', () => {
     const { cache, project } = setup();
     // The user already keeps their own .claude/skills with a hand-written skill.

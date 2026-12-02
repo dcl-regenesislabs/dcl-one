@@ -1,6 +1,8 @@
 // from: shop@94584a5c:app/src/pages/Cart.tsx (checkout, confirmPurchase, chargeOrTopUp, the sign-in and
 //       top-up resumes), app/src/hooks/useCartAvailability.ts
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { NO_REVIEW, type ReviewToken } from "@shop/model/review";
+import { useReviewAttempts } from "./useReviewAttempts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { partitionCart, type CartGroup, type CartPartition, type LineRefusal } from "@shop/cart/partition";
@@ -8,13 +10,14 @@ import { type LineChange, type OfferFetcher } from "@shop/cart/revalidate";
 import { useCartRevalidation } from "../cart/revalidate";
 import { checkoutSummary, type CheckoutSummary } from "@shop/cart/machine";
 import { useCart } from "../cart/store";
-import type { CartLine, PurchaseOffer, PurchaseState } from "@shop/model/purchase";
+import { offerQuote, type CartLine, type PurchaseOffer, type PurchaseState } from "@shop/model/purchase";
 import { PAYMENT_METHODS, type Eligibility, type PaymentMethod, type Session } from "@shop/model/settlement";
 import { outageText } from "@shop/payment/copy";
 import { presentPayment, presentUnpriced, type PaymentPresentation } from "@shop/payment/present";
 import { ruleFor } from "@shop/payment/rule";
 import { assetKindOf } from "@shop/discovery/cardPrice";
 import { useShopWallet, type ShopWalletState } from "../wallet/context";
+import { subscribeWallet } from "@web-core/auth/wallet-events";
 import { cancelUsdIntents, type UsdBalance } from "@shop/credits/credits";
 import { useBalance, useManaBalance } from "../credits/hooks";
 import { bindTopUpReturn, stashTopUpReturn } from "../credits/returns";
@@ -59,6 +62,50 @@ export type PurchasedLine = {
   itemId?: string;
   credits?: number;
 };
+
+/** A line as the cart store holds it for a review: there or not, with its quantity and chosen payment method. */
+function cartTermsOf(line: CartLine | undefined): string {
+  return line ? `${line.quantity}|${line.method ?? ""}` : "missing";
+}
+
+/**
+ * A line's priced terms for a review that pays it with `method`: its quantity, that method's quote, and whether the cart
+ * would still sell it so (`partitionCart`'s eligibility and stock checks: no offer, too few left, the method or its quote
+ * withdrawn). Balances stay out of it: the run spends them itself.
+ */
+function pricedTermsOf(line: CartLine | undefined, offer: PurchaseOffer | null | undefined, method: PaymentMethod, session: Session): string {
+  if (!line) return "missing";
+  const quote = offer ? offerQuote(offer, method) : null;
+  const price = !quote ? "none" : quote.method === "credits" ? `credits:${quote.quoted}` : `mana:${quote.amount}`;
+  const refusal = partitionCart([{ line: { ...line, method }, offer: offer ?? null }], session).refused[0]?.code ?? "sellable";
+  return [line.quantity, method, price, refusal].join("|");
+}
+
+/** What one confirmation reviewed (see `useCheckout`'s `reviewedCart`). */
+type ReviewedCart = {
+  /** The signed-in buyer. */
+  buyer: string;
+  /** A web3 session's wallet account, the one that signs: the buyer's. Null for a session that signs on its own. */
+  wallet: string | null;
+  /** Each line it pays: as the cart store held it, as it was priced, and the method its group pays. */
+  lines: Map<string, { cart: string; priced: string; method: PaymentMethod }>;
+};
+
+/**
+ * Narrows a review to the groups its run buys, keeping the terms recorded at confirmation. A line settlement left out
+ * (stale, sold) is no longer what the buyer is buying: the fresh quote its revalidation brings must not end the groups
+ * that run. Called right after settlement, before the run awaits anything else, so no new quote can land in between.
+ */
+function narrowReview(reviewed: ReviewedCart | null, runnable: CartGroup[]): void {
+  if (!reviewed) return;
+  const kept = new Set(runnable.flatMap((g) => g.lineIds));
+  for (const id of [...reviewed.lines.keys()]) if (!kept.has(id)) reviewed.lines.delete(id);
+}
+
+/** The lines of groups already sent: no longer the review's, followed to the end and removed by the checkout once bought. */
+function sentLines(state: PurchaseState | null): Set<string> {
+  return new Set((state?.groups ?? []).filter((g) => g.status === "submitted" || g.status === "pending" || g.status === "confirmed").flatMap((g) => g.lineIds));
+}
 
 export type PendingApproval = { request: ApprovalRequest; grant(): Promise<void>; resolve(granted: boolean): void };
 
@@ -159,6 +206,12 @@ export function useCheckout(
     autoConfirm?: boolean;
     /** False for a checkout that is not the cart's (Buy now's one-line one): it never takes the cart's resume hand-off. */
     claimsCartResume?: boolean;
+    /**
+     * The page has moved from what the buyer reviewed (Buy now's listing). Each confirmation begins a review token
+     * (`useReviewAttempts`) that every approval, credit and sale of its run reads; this revokes it at once, and it stays
+     * revoked, so nothing more of that run is signed for or sent. The token also ends when the checkout goes.
+     */
+    changed?: boolean;
   } = {},
 ): CheckoutView {
   const services = useShopServices();
@@ -264,6 +317,18 @@ export function useCheckout(
   const guard = useRef(createSpendGuard());
 
   const provider = useMemo(() => wallet.host?.provider?.() ?? null, [wallet.host]);
+  // One token per confirmation: revoked on the first change of what was reviewed, and when the checkout goes.
+  const attempts = useReviewAttempts(!!opts.changed);
+  // What the current confirmation reviewed: each line it pays (its quantity, method, quote and whether the cart still
+  // sells it so), the buyer and the wallet account that signs. The first material change to a line whose group hasn't
+  // been sent yet, or to the buyer or that wallet account, ends its token for good, even if the change is undone. Lines
+  // of groups already sent are not the review's any more: they are followed to the end, and the checkout removes them
+  // itself once bought.
+  const reviewedCart = useRef<ReviewedCart | null>(null);
+  const endReview = useCallback(() => {
+    reviewedCart.current = null;
+    attempts.end();
+  }, [attempts]);
   const walletKind = wallet.host?.walletKind ?? null;
 
   const walletNeededKeys = useMemo(
@@ -303,7 +368,7 @@ export function useCheckout(
   const canResume =
     review.kind === "current" && !wallet.accountMismatch && blocks.every((b) => b.kind === "inFlight" || b.kind === "running") && payableGroups.length > 0;
 
-  const railContext = useCallback((): RailContext | null => {
+  const railContext = useCallback((review: ReviewToken): RailContext | null => {
     if (!account || !provider) return null;
     return {
       buyer: account,
@@ -315,17 +380,17 @@ export function useCheckout(
       fetchImpl: services.fetchImpl,
       gasless: services.gasless,
       wait: services.wait,
+      review,
     };
   }, [account, provider, services, walletKind]);
 
+  // The approval step for the run of `ctx`: its grant reads that run's token, before the wallet is asked and once it signed.
   const requestApproval = useCallback(
-    (request: ApprovalRequest) =>
+    (request: ApprovalRequest, ctx: RailContext) =>
       new Promise<boolean>((resolve) => {
-        const ctx = railContext();
         setApproval({
           request,
           grant: async () => {
-            if (!ctx) throw new Error("Connect your wallet again to approve.");
             await setAuthorization({
               auth: request.auth as ShopAuthorization,
               active: true,
@@ -335,6 +400,8 @@ export function useCheckout(
               reader: ctx.reader,
               relayerUrl: ctx.relayerUrl,
               fetchImpl: ctx.fetchImpl,
+              // Signed after the purchase stopped being the caller's: neither recorded nor sent.
+              review: ctx.review,
             });
           },
           resolve: (granted) => {
@@ -343,13 +410,17 @@ export function useCheckout(
           },
         });
       }),
-    [railContext],
+    [],
   );
 
-  const deps = useCallback((): CheckoutDeps | null => {
-    const ctx = railContext();
-    return ctx ? { ctx, store: services.cart, requestApproval, guard: guard.current } : null;
-  }, [railContext, services.cart, requestApproval]);
+  /** What a run needs, for the confirmation `review` (a read that starts nothing takes `NO_REVIEW`). */
+  const deps = useCallback(
+    (review: ReviewToken): CheckoutDeps | null => {
+      const ctx = railContext(review);
+      return ctx ? { ctx, store: services.cart, requestApproval: (request) => requestApproval(request, ctx), guard: guard.current } : null;
+    },
+    [railContext, services.cart, requestApproval],
+  );
 
   const settle = useCallback(
     async (groups: CartGroup[]): Promise<Map<string, ResolvedLine> | null> => {
@@ -391,6 +462,66 @@ export function useCheckout(
     [qc, lines, services.cart, opts],
   );
 
+  /** The review of the groups `groups` as they stand now, for this buyer and wallet. */
+  const reviewOf = useCallback(
+    (groups: CartGroup[]): ReviewedCart => {
+      const buyer = (account ?? "").toLowerCase();
+      const entries = groups.flatMap((g) =>
+        g.lineIds.map((id) => {
+          const line = lines.find((l) => l.id === id);
+          return [id, { cart: cartTermsOf(line), priced: pricedTermsOf(line, offers[id], g.key.method, session), method: g.key.method }] as const;
+        }),
+      );
+      return { buyer, wallet: session.kind === "web3" ? buyer : null, lines: new Map(entries) };
+    },
+    [account, session, lines, offers],
+  );
+  // Each write to the cart, as it happens: a reviewed line of an unsent group that goes, or takes another quantity or
+  // method, ends the review at that write, so a change undone before the page renders again still ends it.
+  useLayoutEffect(
+    () =>
+      services.cart.subscribe(() => {
+        const reviewed = reviewedCart.current;
+        if (!reviewed) return;
+        const s = services.cart.getSnapshot();
+        const sent = sentLines(s.checkout);
+        const now = new Map(s.lines.map((l) => [l.id, l]));
+        if ([...reviewed.lines].some(([id, r]) => !sent.has(id) && cartTermsOf(now.get(id)) !== r.cart)) endReview();
+      }),
+    [services.cart, endReview],
+  );
+  // The wallet's own events, as they come: a switch away from the account that signs (even one switched back before the
+  // page renders), an empty account list or the provider's `disconnect` (even one followed by a reconnect) ends a web3
+  // review at once.
+  useLayoutEffect(
+    () =>
+      subscribeWallet(provider, {
+        onAccountsChanged: (next) => {
+          const reviewed = reviewedCart.current;
+          if (reviewed?.wallet && next !== reviewed.wallet) endReview();
+        },
+        onDisconnect: () => {
+          if (reviewedCart.current?.wallet) endReview();
+        },
+      }),
+    [provider, endReview],
+  );
+  // And as the page commits, so a wallet answering right after a change already finds the token ended: another buyer, a
+  // wallet on another account or gone, or a line whose quote or eligibility moved (a fresh price check).
+  useLayoutEffect(() => {
+    const reviewed = reviewedCart.current;
+    if (!reviewed) return;
+    const sent = sentLines(checkout);
+    const now = new Map(allLines.map((l) => [l.id, l]));
+    const walletAccount = wallet.walletAccount?.toLowerCase() ?? null;
+    const walletMoved = reviewed.wallet !== null && (!provider || wallet.accountMismatch || (walletAccount !== null && walletAccount !== reviewed.wallet));
+    const moved =
+      (account ?? "").toLowerCase() !== reviewed.buyer ||
+      walletMoved ||
+      [...reviewed.lines].some(([id, r]) => !sent.has(id) && pricedTermsOf(now.get(id), offers[id], r.method, session) !== r.priced);
+    if (moved) endReview();
+  }, [allLines, checkout, offers, account, session, provider, wallet.accountMismatch, wallet.walletAccount, endReview]);
+
   // One checkout at a time: two callers in one effect flush both see `running` false, so the lock is a ref.
   const confirming = useRef(false);
   const confirm = useCallback(async () => {
@@ -400,8 +531,10 @@ export function useCheckout(
       return;
     }
     if (!canConfirm || !partition || confirming.current) return;
-    const d = deps();
+    // This confirmation's token: what it starts goes no further once the review it was given for ends.
+    const d = deps(attempts.begin());
     if (!d) return;
+    reviewedCart.current = reviewOf(payableGroups);
     confirming.current = true;
     setRunning(true);
     setTopUp(null);
@@ -409,6 +542,7 @@ export function useCheckout(
       const resolved = await settle(payableGroups);
       if (!resolved) return;
       const runnable = payableGroups.filter((g) => g.lineIds.every((id) => resolved.has(id)));
+      narrowReview(reviewedCart.current, runnable);
       if (runnable.length === 0) return;
       let existing = services.cart.getSnapshot().checkout;
       if (existing && inProgress(existing)) existing = await releaseAuthorizing(d, existing);
@@ -429,10 +563,11 @@ export function useCheckout(
       });
       finish(runnable, next, resolved);
     } finally {
+      reviewedCart.current = null;
       confirming.current = false;
       setRunning(false);
     }
-  }, [account, canConfirm, partition, deps, settle, payableGroups, services.cart, finish, wallet.host]);
+  }, [account, canConfirm, partition, deps, settle, payableGroups, services.cart, finish, wallet.host, reviewOf]);
 
   /** Follows the groups in flight, and starts nothing. */
   const watchInFlight = useCallback(
@@ -451,7 +586,7 @@ export function useCheckout(
    */
   const checkAgain = useCallback(async () => {
     const state = services.cart.getSnapshot().checkout;
-    const d = deps();
+    const d = deps(NO_REVIEW);
     if (!state || !d) return;
     setRunning(true);
     try {
@@ -463,7 +598,8 @@ export function useCheckout(
 
   const resume = useCallback(async () => {
     const state = services.cart.getSnapshot().checkout;
-    const d = deps();
+    // The buyer's Resume is a confirmation of its own: a new token.
+    const d = deps(attempts.begin());
     if (!state || !d) return;
     setRunning(true);
     try {
@@ -473,14 +609,18 @@ export function useCheckout(
       }
       const unfinished = state.groups.filter((g) => g.status !== "confirmed" && g.status !== "submitted" && g.status !== "pending");
       const groups = (partition?.groups ?? []).filter((g) => unfinished.some((u) => u.keyId === g.keyId));
+      reviewedCart.current = reviewOf(groups);
       const resolved = groups.length ? ((await settle(groups)) ?? new Map<string, ResolvedLine>()) : new Map<string, ResolvedLine>();
+      // A group with a line settlement left out doesn't run (runGroup skips it), so the review keeps only those that do.
+      narrowReview(reviewedCart.current, groups.filter((g) => g.lineIds.every((id) => resolved.has(id))));
       const out = await resumeCheckout(d, state, groups, resolved);
       setResults((prev) => ({ ...prev, ...out }));
       finish(partition?.groups ?? [], out, resolved);
     } finally {
+      reviewedCart.current = null;
       setRunning(false);
     }
-  }, [services.cart, deps, partition, settle, finish, canResume, watchInFlight]);
+  }, [services.cart, deps, partition, settle, finish, canResume, watchInFlight, reviewOf]);
 
   const discardCheckout = useCallback(async () => {
     const state = services.cart.getSnapshot().checkout;
@@ -493,7 +633,8 @@ export function useCheckout(
 
   const watched = useRef(new Set<string>());
   useEffect(() => {
-    const d = deps();
+    // Following what was sent starts nothing.
+    const d = deps(NO_REVIEW);
     if (!checkout || !d) return;
     for (const g of checkout.groups) {
       if ((g.status !== "submitted" && g.status !== "pending") || watched.current.has(`${g.keyId}:${g.attempts}`)) continue;

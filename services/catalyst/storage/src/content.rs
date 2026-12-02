@@ -48,24 +48,56 @@ pub struct Storage {
     /// `std::fs::hard_link`; a test swaps it to reach the copy fallback on a filesystem that
     /// has hard links.
     hard_link: fn(&Path, &Path) -> std::io::Result<()>,
+    item_files: Option<Arc<Storage>>,
 }
 
 impl Storage {
     /// `root` is `STORAGE_ROOT_FOLDER`; blobs live under `<root>/contents/<shard>/<cid>`, the tree
-    /// the nginx `X-Accel-Redirect` alias serves from. Creates the tree; opening it sweeps nothing
+    /// the nginx `X-Accel-Redirect` alias serves from. Also opens the item-files tree beside it
+    /// ([`item_files`](Self::item_files)). Creates the trees; opening them sweeps nothing
     /// (see [`sweep_stale_staging`](Self::sweep_stale_staging)).
     pub async fn from_config(root: &Path) -> Result<Self, StorageError> {
-        let (root, kind) = (root.join("contents"), "content");
+        let denylist = Arc::new(Denylist::default());
+        let item_files = Self::open_tree(
+            root.join("item-files"),
+            "item-files",
+            denylist.clone(),
+            None,
+        )
+        .await?;
+        Self::open_tree(
+            root.join("contents"),
+            "content",
+            denylist,
+            Some(Arc::new(item_files)),
+        )
+        .await
+    }
+
+    async fn open_tree(
+        root: PathBuf,
+        kind: &'static str,
+        denylist: Arc<Denylist>,
+        item_files: Option<Arc<Storage>>,
+    ) -> Result<Self, StorageError> {
         tokio::fs::create_dir_all(&root).await?;
         debug!(kind, root = %root.display(), "storage initialized");
         Ok(Self {
             known_shards: KnownShards::new(root.clone()),
             root,
             kind,
-            denylist: Arc::new(Denylist::default()),
+            denylist,
             staging: StagingNames::new(),
             hard_link: |src, dst| std::fs::hard_link(src, dst),
+            item_files,
         })
+    }
+
+    /// The builder's item files, `<STORAGE_ROOT_FOLDER>/item-files/<shard>/<cid>`: a tree of its own
+    /// with this store's denylist, so no route or deploy check of the content tree reads, finds or
+    /// reuses a draft file. `None` on the item-files tree itself. The collector walks both trees.
+    pub fn item_files(&self) -> Option<&Arc<Storage>> {
+        self.item_files.as_ref()
     }
 
     pub fn root(&self) -> &Path {

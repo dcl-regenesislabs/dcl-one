@@ -1,8 +1,8 @@
 // The shop-credit packs a creator can buy to cover a publication fee, and the rule that preselects
-// one. The catalogue is credits-server's (public GET /credits/packs); the bundled copy is only a
+// one. The catalogue is the node's (public GET /credits/packs); the bundled copy is only a
 // fallback so the picker renders before, or without, the fetch. Ids are the contract: checkout is
-// always priced by the server from `packId`.
-import { config } from './config'
+// always priced by the node from `packId`.
+import { creditsUrl } from './credits'
 
 export type CreditPack = {
   id: string
@@ -19,10 +19,10 @@ export type PackSelection = {
 }
 
 /**
- * FALLBACK ONLY, used when the catalogue fetch fails. The packs come from credits-server (GET /credits/packs,
+ * FALLBACK ONLY, used when the catalogue fetch fails. The packs come from the node (GET /credits/packs,
  * the same map its checkout prices from); this copy exists so an outage still shows something to buy rather
- * than an empty picker. It is not a price list: checkout is priced by the server from `packId`, so a drift
- * here only affects what is displayed. Keep the ids in sync with the server catalogue.
+ * than an empty picker. It is not a price list: checkout is priced by the node from `packId`, so a drift
+ * here only affects what is displayed. Keep the ids in sync with the node's catalogue.
  */
 export const CREDIT_PACKS: CreditPack[] = [
   { id: 'pack_5', usd: 5.99, credits: 40 },
@@ -44,7 +44,7 @@ type ServerCreditPack = {
 }
 
 export async function fetchCreditPacks(): Promise<CreditPack[]> {
-  const response = await fetch(`${config.get('CREDITS_SERVER_URL')}/credits/packs`)
+  const response = await fetch(`${creditsUrl()}/credits/packs`)
   if (!response.ok) {
     await response.body?.cancel()
     throw new Error(`credit packs request failed (${response.status})`)
@@ -54,7 +54,6 @@ export async function fetchCreditPacks(): Promise<CreditPack[]> {
     .slice()
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
     .map(pack => {
-      // An empty string is a missing url, so `||` rather than `??`.
       const artUrl = pack.imageUrlWebp || pack.imageUrl || undefined
       return { id: pack.id, usd: pack.usd, credits: pack.credits, ...(artUrl ? { artUrl } : {}) }
     })

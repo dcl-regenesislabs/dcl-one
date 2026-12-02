@@ -27,9 +27,9 @@ type RawItem = {
   is_published?: boolean;
   is_approved?: boolean;
   total_supply?: string | number;
-  created_at?: number | string;
-  /** The node's on-chain rows (`/{address}/items`) send these instead of `created_at` (ms here) and `thumbnail`. */
-  createdAt?: number | null;
+  created_at?: string;
+  /** The node's on-chain rows (`/{address}/items`) send these instead of `created_at` and `thumbnail`. */
+  createdAt?: string | null;
   image?: string | null;
   rarity?: string;
   type?: "wearable" | "emote";
@@ -72,6 +72,11 @@ export type BuilderInventoryReads = {
   includeSoldOut?: boolean;
 };
 
+function epochMillis(iso: string | null | undefined): number | undefined {
+  const ms = iso ? Date.parse(iso) : NaN;
+  return Number.isNaN(ms) ? undefined : ms;
+}
+
 function categoryOf(item: RawItem): string {
   return item.data?.wearable?.category ?? item.data?.emote?.category ?? item.data?.category ?? item.type ?? "wearable";
 }
@@ -89,11 +94,11 @@ function fromContents(name: string | undefined, contents: Record<string, string>
   return "";
 }
 
-/** Upstream `fetchCreatorCollections`: the creator's PUBLISHED collections (the only ones that can be listed). */
+/** Upstream `fetchCreatorCollections`: the creator's published collections, as the node filters them, that have a contract (the only ones that can be listed). */
 export async function fetchCreatorCollections(address: string, opts: BuilderInventoryReads): Promise<CreatorCollection[]> {
   const payload = await opts.get<Paginated<RawCollection>>(`/${address.toLowerCase()}/collections?is_published=true`);
   return unwrapList(payload)
-    .filter((c) => c.is_published && !!c.contract_address)
+    .filter((c) => !!c.contract_address)
     .map((c) => ({
       id: c.id,
       name: c.name,
@@ -125,7 +130,7 @@ function toPublishableItem(raw: RawItem, collection: CreatorCollection, base: st
     totalSupply: total,
     maxSupply: max,
     remainingSupply: Math.max(0, max - total),
-    createdAt: raw.created_at ? Number(raw.created_at) * 1000 : (raw.createdAt ?? undefined),
+    createdAt: epochMillis(raw.created_at ?? raw.createdAt),
     minters: collection.minters,
   };
 }
@@ -165,7 +170,7 @@ export async function fetchPublishableItems(address: string, opts: BuilderInvent
     const perCollection = await Promise.all(collections.map((c) => fetchCollectionItems(c, opts).catch(() => [] as PublishableItem[])));
     return perCollection.flat();
   }
-  const byId = new Map(collections.map((c) => [c.id, c]));
+  const byId = new Map(collections.flatMap((c) => [[c.id, c], [c.contractAddress, c]] as const));
   const position = new Map(collections.map((c, i) => [c.id, i]));
   return rawItems
     .flatMap((raw) => {

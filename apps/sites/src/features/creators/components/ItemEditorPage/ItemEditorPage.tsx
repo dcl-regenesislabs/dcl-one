@@ -34,11 +34,12 @@ import { thumbnailValidationKey, useThumbnailValidation } from '../../hooks/useT
 import { useCatalystItemSizes } from '../../hooks/useItemSize'
 import { SaveInProgressError, useExclusiveSave } from '../../hooks/useExclusiveSave'
 import { fetchStoredThumbnail, useSaveItem, type SaveItemVariables } from '../../hooks/useSaveItem'
+import { useRefusalText } from '../../hooks/useRefusalText'
 import { captureError } from '@/data/lib/creators/monitoring'
 import { springBonesFetcher } from '../../hooks/useSpringBones'
 import { useTranslation } from '@/data/lib/creators/intl'
 import type { AvatarAttributes } from '@/data/lib/creators/avatar'
-import { BuilderServerError, COLLECTION_LOCKED_STATUS, getContentsStorageUrl } from '@/data/lib/creators/builder'
+import { BuilderServerError, boundRefusal, COLLECTION_LOCKED_STATUS, isOutOfReach } from '@/data/lib/creators/builder'
 import {
   canManageCollectionItems,
   canViewCollection,
@@ -66,6 +67,7 @@ import {
 } from '@/data/lib/creators/thirdParty'
 import { useItemCurations, useThirdParty } from '../../hooks/useLinkedCollection'
 import { usePendingLinkedItems } from '../../hooks/useLinkedReview'
+import { useDraftPreviewFiles } from '../../hooks/useDraftPreviewFiles'
 import { useNotifications } from '@/data/lib/creators/notifications'
 import type { AvatarPreviewSource } from '@/data/lib/creators/preview'
 import {
@@ -95,7 +97,6 @@ import styles from './ItemEditorPage.module.css'
 import type { WearablePreviewController } from '../WearablePreview'
 
 const PREVIEW_ID = 'item-editor-preview'
-const NOT_FOUND_STATUSES = [401, 403, 404]
 const EMPTY_ITEMS: Item[] = []
 const SPRING_BONES_PUSH_DELAY_MS = 500
 
@@ -112,6 +113,7 @@ type PendingNavigation = { kind: 'item'; item: Item } | { kind: 'away'; to: stri
 
 const ItemEditorPage = () => {
   const { t } = useTranslation()
+  const refusalText = useRefusalText()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -249,7 +251,15 @@ const ItemEditorPage = () => {
       : items
     return pickDressedItems(withDraft, dressedItemIds, bodyShape)
   }, [items, previewSelected, form.draft.category, dressedItemIds, bodyShape])
-  const source = useMemo<AvatarPreviewSource>(() => ({ kind: 'items', items: previewItems }), [previewItems])
+  const draftFiles = useDraftPreviewFiles(previewSelected)
+  const source = useMemo<AvatarPreviewSource>(
+    () => ({
+      kind: 'items',
+      items: previewItems,
+      unsaved: previewSelected && draftFiles ? { itemId: previewSelected.id, blobs: draftFiles } : undefined
+    }),
+    [previewItems, previewSelected, draftFiles]
+  )
   const collectionEmotes = useMemo(() => items.filter(item => item.type === ItemType.EMOTE), [items])
   const subjectEmote = useMemo(() => previewItems.find(item => item.type === ItemType.EMOTE) ?? null, [previewItems])
   const previewedWearables = useMemo(() => previewItems.filter(item => item.type === ItemType.WEARABLE), [previewItems])
@@ -277,7 +287,7 @@ const ItemEditorPage = () => {
       type: previewSelected.type,
       category: previewSelected.data.category,
       rarity: previewSelected.rarity,
-      thumbnail: storedThumbnail ? getContentsStorageUrl(storedThumbnail) : null
+      thumbnail: storedThumbnail ? { item: previewSelected, hash: storedThumbnail } : null
     }
   }, [previewSelected])
   const validationIssues = useMemo(() => {
@@ -495,11 +505,14 @@ const ItemEditorPage = () => {
     return saved
   }
 
-  // A locked collection is the creator's to wait out, an item over its size limit the creator's to slim down;
-  // anything else is ours to look into.
   function reportSaveError(error: unknown, flow: 'item_save' | 'item_file_change') {
     if (isItemTooBigError(error)) {
       showToast(t('add_items_modal.file_error.size_exceeded', error.messageParams), { type: 'error' })
+      return
+    }
+    const refused = refusalText(boundRefusal(error))
+    if (refused) {
+      showToast(refused, { type: 'error' })
       return
     }
     console.error('Item save failed:', error)
@@ -614,16 +627,11 @@ const ItemEditorPage = () => {
     (!!address && !!collectionId && (collectionQuery.isLoading || itemsQuery.isLoading || thirdParty.isLoading)) ||
     // Whether a viewer without a role gets a back link depends on the committee, so wait for it.
     (mode === 'edit' && !!collection && !hasRole && committee.isLoading)
-  const isThirdPartyNotFound =
-    thirdParty.isError &&
-    thirdParty.error instanceof BuilderServerError &&
-    NOT_FOUND_STATUSES.includes(thirdParty.error.status)
+  const isThirdPartyNotFound = thirdParty.isError && isOutOfReach(thirdParty.error)
   const isNotFound =
     (!!collectionParam && !collectionId) ||
     (!!collectionId &&
-      ((collectionQuery.isError &&
-        collectionQuery.error instanceof BuilderServerError &&
-        NOT_FOUND_STATUSES.includes(collectionQuery.error.status)) ||
+      ((collectionQuery.isError && isOutOfReach(collectionQuery.error)) ||
         // Drafts are private to their roles; published collections, linked ones included, open read-only here to any
         // signer, the editor being their only public view (curators review through mode === 'review', which skips
         // the gate).
@@ -705,7 +713,10 @@ const ItemEditorPage = () => {
       <div className={styles.workspace} data-testid="item-editor-page">
         <section className={styles.statePanel} data-testid="item-editor-error">
           <h2 className={styles.stateTitle}>{t('collection_detail_page.error.title')}</h2>
-          <p className={styles.stateText}>{t('collection_detail_page.error.description')}</p>
+          <p className={styles.stateText}>
+            {refusalText(boundRefusal(collectionQuery.error ?? itemsQuery.error ?? thirdParty.error)) ??
+              t('collection_detail_page.error.description')}
+          </p>
           <Button
             type="button"
             variant="secondary"

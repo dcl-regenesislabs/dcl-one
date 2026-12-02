@@ -1,6 +1,7 @@
 // A managed (web2) session registers a NAME with credits: its in-app wallet only signs, so useCredits
 // goes out as a relayed meta-transaction on the CreditsManager and the wallet itself sends nothing.
 
+import { reviewAttempt } from "@shop/model/review";
 import { decodeFunctionData, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
 
@@ -42,7 +43,7 @@ describe("relayedUseCreditsSubmitter", () => {
     const relay = createFakeRelay({ chain });
     const wallet = inAppWallet();
     const submit = relayedUseCreditsSubmitter(wallet, { reader: chain, relayerUrl: "https://node.test/transactions-api/v1", fetchImpl: relay.fetchImpl });
-    const hash = await submit({ chainId: CHAIN.POLYGON, manager: manager.address, buyer: "0x0000000000000000000000000000000000000b0b", args: ARGS });
+    const hash = await submit({ review: reviewAttempt(), chainId: CHAIN.POLYGON, manager: manager.address, buyer: "0x0000000000000000000000000000000000000b0b", args: ARGS });
     expect(hash).toMatch(/^0x[0-9a-f]{64}$/);
     expect(wallet.methods).toEqual(["eth_signTypedData_v4"]);
     expect(relay.posts).toHaveLength(1);
@@ -55,8 +56,8 @@ describe("relayedUseCreditsSubmitter", () => {
     const chain = createFakeChain();
     const wallet = inAppWallet();
     const unknown = relayedUseCreditsSubmitter(wallet, { reader: chain, fetchImpl: createFakeRelay().fetchImpl });
-    await expect(unknown({ chainId: CHAIN.POLYGON, manager: "0x000000000000000000000000000000000000c0de", buyer: "0x0000000000000000000000000000000000000b0b", args: ARGS })).rejects.toThrow(/Credits manager/);
+    await expect(unknown({ review: reviewAttempt(), chainId: CHAIN.POLYGON, manager: "0x000000000000000000000000000000000000c0de", buyer: "0x0000000000000000000000000000000000000b0b", args: ARGS })).rejects.toThrow(/Credits manager/);
     const down = relayedUseCreditsSubmitter(wallet, { reader: chain, relayerUrl: "https://node.test/transactions-api/v1", fetchImpl: createFakeRelay({ mode: "down" }).fetchImpl });
-    await expect(down({ chainId: CHAIN.POLYGON, manager: manager.address, buyer: "0x0000000000000000000000000000000000000b0b", args: ARGS })).rejects.toMatchObject({ name: "RelayerUnreachableError" });
+    await expect(down({ review: reviewAttempt(), chainId: CHAIN.POLYGON, manager: manager.address, buyer: "0x0000000000000000000000000000000000000b0b", args: ARGS })).rejects.toMatchObject({ name: "RelayerUnreachableError" });
   });
 });

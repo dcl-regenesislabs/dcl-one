@@ -330,7 +330,7 @@ class ConfigurationTest(unittest.TestCase):
         self.assertIn("proxy_request_buffering off;", content)
         worlds = re.search(r'location ~ "\^/worlds-content-server/entities/\*\$" \{\n([^}]*)\}', text)[1]
         self.assertNotIn("proxy_request_buffering", worlds)
-        self.assertEqual(text.count("proxy_request_buffering"), 1)
+        self.assertEqual(text.count("proxy_request_buffering"), 2, "content deploys and item videos")
 
     def test_deploy_routes_cap_concurrent_uploads_per_address(self):
         cfg = gateway.settings({"GATEWAY_RESOLVERS": "127.0.0.1"})
@@ -400,6 +400,83 @@ class ConfigurationTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(any(gateway.CAST_PRESENTATION_CAP in body
                                      for regex, body in regexes if regex.search(path)))
+
+    def test_item_videos_stream_to_the_node_under_its_body_bound(self):
+        root = Path(__file__).parents[3] / "services/catalyst"
+        source = (root / "builder/src/items/video.rs").read_text()
+        video = re.search(r"pub const DEFAULT_MAX_BYTES: u64 = ([^;]+);", source)[1].replace("_", "")
+        limit = re.search(r"pub const BODY_LIMIT: usize = ([^;]+);", source)[1]
+        places = (root / "builder/src/items/places.rs").read_text()
+        idle = re.search(r"pub const IDLE_TIMEOUT: Duration = Duration::from_secs\((\d+)\);", places)[1]
+        expr = limit.replace("DEFAULT_MAX_BYTES as usize", f"({video})")
+        self.assertRegex(expr, r"^[\d\s*+()]+$")
+        self.assertEqual(gateway.BUILDER_VIDEO_CAP, str(eval(expr)))
+        self.assertEqual(gateway.BUILDER_VIDEO_IDLE, f"{idle}s")
+        _, regexes = self.worlds_locations()
+        for path in ["/v1/items/6f1b4f8a-6a1e-4c2f-9b3d-0d9a2c7b1e55/videos",
+                     "/builder-api/v1/items/6f1b4f8a-6a1e-4c2f-9b3d-0d9a2c7b1e55/videos"]:
+            with self.subTest(path=path):
+                body = next(body for regex, body in regexes if regex.search(path))
+                self.assertIn("proxy_pass http://apis;", body)
+                self.assertIn(f"client_max_body_size {gateway.BUILDER_VIDEO_CAP};", body)
+                self.assertIn("proxy_request_buffering off;", body)
+                self.assertIn(f"client_body_timeout {gateway.BUILDER_VIDEO_IDLE};", body)
+                self.assertIn(f"proxy_send_timeout {gateway.BUILDER_VIDEO_IDLE};", body)
+                self.assertIn("limit_conn deploy_uploads", body)
+        for path in ["/v1/items/6f1b4f8a-6a1e-4c2f-9b3d-0d9a2c7b1e55/files",
+                     "/x/v1/items/6f1b4f8a-6a1e-4c2f-9b3d-0d9a2c7b1e55/videos",
+                     "/v1/items/a/b/videos"]:
+            with self.subTest(path=path):
+                self.assertFalse(any(gateway.BUILDER_VIDEO_CAP in body or "proxy_request_buffering" in body
+                                     for regex, body in regexes if regex.search(path)))
+
+    def test_builder_collection_saves_take_the_nodes_large_body(self):
+        root = Path(__file__).parents[3] / "services/catalyst"
+        source = (root / "builder/src/lib.rs").read_text()
+        expr = re.search(r"pub const LARGE_BODY_LIMIT: usize = ([^;]+);", source)[1]
+        self.assertRegex(expr, r"^[\d\s*]+$")
+        self.assertEqual(gateway.BUILDER_LARGE_BODY_CAP, f"{eval(expr) // (1024 * 1024)}m")
+        _, regexes = self.worlds_locations()
+        collection = "6f1b4f8a-6a1e-4c2f-9b3d-0d9a2c7b1e55"
+        for path in [f"/v1/collections/{collection}", f"/builder-api/v1/collections/{collection}/tos",
+                     f"/builder-api/v1/collections/{collection}/publish", f"/v1/collections/{collection}/publish/"]:
+            with self.subTest(path=path):
+                body = next(body for regex, body in regexes if regex.search(path))
+                self.assertIn("proxy_pass http://apis;", body)
+                self.assertIn(f"client_max_body_size {gateway.BUILDER_LARGE_BODY_CAP};", body)
+        for path in [f"/v1/collections/{collection}/items", f"/v1/collections/{collection}/curation",
+                     f"/x/v1/collections/{collection}", "/v1/collections"]:
+            with self.subTest(path=path):
+                self.assertFalse(any(f"client_max_body_size {gateway.BUILDER_LARGE_BODY_CAP};" in body
+                                     for regex, body in regexes if regex.search(path)))
+
+    def test_a_validators_verdict_reaches_the_node_under_the_body_it_accepts(self):
+        source = (Path(__file__).parents[3] / "services/catalyst/builder/src/handlers/validator.rs").read_text()
+        expr = re.search(r"pub const VERDICT_BODY: usize = ([^;]+);", source)[1]
+        self.assertRegex(expr, r"^[\d\s<]+$")
+        self.assertEqual(gateway.BUILDER_VERDICT_CAP, f"{eval(expr) // (1024 * 1024)}m")
+        _, regexes = self.worlds_locations()
+        collection = "6f1b4f8a-6a1e-4c2f-9b3d-0d9a2c7b1e55"
+        for path in [f"/v1/collections/{collection}/validation-result",
+                     f"/builder-api/v1/collections/{collection}/validation-result"]:
+            with self.subTest(path=path):
+                body = next(body for regex, body in regexes if regex.search(path))
+                self.assertIn("proxy_pass http://apis;", body)
+                self.assertIn(f"client_max_body_size {gateway.BUILDER_VERDICT_CAP};", body)
+        for path in [f"/v1/collections/{collection}", f"/x/v1/collections/{collection}/validation-result",
+                     f"/v1/collections/{collection}/validation-result/x"]:
+            with self.subTest(path=path):
+                self.assertFalse(any(f"client_max_body_size {gateway.BUILDER_VERDICT_CAP};" in body
+                                     for regex, body in regexes if regex.search(path)))
+
+    def test_item_files_are_capped_per_address_like_every_upload(self):
+        _, regexes = self.worlds_locations()
+        for path in ["/v1/items/6f1b4f8a-6a1e-4c2f-9b3d-0d9a2c7b1e55/files",
+                     "/builder-api/v1/items/6f1b4f8a-6a1e-4c2f-9b3d-0d9a2c7b1e55/files"]:
+            with self.subTest(path=path):
+                body = next(body for regex, body in regexes if regex.search(path))
+                self.assertIn("client_max_body_size 21m;", body)
+                self.assertIn("limit_conn deploy_uploads", body)
 
     def test_camera_reel_upload_cap_admits_the_multipart_limit(self):
         root = Path(__file__).parents[3] / "services/catalyst"

@@ -7,6 +7,7 @@
 // inventory's forbidden credit path for EXECUTE_ORDER). The buyer allows the marketplace the MANA, then
 // accepts the signed trade, or executes the legacy on-chain order.
 
+import { ReviewEndedError, type ReviewToken } from "@shop/model/review";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ChainId } from "@shop/model/chain";
 import { withCapHeadroom, type ManaWei } from "@shop/model/money";
@@ -43,12 +44,19 @@ function buyerOf(provider: Eip1193Provider, wait: WaitOptions | undefined): Prom
 
 /** A sale stopped because the wallet left the buyer's account says whether this purchase's approval had gone out. */
 function stoppedAfterApproval(e: unknown, approval: string | null): unknown {
-  return e instanceof WalletAccountChangedError && approval !== null ? new WalletAccountChangedError({ approvalSent: true }) : e;
+  if (e instanceof WalletAccountChangedError && approval !== null) return new WalletAccountChangedError({ approvalSent: true });
+  // The review ended while the approval waited on the wallet: that approval stands, and no sale went.
+  if (e instanceof ReviewEndedError && approval !== null) {
+    return Object.assign(new ReviewEndedError("Your MANA approval went out, but this listing changed or its dialog closed first, so nothing was bought. Review it and buy again."), { approvalSent: true });
+  }
+  return e;
 }
 
 /** EXECUTE_ORDER for a signed trade listing: MANA allowance, then `accept([trade])`. */
 export async function buyTradeWithMana(opts: {
   provider: Eip1193Provider;
+  /** The confirmation this is for (`@shop/model/review`): read right before each wallet or relay action. */
+  review: ReviewToken;
   trade: Trade;
   /** The server's current MANA quote for a USD-pegged listing (a PurchaseOffer's MANA quote). */
   manaQuote?: ManaWei | null;
@@ -62,6 +70,7 @@ export async function buyTradeWithMana(opts: {
   opts.onPhase?.("approving");
   const approval = await ensureManaAllowance({
     provider: opts.provider,
+    review: opts.review,
     chainId: opts.trade.chainId,
     spender: marketplace.address,
     amount: manaAllowanceFor(opts.trade, opts.manaQuote ?? null),
@@ -72,6 +81,7 @@ export async function buyTradeWithMana(opts: {
   try {
     return await acceptTrade({
       provider: opts.provider,
+      review: opts.review,
       trade: opts.trade,
       wait: opts.wait,
       buyer,
@@ -93,6 +103,8 @@ export async function buyTradeWithMana(opts: {
  */
 export async function executeLegacyOrder(opts: {
   provider: Eip1193Provider;
+  /** The confirmation this is for (`@shop/model/review`): read right before each wallet or relay action. */
+  review: ReviewToken;
   order: Pick<Order, "contractAddress" | "tokenId" | "price" | "chainId" | "marketplaceAddress">;
   /** An Estate's registry fingerprint, read when the buyer reviewed it. */
   fingerprint?: `0x${string}`;
@@ -108,11 +120,12 @@ export async function executeLegacyOrder(opts: {
   const price = BigInt(opts.order.price);
   const buyer = await buyerOf(opts.provider, opts.wait);
   opts.onPhase?.("approving");
-  const approval = await ensureManaAllowance({ provider: opts.provider, chainId, spender: venue, amount: price, wait: opts.wait, owner: buyer });
+  const approval = await ensureManaAllowance({ provider: opts.provider, review: opts.review, chainId, spender: venue, amount: price, wait: opts.wait, owner: buyer });
   opts.onPhase?.("confirming");
   const assetId = BigInt(opts.order.tokenId);
   // The sale goes from the buyer the approval was made for, or not at all.
-  const bound = { account: buyer, readTimeoutMs: opts.wait?.readTimeoutMs ?? READ_TIMEOUT_MS };
+  // Read again by the send itself, after its network and account reads: the approval may have waited on the wallet.
+  const bound = { account: buyer, readTimeoutMs: opts.wait?.readTimeoutMs ?? READ_TIMEOUT_MS, review: opts.review };
   let hash: string;
   try {
     hash = await sendCall(
@@ -132,13 +145,15 @@ export async function executeLegacyOrder(opts: {
 /** marketplace CANCEL_ORDER for a legacy on-chain order (its seller only). */
 export async function cancelLegacyOrder(opts: {
   provider: Eip1193Provider;
+  /** The confirmation this is for (`@shop/model/review`): read right before each wallet or relay action. */
+  review: ReviewToken;
   order: Pick<Order, "contractAddress" | "tokenId" | "chainId" | "marketplaceAddress">;
   wait?: WaitOptions;
 }): Promise<string> {
   const chainId = opts.order.chainId as ChainId;
   const venue = opts.order.marketplaceAddress?.toLowerCase() || LEGACY_MARKETPLACE[chainId]?.address;
   if (!venue || !opts.order.tokenId) throw new Error("This order cannot be cancelled from the Shop.");
-  const hash = await sendCall(opts.provider, {
+  const hash = await sendCall(opts.provider, { review: opts.review,
     chainId,
     to: venue,
     abi: LEGACY_MARKETPLACE_ABI,

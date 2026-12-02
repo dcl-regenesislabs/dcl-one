@@ -46,7 +46,7 @@ use super::{Shared, mirror};
 use crate::casts;
 use crate::chain_index::source::{Source, unavailable};
 use crate::jobs::JobContext;
-pub use build::{LandMarket, LandMarketError, LandMarketSnapshot};
+pub use build::{LandMarket, LandMarketError, LandMarketSnapshot, ParcelData};
 use tiles::{Tile, TileType};
 
 /// The pass marker in `explore_api.mirror_passes` (`GET /mirrors`).
@@ -72,6 +72,16 @@ pub const CHECK_RECORD_INTERVAL: Duration = Duration::from_secs(60);
 /// many times a minute does not cost that each time.
 pub const MIN_PUBLISH_INTERVAL: Duration = Duration::from_secs(60);
 const RESPONSE_CACHE_TTL: Duration = Duration::from_secs(120);
+/// How long a parcel data document Shop answered is reused
+/// ([`meta::parcel_document`]), and how many are held.
+const PARCEL_DOC_TTL: Duration = Duration::from_secs(60);
+const PARCEL_DOC_ENTRIES: usize = 8192;
+/// Parcel data reads in flight at once, and how long a request waits for a
+/// slot before answering without the document.
+const PARCEL_READS: usize = 4;
+const PARCEL_READ_WAIT: Duration = Duration::from_secs(2);
+/// After a refused or failed read, how long requests answer without asking.
+const PARCEL_REFUSED_BACKOFF: Duration = Duration::from_secs(5);
 const PNG_CACHE_ENTRIES: usize = 256;
 const TILES_CACHE_ENTRIES: usize = 512;
 const PNG_CACHE_BYTES: usize = 128 << 20;
@@ -342,6 +352,13 @@ pub struct MapState {
     tiles_flights: parking_lot::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The tile bodies being built ([`tiles::MAX_CONCURRENT_BUILDS`]).
     tile_builds: tokio::sync::Semaphore,
+    /// Parcel data documents Shop answered, by LAND token id (`None`: the
+    /// token has none), so a document request rarely takes a connection.
+    parcel_docs: crate::shared::cache::TtlMap<String, Option<ParcelData>>,
+    /// The parcel data reads in flight ([`PARCEL_READS`]).
+    parcel_reads: tokio::sync::Semaphore,
+    /// Until when no parcel data read is made after one was refused.
+    parcel_refused_until: parking_lot::Mutex<Option<Instant>>,
     #[cfg(test)]
     tiles_builds: std::sync::atomic::AtomicUsize,
     /// Awaited by the next [`watch_marks`] right after it reads the cursor:
@@ -375,6 +392,9 @@ impl MapState {
             ),
             tiles_flights: Default::default(),
             tile_builds: tokio::sync::Semaphore::new(tiles::MAX_CONCURRENT_BUILDS),
+            parcel_docs: crate::shared::cache::TtlMap::bounded(PARCEL_DOC_TTL, PARCEL_DOC_ENTRIES),
+            parcel_reads: tokio::sync::Semaphore::new(PARCEL_READS),
+            parcel_refused_until: parking_lot::Mutex::new(None),
             #[cfg(test)]
             tiles_builds: Default::default(),
             #[cfg(test)]

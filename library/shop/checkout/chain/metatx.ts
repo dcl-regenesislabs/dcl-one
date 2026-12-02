@@ -9,6 +9,7 @@
 import { decodeFunctionData, decodeFunctionResult, encodeFunctionData, pad, toHex, type Hex } from "viem";
 
 import type { ChainId } from "../../model/chain";
+import { assertReviewLive, type ReviewToken } from "../../model/review";
 import { NATIVE_META_TX_ABI, OFFCHAIN_META_TX_ABI } from "./abi";
 import type { MetaTxStyle } from "./contracts";
 import { accountCodeKind, type WalletRequests } from "./wallet-network";
@@ -180,6 +181,11 @@ export type RelayOptions = NonceChoice & {
   functionData: Hex;
   relayerUrl?: string;
   fetchImpl?: RelayTransport;
+  /**
+   * The buyer's confirmation this call is for: read after the account and nonce reads, before the wallet is asked to sign,
+   * and again once it has signed, before anything goes to the relay. Ended at either point, nothing is signed for or sent.
+   */
+  review: ReviewToken;
   /** Fired once the buyer signed (the prompt is gone), before the relay is called. */
   onSigned?: () => void;
   /**
@@ -223,6 +229,7 @@ export function createMetaTransactionRelay(configuredRelayer: () => string, tran
     const nonce = exactNonce ?? (minNonce !== undefined && minNonce > read ? minNonce : read);
     const typed = metaTxTypedData(target, from, nonce, functionData);
 
+    assertReviewLive(opts.review);
     let signature: Hex;
     try {
       signature = (await provider.request({ method: "eth_signTypedData_v4", params: [from, JSON.stringify(typed)] })) as Hex;
@@ -231,11 +238,13 @@ export function createMetaTransactionRelay(configuredRelayer: () => string, tran
       throw new GaslessUnavailableError((e as Error)?.message ?? "The wallet could not sign", "signing-failed");
     }
     signature = normalizeSignature(signature);
+    // The wallet's wait: the review may have ended while it asked.
+    assertReviewLive(opts.review);
     opts.onSigned?.();
 
     const data = encodeExecuteMetaTransaction(target.metaTx, from, functionData, signature);
     opts.onSignedCall?.({ to: target.address, data, nonce });
-    const txHash = await relaySignedMetaTransaction({ from, to: target.address, data, relayerUrl: opts.relayerUrl, fetchImpl: opts.fetchImpl });
+    const txHash = await relaySignedMetaTransaction({ from, to: target.address, data, relayerUrl: opts.relayerUrl, fetchImpl: opts.fetchImpl, review: opts.review });
     return { txHash, nonce };
   }
 
@@ -244,8 +253,10 @@ export function createMetaTransactionRelay(configuredRelayer: () => string, tran
    * GaslessUnavailableError, "relayer-rejected" only when the relay says nothing was broadcast (refusedBeforeBroadcast).
    * Sending the same signed execution again can run it at most once: its signature names one nonce.
    */
-  async function relaySignedMetaTransaction(opts: { from: string; to: string; data: Hex; relayerUrl?: string; fetchImpl?: RelayTransport }): Promise<Hex> {
+  async function relaySignedMetaTransaction(opts: { from: string; to: string; data: Hex; relayerUrl?: string; fetchImpl?: RelayTransport; review: ReviewToken }): Promise<Hex> {
     const { from, data } = opts;
+    // The buyer's confirmation this call is for, read right before the relay is asked: ended, nothing is sent.
+    assertReviewLive(opts.review);
     const base = (opts.relayerUrl ?? configuredRelayer()).replace(/\/$/, "");
     const fetchImpl = opts.fetchImpl ?? transport;
     type RelayerBody = { ok?: boolean; txHash?: string; message?: string; code?: unknown; error?: unknown; not_sent?: unknown };

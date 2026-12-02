@@ -1,6 +1,9 @@
 //! The global level filter, replaced while the client runs. Readers never wait: the web page's
 //! main thread logs through the same dispatcher, and blocking there traps
 //! (`memory.atomic.wait32`).
+//!
+//! A replacement starts with no span state: span and field directives (`target[span]=level`)
+//! don't apply inside spans already open when it is swapped in.
 
 use std::sync::{Arc, RwLock};
 
@@ -32,7 +35,7 @@ impl RuntimeFilter {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             std::mem::replace(&mut *current, filter)
         };
-        // dropped outside the lock, so readers wait no longer than the swap
+        // dropped outside the lock, so readers find the filter busy only for the swap
         drop(previous);
         tracing::callsite::rebuild_interest_cache();
         tracing_log::log::set_max_level(tracing_log::AsLog::as_log(&LevelFilter::current()));

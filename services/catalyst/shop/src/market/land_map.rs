@@ -6,7 +6,9 @@
 //! sell one ([`super::catalog::unified_trades_cte_of`]: Shop's own open-trade
 //! rule, so the map prices what the Shop lists), the LAND data names
 //! (`shop.land_data`, with the time of the log that wrote each) and this
-//! node's open rental listings (`signatures.*`, an empty set being the truth).
+//! node's open rental listings (`signatures.*`, an empty set being the truth),
+//! and, for the parcel metadata documents, one LAND's data name and
+//! description ([`parcel_data`]).
 //!
 //! Every read, readiness included, runs on the caller's connection: the
 //! explorer map passes the REPEATABLE READ snapshot its LAND rows came from,
@@ -307,6 +309,59 @@ pub async fn land_market(
 ) -> Result<LandMarket, LandMarketError> {
     check_ready(state, conn, chain_id, now).await?;
     read(state, conn, chain_id, land, estate, now).await
+}
+
+/// A LAND token's own data document (`shop.land_data`), as its metadata
+/// documents name and describe it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParcelData {
+    pub name: Option<String>,
+    pub description: Option<String>,
+}
+
+/// The data document of LAND `token_id` (decimal) of registry `land`
+/// (of chain `chain_id`, any case) at `now`, on `conn`: `None` when the
+/// token has none. Read in one statement with the nft index's publication on
+/// Ethereum, the one index that folds the documents; the trades sources the
+/// grid also waits for do not gate it.
+pub async fn parcel_data(
+    conn: &mut PgConnection,
+    chain_id: i64,
+    land: &str,
+    token_id: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<ParcelData>, LandMarketError> {
+    let mainnet = ChainNet::Ethereum.chain_id();
+    if chain_id != mainnet {
+        return Err(LandMarketError::Unready(
+            Source::NftIndex,
+            format!(
+                "the nft index walks Ethereum mainnet (chain {mainnet}) only, not chain {chain_id}"
+            ),
+        ));
+    }
+    let (published, has_data, name, description): (bool, bool, Option<String>, Option<String>) =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT EXISTS (SELECT 1 FROM shop.chain_cursor c \
+                            WHERE c.indexer = $2 AND c.network = 'ethereum' AND {}), \
+                    d.token_id IS NOT NULL, d.name, d.description \
+             FROM (SELECT 1) one \
+             LEFT JOIN shop.land_data d ON d.token_address = $3 AND d.token_id = $4::numeric",
+            chain_walk::ready_sql("c", "$1")
+        )))
+        .bind(now.naive_utc())
+        .bind(INDEXER_NFT)
+        .bind(land.to_ascii_lowercase())
+        .bind(token_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    if !published {
+        return Err(LandMarketError::Unready(
+            Source::NftIndex,
+            "the nft index has not published a recent fold on Ethereum (LAND names and descriptions)".into(),
+        ));
+    }
+    Ok(has_data.then_some(ParcelData { name, description }))
 }
 
 /// The stage-5 gate of [`land_market`], on `conn`.
@@ -697,6 +752,67 @@ mod tests {
             data_writes_enabled: true,
             ..Settings::for_tests()
         }
+    }
+
+    #[tokio::test]
+    async fn parcel_data_waits_for_the_nft_index_only_then_reads_the_document() {
+        let Some(db) = OwnDb::create("land_map_parcel").await else {
+            return;
+        };
+        let read = |chain_id: i64, token: &'static str| {
+            let pool = db.pool.clone();
+            async move {
+                let mut conn = pool.acquire().await.unwrap();
+                parcel_data(&mut conn, chain_id, LAND, token, Utc::now()).await
+            }
+        };
+        let is_unready = |r: Result<Option<ParcelData>, LandMarketError>| {
+            matches!(r, Err(LandMarketError::Unready(Source::NftIndex, _)))
+        };
+        assert!(is_unready(read(1, "5").await), "unpublished");
+        publish_nft(&db.pool).await;
+        for (change, why) in [
+            (
+                "quarantined_at = timezone('UTC', now()), quarantine_reason = 'test'",
+                "quarantined",
+            ),
+            (
+                "folded_at = timezone('UTC', now()) - interval '1 hour'",
+                "folded too long ago",
+            ),
+        ] {
+            let restore = "quarantined_at = NULL, quarantine_reason = NULL, folded_at = timezone('UTC', now())";
+            for set in [change, restore] {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "UPDATE shop.chain_cursor SET {set} WHERE indexer = 'nft' AND network = 'ethereum'"
+                )))
+                .execute(&db.pool)
+                .await
+                .unwrap();
+                if set == change {
+                    assert!(is_unready(read(1, "5").await), "{why}");
+                }
+            }
+        }
+        assert!(is_unready(read(SEPOLIA, "5").await), "another chain");
+        sqlx::query(
+            "INSERT INTO shop.land_data (token_address, token_id, name, description, updated_block, updated_log) VALUES \
+             ($1, 5, 'Corner', 'By the plaza', 60, 3), ($2, 6, 'Estate six', 'Not LAND', 61, 0)",
+        )
+        .bind(LAND)
+        .bind(ESTATE)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        // Published, with no trades source: the trades do not gate names.
+        assert_eq!(
+            read(1, "5").await.unwrap(),
+            Some(ParcelData {
+                name: Some("Corner".into()),
+                description: Some("By the plaza".into()),
+            })
+        );
+        assert_eq!(read(1, "6").await.unwrap(), None, "another registry's row");
     }
 
     #[tokio::test]

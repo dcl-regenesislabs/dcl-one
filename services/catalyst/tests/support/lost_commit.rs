@@ -1,13 +1,22 @@
 use sqlx::PgPool;
 
-/// Drops the first armed COMMIT CommandComplete after PostgreSQL executed it.
+/// Drops an armed explicit COMMIT reply or the final ReadyForQuery of replay admission.
 /// All SQL and row locks are real; only the acknowledgment transport is faulted.
+#[allow(
+    dead_code,
+    reason = "integration modules select the fault modes they exercise"
+)]
 pub struct LostCommitProxy {
     pub pool: PgPool,
-    armed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    armed: std::sync::Arc<std::sync::atomic::AtomicU8>,
     dropped_commits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    forwarded_replay_rows: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
 }
+#[allow(
+    dead_code,
+    reason = "integration modules select the fault modes they exercise"
+)]
 impl LostCommitProxy {
     pub async fn start(pool: &PgPool) -> Self {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -16,10 +25,12 @@ impl LostCommitProxy {
         let port = options.get_port();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let proxy_port = listener.local_addr().unwrap().port();
-        let armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let armed = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
         let fault = armed.clone();
         let dropped_commits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let dropped = dropped_commits.clone();
+        let forwarded_replay_rows = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let forwarded = forwarded_replay_rows.clone();
         let task = tokio::spawn(async move {
             let mut connections = tokio::task::JoinSet::new();
             loop {
@@ -27,7 +38,7 @@ impl LostCommitProxy {
                     accepted = listener.accept(), if connections.len()<4 => {
                         let (client,_) = accepted.unwrap();
                         client.set_nodelay(true).unwrap();
-                        let host=host.clone(); let fault=fault.clone(); let dropped=dropped.clone();
+                        let host=host.clone(); let fault=fault.clone(); let dropped=dropped.clone(); let forwarded=forwarded.clone();
                         connections.spawn(async move {
                             let server=tokio::net::TcpStream::connect((host.as_str(),port)).await.unwrap();
                             server.set_nodelay(true).unwrap();
@@ -35,15 +46,26 @@ impl LostCommitProxy {
                             let (mut server_read,mut server_write)=server.into_split();
                             let upstream=tokio::io::copy(&mut client_read,&mut server_write);
                             let downstream=async {
+                                let mut replay_result=false;
                                 loop {
                                     let mut header=[0u8;5]; if server_read.read_exact(&mut header).await.is_err(){return;}
                                     let size=u32::from_be_bytes(header[1..5].try_into().unwrap()) as usize;
                                     assert!((4..=256*1024).contains(&size)); let mut body=vec![0;size-4];
                                     if server_read.read_exact(&mut body).await.is_err(){return;}
-                                    if header[0]==b'C' && body==b"COMMIT\0" && fault.swap(false,std::sync::atomic::Ordering::SeqCst){
+                                    if header[0]==b'T' {
+                                        replay_result=body.windows(b"admit_internal_request_".len()).any(|bytes|bytes==b"admit_internal_request_");
+                                    }
+                                    let explicit_commit=header[0]==b'C' && body==b"COMMIT\0";
+                                    let final_replay_ack=header[0]==b'Z' && body==b"I" && replay_result;
+                                    let wanted=if explicit_commit {1} else if final_replay_ack {2} else {0};
+                                    if wanted!=0 && fault.compare_exchange(wanted,0,std::sync::atomic::Ordering::SeqCst,std::sync::atomic::Ordering::SeqCst).is_ok(){
                                         dropped.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
                                         return;
                                     }
+                                    if header[0]==b'D' && replay_result {
+                                        forwarded.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+                                    }
+                                    if header[0]==b'Z' { replay_result=false; }
                                     // Forward a complete response frame without a header/body delay.
                                     let mut frame=Vec::with_capacity(header.len()+body.len());
                                     frame.extend_from_slice(&header);
@@ -73,6 +95,7 @@ impl LostCommitProxy {
             pool,
             armed,
             dropped_commits,
+            forwarded_replay_rows,
             task,
         }
     }
@@ -80,8 +103,15 @@ impl LostCommitProxy {
         self.dropped_commits
             .load(std::sync::atomic::Ordering::SeqCst)
     }
+    pub fn lose_next_replay_ack(&self) {
+        self.armed.store(2, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub fn forwarded_replay_rows(&self) -> usize {
+        self.forwarded_replay_rows
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
     pub fn lose_next_commit(&self) {
-        self.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.armed.store(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 impl Drop for LostCommitProxy {

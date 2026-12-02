@@ -8,10 +8,13 @@
 //! random bytes, base64url without padding), an optional route-specific line and the body's
 //! SHA-256 in lowercase hex, one per line ([`preimage`]). The key, the nonce and the signature
 //! are base64url without padding, each in its one canonical form. A route refuses a timestamp
-//! outside its skew window ([`fresh_timestamp`]) and a nonce it has seen ([`ReplayCache`]).
+//! outside its skew window ([`fresh_timestamp`]) and consumes its nonce through [`crate::signed_replay`] after verification.
 
+#[cfg(any(test, feature = "test-support"))]
 use std::collections::HashMap;
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::Mutex;
+#[cfg(any(test, feature = "test-support"))]
 use std::time::Duration;
 
 use axum::http::HeaderMap;
@@ -19,6 +22,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "test-support"))]
 use tokio::time::Instant;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -112,7 +116,8 @@ pub fn parse_key(
     Ok(key)
 }
 
-/// Why [`ReplayCache::admit`] refused a nonce.
+/// Why the isolated test replay cache refused a nonce.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Replay {
     /// The nonce was admitted within the last `ttl`.
@@ -124,12 +129,14 @@ pub enum Replay {
 /// The nonces a route admitted, each remembered for `ttl` (longer than both ends of the route's
 /// skew window), at most `max` at once. Call [`ReplayCache::admit`] only after the signature
 /// verified, so an unauthenticated caller cannot fill it.
+#[cfg(any(test, feature = "test-support"))]
 pub struct ReplayCache {
     ttl: Duration,
     max: usize,
     seen: Mutex<HashMap<[u8; 16], Instant>>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl ReplayCache {
     pub fn new(ttl: Duration, max: usize) -> Self {
         Self {

@@ -7180,3 +7180,108 @@ The capped total of every open order reads each open order's owner until it
 counts 5,000 open ones; in the synthetic data 98% of the open orders' tokens
 had moved or had no owner row, so it read all 130,050. Production row counts are
 unmeasured.
+
+## Internal signed request replay workload
+
+The gatekeeper consumes nonces only after verifying the dedicated HMAC signature
+for Pulse room-authority joins, renewals and releases, or message-router startup
+and reconnect tokens. Pulse renews a peer/room lease at half its two-second TTL,
+about once per second, with 128 authority jobs in flight. Its 16,384-lease bound
+therefore permits an estimated maximum offered rate of 16,384 renewals/s, before
+joins/releases, but does not establish supported throughput. The default serve
+pool has 60 connections, shared with other work. Its replay domain retains at
+most 262,144 nonces. The router domain retains at
+most 1,024. These are fleet-wide limits per database, including different
+configured audiences and identities, rather than per-process budgets.
+
+Comms owns `social.internal_request_authority` (`scope`, `clock_second`,
+`nonce_count`) and `social.internal_request_nonce` (`scope`, `nonce`,
+`expires_second`), written only by the hash-named
+`social.admit_internal_request_*` function that `shared::signed_replay` invokes. The two fixed
+route domains persist across key rotation and process/source restart. The
+16-byte nonce primary key is `(scope, nonce)`; its scope FK shares the authority's
+lifecycle. No credential, key, signature or request body is stored. No importer
+reads or writes either operational relation.
+
+Admission sends its `SET LOCAL` deadlines and the function call in one
+simple-query message using the existing serve pool. Only a fixed scope,
+hex-encoded nonce and parsed integer enter the formatted SQL. PostgreSQL runs
+the batch as an implicit transaction; the function takes the scope row
+`FOR UPDATE`, reads
+`clock_timestamp()` after acquiring the lock, and uses the greater of that
+integer second and the scope's persisted `clock_second`. Freshness is inclusive
+at ±5 seconds for Pulse and ±30 seconds for the router. New rows expire after
+11/61 seconds from that same instant, including the last valid second for a
+future-dated request. A clock rollback cannot reopen a nonce already deleted:
+the persisted maximum continues to reject its expired timestamp. Clock rollback
+can temporarily refuse otherwise legitimate clients.
+
+The `(scope, expires_second)` index serves cleanup of at most 1,024 expired rows
+on every verified admission. Rows not yet swept continue to count against the
+cap and conservatively exclude nonce reuse until swept. Deletion, insertion,
+exact row-count adjustment and clock advancement commit together under the scope
+lock. The server executes this work without a client round trip under that lock.
+Candidate selection walks the ordered expiry index and the delete uses those
+candidates' `ctid` values in the same statement. Function-local
+`enable_seqscan=off` and `enable_bitmapscan=off` keep fresh or stale statistics
+from choosing a full relation scan or a bitmap scan plus sort before the limit.
+They restore on function success/error and do not change shared-pool defaults.
+The real-plan regression checks index/TID scan row counts, including a populated
+table without statistics; affected-row count alone is insufficient evidence.
+ Rejected verified requests also commit cleanup
+and clock advancement. Idle rows remain within the cap; full capacity rejects
+without evicting live nonces. The row check bounds the maintained count, whose
+agreement with the nonce rows is enforced by this one write path. Manual row
+deletion would violate that invariant and must not be used as maintenance.
+The helper bounds the complete transaction to 500 ms with 400 ms SQL lock and
+statement timeouts. Pulse additionally retains its existing request deadline.
+Database failure or uncertain commit means refusal, with no local fallback.
+The caller uses SQLx `RawSql::fetch_all`, which drains the result stream through
+the final `ReadyForQuery` after implicit commit. A function result row alone
+never authorizes downstream work. A downstream failure requires a fresh signed
+nonce to retry. The implicit batch rolls back automatically on statement or
+commit error, so a failed request does not leave an explicit transaction open
+on the shared pool.
+
+The opt-in `pulse_replay_load_envelope` scenario measures the production signed
+handler with synchronized/staggered members, observed database RTT, 128 in-flight
+requests, the shared pool, unrelated reads, ongoing joins/releases and an
+optional expired backlog. It reports request latency, admission/renewal failures,
+lease survival and pool/lock occupancy. Its always-allow room policy makes this
+an optimistic authority-path measurement, not a deployed capacity claim. Required
+rollout evidence includes no lost leases across multiple retention windows in
+the intended workload and database placement; the configured lease cap is not
+that evidence.
+
+Measured on 2026-12-01 with PostgreSQL 18.6 and a native macOS handler, each
+24-second case joined and retained all 128 members. Each used a 60-connection
+shared pool, at most 128 authority jobs, nominal unrelated reads at 100/s and
+fresh join/release pairs at 5/s. All four cases had zero join, renewal,
+background-query or churn failures. The full backlog contained 262,144 expired
+nonce rows. The reported SQL RTT is observed through the fixture proxy,
+including its scheduling overhead, rather than its configured delay.
+
+| Arrivals and backlog | SQL RTT median | Request p99 |
+|---|---:|---:|
+| Synchronized, empty backlog, delayed SQL | 14.596 ms | 224.864 ms |
+| Staggered, empty backlog, delayed SQL | 13.472 ms | 78.582 ms |
+| Staggered, empty backlog, local SQL | 1.205 ms | 10.772 ms |
+| Synchronized, full expired backlog, delayed SQL | 13.931 ms | 445.255 ms |
+
+These are signed-handler measurements with modeled client lease deadlines and
+an always-allow policy. An actual Pulse/LiveKit stack, production policy cost,
+Linux execution and larger populations remain unverified. The
+[load scenario](services/catalyst/tests/internal_request_replay_pulse.rs)
+records the workload and counters; failed admission is not counted as survival.
+
+
+Fresh bootstrap and the production migrator's missing-object pass create both
+tables, their index and the hash-named function from `schemas/40_social.sql`,
+preserving existing data.
+No additive step modifies an existing table. Migration must precede starting the
+new binary. Close the two internal routes on every old replica and wait at least
+61 seconds after the last old admission before reopening only on new replicas.
+A mixed-version deployment retains the old local-cache vulnerability. Database
+restore with possible lost commits requires the same closed-admission window
+and a synchronized database clock. See the
+[replay authority decision](docs/adr/2026-12-01-internal-request-replay-authority.md).

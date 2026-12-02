@@ -724,6 +724,7 @@ impl CommsState {
             identity_prefix,
             &self.settings.private_messages_room_id,
             self.livekit.clone(),
+            self.pool.clone(),
         )
         .map_err(|e| anyhow!("MESSAGE_ROUTER_KEY: {e}"))?;
         self.message_router = Some(Arc::new(authority));

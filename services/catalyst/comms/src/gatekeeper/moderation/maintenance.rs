@@ -47,6 +47,19 @@ async fn cleanup(
     }
     let mut ended = Vec::new();
     if event.cleaned_at.is_none() {
+        if event.world
+            && let Some(world) = event
+                .world_name
+                .as_deref()
+                .and_then(|name| crate::world_identity::WorldName::parse(name).ok())
+        {
+            super::lobby::remove_on(
+                &mut tx,
+                &crate::rooms::worlds_service_world_room(&world),
+                event.removed_at,
+            )
+            .await?;
+        }
         // A removed world ends the key of each of its scenes, by its key as
         // `WorldName` spells it. A name no world can have names no scene room:
         // the key under its catalogue place still ends, and the cleanup commits.
@@ -401,6 +414,12 @@ pub(crate) async fn owned_fields(
     state: &CommsState,
     room: &str,
 ) -> Result<Option<serde_json::Map<String, Value>>, ApiError> {
+    if matches!(
+        crate::rooms::parse_room(room),
+        Some(crate::rooms::ParsedRoom::WorldLobby(_))
+    ) {
+        return super::lobby::fields(&state.pool, room).await;
+    }
     match room_metadata_fields(state, room).await? {
         Some(fields) => Ok(Some(fields)),
         None => retired_room_ban_fields(state, room).await,
@@ -418,18 +437,23 @@ pub(crate) async fn initialize_room(
     expected_sid: Option<&str>,
     joined: Option<(&super::super::webhook::durable::WebhookSession, &str)>,
 ) -> Result<Option<String>, ApiError> {
-    // Voice rooms and World lobbies have no automatic scene metadata owner.
-    // Scene/preview rooms can still carry durable presenter-only authority.
-    if !matches!(
+    // A registered lobby owns logical moderation; other lobbies have no scope.
+    let registered_lobby = matches!(
         crate::rooms::parse_room(room),
-        Some(crate::rooms::ParsedRoom::WorldScene(_))
-            | Some(crate::rooms::ParsedRoom::Local(
-                crate::rooms::ResolvedRoom {
-                    scene_id: Some(_),
-                    ..
-                }
-            ))
-    ) {
+        Some(crate::rooms::ParsedRoom::WorldLobby(_))
+    ) && super::lobby::registered(&state.pool, room).await?;
+    if !registered_lobby
+        && !matches!(
+            crate::rooms::parse_room(room),
+            Some(crate::rooms::ParsedRoom::WorldScene(_))
+                | Some(crate::rooms::ParsedRoom::Local(
+                    crate::rooms::ResolvedRoom {
+                        scene_id: Some(_),
+                        ..
+                    }
+                ))
+        )
+    {
         return Ok(None);
     }
     if let Some((proof, identity)) = joined
@@ -1038,7 +1062,7 @@ mod tests {
         ] {
             state
                 .moderation
-                .add_admin(key, &Address::parse(admin).unwrap(), &by)
+                .add_admin(key, &Address::parse(admin).unwrap(), &by, None)
                 .await
                 .unwrap();
             sqlx::query("INSERT INTO social.scene_bans (place_id,banned_address,banned_by) VALUES ($1,$2,$3)")
@@ -2263,7 +2287,7 @@ mod tests {
         let grant = identity.to_string();
         state
             .moderation
-            .add_admin(&grant, &admin, &admin)
+            .add_admin(&grant, &admin, &admin, None)
             .await
             .unwrap();
         sqlx::query("DELETE FROM explore.place_world_local WHERE id = $1")
@@ -2316,7 +2340,7 @@ mod tests {
         let later = Address::parse("0xcccccccccccccccccccccccccccccccccccccccc").unwrap();
         state
             .moderation
-            .add_admin(&grant, &later, &admin)
+            .add_admin(&grant, &later, &admin, None)
             .await
             .unwrap();
         // The owner is unknown to the stub: the cleanup commits, the notice waits.
@@ -2418,12 +2442,12 @@ mod tests {
         let grant = identity.to_string();
         state
             .moderation
-            .add_admin(&grant, &admin, &owner)
+            .add_admin(&grant, &admin, &owner, None)
             .await
             .unwrap();
         state
             .moderation
-            .add_admin(&grant, &skipped, &parcel_grantee)
+            .add_admin(&grant, &skipped, &parcel_grantee, None)
             .await
             .unwrap();
         sqlx::query("DELETE FROM explore.place_world_local WHERE id = $1")
@@ -2493,5 +2517,134 @@ mod tests {
         .unwrap();
         assert!(pending);
         assert!(directory.stub.streaming_notifications.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn world_lobby_removal_seals_absent_rooms_preserves_new_edits_and_bounds_lock_wait() {
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            return;
+        };
+        let (state, _, mut event) = setup(pool.clone()).await;
+        let state = Arc::new(state);
+        let world = "lobby-removal.dcl.eth";
+        let room = "world-lobby-removal.dcl.eth";
+        let old = Address::parse("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+        let new = Address::parse("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+        state
+            .moderation
+            .scene_ban(
+                "lobby-removal.dcl.eth:0,0",
+                &old,
+                &old,
+                &[],
+                "Scene",
+                Some(room),
+            )
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO social.world_lobby_members(room_name,field,address,enabled) VALUES($1,'sceneAdmins','legacy',true)")
+            .bind(room).execute(&pool).await.unwrap();
+        event.removed_at = sqlx::query_scalar("SELECT timezone('UTC',clock_timestamp())")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE explore.place_removal_pending SET world=true,world_name=$2,removed_at=$3 WHERE event_id=$1")
+            .bind(event.event_id).bind(world).bind(event.removed_at).execute(&pool).await.unwrap();
+        state
+            .moderation
+            .scene_ban(
+                "lobby-removal.dcl.eth:0,0",
+                &new,
+                &new,
+                &[],
+                "Scene",
+                Some(room),
+            )
+            .await
+            .unwrap();
+        let mut held = pool.begin().await.unwrap();
+        crate::gatekeeper::webhook::durable::lock_room(&mut held, room)
+            .await
+            .unwrap();
+        let began = std::time::Instant::now();
+        let blocked = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            cleanup(&state, &RemovedPlaces::new(pool.clone()), &event),
+        )
+        .await
+        .unwrap();
+        assert!(blocked.is_err());
+        assert!(began.elapsed() < std::time::Duration::from_secs(3));
+        let untouched: bool = sqlx::query_scalar(
+            "SELECT cleaned_at IS NULL FROM explore.place_removal_pending WHERE event_id=$1",
+        )
+        .bind(event.event_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(untouched);
+        held.rollback().await.unwrap();
+        let _ = cleanup(&state, &RemovedPlaces::new(pool.clone()), &event).await;
+        let facts: (bool, chrono::NaiveDateTime) = sqlx::query_as(
+            "SELECT initialized,removal_cutoff FROM social.world_lobby_metadata WHERE room_name=$1",
+        )
+        .bind(room)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(facts, (true, event.removed_at));
+        let members: Vec<String> =
+            sqlx::query_scalar("SELECT address FROM social.world_lobby_members WHERE room_name=$1")
+                .bind(room)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(members, [new.to_string()]);
+        assert!(
+            !state
+                .moderation
+                .is_scene_banned("lobby-removal.dcl.eth:0,0", &old)
+                .await
+                .unwrap()
+        );
+        assert!(
+            state
+                .moderation
+                .is_scene_banned("lobby-removal.dcl.eth:0,0", &new)
+                .await
+                .unwrap()
+        );
+        // Re-add and a repeated older cutoff keep the sealed logical lifetime.
+        state
+            .moderation
+            .add_admin("readded-scene", &old, &old, Some(room))
+            .await
+            .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        super::super::lobby::remove_on(
+            &mut tx,
+            room,
+            event.removed_at - chrono::Duration::seconds(1),
+        )
+        .await
+        .unwrap();
+        super::super::lobby::seed_on(
+            &mut tx,
+            room,
+            json!({"sceneAdmins":["stale"],"bannedAddresses":[old.as_str()]})
+                .as_object()
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let members: Vec<String> = sqlx::query_scalar(
+            "SELECT address FROM social.world_lobby_members WHERE room_name=$1 ORDER BY address",
+        )
+        .bind(room)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(members, [old.to_string(), new.to_string()]);
     }
 }

@@ -1023,6 +1023,9 @@ async fn canonical_world_scene_name_resolves_original_case_before_relay_authoriz
 
 #[tokio::test]
 async fn canonical_moderation_metadata_and_kick_target_the_joined_scene_and_lobby() {
+    let Some(pool) = crate::db::scratch::isolated_pool(8).await else {
+        return;
+    };
     let observed = Arc::new(parking_lot::Mutex::new(
         Vec::<(String, serde_json::Value)>::new(),
     ));
@@ -1030,7 +1033,7 @@ async fn canonical_moderation_metadata_and_kick_target_the_joined_scene_and_lobb
     let api=axum::Router::new().route("/twirp/livekit.RoomService/{method}",axum::routing::post(move |Path(method):Path<String>,Json(body):Json<serde_json::Value>|{
         let capture=capture.clone(); async move {
             capture.lock().push((method.clone(),body.clone()));
-            if method=="ListRooms" { Json(serde_json::json!({"rooms":[{"name":body["names"][0],"metadata":"{\"presenters\":[\"retained\"]}"}]})) }
+            if method=="ListRooms" { Json(serde_json::json!({"rooms":[{"name":body["names"][0],"sid":"RM_canonical","metadata":"{\"presenters\":[\"retained\"]}"}]})) }
             else if method=="ListParticipants" {
                 // The banned wallet's Cast watcher and another viewer's.
                 let room = body["room"].as_str().unwrap();
@@ -1039,11 +1042,17 @@ async fn canonical_moderation_metadata_and_kick_target_the_joined_scene_and_lobb
                     {"identity":format!("watch:{room}:other"),"sid":"PA_w2","attributes":{"dcl.castWatcher":address_of(OUTSIDER_KEY)}},
                 ]}))
             }
-            else { Json(serde_json::json!({})) }
+            else { Json(serde_json::json!({"name":body["room"],"sid":"RM_canonical"})) }
         }
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut state = canonical_state();
+    let mut state = comms_state(pool.clone(), Settings::for_tests());
+    state.scenes = Arc::new(Catalogue);
+    state.policy = Arc::new(super::toolkit_moderation::ActorPolicy {
+        pool: Some(pool.clone()),
+        unavailable: false,
+        protected: Default::default(),
+    });
     state.livekit.configured = true;
     state.livekit.api_url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
@@ -1066,6 +1075,18 @@ async fn canonical_moderation_metadata_and_kick_target_the_joined_scene_and_lobb
     let rooms = scene::resolve_rooms(&state, &ctx, &place).await.unwrap();
     assert_eq!(rooms, ["world-mixed.dcl.eth", "w1:d:mixed.dcl.ethSceneB"]);
     let actor = Address::parse(&address_of(KEY)).unwrap();
+    state
+        .moderation
+        .scene_ban(
+            "mixed.dcl.eth:1,1",
+            &actor,
+            &actor,
+            &rooms,
+            "Scene",
+            Some("world-mixed.dcl.eth"),
+        )
+        .await
+        .unwrap();
     scene::add_ban(&state, &rooms, &actor).await;
     scene::kick(&state, &rooms, &actor).await;
     let requests = observed.lock();

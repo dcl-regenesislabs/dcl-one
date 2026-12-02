@@ -3,6 +3,7 @@
 //! (`store`).
 
 pub mod handlers;
+pub(in crate::gatekeeper) mod lobby;
 pub mod maintenance;
 pub mod store;
 

@@ -2071,3 +2071,25 @@ CREATE TABLE social.room_presenters (
 );
 CREATE INDEX room_presenters_authority_idx
     ON social.room_presenters(room_name, room_sid, lower(identity)) WHERE enabled;
+
+-- Logical World lobby moderation survives physical room recreation. Only
+-- authorized scene operations or World removal register a projection scope.
+CREATE TABLE social.world_lobby_metadata (
+    room_name text PRIMARY KEY,
+    initialized boolean NOT NULL DEFAULT false,
+    revision bigint NOT NULL DEFAULT 0,
+    applied_revision bigint NOT NULL DEFAULT -1,
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    removal_cutoff timestamp without time zone
+);
+CREATE INDEX world_lobby_metadata_due_idx
+    ON social.world_lobby_metadata(next_attempt_at, room_name);
+
+CREATE TABLE social.world_lobby_members (
+    room_name text NOT NULL REFERENCES social.world_lobby_metadata(room_name) ON DELETE CASCADE,
+    field text NOT NULL CHECK (field IN ('sceneAdmins', 'bannedAddresses')),
+    address text NOT NULL,
+    enabled boolean NOT NULL,
+    explicit_at timestamp without time zone,
+    PRIMARY KEY (room_name, field, address)
+);

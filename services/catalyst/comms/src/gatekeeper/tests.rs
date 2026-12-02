@@ -580,7 +580,7 @@ async fn world_ban_keys_on_resolved_scene_id_not_world_name() {
     let world_name = format!("{}.eth", tag());
     let resolved_scene_id = format!("bafkrei{}", tag());
     let (user, moderator) = (wallet(), wallet());
-    m.scene_ban(&resolved_scene_id, &user, &moderator, &[], "Scene")
+    m.scene_ban(&resolved_scene_id, &user, &moderator, &[], "Scene", None)
         .await
         .unwrap();
     assert!(
@@ -621,7 +621,7 @@ async fn world_ban_keys_on_resolved_scene_id_not_world_name() {
         "an empty page past the start keeps the exact total"
     );
     assert_eq!(
-        m.scene_unban(&resolved_scene_id, &user, "Scene")
+        m.scene_unban(&resolved_scene_id, &user, "Scene", None)
             .await
             .unwrap(),
         1
@@ -1325,7 +1325,7 @@ async fn the_scene_adapter_mints_for_a_clean_wallet_and_refuses_platform_and_sce
 
     state
         .moderation
-        .scene_ban(&scene_id, &me, &wallet(), &[], "Scene")
+        .scene_ban(&scene_id, &me, &wallet(), &[], "Scene", None)
         .await
         .unwrap();
     let err = handlers::get_scene_adapter(
@@ -1918,7 +1918,7 @@ async fn world_ban_status_uses_requested_parcel_and_completed_ban_result() {
     );
     state
         .moderation
-        .scene_ban("bafkreiworldscene", &user, &wallet(), &[], "Scene")
+        .scene_ban("bafkreiworldscene", &user, &wallet(), &[], "Scene", None)
         .await
         .unwrap();
     assert_eq!(

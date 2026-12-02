@@ -222,7 +222,12 @@ pub async fn add_admin(
     }
     state
         .moderation
-        .add_admin(place.admin_key(), &admin, &sf.signer)
+        .add_admin(
+            place.admin_key(),
+            &admin,
+            &sf.signer,
+            context.lobby.as_deref(),
+        )
         .await?;
     scene::add_admin(&state, &context.rooms, &admin).await;
     Ok(StatusCode::NO_CONTENT)
@@ -267,7 +272,7 @@ pub async fn remove_admin(
         })?;
     state
         .moderation
-        .remove_admin(place.admin_key(), &admin)
+        .remove_admin(place.admin_key(), &admin, context.lobby.as_deref())
         .await?;
     // The key the removed admin generated, or reached through this grant.
     for room in &context.rooms {
@@ -462,6 +467,7 @@ pub async fn ban_user(
             &sf.signer,
             &rooms,
             &context.place_title,
+            context.lobby.as_deref(),
         )
         .await?;
     scene::kick(&state, &rooms, &target).await;
@@ -496,7 +502,12 @@ pub async fn unban_user(
     let target = target_address(&state, &input, "banned_address", Some("banned_name")).await?;
     state
         .moderation
-        .scene_unban(context.ban_key.as_str(), &target, &context.place_title)
+        .scene_unban(
+            context.ban_key.as_str(),
+            &target,
+            &context.place_title,
+            context.lobby.as_deref(),
+        )
         .await?;
     // Admission and retry cancellation commit even while LiveKit is unavailable.
     // Inventory and derived room metadata are repaired by maintenance if this

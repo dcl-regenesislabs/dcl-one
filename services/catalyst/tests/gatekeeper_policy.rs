@@ -233,7 +233,7 @@ mod tests {
         // The owner adds the first admin, who then holds the same authority.
         state
             .moderation
-            .add_admin(&place_id, &first_admin, &parcel_owner)
+            .add_admin(&place_id, &first_admin, &parcel_owner, None)
             .await
             .unwrap();
         assert!(
@@ -293,7 +293,7 @@ mod tests {
         let (admin, owner, bystander) = (wallet(), wallet(), wallet());
         state
             .moderation
-            .add_admin(&place_id, &admin, &owner)
+            .add_admin(&place_id, &admin, &owner, None)
             .await
             .unwrap();
         let place = PlaceLookup::new(&state, &place_id, &place_id);
@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(
             state
                 .moderation
-                .remove_admin(&place_id, &admin)
+                .remove_admin(&place_id, &admin, None)
                 .await
                 .unwrap(),
             1
@@ -355,7 +355,7 @@ mod tests {
         );
         state
             .moderation
-            .add_admin(&place_id, &admin, &owner)
+            .add_admin(&place_id, &admin, &owner, None)
             .await
             .unwrap();
         assert_eq!(
@@ -626,7 +626,7 @@ mod tests {
 
         state
             .moderation
-            .add_admin(&place_id, &owner, &owner)
+            .add_admin(&place_id, &owner, &owner, None)
             .await
             .unwrap();
         moderation::handlers::add_admin(
@@ -856,7 +856,7 @@ mod tests {
         .unwrap();
         state
             .moderation
-            .add_admin(&place, &owner, &owner)
+            .add_admin(&place, &owner, &owner, None)
             .await
             .unwrap();
         // What the explorer signs for a scene of that realm
@@ -933,13 +933,20 @@ mod tests {
             .unwrap();
         state
             .moderation
-            .add_admin(&place_id, &admin, &owner)
+            .add_admin(&place_id, &admin, &owner, None)
             .await
             .unwrap();
         let banned = wallet();
         state
             .moderation
-            .scene_ban(&format!("{world}:10,20"), &banned, &owner, &[], "Scene")
+            .scene_ban(
+                &format!("{world}:10,20"),
+                &banned,
+                &owner,
+                &[],
+                "Scene",
+                None,
+            )
             .await
             .unwrap();
         let metadata = serde_json::json!({ "signer": "decentraland-kernel-scene", "realmName": world, "sceneId": place_id, "parcel": "10,20" }).to_string();
@@ -1207,7 +1214,7 @@ mod stream_access {
         deploy_scene(&pool, &scene_id, parcel).await;
         state
             .moderation
-            .add_admin(parcel, &admin, &admin)
+            .add_admin(parcel, &admin, &admin, None)
             .await
             .unwrap();
         let metadata = serde_json::json!({ "signer": SCENE_SIGNER, "realmName": "main", "parcel": parcel, "sceneId": scene_id }).to_string();
@@ -1347,7 +1354,7 @@ mod stream_access {
         // grant; the catalogue place id keys the credential only.
         state
             .moderation
-            .add_admin(&parcel, &admin, &admin)
+            .add_admin(&parcel, &admin, &admin, None)
             .await
             .unwrap();
         let metadata = serde_json::json!({ "signer": SCENE_SIGNER, "realmName": "main", "parcel": parcel, "sceneId": scene_id }).to_string();
@@ -1566,7 +1573,7 @@ mod stream_access {
             .unwrap();
             state
                 .moderation
-                .add_admin(&stale, &stranger_address, &stranger_address)
+                .add_admin(&stale, &stranger_address, &stranger_address, None)
                 .await
                 .unwrap();
         }
@@ -1592,7 +1599,7 @@ mod stream_access {
         .unwrap();
         state
             .moderation
-            .add_admin(&old_place, &admin, &admin)
+            .add_admin(&old_place, &admin, &admin, None)
             .await
             .unwrap();
         let moved = serde_json::json!({ "signer": SCENE_SIGNER, "realmName": "main", "parcel": moved_parcel, "sceneId": moved_scene }).to_string();
@@ -1818,7 +1825,7 @@ mod stream_access {
         .unwrap();
         state
             .moderation
-            .add_admin(&place_id, &admin, &admin)
+            .add_admin(&place_id, &admin, &admin, None)
             .await
             .unwrap();
 
@@ -2014,6 +2021,7 @@ mod stream_access {
                 &side_place,
                 &Address::parse(&address_of(&side_admin_key)).unwrap(),
                 &admin,
+                None,
             )
             .await
             .unwrap();
@@ -2068,6 +2076,7 @@ mod stream_access {
                     scene,
                     &Address::parse(&address_of(&stale_admin_key)).unwrap(),
                     &admin,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -2491,7 +2500,7 @@ mod stream_access {
             .unwrap();
         state
             .moderation
-            .add_admin(&parcel, &admin, &admin)
+            .add_admin(&parcel, &admin, &admin, None)
             .await
             .unwrap();
         let mut replaced: Option<(String, String, Value)> = None;

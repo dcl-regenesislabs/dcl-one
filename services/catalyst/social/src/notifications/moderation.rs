@@ -520,19 +520,19 @@ mod tests {
                 .is_err()
         );
         moderation
-            .scene_ban(&scene, &recipient, &actor, &[], "Exact Scene A")
+            .scene_ban(&scene, &recipient, &actor, &[], "Exact Scene A", None)
             .await
             .unwrap();
         assert_eq!(
             moderation
-                .scene_unban(&scene, &recipient, "Exact Scene A")
+                .scene_unban(&scene, &recipient, "Exact Scene A", None)
                 .await
                 .unwrap(),
             1
         );
         assert_eq!(
             moderation
-                .scene_unban(&scene, &recipient, "Exact Scene A")
+                .scene_unban(&scene, &recipient, "Exact Scene A", None)
                 .await
                 .unwrap(),
             0
@@ -591,7 +591,7 @@ mod tests {
         .unwrap();
         assert_eq!(count, 2);
         moderation
-            .scene_ban(&scene, &recipient, &actor, &[], "Renamed Scene A")
+            .scene_ban(&scene, &recipient, &actor, &[], "Renamed Scene A", None)
             .await
             .unwrap();
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM social.notifications WHERE address=$1 AND type='user_banned_from_scene'").bind(&recipient).fetch_one(&pool).await.unwrap();
@@ -635,7 +635,14 @@ mod tests {
         // scene-ban row and removal intent have been written in this transaction.
         assert!(
             working
-                .scene_ban(&scene, &recipient, &actor, &[], "unpersistable\0title")
+                .scene_ban(
+                    &scene,
+                    &recipient,
+                    &actor,
+                    &[],
+                    "unpersistable\0title",
+                    None
+                )
                 .await
                 .is_err()
         );
@@ -652,7 +659,7 @@ mod tests {
         );
         assert!(
             failing
-                .scene_ban(&scene, &recipient, &actor, &[], "Scene")
+                .scene_ban(&scene, &recipient, &actor, &[], "Scene", None)
                 .await
                 .is_err()
         );
@@ -660,13 +667,13 @@ mod tests {
         assert_eq!(counts, (0, 0, 0, 0, 0));
         working.create_ban(ban(&recipient)).await.unwrap();
         working
-            .scene_ban(&scene, &recipient, &actor, &[], "Scene")
+            .scene_ban(&scene, &recipient, &actor, &[], "Scene", None)
             .await
             .unwrap();
         assert!(failing.lift_ban(&recipient, actor.as_str()).await.is_err());
         assert!(
             failing
-                .scene_unban(&scene, &recipient, "Scene")
+                .scene_unban(&scene, &recipient, "Scene", None)
                 .await
                 .is_err()
         );

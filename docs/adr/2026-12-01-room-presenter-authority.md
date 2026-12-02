@@ -5,8 +5,9 @@ Status: accepted
 ## Decision
 
 Comms stores presenter authority in PostgreSQL, scoped to the LiveKit room name
-and SID. Presenter order and identity spelling are retained. Existing ban and
-admin relations remain authoritative for those fields. Room metadata is a
+and SID. Presenter order and identity spelling are retained. Existing scene ban and
+admin relations remain authoritative for scene policy. Logical World lobby
+moderation records the authorized per-address operation described below. Room metadata is a
 projection of those facts, with unrelated fields preserved from a successful
 LiveKit observation.
 
@@ -25,7 +26,7 @@ The complete owned projection includes presenters and the applicable current
 scene admins and bans. Retired scene rooms retain their existing bans-only policy
 for moderation fields. Presenter-only rooms remain recoverable.
 
-Automatic webhook initialization excludes voice rooms and World lobbies. Scene
+Automatic webhook initialization excludes voice rooms and unregistered World lobbies. Scene
 and preview rooms with established presenter authority still need the causal
 successor check. If current moderation resolves successfully to no owned fields
 and SQL has no presenter scope, projection abstains before provider inventory;
@@ -38,6 +39,40 @@ already executing at the provider. Recurring readback restores the current
 projection after conflicting old requests settle; it does not promise an
 observer will never see stale metadata. Unrelated third-party writers need an
 explicit field-ownership agreement.
+
+## Logical World lobby moderation
+
+An authorized scene operation updates its scene and its World lobby. The lobby
+keeps the last accepted operation for each address and field: adding an address
+in scenes A and B, then removing it in A, removes it from the lobby while B's
+canonical membership remains. A union of scene membership or a default-scene
+selection cannot represent this contract.
+
+Comms stores this desired effect in `social.world_lobby_metadata` and
+`social.world_lobby_members`. The header records initialization and removal
+cutoff independently of physical SID. Canonical scene mutations, lobby facts
+and repair revisions commit together under the common room lock, even on a
+replica without configured media. Repeated accepted ban/unban operations retain
+their effect; rejected requests do not register a scope. The facts supply only
+metadata projection, never admission or administrative authority.
+
+A registered lobby imports both existing arrays once after a successful provider
+observation and current-SID check. Explicit positive and negative operations
+win over delayed seeds. Missing or malformed provider state remains unknown.
+After initialization, removing a membership deletes its row; the permanent
+header prevents another seed. World removal seals the header without provider
+I/O, removes seeds and explicit facts at or before its monotonic cutoff, and
+preserves later operations. Re-add and room recreation cannot reimport old
+arrays. A proved physical successor retains logical moderation but discards
+predecessor presenter grants under the existing successor proof.
+
+The current metadata worker includes logical headers without physical rooms in
+its bounded due scan. Claims, complete projection and conditional acknowledgement
+remain in the existing projector. Coordinated writer drain is required before
+first bootstrap. Unknown historical entries cannot be reconstructed after they
+were already lost; pre-bootstrap negative obligations remain live work until a
+successful seed or removal seal. Current memberships and unfinished explicit
+addresses determine retained rows; retries create no operation history.
 
 ## Grant lifetime and webhook ordering
 

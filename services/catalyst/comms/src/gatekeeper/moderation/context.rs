@@ -41,6 +41,7 @@ pub(in crate::gatekeeper) struct Context<'a> {
     /// Where this scene's bans live; stable across a world scene's redeploys.
     pub ban_key: crate::access::SceneBanKey,
     pub rooms: Vec<String>,
+    pub lobby: Option<String>,
     pub place_title: String,
     /// The world and current scene a world-scene ban also reaches replaced rooms of.
     pub world_scene: Option<(WorldName, SceneId)>,
@@ -201,6 +202,7 @@ impl<'a> Context<'a> {
             ),
             ban_key,
             rooms,
+            lobby: realm.world().map(crate::rooms::worlds_service_world_room),
             place_title: current_deployment
                 .title
                 .as_deref()

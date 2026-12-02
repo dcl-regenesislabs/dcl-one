@@ -7407,3 +7407,60 @@ to cast-bot's observed room SID, with no projected-metadata fallback.
 The new relations are additive schema objects and are not imported from an
 external source. Coordinated writer drain precedes first adoption; see
 [room presenter authority](docs/adr/2026-12-01-room-presenter-authority.md).
+
+
+## World lobby moderation projection workload
+
+Comms owns `social.world_lobby_metadata` and `social.world_lobby_members`.
+An authorized World scene admin or ban operation targets its scene and the
+logical World lobby. The lobby records the last accepted add/remove for each
+field and address, independently of membership in other scenes. These are
+metadata delivery facts: admission and administration still read the canonical
+scene relations and policy interfaces. No SQL importer writes these relations.
+
+The header primary key is the canonical lobby room name. It retains one initial
+seed boundary, desired/applied revisions, retry time and a monotonic World
+removal cutoff. The membership primary key is `(room_name, field, address)`;
+`field` permits only `sceneAdmins` and `bannedAddresses`. Its FK shares the
+header's lifecycle. `explicit_at` distinguishes authorized operations from
+initial provider seeds. The primary-key prefix serves a complete lobby read;
+the header's `(next_attempt_at, room_name)` index serves due recovery. Neither
+relation references a physical room SID or a canonical scene row: the logical
+projection survives room recreation and canonical row deletion.
+
+A producer resolves its lobby from verified World context even on a replica
+without LiveKit configured. Its bounded transaction takes the common room
+advisory lock, registers the header, samples the database clock, writes the
+canonical scene row, membership and dirty revisions, and commits before any
+provider work. Notifications and ban kick intents retain their transaction.
+Accepted repeated ban/unban operations record the requested value even when
+canonical membership did not change. A rejected admin request records nothing.
+Before bootstrap, positive and negative operations override a delayed seed.
+After bootstrap, removal deletes the membership instead of retaining history.
+
+Only a registered lobby may seed. A successful existing-room observation supplies
+both arrays once, under the projector's current-SID guard. Missing rooms, malformed
+arrays and failed observations remain pending. Under the room lock, seeds insert
+only absent keys, initialization becomes durable, and negative facts are deleted.
+Later reads reconstruct both complete arrays from SQL. The existing physical
+projection owns its claim and presenter SID; authenticated exact ACTIVE successor
+proof preserves logical moderation while discarding predecessor presenter grants.
+
+World removal acquires the lobby lock before canonical bans, admins and stream
+credentials. It seals initialization, raises the cutoff, removes seeded and
+pre-cutoff facts, preserves explicit later edits, and records repair in the same
+transaction as cleanup. Its lobby lock wait is at most one second, or an existing
+shorter lock timeout. Removal retry and re-add cannot import old provider arrays.
+The event-row lock may precede the lobby lock; producers never acquire that event
+row. Bootstrap, mutation, claims and acknowledgements share the room lock.
+No transaction holds a checkout across provider I/O.
+
+Recovery uses the existing worker. Each ordered due source contributes at most
+sixteen candidates; deduplication selects at most sixteen rooms total with four
+concurrent projections. Missing physical rooms advance their logical retry time.
+Apparently completed scopes remain subject to readback. Storage is proportional
+to distinct touched/removed lobbies plus current enabled memberships and distinct
+explicit addresses awaiting initial bootstrap. Negative obligations can grow
+during a provider outage; no fixed total-storage or propagation-time bound is
+claimed. Successful add/remove churn retains no per-address history. Production
+query cost and complete-pass age remain unmeasured.

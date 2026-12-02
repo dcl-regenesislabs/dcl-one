@@ -77,6 +77,7 @@ async fn adopt(
         sqlx::query("INSERT INTO social.room_presenters(room_name,room_sid,identity,enabled) SELECT $1,$2,value,true FROM unnest($3::text[]) WITH ORDINALITY AS seeds(value,n) ORDER BY n ON CONFLICT DO NOTHING")
             .bind(room).bind(sid).bind(&seeds).execute(&mut *tx).await?;
     }
+    super::moderation::lobby::seed_on(&mut tx, room, &observed_metadata(info)?).await?;
     tx.commit().await?;
     Ok(sid.to_owned())
 }
@@ -552,13 +553,20 @@ async fn project_inner(
         return Ok(None);
     };
     let claim = Uuid::new_v4();
-    let revision = loop {
+    let (revision, lobby_revision) = loop {
         let mut tx = durable::begin(&state.pool).await?;
+        durable::lock_room(&mut tx, room).await?;
         let revision:Option<i64>=sqlx::query_scalar("UPDATE social.room_metadata_projection SET claim_id=$3,claim_until=now()+interval '30 seconds' WHERE room_name=$1 AND room_sid=$2 AND (claim_id IS NULL OR claim_until<now()) RETURNING revision")
             .bind(room).bind(&sid).bind(claim).fetch_optional(&mut *tx).await?;
+        let lobby_revision: Option<i64> = sqlx::query_scalar(
+            "SELECT revision FROM social.world_lobby_metadata WHERE room_name=$1",
+        )
+        .bind(room)
+        .fetch_optional(&mut *tx)
+        .await?;
         tx.commit().await?;
         if let Some(revision) = revision {
-            break revision;
+            break (revision, lobby_revision);
         }
         // A competing ordinary edit can finish within this request's outer
         // deadline. No pool checkout or SQL transaction is held while waiting.
@@ -584,6 +592,11 @@ async fn project_inner(
     }
     .await;
     let mut tx = durable::begin(&state.pool).await?;
+    durable::lock_room(&mut tx, room).await?;
+    if let Some(lobby_revision) = lobby_revision {
+        sqlx::query("UPDATE social.world_lobby_metadata l SET applied_revision=CASE WHEN $5 THEN $4 ELSE l.applied_revision END,next_attempt_at=CASE WHEN $5 AND l.revision=$4 THEN now()+interval '60 seconds' ELSE now()+interval '5 seconds' END WHERE l.room_name=$1 AND EXISTS(SELECT 1 FROM social.room_metadata_projection p WHERE p.room_name=$1 AND p.room_sid=$2 AND p.claim_id=$3)")
+            .bind(room).bind(&sid).bind(claim).bind(lobby_revision).bind(result.is_ok()).execute(&mut *tx).await?;
+    }
     sqlx::query("UPDATE social.room_metadata_projection SET claim_id=NULL,claim_until=NULL,applied_revision=CASE WHEN $5 THEN $4 ELSE applied_revision END,verified_at=CASE WHEN $5 THEN now() ELSE verified_at END,next_attempt_at=CASE WHEN $5 AND revision=$4 THEN now()+interval '60 seconds' ELSE now()+interval '5 seconds' END WHERE room_name=$1 AND room_sid=$2 AND claim_id=$3")
         .bind(room).bind(&sid).bind(claim).bind(revision).bind(result.is_ok()).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -614,7 +627,7 @@ async fn recover(state: &CommsState) -> Result<(), ApiError> {
     // Durable due work includes apparently successful writes: a successful
     // acknowledgement is not proof that an older request cannot arrive later.
     let mut tx = durable::begin(&state.pool).await?;
-    let due:Vec<String>=sqlx::query_scalar("SELECT room_name FROM social.room_metadata_projection WHERE next_attempt_at<=now() AND (claim_id IS NULL OR claim_until<now()) ORDER BY next_attempt_at,room_name LIMIT 16")
+    let due:Vec<String>=sqlx::query_scalar("SELECT room_name FROM ((SELECT room_name,next_attempt_at FROM social.room_metadata_projection WHERE next_attempt_at<=now() AND (claim_id IS NULL OR claim_until<now()) ORDER BY next_attempt_at,room_name LIMIT 16) UNION ALL (SELECT l.room_name,l.next_attempt_at FROM social.world_lobby_metadata l WHERE l.next_attempt_at<=now() AND NOT EXISTS(SELECT 1 FROM social.room_metadata_projection p WHERE p.room_name=l.room_name AND p.claim_id IS NOT NULL AND p.claim_until>=now()) ORDER BY l.next_attempt_at,l.room_name LIMIT 16)) due GROUP BY room_name ORDER BY min(next_attempt_at),room_name LIMIT 16")
         .fetch_all(&mut *tx).await?;
     tx.commit().await?;
     use futures::StreamExt;
@@ -624,6 +637,10 @@ async fn recover(state: &CommsState) -> Result<(), ApiError> {
         if let Err(error)=sqlx::query("UPDATE social.room_metadata_projection SET next_attempt_at=GREATEST(next_attempt_at,now()+interval '30 seconds') WHERE room_name=$1")
             .bind(&room).execute(&state.pool).await {
             tracing::warn!(room,%error,"room metadata retry scheduling failed");
+        }
+        if let Err(error)=sqlx::query("UPDATE social.world_lobby_metadata SET next_attempt_at=GREATEST(next_attempt_at,now()+interval '30 seconds') WHERE room_name=$1")
+            .bind(&room).execute(&state.pool).await {
+            tracing::warn!(room,%error,"World lobby metadata retry scheduling failed");
         }
     }).await;
     // Inventory discovery is independent of the leased destructive place job.

@@ -234,3 +234,27 @@ async fn presenter_objects_upgrade_populated_state_and_preserve_authority_on_rep
     );
     db.close().await;
 }
+
+#[tokio::test]
+async fn lobby_objects_upgrade_populated_state_and_never_reseed_on_repeat() {
+    let Some(db) = OwnedDatabase::new().await else {
+        return;
+    };
+    sqlx::raw_sql("INSERT INTO social.scene_bans(place_id,banned_address,banned_by) VALUES('kept','wallet','owner'); DROP TABLE social.world_lobby_members; DROP TABLE social.world_lobby_metadata;")
+        .execute(&db.pool).await.unwrap();
+    schema_migrate::migrate(&db.pool, SCHEMA_SQL, MIGRATIONS_SQL)
+        .await
+        .unwrap();
+    sqlx::raw_sql("INSERT INTO social.world_lobby_metadata(room_name,initialized,revision,removal_cutoff) VALUES('world-kept.dcl.eth',true,7,'2026-12-01'); INSERT INTO social.world_lobby_members(room_name,field,address,enabled,explicit_at) VALUES('world-kept.dcl.eth','sceneAdmins','wallet',true,'2026-12-02');")
+        .execute(&db.pool).await.unwrap();
+    assert!(
+        schema_migrate::migrate(&db.pool, SCHEMA_SQL, MIGRATIONS_SQL)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let kept:(bool,i64,i64,i64)=sqlx::query_as("SELECT initialized,revision,(SELECT count(*) FROM social.world_lobby_members),(SELECT count(*) FROM social.scene_bans WHERE place_id='kept') FROM social.world_lobby_metadata WHERE room_name='world-kept.dcl.eth'")
+        .fetch_one(&db.pool).await.unwrap();
+    assert_eq!(kept, (true, 7, 1, 1));
+    db.close().await;
+}

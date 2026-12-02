@@ -172,7 +172,10 @@ impl Moderation {
         place_id: &str,
         admin: &Address,
         added_by: &Address,
+        lobby: Option<&str>,
     ) -> Result<Uuid, ApiError> {
+        let mut tx = crate::gatekeeper::webhook::durable::begin(&self.pool).await?;
+        let at = super::lobby::prepare(&mut tx, lobby).await?;
         sqlx::query(
             "INSERT INTO social.scene_admins (place_id, admin_address, added_by, added_at, active, removed_at) \
              VALUES ($1, $2, $3, $4, TRUE, NULL) \
@@ -182,22 +185,33 @@ impl Moderation {
         .bind(place_id)
         .bind(admin)
         .bind(added_by)
-        .bind(now_utc())
-        .execute(&self.pool)
+        .bind(at)
+        .execute(&mut *tx)
         .await?;
+        super::lobby::apply(&mut tx, lobby, "sceneAdmins", admin.as_str(), true, at).await?;
+        tx.commit().await?;
         Ok(scene_admin_id(place_id, admin.as_str()))
     }
 
-    pub async fn remove_admin(&self, place_id: &str, admin: &Address) -> Result<u64, ApiError> {
+    pub async fn remove_admin(
+        &self,
+        place_id: &str,
+        admin: &Address,
+        lobby: Option<&str>,
+    ) -> Result<u64, ApiError> {
+        let mut tx = crate::gatekeeper::webhook::durable::begin(&self.pool).await?;
+        let at = super::lobby::prepare(&mut tx, lobby).await?;
         let res = sqlx::query(
             "UPDATE social.scene_admins SET active = FALSE, removed_at = $3 \
              WHERE place_id = $1 AND admin_address = $2 AND active",
         )
         .bind(place_id)
         .bind(admin)
-        .bind(now_utc())
-        .execute(&self.pool)
+        .bind(at)
+        .execute(&mut *tx)
         .await?;
+        super::lobby::apply(&mut tx, lobby, "sceneAdmins", admin.as_str(), false, at).await?;
+        tx.commit().await?;
         Ok(res.rows_affected())
     }
 
@@ -275,10 +289,12 @@ impl Moderation {
         banned_by: &Address,
         rooms: &[String],
         place_title: &str,
+        lobby: Option<&str>,
     ) -> Result<(), ApiError> {
-        let mut txn = self.pool.begin().await?;
+        let mut txn = crate::gatekeeper::webhook::durable::begin(&self.pool).await?;
+        let at = super::lobby::prepare(&mut txn, lobby).await?;
         let version:NaiveDateTime=sqlx::query_scalar("INSERT INTO social.scene_bans (place_id,banned_address,banned_by,banned_at) VALUES ($1,$2,$3,$4) ON CONFLICT (place_id,banned_address) DO UPDATE SET banned_by=EXCLUDED.banned_by,banned_at=EXCLUDED.banned_at RETURNING banned_at")
-            .bind(place_id).bind(banned).bind(banned_by).bind(now_utc()).fetch_one(&mut *txn).await?;
+            .bind(place_id).bind(banned).bind(banned_by).bind(at).fetch_one(&mut *txn).await?;
         super::super::removal::scene(&mut txn, place_id, banned.as_str(), version, rooms).await?;
         self.social()?
             .notify_moderation_notification(
@@ -293,6 +309,15 @@ impl Moderation {
                 },
             )
             .await?;
+        super::lobby::apply(
+            &mut txn,
+            lobby,
+            "bannedAddresses",
+            banned.as_str(),
+            true,
+            at,
+        )
+        .await?;
         txn.commit().await?;
         Ok(())
     }
@@ -302,8 +327,10 @@ impl Moderation {
         place_id: &str,
         banned: &Address,
         place_title: &str,
+        lobby: Option<&str>,
     ) -> Result<u64, ApiError> {
-        let mut txn = self.pool.begin().await?;
+        let mut txn = crate::gatekeeper::webhook::durable::begin(&self.pool).await?;
+        let at = super::lobby::prepare(&mut txn, lobby).await?;
         let version:Option<NaiveDateTime>=sqlx::query_scalar("DELETE FROM social.scene_bans WHERE place_id=$1 AND banned_address=$2 RETURNING banned_at")
             .bind(place_id).bind(banned).fetch_optional(&mut *txn).await?;
         if let Some(version) = version {
@@ -323,6 +350,15 @@ impl Moderation {
                 )
                 .await?;
         }
+        super::lobby::apply(
+            &mut txn,
+            lobby,
+            "bannedAddresses",
+            banned.as_str(),
+            false,
+            at,
+        )
+        .await?;
         txn.commit().await?;
         Ok(u64::from(version.is_some()))
     }

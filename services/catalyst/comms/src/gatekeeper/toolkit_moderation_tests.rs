@@ -43,6 +43,15 @@ impl SceneIdentity for ToolkitScenes {
     }
     async fn resolve(&self, request: RoomRequest<'_>) -> Result<ResolvedRoom, ResolveError> {
         match request {
+            RoomRequest::NamedWorldScene { room } => {
+                let (world, scene) = crate::rooms::decode_world_scene_room(room)
+                    .ok_or_else(|| ResolveError::UnresolvedRoom(room.into()))?;
+                let dep = self
+                    .world_scene(&world, &scene)
+                    .await?
+                    .ok_or_else(|| ResolveError::UnresolvedRoom(room.into()))?;
+                Ok(resolved(RealmId::World(world), scene.as_str(), dep.base))
+            }
             RoomRequest::Parcel { realm, parcel } => {
                 let id = match (
                     realm.as_str().to_lowercase().as_str(),
@@ -549,6 +558,11 @@ struct Media {
     connected: BTreeMap<String, BTreeSet<String>>,
     requests: Vec<(String, Value)>,
     fail_inventory: bool,
+    missing_rooms: BTreeSet<String>,
+    observation_gate: Option<Arc<tokio::sync::Notify>>,
+    observation_started: Arc<tokio::sync::Notify>,
+    update_gate: Option<Arc<tokio::sync::Notify>>,
+    update_started: Arc<tokio::sync::Notify>,
     reban_on_remove: Option<(sqlx::PgPool, String, Address)>,
 }
 
@@ -563,6 +577,27 @@ async fn media_fixture() -> (
     let fixture = axum::Router::new().route("/twirp/livekit.RoomService/{method}", axum::routing::post(move |Path(method):Path<String>, Json(body):Json<Value>| {
         let capture = capture.clone();
         async move {
+            let paused_observation = if method == "ListRooms" && body["names"][0].is_string() {
+                let mut data = capture.lock();
+                data.observation_gate.take().map(|gate| {
+                    let room = body["names"][0].as_str().unwrap();
+                    let info = json!({"rooms":[{"name":room,"sid":"RM_toolkit","metadata":data.metadata.get(room).cloned().unwrap_or(json!({})).to_string()}]});
+                    (gate, data.observation_started.clone(), info)
+                })
+            } else { None };
+            if let Some((gate, started, snapshot)) = paused_observation {
+                started.notify_one();
+                gate.notified().await;
+                return Json(snapshot).into_response();
+            }
+            let paused_update = if method == "UpdateRoomMetadata" {
+                let mut data = capture.lock();
+                data.update_gate.take().map(|gate| (gate, data.update_started.clone()))
+            } else { None };
+            if let Some((gate, started)) = paused_update {
+                started.notify_one();
+                gate.notified().await;
+            }
             let reban = if method == "UpdateRoomMetadata" {
                 let fields: Value = serde_json::from_str(body["metadata"].as_str().unwrap()).unwrap();
                 if fields["bannedAddresses"] == json!([]) {
@@ -570,8 +605,8 @@ async fn media_fixture() -> (
                 } else { None }
             } else { None };
             if let Some((pool, key, wallet)) = reban {
-                sqlx::query("INSERT INTO social.scene_bans(place_id,banned_address,banned_by) VALUES($1,$2,$2)")
-                    .bind(key).bind(wallet).execute(&pool).await.unwrap();
+                let moderation = super::super::moderation::Moderation::with_social(pool, Arc::new(crate::interfaces::test_support::StubDirectory::default()));
+                moderation.scene_ban(&key, &wallet, &wallet, &[], "Scene", Some("world-mixed.dcl.eth")).await.unwrap();
             }
             let mut data = capture.lock();
             data.requests.push((method.clone(),body.clone()));
@@ -580,12 +615,12 @@ async fn media_fixture() -> (
                     if body.get("names").is_none() && data.fail_inventory {
                         return StatusCode::SERVICE_UNAVAILABLE.into_response();
                     }
-                    let rooms: Vec<String> = if let Some(room) = body["names"][0].as_str() { vec![room.to_owned()] } else { data.connected.keys().chain(data.metadata.keys()).cloned().collect::<BTreeSet<_>>().into_iter().collect() };
+                    let rooms: Vec<String> = if let Some(room) = body["names"][0].as_str() { if data.missing_rooms.contains(room) { Vec::new() } else { vec![room.to_owned()] } } else { data.connected.keys().chain(data.metadata.keys()).cloned().collect::<BTreeSet<_>>().into_iter().collect() };
                     Json(json!({"rooms": rooms.into_iter().map(|room| json!({"name":room,"sid":"RM_toolkit","metadata":data.metadata.get(&room).cloned().unwrap_or(json!({"presenters":["canary"]})).to_string()})).collect::<Vec<_>>() })).into_response()
                 }
                 "UpdateRoomMetadata" => {
                     data.metadata.insert(body["room"].as_str().unwrap().to_owned(),serde_json::from_str(body["metadata"].as_str().unwrap()).unwrap());
-                    Json(json!({})).into_response()
+                    Json(json!({"name":body["room"],"sid":"RM_toolkit"})).into_response()
                 }
                 "RemoveParticipant" => {
                     data.connected.entry(body["room"].as_str().unwrap().to_owned()).or_default().remove(body["identity"].as_str().unwrap());
@@ -1269,7 +1304,7 @@ async fn contract_wallet_checks_are_budgeted_per_source_before_any_rpc_call() {
 #[tokio::test]
 async fn toolkit_all_writes_persist_get_state_and_target_canonical_metadata_and_connected_ban_fixture()
  {
-    let Some(pool) = scratch().await else {
+    let Some(pool) = crate::db::scratch::isolated_pool(8).await else {
         eprintln!(
             "GUARDED toolkit persisted-state and Twirp closure: CATALYST_TEST_DATABASE_URL unset"
         );
@@ -1363,11 +1398,21 @@ async fn toolkit_all_writes_persist_get_state_and_target_canonical_metadata_and_
                     .iter()
                     .any(|entry| entry["admin"] == target.as_str())
             );
+            let admins: BTreeSet<String> = value
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["admin"].as_str().unwrap().to_owned())
+                .collect();
             for room in &rooms {
                 let data = media.lock();
                 assert_eq!(
                     data.metadata[*room]["sceneAdmins"],
-                    json!([target.as_str()])
+                    if room.starts_with("world-") {
+                        json!([target.as_str()])
+                    } else {
+                        json!(admins)
+                    }
                 );
                 assert_eq!(data.metadata[*room]["presenters"], json!(["canary"]));
             }
@@ -1389,6 +1434,12 @@ async fn toolkit_all_writes_persist_get_state_and_target_canonical_metadata_and_
                     .iter()
                     .any(|entry| entry["admin"] == target.as_str())
             );
+            let remaining_admins: BTreeSet<String> = value
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["admin"].as_str().unwrap().to_owned())
+                .collect();
             for room in &rooms {
                 media
                     .lock()
@@ -1468,7 +1519,14 @@ async fn toolkit_all_writes_persist_get_state_and_target_canonical_metadata_and_
             );
             for room in &rooms {
                 let data = media.lock();
-                assert_eq!(data.metadata[*room]["sceneAdmins"], json!([]));
+                assert_eq!(
+                    data.metadata[*room]["sceneAdmins"],
+                    if room.starts_with("world-") {
+                        json!([])
+                    } else {
+                        json!(remaining_admins)
+                    }
+                );
                 assert_eq!(data.metadata[*room]["bannedAddresses"], json!([]));
             }
         }
@@ -1478,7 +1536,7 @@ async fn toolkit_all_writes_persist_get_state_and_target_canonical_metadata_and_
 
 #[tokio::test]
 async fn notification_failure_rolls_back_scene_ban_before_kick_or_room_metadata() {
-    let Some(pool) = scratch().await else {
+    let Some(pool) = crate::db::scratch::isolated_pool(8).await else {
         eprintln!(
             "GUARDED moderation notice failure/media assertions: CATALYST_TEST_DATABASE_URL unset"
         );
@@ -1523,12 +1581,22 @@ async fn notification_failure_rolls_back_scene_ban_before_kick_or_room_metadata(
     );
     let counts: (i64, i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM social.scene_bans WHERE banned_address=$1),(SELECT count(*) FROM social.livekit_removal_intents WHERE wallet=$1),(SELECT count(*) FROM social.notifications WHERE address=$1)").bind(&target).fetch_one(&pool).await.unwrap();
     assert_eq!(counts, (0, 0, 0));
+    let scopes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM social.world_lobby_metadata WHERE room_name='world-mixed.dcl.eth'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        scopes, 0,
+        "notification failure rolls the lobby operation back with its canonical ban"
+    );
     server.abort();
 }
 
 #[tokio::test]
 async fn unban_commits_during_inventory_outage_and_preserves_a_reban_during_metadata_write() {
-    let Some(pool) = scratch().await else {
+    let Some(pool) = crate::db::scratch::isolated_pool(8).await else {
         return;
     };
     for reban in [false, true] {
@@ -1636,7 +1704,7 @@ fn past_gate_store_fault(method: &str, path: &str, rooms_unlisted: bool) -> (Sta
 /// removal of that admin names the same source.
 #[tokio::test]
 async fn genesis_admin_listing_and_removal_name_the_unready_land_index() {
-    let Some(pool) = scratch().await else {
+    let Some(pool) = crate::db::scratch::isolated_pool(8).await else {
         return;
     };
     let target = Address::parse(&address_of(&random_key())).unwrap();
@@ -1689,4 +1757,384 @@ async fn genesis_admin_listing_and_removal_name_the_unready_land_index() {
         (StatusCode::SERVICE_UNAVAILABLE, expected),
         "the removal"
     );
+}
+
+fn lobby_state(pool: PgPool, api_url: &str, configured: bool) -> SharedState {
+    let mut state = comms_state(pool.clone(), Settings::for_tests());
+    state.scenes = Arc::new(ToolkitScenes);
+    state.policy = Arc::new(ActorPolicy {
+        pool: Some(pool),
+        unavailable: false,
+        protected: BTreeSet::new(),
+    });
+    state.livekit.api_url = api_url.into();
+    state.livekit.configured = configured;
+    Arc::new(state)
+}
+
+async fn lobby_write(app: &axum::Router, method: &str, path: &str, scene: &str, target: &Address) {
+    let key = if path == "/scene-admin" {
+        "admin"
+    } else {
+        "banned_address"
+    };
+    let parcel = if scene == "SceneA" { "0,0" } else { "1,1" };
+    let (status, body) = call(
+        app,
+        method,
+        path,
+        &metadata("mixed.dcl.eth", scene, parcel),
+        json!({key:target.as_str()}),
+        KEY,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "{method} {path} {scene}: {body}"
+    );
+}
+
+#[tokio::test]
+async fn world_lobby_operations_survive_disabled_replica_and_do_not_union_scene_authority() {
+    let Some(pool) = crate::db::scratch::isolated_pool(8).await else {
+        return;
+    };
+    let second = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+        .unwrap();
+    let (url, media, server) = media_fixture().await;
+    let enabled = lobby_state(pool.clone(), &url, true);
+    let disabled = lobby_state(second.clone(), &url, false);
+    let a = super::super::router(enabled.clone());
+    let b = super::super::router(disabled);
+    let target = wallet();
+    for (path, field) in [
+        ("/scene-admin", "sceneAdmins"),
+        ("/scene-bans", "bannedAddresses"),
+    ] {
+        lobby_write(&a, "POST", path, "SceneA", &target).await;
+        lobby_write(&b, "POST", path, "SceneB", &target).await;
+        lobby_write(&a, "DELETE", path, "SceneA", &target).await;
+        assert_eq!(
+            media.lock().metadata["world-mixed.dcl.eth"][field],
+            json!([])
+        );
+        let canonical: bool = if path == "/scene-admin" {
+            let place = resolved(
+                RealmId::World(WorldName::parse("mixed.dcl.eth").unwrap()),
+                "SceneB",
+                Parcel::parse("1,1").unwrap(),
+            )
+            .deployment
+            .unwrap()
+            .place_key();
+            matches!(
+                enabled.moderation.admin_decision(&place, &target).await,
+                PermissionDecision::Allowed
+            )
+        } else {
+            enabled
+                .moderation
+                .is_scene_banned("mixed.dcl.eth:1,1", &target)
+                .await
+                .unwrap()
+        };
+        assert!(
+            canonical,
+            "SceneB's canonical authority survives SceneA's lobby removal"
+        );
+        if path == "/scene-bans" {
+            lobby_write(&b, "POST", path, "SceneB", &target).await;
+            lobby_write(&a, "DELETE", path, "SceneA", &target).await;
+            assert_eq!(
+                media.lock().metadata["world-mixed.dcl.eth"][field],
+                json!([]),
+                "accepted no-row unban remains a lobby removal"
+            );
+        }
+        lobby_write(&b, "DELETE", path, "SceneB", &target).await;
+    }
+    let negatives: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM social.world_lobby_members WHERE NOT enabled")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(negatives, 0);
+    second.close().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn world_lobby_bootstrap_preserves_legacy_members_and_concurrent_explicit_operations() {
+    let Some(pool) = crate::db::scratch::isolated_pool(8).await else {
+        return;
+    };
+    let (url, media, server) = media_fixture().await;
+    let state = lobby_state(pool.clone(), &url, true);
+    let disabled = super::super::router(lobby_state(pool.clone(), &url, false));
+    let removed = wallet();
+    let added = wallet();
+    let legacy = wallet();
+    let room = "world-mixed.dcl.eth";
+    lobby_write(&disabled, "DELETE", "/scene-bans", "SceneA", &removed).await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let started = {
+        let mut data = media.lock();
+        data.metadata.insert(room.into(),json!({"bannedAddresses":[removed.as_str(),legacy.as_str()],"sceneAdmins":[],"presenters":["canary"],"other":"kept"}));
+        data.observation_gate = Some(gate.clone());
+        data.observation_started.clone()
+    };
+    let worker = state.clone();
+    let project =
+        tokio::spawn(
+            async move { super::super::room_metadata::project(&worker, room, None).await },
+        );
+    tokio::time::timeout(std::time::Duration::from_secs(3), started.notified())
+        .await
+        .unwrap();
+    lobby_write(&disabled, "POST", "/scene-bans", "SceneB", &added).await;
+    lobby_write(&disabled, "DELETE", "/scene-bans", "SceneB", &removed).await;
+    gate.notify_one();
+    project.await.unwrap().unwrap();
+    let actual: BTreeSet<String> =
+        serde_json::from_value(media.lock().metadata[room]["bannedAddresses"].clone()).unwrap();
+    assert_eq!(
+        actual,
+        [legacy.to_string(), added.to_string()]
+            .into_iter()
+            .collect()
+    );
+    assert_eq!(media.lock().metadata[room]["presenters"], json!(["canary"]));
+    assert_eq!(media.lock().metadata[room]["other"], "kept");
+    let facts:(bool,i64)=sqlx::query_as("SELECT initialized,(SELECT count(*) FROM social.world_lobby_members WHERE room_name=$1 AND NOT enabled) FROM social.world_lobby_metadata WHERE room_name=$1")
+        .bind(room).fetch_one(&pool).await.unwrap();
+    assert_eq!(facts, (true, 0));
+    server.abort();
+}
+
+#[tokio::test]
+async fn world_lobby_missing_and_malformed_bootstrap_stay_pending_until_restart_repair() {
+    let Some(pool) = crate::db::scratch::isolated_pool(8).await else {
+        return;
+    };
+    let (url, media, server) = media_fixture().await;
+    let room = "world-mixed.dcl.eth";
+    let state = lobby_state(pool.clone(), &url, true);
+    let disabled = super::super::router(lobby_state(pool.clone(), &url, false));
+    let target = wallet();
+    lobby_write(&disabled, "POST", "/scene-bans", "SceneA", &target).await;
+    media.lock().missing_rooms.insert(room.into());
+    assert!(
+        super::super::room_metadata::project(&state, room, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    media.lock().missing_rooms.clear();
+    media
+        .lock()
+        .metadata
+        .insert(room.into(), json!({"bannedAddresses":"invalid"}));
+    assert!(
+        super::super::room_metadata::project(&state, room, None)
+            .await
+            .is_err()
+    );
+    let facts:(bool,i64)=sqlx::query_as("SELECT initialized,(SELECT count(*) FROM social.room_metadata_projection WHERE room_name=$1) FROM social.world_lobby_metadata WHERE room_name=$1")
+        .bind(room).fetch_one(&pool).await.unwrap();
+    assert_eq!(facts, (false, 0));
+    media
+        .lock()
+        .metadata
+        .insert(room.into(), json!({"presenters":[],"other":"kept"}));
+    let restarted = lobby_state(pool.clone(), &url, true);
+    let jobs = crate::jobs::Jobs::new()
+        .with_fleet_jobs(false)
+        .with_first_pass_now(true);
+    super::super::room_metadata::spawn_recovery(&restarted, &jobs);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if media.lock().metadata[room]["bannedAddresses"] == json!([target.as_str()]) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        jobs.shutdown(std::time::Duration::from_secs(2))
+            .await
+            .is_empty()
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn world_lobby_delayed_projection_is_repaired_from_an_independent_pool() {
+    let Some(pool) = crate::db::scratch::isolated_pool(8).await else {
+        return;
+    };
+    let second = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+        .unwrap();
+    let (url, media, server) = media_fixture().await;
+    let state = lobby_state(pool.clone(), &url, true);
+    let b = lobby_state(second.clone(), &url, true);
+    let disabled = super::super::router(lobby_state(second.clone(), &url, false));
+    let target = wallet();
+    let room = "world-mixed.dcl.eth";
+    lobby_write(&disabled, "POST", "/scene-bans", "SceneA", &target).await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let started = {
+        let mut data = media.lock();
+        data.update_gate = Some(gate.clone());
+        data.update_started.clone()
+    };
+    let worker = state.clone();
+    let old =
+        tokio::spawn(
+            async move { super::super::room_metadata::project(&worker, room, None).await },
+        );
+    tokio::time::timeout(std::time::Duration::from_secs(3), started.notified())
+        .await
+        .unwrap();
+    lobby_write(&disabled, "DELETE", "/scene-bans", "SceneA", &target).await;
+    sqlx::query("UPDATE social.room_metadata_projection SET claim_until=now()-interval '1 second' WHERE room_name=$1")
+        .bind(room).execute(&second).await.unwrap();
+    super::super::room_metadata::project(&b, room, None)
+        .await
+        .unwrap();
+    assert_eq!(media.lock().metadata[room]["bannedAddresses"], json!([]));
+    gate.notify_one();
+    old.await.unwrap().unwrap();
+    assert_eq!(
+        media.lock().metadata[room]["bannedAddresses"],
+        json!([target.as_str()])
+    );
+    let jobs = crate::jobs::Jobs::new()
+        .with_fleet_jobs(false)
+        .with_first_pass_now(true);
+    super::super::room_metadata::spawn_recovery(&b, &jobs);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while media.lock().metadata[room]["bannedAddresses"] != json!([]) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        jobs.shutdown(std::time::Duration::from_secs(2))
+            .await
+            .is_empty()
+    );
+    second.close().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn world_lobby_due_scan_advances_past_missing_rooms_without_inventory_discovery() {
+    let Some(pool) = crate::db::scratch::isolated_pool(8).await else {
+        return;
+    };
+    let (url, media, server) = media_fixture().await;
+    let state = lobby_state(pool.clone(), &url, true);
+    let target = wallet();
+    for n in 0..18 {
+        let room = format!("world-fair-{n:02}.dcl.eth");
+        state
+            .moderation
+            .add_admin("scene", &target, &target, Some(&room))
+            .await
+            .unwrap();
+        media.lock().missing_rooms.insert(room);
+    }
+    let available = "world-fair-99.dcl.eth";
+    state
+        .moderation
+        .add_admin("scene", &target, &target, Some(available))
+        .await
+        .unwrap();
+    media.lock().fail_inventory = true;
+    let jobs = crate::jobs::Jobs::new()
+        .with_fleet_jobs(false)
+        .with_first_pass_now(true);
+    super::super::room_metadata::spawn_recovery(&state, &jobs);
+    tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        loop {
+            if media
+                .lock()
+                .metadata
+                .get(available)
+                .is_some_and(|value| value["sceneAdmins"] == json!([target.as_str()]))
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("durable due work reaches the second page without full provider inventory");
+    assert!(
+        jobs.shutdown(std::time::Duration::from_secs(2))
+            .await
+            .is_empty()
+    );
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM social.world_lobby_metadata WHERE NOT initialized",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(pending, 18, "missing scopes never become empty authority");
+    server.abort();
+}
+
+#[tokio::test]
+async fn world_lobby_successful_churn_keeps_no_address_history() {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let (url, media, server) = media_fixture().await;
+    let state = lobby_state(pool.clone(), &url, true);
+    let room = "world-churn.dcl.eth";
+    let target = wallet();
+    state
+        .moderation
+        .add_admin("scene", &target, &target, Some(room))
+        .await
+        .unwrap();
+    super::super::room_metadata::project(&state, room, None)
+        .await
+        .unwrap();
+    for _ in 0..1000 {
+        state
+            .moderation
+            .remove_admin("scene", &target, Some(room))
+            .await
+            .unwrap();
+        state
+            .moderation
+            .add_admin("scene", &target, &target, Some(room))
+            .await
+            .unwrap();
+    }
+    state
+        .moderation
+        .remove_admin("scene", &target, Some(room))
+        .await
+        .unwrap();
+    super::super::room_metadata::project(&state, room, None)
+        .await
+        .unwrap();
+    let retained:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM social.world_lobby_metadata),(SELECT count(*) FROM social.world_lobby_members)")
+        .fetch_one(&pool).await.unwrap();
+    assert_eq!(retained, (1, 0));
+    assert_eq!(media.lock().metadata[room]["sceneAdmins"], json!([]));
+    server.abort();
 }

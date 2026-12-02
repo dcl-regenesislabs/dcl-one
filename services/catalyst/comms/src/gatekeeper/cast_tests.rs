@@ -1440,7 +1440,7 @@ async fn a_viewer_watches_a_parcel_or_world_stream_unless_banned() {
     // Banned from the scene the stream runs in, on its place.
     h.state
         .moderation
-        .scene_ban(&scene.parcel, &viewer, &wallet(), &[], "Scene")
+        .scene_ban(&scene.parcel, &viewer, &wallet(), &[], "Scene", None)
         .await
         .unwrap();
     let (status, body) = h
@@ -4795,7 +4795,7 @@ async fn a_watcher_banned_since_its_token_is_refused_on_join() {
         .await
         .unwrap();
     moderation
-        .scene_ban(&scene.id, &watchers[2].0, &wallet(), &[], "Scene")
+        .scene_ban(&scene.id, &watchers[2].0, &wallet(), &[], "Scene", None)
         .await
         .unwrap();
     for ((wallet, identity), stays) in watchers.iter().zip([true, false, false]) {
@@ -6247,4 +6247,68 @@ async fn initial_presenter_adoption_rejects_revoked_expired_and_wrong_room_crede
             403
         );
     }
+}
+
+#[tokio::test]
+async fn world_lobby_successor_keeps_logical_moderation_and_discards_old_presenters() {
+    use crate::gatekeeper::moderation::maintenance::initialize_room;
+    use crate::gatekeeper::room_metadata as metadata;
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let h = harness(pool.clone(), None, PermissionDecision::Allowed, None).await;
+    let room = format!("world-{}.dcl.eth", tag());
+    let target = wallet();
+    h.state
+        .moderation
+        .add_admin("scene", &target, &target, Some(&room))
+        .await
+        .unwrap();
+    h.livekit.set_metadata(
+        &room,
+        json!({"presenters":["old-presenter"],"other":"kept"}),
+    );
+    metadata::project(&h.state, &room, None).await.unwrap();
+    assert_eq!(
+        h.livekit.metadata(&room)["sceneAdmins"],
+        json!([target.as_str()])
+    );
+    h.livekit
+        .room_sids
+        .lock()
+        .insert(room.clone(), "RM_next".into());
+    assert!(metadata::project(&h.state, &room, None).await.is_err());
+    assert!(
+        initialize_room(&h.state, &room, Some("RM_next"), None)
+            .await
+            .is_err()
+    );
+    assert!(
+        metadata::is_presenter(&pool, &room, "RM_cast", "old-presenter")
+            .await
+            .unwrap()
+    );
+    let identity = wallet().to_string();
+    h.livekit.join_session(&room, &identity, 100, "PA_next");
+    let (receipt, _) =
+        presenter_join_receipt(&h.state, &room, &identity, "PA_next", Some("RM_next"), 100).await;
+    initialize_room(
+        &h.state,
+        &room,
+        Some("RM_next"),
+        Some((receipt.session.as_ref().unwrap(), &identity)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        h.livekit.metadata(&room)["sceneAdmins"],
+        json!([target.as_str()])
+    );
+    assert_eq!(h.livekit.metadata(&room)["presenters"], json!([]));
+    assert_eq!(h.livekit.metadata(&room)["other"], "kept");
+    assert!(
+        !metadata::is_presenter(&pool, &room, "RM_cast", "old-presenter")
+            .await
+            .unwrap()
+    );
 }

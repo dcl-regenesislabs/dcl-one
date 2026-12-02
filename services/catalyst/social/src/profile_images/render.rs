@@ -5,14 +5,18 @@
 //! Both take the same `avatars.json` payload. Only `catalyst profile-images`
 //! starts one ([`super::worker`]).
 //!
-//! Exit contract of `avatar_render`: 0 with every picture written; non-zero
-//! with none written (1) means an avatar of the run could not be drawn
-//! complete (a body, wearable model, wearable fetch or texture failed to
-//! load). The worker then runs each avatar of the run alone, and one that
-//! stays broken is retried with a growing wait and ends its job `failed`, so
-//! it is not rendered again on every request. A renderer that could not start
-//! is the node's own trouble and counts against no avatar. Pictures written
-//! by a non-zero exit are still kept.
+//! Exit contract of `avatar_render`: 0 with every picture written; 3
+//! ([`INCOMPLETE_AVATAR_EXIT`]) with none written means an avatar of the run
+//! could not be drawn complete (a body, wearable model, wearable fetch or
+//! texture failed to load); 1 means avatars that never finished loading, a
+//! failed save or a missing standing clip; 2 bad arguments. After 3 or 1 the
+//! worker runs each avatar of the run alone, and one that stays broken is
+//! retried with a growing wait and ends its job `failed`, so it is not
+//! rendered again on every request. Any other end (2, a panic, a signal) is a
+//! crash: the same, and fewer renderers are started for a while. A renderer
+//! that could not start is the node's own trouble and counts against no
+//! avatar. Pictures written by a non-zero exit are still kept. The godot
+//! backend has no code for an incomplete avatar.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -29,6 +33,22 @@ pub const BODY_H: u32 = 512;
 
 pub const FACE_W: u32 = 256;
 pub const FACE_H: u32 = 256;
+
+/// `avatar_render`'s exit code for an avatar that could not be drawn complete.
+pub const INCOMPLETE_AVATAR_EXIT: i32 = 3;
+
+/// Whether a renderer's exit says an avatar cannot be drawn complete: only the
+/// engine's `avatar_render` has that code.
+fn is_incomplete_avatar(backend: RenderBackend, code: Option<i32>) -> bool {
+    backend == RenderBackend::Bevy && code == Some(INCOMPLETE_AVATAR_EXIT)
+}
+
+/// Whether a run that wrote nothing ended as a renderer does that could not
+/// draw its avatars (the incomplete-avatar exit, or 1 for avatars that never
+/// finished loading), as opposed to crashing.
+fn declined(backend: RenderBackend, code: Option<i32>) -> bool {
+    matches!(code, Some(0 | 1)) || is_incomplete_avatar(backend, code)
+}
 
 /// What each avatar after the first adds to a run's time limit.
 const ENTRY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -281,10 +301,9 @@ impl AvatarRenderer {
                     tail_of(&output.stderr, &output.stdout)
                 )
             }),
-            // 0 is every picture written and 1 an avatar the renderer
-            // refused or never finished loading; anything else is the
-            // renderer failing.
-            fault: (pictures.is_empty() && !matches!(output.status.code(), Some(0 | 1)))
+            // 0 is every picture written; 3 and 1 are avatars the renderer
+            // could not draw; anything else is the renderer failing.
+            fault: (pictures.is_empty() && !declined(self.cfg.backend, output.status.code()))
                 .then_some(Fault::Crashed),
             pictures,
         })
@@ -462,6 +481,22 @@ mod peer_base_tests {
         assert_eq!(sweep_stale_workdirs(&root, STALE_WORKDIR_AGE), 1);
         assert!(!old.exists() && fresh.exists() && engine.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_an_exit_the_contract_names_is_an_avatar_the_renderer_could_not_draw() {
+        use super::RenderBackend::{Bevy, Godot};
+        use super::{INCOMPLETE_AVATAR_EXIT, declined, is_incomplete_avatar};
+        assert!(is_incomplete_avatar(Bevy, Some(INCOMPLETE_AVATAR_EXIT)));
+        assert!(!is_incomplete_avatar(Godot, Some(INCOMPLETE_AVATAR_EXIT)));
+        for code in [Some(0), Some(1), Some(INCOMPLETE_AVATAR_EXIT)] {
+            assert!(declined(Bevy, code), "{code:?}");
+        }
+        // bad arguments, a panic, a kill, a signal (no code): a crash
+        for code in [Some(2), Some(101), Some(137), None] {
+            assert!(!declined(Bevy, code), "{code:?}");
+        }
+        assert!(!declined(Godot, Some(INCOMPLETE_AVATAR_EXIT)));
     }
 
     #[test]

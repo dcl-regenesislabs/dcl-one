@@ -131,6 +131,32 @@ class PngTest(unittest.TestCase):
                 with self.subTest(case=name, alpha_only=alpha_only), self.assertRaises(ValueError):
                     parity.decode_png(data, alpha_only)
 
+    def test_a_palette_that_is_not_whole_entries_is_malformed(self):
+        for alpha_only in (False, True):
+            with self.subTest(alpha_only=alpha_only), self.assertRaises(ValueError) as raised:
+                parity.decode_png(self.png(3, b"\x00\x00\x01", extra=self.chunk(b"PLTE", bytes((1, 2, 3, 4)))), alpha_only)
+            self.assertIn("palette", str(raised.exception))
+
+    def test_a_colour_key_on_a_grey_or_rgb_picture_is_refused_but_a_palette_alpha_is_read(self):
+        rgb = self.png(2, b"\x00" + bytes((9, 9, 9, 1, 2, 3)), extra=self.chunk(b"tRNS", struct.pack(">HHH", 9, 9, 9)))
+        grey = self.png(0, b"\x00\x05\x06", extra=self.chunk(b"tRNS", struct.pack(">H", 5)))
+        for name, data in (("rgb", rgb), ("grey", grey)):
+            for alpha_only in (False, True):
+                with self.subTest(case=name, alpha_only=alpha_only), self.assertRaises(ValueError) as raised:
+                    parity.decode_png(data, alpha_only)
+                self.assertIn("transparent colour", str(raised.exception))
+        palette = self.chunk(b"PLTE", bytes((9, 8, 7, 1, 2, 3))) + self.chunk(b"tRNS", bytes((0, 128)))
+        self.assertEqual(parity.decode_png(self.png(3, b"\x00\x00\x01", extra=palette))[2],
+                         bytes((9, 8, 7, 0, 1, 2, 3, 128)))
+
+    @staticmethod
+    def chunk(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+
+    def png(self, kind, raw, extra=b""):
+        return (b"\x89PNG\r\n\x1a\n" + self.chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 1, 8, kind, 0, 0, 0)) + extra
+                + self.chunk(b"IDAT", zlib.compress(raw)) + self.chunk(b"IEND", b""))
+
     def test_what_is_not_supported_is_refused(self):
         with self.assertRaises(ValueError):
             parity.decode_png(b"not a png at all")
@@ -282,6 +308,25 @@ class PayloadTest(unittest.TestCase):
         self.assertEqual(Path(big["faceDestPath"]), Path("four") / "b_face.png")
         self.assertEqual(big["avatar"], {"bodyShape": "x"})
 
+    def test_a_label_must_be_usable_in_a_file_name(self):
+        for label in ("../x", "..", "a/b", "a\\b", ".hidden", "a b", "x:y", 5):
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                parity.assign_labels([{"label": label}])
+        for label in ("p1-user", "p2", "a.b_c-D", "9"):
+            self.assertEqual(parity.assign_labels([{"label": label}])[0]["label"], label)
+
+    def test_a_label_in_a_profiles_file_cannot_write_outside_out(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(parity, "http", return_value=parity.encode_png(2, 2, bytes(16))):
+            root = Path(folder)
+            out = root / "deep" / "out"
+            listing = root / "list.json"
+            listing.write_text(json.dumps([{"label": "../../escape", "entity": "entityA", "avatar": {}}]))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as shown:
+                code = parity.main(["--out", str(out), "--profiles", str(listing), "--shots", "face"])
+            self.assertEqual(code, 2)
+            self.assertIn("label", shown.getvalue())
+            self.assertEqual([p for p in root.rglob("*escape*")], [])
+
     def test_the_avatar_is_the_first_avatars_avatar(self):
         entity = {"id": "id-1", "metadata": {"avatars": [{"avatar": {"a": 1}}, {"avatar": {"a": 2}}]}}
         self.assertEqual(parity.profile_from_entity(entity), ("id-1", {"a": 1}))
@@ -328,6 +373,28 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(result["t/face"]["violations"], [])
             width, height, _ = parity.decode_png((root / "out/t.png").read_bytes())
             self.assertEqual((width, height), (3 * 512 + 2 * 6, 512))
+
+    def test_bevy_without_bevy_4x_never_reads_an_earlier_runs_large_pictures(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.folders(root, 1.25)
+            (root / "out").mkdir()
+            (root / "out" / "bevy-4x").mkdir()
+            (root / "out" / "bevy-4x" / "t_face.png").write_bytes((root / "bevy-4x" / "t_face.png").read_bytes())
+            arguments = ["--out", str(root / "out"), "--prod", str(root / "prod"), "--bevy", str(root / "bevy"), "--shots", "face"]
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(parity.main(arguments), 0)
+                self.assertEqual(json.loads((root / "out/result.json").read_text())["t/face"]["fit"]["fitted_from"], "1x picture")
+                self.assertEqual(parity.main([*arguments, "--bevy-4x", str(root / "bevy-4x")]), 0)
+            self.assertEqual(json.loads((root / "out/result.json").read_text())["t/face"]["fit"]["fitted_from"], "4x picture")
+            # with neither folder named, the output folder's own large pictures are the source
+            (root / "out" / "bevy").mkdir()
+            (root / "out" / "bevy" / "t_face.png").write_bytes((root / "bevy" / "t_face.png").read_bytes())
+            (root / "out" / "prod").mkdir()
+            (root / "out" / "prod" / "t_face.png").write_bytes((root / "prod" / "t_face.png").read_bytes())
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(parity.main(["--out", str(root / "out"), "--shots", "face"]), 0)
+            self.assertEqual(json.loads((root / "out/result.json").read_text())["t/face"]["fit"]["fitted_from"], "4x picture")
 
     def test_an_unknown_shot_is_a_usage_error(self):
         with tempfile.TemporaryDirectory() as folder:

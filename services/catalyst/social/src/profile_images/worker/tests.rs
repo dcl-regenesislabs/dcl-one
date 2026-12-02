@@ -23,7 +23,7 @@ use crate::profile_images::render::Run;
 pub(crate) struct Stub {
     pub(crate) runs: Mutex<Vec<Vec<String>>>,
     gate: Option<Semaphore>,
-    /// Avatars the renderer refuses (it exits 1 and writes nothing).
+    /// Avatars the renderer refuses (it exits 3 and writes nothing).
     pub(crate) refused: Mutex<HashSet<String>>,
     /// Avatars the renderer dies on.
     pub(crate) crashing: Mutex<HashSet<String>>,

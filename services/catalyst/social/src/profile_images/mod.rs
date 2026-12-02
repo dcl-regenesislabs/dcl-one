@@ -27,9 +27,9 @@
 //! answers 404. [`produce`] runs that once per image for every concurrent
 //! reader, under one budget, and warms the faces of listed profiles.
 //!
-//! A render that fails because the avatar cannot be drawn complete (the renderer
-//! exits non-zero without pictures, see [`render`]) answers 503 with
-//! `Retry-After`. The worker retries that avatar alone after a minute, then two,
+//! A render that fails because the avatar cannot be drawn complete (`avatar_render`
+//! exits 3 without pictures, see [`render`]) answers 503 with `Retry-After`, as
+//! every other failed render does. The worker retries that avatar alone after a minute, then two,
 //! and then ends its job `failed`; a reader reopens a failed job an hour later
 //! at the earliest, so a broken avatar does not hold a renderer slot against
 //! every other profile.

@@ -93,4 +93,14 @@ describe('the gift wallet', () => {
     await expect(signTypedData(guardedGiftProvider(stale.provider, intent({ current: () => false })), FROM, typedFor(transferFrom(FROM, TO, 105n)), reviewAttempt())).rejects.toThrow(/sign-in changed/)
     expect(stale.reached('eth_signTypedData_v4')).toBe(false)
   })
+
+  it('tells a wallet on no account or another one to switch, to send this gift', async () => {
+    for (const account of ['', OTHER]) {
+      const w = fakeWallet(account)
+      await expect(signTypedData(guardedGiftProvider(w.provider, intent()), FROM, typedFor(transferFrom(FROM, TO, 105n)), reviewAttempt())).rejects.toThrow(
+        /, the account you signed in with, to send this gift\.$/
+      )
+      expect(w.reached('eth_signTypedData_v4')).toBe(false)
+    }
+  })
 })

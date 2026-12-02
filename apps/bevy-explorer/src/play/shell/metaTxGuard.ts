@@ -32,6 +32,8 @@ export interface MetaTxIntent {
 export interface MetaTxGuard {
   /** What the refusals name: "Donate", "Gift". */
   feature: string
+  /** What the player is doing, ending a wrong-account refusal: "to send this tip", "to send this gift". */
+  purpose: string
   /** What it refuses typed data other than the one meta-transaction with ("Donate only signs the tip you confirmed."). */
   only: string
   /** What it refuses with once the sign-in changed or the operation was given up. */
@@ -95,7 +97,7 @@ export function guardedMetaTxProvider(provider: Eip1193Provider, intent: MetaTxI
   const changed = guard.changed
   const ready = async (): Promise<void> => {
     if (!intent.current()) refuse(changed)
-    await assertWalletAccount(provider, intent.from)
+    await assertWalletAccount(provider, intent.from, false, guard.purpose)
     if (!intent.current()) refuse(changed)
   }
   return {
@@ -104,7 +106,7 @@ export function guardedMetaTxProvider(provider: Eip1193Provider, intent: MetaTxI
       switch (method) {
         case 'eth_accounts':
         case 'eth_requestAccounts':
-          await assertWalletAccount(provider, intent.from, method === 'eth_requestAccounts')
+          await assertWalletAccount(provider, intent.from, method === 'eth_requestAccounts', guard.purpose)
           return [intent.from]
         case 'eth_chainId':
           return provider.request({ method, params })

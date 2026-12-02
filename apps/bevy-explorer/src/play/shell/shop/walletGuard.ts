@@ -288,13 +288,16 @@ export function checkTransaction(tx: unknown, intent: PurchaseIntent): void {
   checkUseCredits(t.data, intent)
 }
 
-/** The wallet's selected account, which must be the buyer's (a managed wallet names its own). */
-export async function assertWalletAccount(provider: Eip1193Provider, buyer: string, prompt = false): Promise<void> {
+/**
+ * The wallet's selected account, which must be the buyer's (a managed wallet names its own). `purpose` ends the refusal:
+ * what the player is trying to do ("to buy", "to send this gift").
+ */
+export async function assertWalletAccount(provider: Eip1193Provider, buyer: string, prompt = false, purpose = 'to buy'): Promise<void> {
   let accounts = (await provider.request({ method: 'eth_accounts' })) as unknown
   if (prompt && (!Array.isArray(accounts) || accounts.length === 0)) accounts = await provider.request({ method: 'eth_requestAccounts' })
   const first = Array.isArray(accounts) ? lower(accounts[0]) : ''
   if (first !== buyer) {
-    throw new WalletRefusal(`Your wallet is using ${first ? short(first) : 'no account'}. Switch it to ${short(buyer)}, the account you signed in with, to buy.`, 4100)
+    throw new WalletRefusal(`Your wallet is using ${first ? short(first) : 'no account'}. Switch it to ${short(buyer)}, the account you signed in with, ${purpose}.`, 4100)
   }
 }
 

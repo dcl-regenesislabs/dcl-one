@@ -1,13 +1,16 @@
 // The Shop's buyer wallet from sites' sign-in, for the web Shop's host (routes/shop/host.tsx) and for the
 // in-world Shop's purchases in the web Explorer's shell (routes/routes/play.tsx). How the account signs is
 // a fact of the sign-in, never inferred from an address or a balance: an in-app (thirdweb) session for the
-// same account is a managed wallet, which signs EIP-712 data through the in-app signer and holds no gas;
-// otherwise a browser wallet signs, when one is present.
+// same account is a managed wallet, which signs EIP-712 data through the in-app signer and holds no gas, and so is
+// a social (Magic) sign-in whose Magic session this browser holds; otherwise a browser wallet signs, when one is
+// present.
 
 import type { AuthIdentity } from "@web-core/auth/identity";
 import type { ShellShopWallet } from "@play/shell/shop/purchase";
 import type { WalletKind } from "@dcl/one-ui/apps/shop/session";
 
+import { magicApiKey } from "./magic-config";
+import { hasMagicSession, magicClient, type MagicClient } from "./magic-session";
 import { signInKindFor, type SignInKind } from "./signin-kind";
 import { getThirdwebSession, type ThirdwebSession } from "./thirdweb/session";
 import { signTypedData } from "./typed-data";
@@ -90,23 +93,71 @@ export function managedShopProvider(account: string, sign: (typedData: TypedData
   };
 }
 
+/** Whether `account` signed in through Magic (a social sign-in) and this browser still holds a Magic session. */
+export function magicSessionFor(account: string): boolean {
+  return signInKindFor(account) === "managed" && !inAppSessionFor(account) && hasMagicSession();
+}
+
+/**
+ * The social (Magic) account as the Shop's signing seam, as the in-app one: it names its account and signs EIP-712
+ * data through Magic, and refuses everything else. Magic signs only while its session is this account's: one it has
+ * ended, or one for another account (its marker is not tied to one), says so rather than sign as someone else.
+ */
+export function magicShopProvider(account: string, client: () => Promise<MagicClient> = defaultMagicClient): Eip1193Provider {
+  const self = account.toLowerCase();
+  const ended = (): WalletError => new WalletError("Your sign-in has ended. Sign in again, then try once more.", 4100);
+  return {
+    async request({ method, params }) {
+      switch (method) {
+        case "eth_accounts":
+        case "eth_requestAccounts":
+          return [self];
+        case "eth_signTypedData_v4": {
+          const [from, data] = (params ?? []) as [string, unknown];
+          if (typeof from !== "string" || from.toLowerCase() !== self) throw new WalletError("This account signs only for itself.", 4100);
+          const magic = await client();
+          if (!(await magic.user.isLoggedIn())) throw ended();
+          const accounts = (await magic.rpcProvider.request({ method: "eth_accounts" })) as unknown;
+          const current = Array.isArray(accounts) && typeof accounts[0] === "string" ? accounts[0].toLowerCase() : null;
+          if (current !== self) throw ended();
+          return magic.rpcProvider.request({ method, params: [self, typeof data === "string" ? data : JSON.stringify(data)] });
+        }
+        default:
+          throw new WalletError(`This account does not support ${method}.`, 4200);
+      }
+    },
+  };
+}
+
+let magic: Promise<MagicClient> | null = null;
+function defaultMagicClient(): Promise<MagicClient> {
+  const key = magicApiKey();
+  if (!key) return Promise.reject(new WalletError("Social sign-in is not configured on this site.", 4100));
+  magic ??= magicClient(key).catch((e: unknown) => {
+    magic = null;
+    throw e;
+  });
+  return magic;
+}
+
 /**
  * The in-world Shop's wallet in the web Explorer's shell (/play), for the login the shell holds: managed
- * when this browser's in-app session is that account's, web3 while a browser wallet is present, and none
- * otherwise (an identity whose signer isn't here can't confirm a purchase, so the Shop says so).
+ * when this browser's in-app session is that account's, or the account signed in through Magic and its session is
+ * here; web3 while a browser wallet is present; and none otherwise (an identity whose signer isn't here can't
+ * confirm a purchase, so the Shop says so).
  */
 export function playShopWallet(): ShellShopWallet {
   const kind = (account: string): WalletKind | null => {
-    if (inAppSessionFor(account)) return "managed";
+    if (inAppSessionFor(account) || magicSessionFor(account)) return "managed";
     return hasWallet() ? "web3" : null;
   };
   return {
     kind,
     marketplace: (account) => kind(account) === "web3" && web3Usable({ signer: account }),
     provider(account) {
-      const k = kind(account);
-      if (k === "managed") return managedShopProvider(account);
-      return k === "web3" ? browserProvider() : null;
+      if (inAppSessionFor(account)) return managedShopProvider(account);
+      if (magicSessionFor(account)) return magicShopProvider(account);
+      return hasWallet() ? browserProvider() : null;
     },
   };
 }

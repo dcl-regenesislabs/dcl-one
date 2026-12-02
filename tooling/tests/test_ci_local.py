@@ -137,13 +137,17 @@ class CiLocalTest(unittest.TestCase):
                 self.assertIn('/play web host unit tests', names({path}))
                 self.assertIn('sites unit tests', names({path}))
         self.assertNotIn('sites unit tests', names({'docs/README.md'}))
-        self.assertIn('editor scene tests', names({'apps/sites/editor-scene/src/state.ts'}))
+        for path in ('apps/sites/editor-scene/src/state.ts', 'apps/bevy-explorer/src/play/generated/editor-bus.ts',
+                     'apps/bevy-explorer/src/play/generated/editor-bus-schemas.ts'):
+            with self.subTest(path=path):
+                self.assertIn('editor scene tests', names({path}))
 
     def test_play_web_host_edits_run_its_tests_and_the_sites_tests_before_commit(self):
         names = lambda changed: [step.name for step in ci.pre_commit_steps(changed)]
         for path in ('apps/bevy-explorer/src/play/App.tsx', 'apps/bevy-explorer/src/play/pnpm-lock.yaml',
                      'library/shop/checkout/lib/api.ts', 'library/web-core/auth/shopRequest.ts',
-                     'library/explorer-core/hostContract.ts'):
+                     'library/explorer-core/hostContract.ts', 'apps/sites/src/features/shop/market/lib/metaTx.ts',
+                     'apps/sites/src/features/shop/names/reads.ts', 'apps/sites/src/features/shop/discovery/fixtures.ts'):
             with self.subTest(path=path):
                 self.assertIn('/play web host unit tests', names({path}))
                 self.assertIn('sites unit tests', names({path}))

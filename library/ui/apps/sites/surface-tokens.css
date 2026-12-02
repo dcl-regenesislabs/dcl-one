@@ -16,7 +16,7 @@
   --ui-font: Inter, system-ui, sans-serif;
   --ui-title-size: clamp(22px, 2vw, 28px);
   --ui-title-weight: 600;
-  --ui-title-tracking: -.02em;
+  --ui-title-tracking: -0.02em;
   --ui-gap: 16px;
   --ui-page-pad: clamp(16px, 2.2vw, 32px);
 }

@@ -20,12 +20,14 @@
 | Shop API host wiring, its client test and the credits wire fixtures | `apps/bevy-explorer/src/play/shop/api` |
 | Data modules, generated contracts and the `/play` HUD host | `apps/bevy-explorer/src/play` (`data/`, `generated/`) |
 | Atoms the Creator Hub renderer and inspector build from | `apps/creator-hub/packages/creator-hub/renderer/src/atoms` |
+| Sites primitive styles and surface tokens | `library/ui/apps/sites` |
 | Editor scene | `apps/sites/editor-scene` |
-| Public files | `apps/sites/public` |
+| Public files referenced by Sites | `apps/sites/public` |
 | Browser test harness | `apps/sites/src/features/test-utils/browser/harness.ts`, used by Sites' and `/play`'s `*.browser.test.ts` |
 
 - The `/play` web host runs the `library/shop` and `library/web-core` tests as its `shop-core` and `web-core` Vitest projects, and its `typecheck` script checks both libraries' own compile profiles. Their `tsconfig.json` files resolve packages from `apps/bevy-explorer/src/play/node_modules`.
 - The web CI job has two legs, `sites` and `play`. The Sites leg also runs the editor scene's tests and Sites' browser tests, and saves the pnpm store.
+- The web host imports Sites' Shop reads and market transaction helpers. Sites uses the host's Shop API in its discovery reads and fixtures. Testing the host requires the Sites dependencies to be installed too.
 - The `@ui` alias is gone from Sites and from the `/play` web host.
 
 ## Consequences

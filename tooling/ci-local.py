@@ -152,7 +152,9 @@ WORKFLOW_TESTS = Step('workflow tests', 'python3 -m unittest tooling.tests.test_
 # component and foundation, and its Sites chrome imports reach the rest of library/ui/apps/sites;
 # tooling/tests/test_ci_local.py checks that every library/ui module either imports falls under one of these.
 PLAY_SOURCES = (f'{PLAY_HOST}/*', 'library/catalyst-api/*', 'library/shop/*', 'library/web-core/*',
-               'library/explorer-core/*',
+               'library/explorer-core/*', 'apps/sites/src/features/shop/market/lib/*',
+               'apps/sites/src/features/shop/discovery/*', 'apps/sites/src/features/shop/names/reads.ts',
+               'apps/sites/src/features/test-utils/browser/*',
                'library/ui/index.ts', 'library/ui/components/*', 'library/ui/foundations/*', 'library/ui/hooks/*',
                'library/ui/apps/hud/*', 'library/ui/apps/shop/*', 'library/ui/apps/sites/*',
                'library/ui/figma/review/scripts/*')
@@ -171,7 +173,7 @@ def pre_commit_steps(changed):
     if touches(changed, 'apps/dcl-scene-cli/*', 'library/*', '.cargo/*'):
         steps.append(Step('cargo check (sdk)', 'cd services/catalyst && cargo check --locked -p dcl-scene-cli --all-targets',
                           tools=('cargo',)))
-    editor_scene = touches(changed, 'apps/sites/editor-scene/*')
+    editor_scene = touches(changed, 'apps/sites/editor-scene/*', f'{PLAY_HOST}/generated/editor-bus*.ts')
     if touches(changed, *PLAY_SOURCES):
         steps += web_steps(changed_editor_scene=editor_scene)
     elif touches(changed, 'apps/sites/*', 'library/ui/*'):

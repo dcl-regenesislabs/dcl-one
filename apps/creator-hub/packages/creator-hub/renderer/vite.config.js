@@ -87,9 +87,12 @@ const config = {
     css: { include: /\.module\.css$/ },
     setupFiles: ['./tests/setupTests.ts'],
     include: ['./src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
-    // The atoms' own tests use @testing-library/jest-dom and @testing-library/user-event, which this
+    // These atom tests use @testing-library/jest-dom and @testing-library/user-event, which this
     // workspace does not install yet.
-    exclude: [...configDefaults.exclude, './src/atoms/**/*.test.{ts,tsx}'],
+    exclude: [
+      ...configDefaults.exclude,
+      './src/atoms/{Address,Alert,AvatarFace,Button,Checkbox,Chip,Collapse,Dialog,IconButton,LineChart,Menu,Popover,ProgressBar,Radio,Select,Slider,Spinner,StackedBarChart,Tabs,Text,TextField,Toast,Toggle}.test.tsx',
+    ],
   },
   plugins: [
     react(),

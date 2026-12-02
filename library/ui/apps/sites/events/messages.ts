@@ -191,6 +191,13 @@ const messages = {
     '{day}のイベント'
   ],
   'Jump In': ['Entrar', 'Rejoindre', '进入', '입장하기', '参加する'],
+  'Reminder set': [
+    'Recordatorio activado',
+    'Rappel activé',
+    '已设置提醒',
+    '알림이 설정되었습니다',
+    'リマインダーを設定しました'
+  ],
   'Remind me': ['Avisarme', 'M’avertir', '提醒我', '알림 받기', '通知する'],
   'Add to calendar': [
     'Agregar al calendario',

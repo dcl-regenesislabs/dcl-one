@@ -77,6 +77,11 @@ Requires a WebGPU-capable browser. Deployment topology (versioned CDN base, same
 
 ## Desktop client
 
+On Apple Silicon macOS, run `nix run .#explorer` from the repository root.
+The launcher uses the pinned Explorer shell and CEF framework, builds the
+desktop client and React HUD, and passes arguments after `--` to the client.
+Apple's Xcode command line tools are required.
+
 The desktop build renders the same React HUD through an offscreen CEF webview (`react-hud-cef`, a default feature). Without the HUD bundle the app runs with **no UI at all**.
 
 ```bash

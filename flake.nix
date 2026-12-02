@@ -48,6 +48,44 @@
         bevy-explorer-bevy = bevy-explorer.bevy;
       };
 
+      apps.aarch64-darwin.explorer =
+        let
+          inherit (rustPackages "aarch64-darwin") pkgs craneLib;
+          native = import ./infra/packages/bevy-explorer-native.nix { inherit pkgs; };
+          gitVendor = native.gitVendor craneLib;
+          launcher = pkgs.writeShellApplication {
+            name = "explorer";
+            runtimeInputs = [ pkgs.gitMinimal ];
+            text = ''
+              if ! root=$(git rev-parse --show-toplevel); then
+                echo "Run Explorer from a dcl-one checkout." >&2
+                exit 1
+              fi
+              cd "$root/rendering/bevy-explorer/source"
+              if [[ ! -f justfile ]]; then
+                echo "Explorer sources are missing from this checkout." >&2
+                exit 1
+              fi
+
+              export CARGO_HOME="$PWD/target/nix-run/cargo"
+              export CARGO_TARGET_DIR="$PWD/target/nix-run"
+              export CARGO_BUILD_BUILD_DIR="''${CARGO_BUILD_BUILD_DIR:-$CARGO_TARGET_DIR/build}"
+              export CEF_PATH=${native.cefDarwin}
+              mkdir -p "$CARGO_HOME" "$CARGO_TARGET_DIR/Frameworks"
+              config=$(mktemp "$CARGO_HOME/config.XXXXXX")
+              cp "${gitVendor}/config.toml" "$config"
+              mv -f "$config" "$CARGO_HOME/config.toml"
+              ln -sfn "$CEF_PATH/Chromium Embedded Framework.framework" "$CARGO_TARGET_DIR/Frameworks/Chromium Embedded Framework.framework"
+
+              exec nix develop "path:${self.outPath}#explorer" --command just native-release "$@"
+            '';
+          };
+        in {
+          type = "app";
+          program = "${launcher}/bin/explorer";
+          meta.description = "Build and run the desktop Explorer from a macOS checkout";
+        };
+
       checks.x86_64-linux.dev-service = import ./infra/dev/service-test {
         pkgs = import nixpkgs { system = "x86_64-linux"; };
         devShell = self.devShells.x86_64-linux.default;

@@ -701,11 +701,10 @@ pub fn redact_access_token(text: &str) -> String {
     out
 }
 
-/// `scheme://host:port` of a URL, for permission prompts; `None` without a host or port.
-pub fn prompt_origin(url: &str) -> Option<String> {
-    let url = url::Url::parse(url).ok()?;
-    let host = url.host_str()?;
-    let port = url.port_or_known_default()?;
+/// Formats the host and effective port shown in a scene network permission prompt.
+pub fn prompt_origin(url: &url::Url) -> Option<String> {
+    let host = url.host_str().filter(|host| !host.is_empty())?;
+    let port = url.port_or_known_default().filter(|port| *port != 0)?;
     Some(format!("{}://{host}:{port}", url.scheme()))
 }
 
@@ -808,7 +807,7 @@ pub async fn assert_public_url(url_str: &str, allow_private: bool) -> Result<(),
 /// metadata (`169.254.169.254` and `fd00:ec2::254`) stays unreachable even where local
 /// network access is permitted. This is the set that `allow_private` opens up.
 /// Embedded IPv4 forms are not decoded: preview refuses them, and DNS64 never synthesizes
-/// the well-known prefix for private IPv4 (RFC 6052 §3.1).
+/// the well-known prefix for private IPv4 (RFC 6052 Â§3.1).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn is_private_lan(ip: &std::net::IpAddr) -> bool {
     use std::net::IpAddr;
@@ -842,7 +841,7 @@ impl std::fmt::Display for NonPublicAddress {
 impl std::error::Error for NonPublicAddress {}
 
 /// Reject the set unless EVERY address is public (or, under `allow_private`, on the local
-/// network) with [`NonPublicAddress`]. Whole-set rejection is deliberate — see
+/// network) with [`NonPublicAddress`]. Whole-set rejection is deliberate â€” see
 /// [`resolve_public_addrs`]. This is the pure validation step, shared by the fetch resolver
 /// and the scene WebSocket, which re-validates its resolver's answer before dialling it.
 #[cfg(not(target_arch = "wasm32"))]
@@ -987,7 +986,7 @@ mod tests {
     }
 
     /// The egress policy hinges on this split: `allow_private` opens loopback and
-    /// the local network, but link-local — including cloud metadata `169.254.169.254` — is
+    /// the local network, but link-local â€” including cloud metadata `169.254.169.254` â€” is
     /// NOT `is_private_lan`, so it stays `is_forbidden_ip` and is refused in every mode.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -1002,7 +1001,7 @@ mod tests {
         assert!(is_private_lan(&"fc00::1".parse().unwrap()));
         assert!(!is_private_lan(&"fe80::1".parse().unwrap()));
 
-        // the metadata endpoint: never local network, always forbidden — so a preview
+        // the metadata endpoint: never local network, always forbidden â€” so a preview
         // `allow_private` skip never reaches it.
         for address in ["169.254.169.254", "::ffff:169.254.169.254", "fd00:ec2::254"] {
             let meta: IpAddr = address.parse().unwrap();
@@ -1017,6 +1016,13 @@ mod tests {
         let pubip: IpAddr = "8.8.8.8".parse().unwrap();
         assert!(!is_private_lan(&pubip));
         assert!(!is_forbidden_ip(&pubip));
+    }
+
+    #[test]
+    fn permission_prompt_requires_a_host_and_a_usable_port() {
+        for raw in ["https://example.org:0/", "wss://example.org:0/", "file:///"] {
+            assert_eq!(prompt_origin(&url::Url::parse(raw).unwrap()), None);
+        }
     }
 
     #[test]

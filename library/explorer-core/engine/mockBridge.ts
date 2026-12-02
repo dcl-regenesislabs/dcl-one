@@ -421,7 +421,6 @@ const mockSettings: Setting[] = [
   choice('HDR', 'graphics', ON_OFF, 1),
   choice('Bloom', 'graphics', ON_OFF, 1),
   choice('Avatar Outline', 'graphics', ON_OFF, 1),
-  level('Scene Distance', 'graphics', 100, 100, 20),
   level('Landscape Distance', 'graphics', 7000, 7000, 1000, 0.5),
   choice('Sun Shadows', 'graphics', ON_OFF, 1),
   choice('Sun Lens Flare', 'graphics', ON_OFF, 1),
@@ -448,6 +447,10 @@ const mockSettings: Setting[] = [
   choice('Language', 'chat', ['English', 'Español', 'Français', 'Deutsch', 'Português', '中文', '日本語', '한국어'], 0),
   choice(CHAT_REACTIONS_SETTING, 'chat', ON_OFF, 0)
 ]
+
+// The keys a focused control takes from the engine page's forwarding, and what counts as a control (boot.js).
+const ACTIVATION_KEYS = new Set(['Space', 'Enter', 'NumpadEnter'])
+const CONTROLS = 'button, a[href], select, summary, [role="button"], input[type="checkbox"], input[type="radio"]'
 
 // The engine's default binding table (mirrors InputMap::default() in crates/common/src/inputs.rs)
 // — drives the mock keydown→systemAction relay and the Key Bindings tab under ?mock=1.
@@ -505,7 +508,7 @@ const defaultBindings = (): BindingEntry[] => [
   [{ System: 'Events' }, ['KeyX']],
   [{ System: 'Communities' }, ['KeyO']],
   [{ System: 'Backpack' }, ['KeyI']],
-  [{ System: 'Gallery' }, ['KeyG']],
+  [{ System: 'Gallery' }, ['KeyK']],
   [{ System: 'Settings' }, ['KeyP']],
   [{ System: 'Friends' }, ['KeyL']],
   [{ System: 'ChatPanel' }, []]
@@ -614,6 +617,8 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
   // Stateful so a home set from the map is the home the lobby and the map then show.
   const NO_MOCK_HOME = { realm: DEFAULT_REALM, parcel: { x: 0, y: 0 }, pinned: false, pinnable: true }
   let mockHome = NO_MOCK_HOME
+  // `?mockWearables=once` has failed its one wearables page.
+  let mockWearablesFailedOnce = false
   const mockNearbyMuted = new Set<string>([MOCK_NEARBY[1].address.toLowerCase()])
   // Stateful so markNotificationsRead persists across reopens (like the real service).
   const mockNow = 1_700_000_000_000
@@ -793,6 +798,10 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     const hit = mockBindings.find(([action, inputs]) => 'System' in action && inputs.includes(code))
     return hit != null && 'System' in hit[0] ? hit[0].System : null
   }
+  // As the engine page forwards keys to the engine (deploy/web/engine/boot.js), where the HUD's focus is never the
+  // canvas (the mock has none): Tab is focus navigation, and Space or Enter pressed on a control press it, keyup
+  // included, not Jump or Chat.
+  const pressedControl = new Set<string>()
   const onKeyEdge = (e: KeyboardEvent, pressed: boolean): void => {
     if (e.repeat) return
     if (captureId != null) {
@@ -801,7 +810,14 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       captureId = null
       return
     }
+    // Before the text focus check: a press that moved the focus into a field still owns its keyup.
+    if (!pressed && pressedControl.delete(e.code)) return
     if (textFocus) return
+    if (e.code === 'Tab') return
+    if (pressed && ACTIVATION_KEYS.has(e.code) && e.target instanceof Element && e.target.closest(CONTROLS) != null) {
+      pressedControl.add(e.code)
+      return
+    }
     const action = systemActionFor(e.code)
     if (action == null) return
     reply({ kind: 'systemAction', action, pressed })
@@ -1093,6 +1109,12 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     if (new URLSearchParams(location.search).get('worldpw') === '1') {
       setTimeout(() => reply({ kind: 'worldPasswordRequest', world: 'secret-garden.dcl.eth' }), 3000)
     }
+    // ?mockshop=names (or =overview) → a scene asks to open the Shop on that section, as openExplorerUi
+    // with EU_SHOP_NAMES or EU_SHOP does: the Shop opens on it where the host has the in-world Shop.
+    const shopAsk = new URLSearchParams(location.search).get('mockshop')
+    if (shopAsk === 'names' || shopAsk === 'overview') {
+      setTimeout(() => reply({ kind: 'shopRequest', id: 1, section: shopAsk }), 3000)
+    }
     // ?textures=1 → a scene preview's texture import: progress, then the Reload offer (the toast).
     if (new URLSearchParams(location.search).get('textures') === '1') {
       const total = 6
@@ -1326,7 +1348,14 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     }
     if (msg.kind === 'catalogQuery') {
       if (msg.catalog !== 'wearables') {
-        reply({ kind: 'catalogPage', catalog: msg.catalog, items: [], total: 0, requestId: msg.requestId })
+        reply({ kind: 'catalogPage', catalog: msg.catalog, items: [], total: 0, failed: false, requestId: msg.requestId })
+        return
+      }
+      // `?mockWearables=error` fails every page and `once` only the first, so its Retry loads the grid
+      const failMode = new URLSearchParams(location.search).get('mockWearables')
+      if (failMode === 'error' || (failMode === 'once' && !mockWearablesFailedOnce)) {
+        mockWearablesFailedOnce = true
+        setTimeout(() => reply({ kind: 'catalogPage', catalog: 'wearables', items: [], total: 0, failed: true, requestId: msg.requestId }), 600)
         return
       }
       let items = wardrobe().slice()
@@ -1340,7 +1369,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       else if (msg.orderBy === 'date' && dir > 0) items.reverse()
       const total = items.length
       const start = msg.page * msg.pageSize
-      reply({ kind: 'catalogPage', catalog: 'wearables', items: items.slice(start, start + msg.pageSize), total, requestId: msg.requestId })
+      reply({ kind: 'catalogPage', catalog: 'wearables', items: items.slice(start, start + msg.pageSize), total, failed: false, requestId: msg.requestId })
       return
     }
     if (msg.kind === 'giftingQuery') {
@@ -1510,7 +1539,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       return
     }
     // no engine to apply the decision in, and no editor in mock mode
-    if (msg.kind === 'itemPurchaseState' || msg.kind === 'permissionResolve' || msg.kind === 'permissionRule' || msg.kind === 'resetPermissions' || msg.kind === 'editorScene') return
+    if (msg.kind === 'itemPurchaseState' || msg.kind === 'shopRequestRefused' || msg.kind === 'permissionResolve' || msg.kind === 'permissionRule' || msg.kind === 'resetPermissions' || msg.kind === 'editorScene') return
     if (msg.kind === 'getPermissionRules') {
       reply({
         kind: 'permissionRules',
@@ -1888,7 +1917,9 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
             { id: 'n7', type: 'community_invite_received', read: false, timestamp: new Date().toISOString(), metadata: { communityName: 'Toxic Events', communityId: 'c5', thumbnailUrl: 'https://picsum.photos/seed/dcl/80/80' } },
             { id: 'n8', type: 'social_service_friendship_request', read: false, timestamp: new Date(Date.now() - 1000).toISOString(), metadata: { sender: { address: '0x6723dcb07f3ca735223cd1c0acfa62dd994a1bb4', name: 'Sharknado' } } },
             // Opens the reward popup as well as its toast.
-            { id: 'n9', type: 'reward_in_progress', read: false, timestamp: new Date(Date.now() - 2000).toISOString(), metadata: { title: 'New item unlocked', description: 'Your reward is being processed', tokenName: 'Mock Reward Hat', tokenImage: 'https://picsum.photos/seed/reward/256/256', tokenRarity: 'epic', tokenCategory: 'hat' } }
+            { id: 'n9', type: 'reward_in_progress', read: false, timestamp: new Date(Date.now() - 2000).toISOString(), metadata: { title: 'New item unlocked', description: 'Your reward is being processed', tokenName: 'Mock Reward Hat', tokenImage: 'https://picsum.photos/seed/reward/256/256', tokenRarity: 'epic', tokenCategory: 'hat' } },
+            // Its row and its toast open the Backpack.
+            { id: 'n10', type: 'reward_assignment', read: false, timestamp: new Date(Date.now() - 3000).toISOString(), metadata: { title: 'New item received', description: 'Mock Reward Hat is in your Backpack', tokenName: 'Mock Reward Hat', tokenImage: 'https://picsum.photos/seed/reward/256/256', tokenRarity: 'epic' } }
           ]
           mockNotifications.unshift(...fresh)
           reply({ kind: 'notificationsNew', notifications: fresh })

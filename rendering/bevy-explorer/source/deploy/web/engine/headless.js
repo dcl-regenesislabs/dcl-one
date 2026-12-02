@@ -79,6 +79,10 @@ export async function startHeadless(compiledModule, options) {
     sharedMemory,
     role: "server",
     onWorkerCrash: (e) => console.error("[headless] sandbox worker crashed", e),
+    onScenePolicyMissing: (message) => {
+      window.parent.reportEngineError?.(message, "preview sandbox policy");
+      window.parent.__onScenePolicyMissing?.("The preview scene security policy is unavailable. Restart the preview to try again.");
+    },
   });
   window.terminate_sandbox = sandboxes.terminate;
   window.spawn_and_init_sandbox = sandboxes.spawn;

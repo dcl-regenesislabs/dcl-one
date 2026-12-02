@@ -303,7 +303,9 @@ async fn send_with_permission(
     };
     let _call = budget.track_call();
 
-    let origin = common::util::prompt_origin(&request.url)
+    let origin = deno_core::url::Url::parse(&request.url)
+        .ok()
+        .and_then(|url| common::util::prompt_origin(&url))
         .ok_or_else(|| type_error("fetch URL has no origin"))?;
     let (sx, rx) = RpcResultSender::channel();
     state

@@ -265,6 +265,9 @@ export const MockTopupOutSchema = z.object({
 export const PackIntentOutSchema = z.object({
   clientSecret: z.string(),
   paymentIntentId: z.string(),
+  priceCents: z.number(),
+  currency: z.string(),
+  credits: z.string(),
 });
 
 export const PackOutSchema = z.object({

@@ -41,8 +41,12 @@ Gift runs in the `/play` web shell, the way Donate does.
 - **Gasless only.** The transfer is relayed as a meta-transaction. Web3 and managed (in-app) wallets both sign typed
   data, so both can gift; a guest can't.
 - **Sent when the relay takes it.** The shell shows "Gift Sent" once the relay answers with the transaction's hash,
-  keeps the gift as the account's pending gift, and posts `bevy-shell:gift` so the HUD leaves the token out of the
-  picker.
+  keeps the gift as the account's pending gift, and posts `bevy-shell:gift` with the state `sent` so the HUD leaves
+  the token out of the picker.
+- **The shell tells the HUD how each transfer went.** The shell's page cannot reach the engine's analytics, so it
+  posts `bevy-shell:gift` for the token with the state `started` when the player presses SEND GIFT on the confirm
+  step, then `sent`, `failed`, or `cancelled` when the dialog was closed before the wallet signed. The HUD, which
+  knows what the gift is, reports the gift events from these and plays the sent sound.
 - **Never twice, by construction.** A token can move only once, so a second send of the same token can't land. An
   outcome the shell can't tell (the relay's answer lost) is settled by the token's owner, watched for three minutes:
   a token that left the account was sent. A gift the relay refused, or one still the sender's after the watch, is

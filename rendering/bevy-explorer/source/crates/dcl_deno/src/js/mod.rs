@@ -38,6 +38,7 @@ mod errors;
 pub mod fetch;
 #[cfg(feature = "inspect")]
 pub mod inspector;
+mod isolate_hooks;
 pub mod local_storage;
 pub mod op_wrappers;
 mod plain;
@@ -183,7 +184,7 @@ const UPSTREAM_OPS: &[&str] = &[
 fn scene_ops(super_user: bool) -> (Vec<OpDecl>, HashMap<&'static str, OpDecl>) {
     let mut ops = vec![op_require(), op_log(), op_error()];
 
-    let op_sets: [Vec<deno_core::OpDecl>; 16] = [
+    let op_sets: [Vec<deno_core::OpDecl>; 17] = [
         op_wrappers::engine::ops(),
         op_wrappers::restricted_actions::ops(),
         op_wrappers::runtime::ops(),
@@ -191,6 +192,7 @@ fn scene_ops(super_user: bool) -> (Vec<OpDecl>, HashMap<&'static str, OpDecl>) {
         op_wrappers::portables::ops(),
         op_wrappers::user_identity::ops(),
         op_wrappers::player::ops(),
+        op_wrappers::scene_credits::ops(),
         op_wrappers::events::ops(),
         op_wrappers::comms::ops(),
         op_wrappers::comms_api::ops(),
@@ -298,6 +300,7 @@ fn create_runtime_with_heap_cap(
         create_params: Some(deno_core::v8::CreateParams::default().heap_limits(0, max_heap)),
         ..Default::default()
     });
+    isolate_hooks::install(runtime.v8_isolate());
 
     runtime
         .op_state()
@@ -765,6 +768,10 @@ const SYSTEM_MODULES: &[(&str, &str)] = &[
         include_str!("../../../dcl_js/src/modules/SignedFetch.js"),
     ),
     (
+        "~system/SceneCredits",
+        include_str!("../../../dcl_js/src/modules/SceneCredits.js"),
+    ),
+    (
         "~system/Testing",
         include_str!("../../../dcl_js/src/modules/Testing.js"),
     ),
@@ -825,6 +832,9 @@ fn op_error(state: Rc<RefCell<OpState>>, #[string] message: String) {
 mod tests {
     mod system_scene_network {
         include!("system_scene_network_tests.rs");
+    }
+    mod isolate_hooks {
+        include!("isolate_hooks_tests.rs");
     }
     mod websocket {
         include!("websocket_tests.rs");
@@ -1403,6 +1413,7 @@ mod tests {
 
         if std::env::var_os(PROXY_CHILD).is_some() {
             assert_eq!(fetch_redirect_outcome(false), "200 arrived");
+            println!("scene-fetch-proxy-check-complete");
             return;
         }
         let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1444,7 +1455,7 @@ mod tests {
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            output.status.success() && stdout.contains("1 passed"),
+            output.status.success() && stdout.contains("scene-fetch-proxy-check-complete"),
             "{}:\n{stdout}\n{stderr}",
             output.status
         );

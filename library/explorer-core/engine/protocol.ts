@@ -28,6 +28,8 @@ import type {
   WorldAccessVerdict,
   ItemPurchaseItem,
   ItemPurchaseState,
+  ShopRefusal,
+  ShopSection,
 } from './generated'
 import type { AvatarLook } from './avatarEquip'
 
@@ -232,6 +234,7 @@ export type PageToScene =
   | PreviewAvatarRequest
   | PreviewFocusRequest
   | PreviewStageRequest
+  | PreviewNametagRequest
   | PreviewEmoteRequest
   | PreviewRotateRequest
   | PreviewZoomRequest
@@ -306,6 +309,7 @@ export type PageToScene =
   | GetPermissionRulesRequest
   | WorldPasswordResolveRequest
   | ItemPurchaseStateRequest
+  | ShopRequestRefusedRequest
   | EditorSceneRequest
   | EngineViewportRequest
   | InteractableAreaMessage
@@ -1277,6 +1281,24 @@ export interface ItemPurchaseStateRequest {
   state: ItemPurchaseState
 }
 
+/** A scene asked to open the Shop on one of its sections (scene → page). The engine has applied its
+ *  gates. A HUD that opens it reports the Shop in uiFocus's `menu`, which is the engine's answer to
+ *  the scene; one that does not answers with shopRequestRefused. */
+export interface ShopRequestMessage {
+  kind: 'shopRequest'
+  /** Engine-assigned request id, echoed in a shopRequestRefused. */
+  id: number
+  section: ShopSection
+}
+
+/** The HUD did not open the Shop for a shop request (page → scene → SystemApi): `unavailable` where
+ *  this host has no Shop with these sections, `busy` where another HUD surface holds the screen. */
+export interface ShopRequestRefusedRequest {
+  kind: 'shopRequestRefused'
+  id: number
+  reason: ShopRefusal
+}
+
 /** Which scope an Allow/Deny applies to. `once` = just this request (dismissing the prompt);
  *  `visit` = this request, and the page answers the same scene's later requests of the type the
  *  same way until the player leaves the scene or reloads it; the rest persist a rule in the engine. */
@@ -1960,7 +1982,8 @@ export interface CommunityPresenceMessage {
 /** Play a UI sound (page → scene → engine). A chat line landing in the selected conversation
  *  (`chatMessage`, or `chatMention` when it mentions the user) or in any other one
  *  (`chatUnfocused`), a line sent, a change of the chat input's text, an emoji or suggestion
- *  taken or the emoji panel opening, and the chat's buttons. */
+ *  taken or the emoji panel opening, the chat's buttons, and a gift's "sent" and "received"
+ *  popups showing (`giftPopup`). */
 export type UiSound =
   | 'chatMessage'
   | 'chatMention'
@@ -1971,6 +1994,7 @@ export type UiSound =
   | 'buttonPress'
   | 'buttonHover'
   | 'buttonClose'
+  | 'giftPopup'
 export interface PlayUiSoundRequest {
   kind: 'playUiSound'
   sound: UiSound
@@ -2259,6 +2283,9 @@ export interface CatalogPageMessage {
   catalog: CatalogKind
   items: Wearable[]
   total: number
+  /** The page could not be read (the catalyst request failed, or there is no player yet): its empty
+   *  `items` say nothing about the inventory. */
+  failed: boolean
   requestId: number
 }
 
@@ -2352,8 +2379,24 @@ export interface PreviewStageRequest {
  *  over the head for the nametag). */
 export type PreviewStageFraming = 'catalog' | 'names'
 
-/** Play an emote on the preview avatar once (the Shop trying one on); asked again, it plays again.
- *  `null` stops it. */
+/** The Shop's nametag over its preview avatar: the Explorer's own tag, which the engine draws over the head and
+ *  what the avatar wears, at the size the Shop's design draws it. `null` takes it away. */
+export interface PreviewNametagRequest {
+  kind: 'previewNametag'
+  nametag: PreviewNametag | null
+}
+
+/** What the Shop's nametag reads. A claimed NAME carries the verified badge; one that isn't is followed by `#`
+ *  and the end of the player's address. `color` is the name's (a claimed NAME's chosen one), else the engine's
+ *  for that name. */
+export interface PreviewNametag {
+  name: string
+  claimed: boolean
+  color?: { r: number; g: number; b: number }
+}
+
+/** Play an emote on the preview avatar (the Shop trying one on, the Backpack showing the selected one);
+ *  asked again, it plays again. `null` stops it. */
 export interface PreviewEmoteRequest {
   kind: 'previewEmote'
   urn: string | null
@@ -2601,8 +2644,9 @@ export interface CaptureInputRequest {
  *  Scroll for the HUD to drive the hovered panel. `covered`: a full-screen HUD surface (a
  *  menu page, the loading overlay) hides the world — the engine tells scenes they are hidden
  *  (EngineInfo.scene_hidden). `menu`: the open full-screen menu page, named by the engine
- *  SystemAction that toggles it ('Map', 'Backpack', ...), else null — the engine answers a
- *  scene's openExplorerUi from it and writes the page's opened/closed events. */
+ *  SystemAction that toggles it ('Map', 'Backpack', ...) or 'Shop', which has none, else null —
+ *  the engine answers a scene's openExplorerUi from it and writes the page's opened/closed
+ *  events. */
 export interface UiFocusMessage {
   kind: 'uiFocus'
   ui: boolean
@@ -2844,6 +2888,7 @@ export type SceneToPage =
   | WorldPasswordRequestMessage
   | WorldPasswordWithdrawnMessage
   | ItemPurchaseRequestMessage
+  | ShopRequestMessage
   | PlatformBanMessage
   | EditorSceneResultMessage
   | PortablesMessage

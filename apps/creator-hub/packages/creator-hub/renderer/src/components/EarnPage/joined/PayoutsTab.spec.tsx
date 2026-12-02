@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { flatten } from '/@/modules/store/translation/flatten';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Enrollment, PayoutWallet } from '/shared/types/creator-fund';
+import type { CreatorFundPlace, Cycle, Enrollment, PayoutWallet } from '/shared/types/creator-fund';
 
 import { analytics, misc } from '#preload';
 import { actions } from '/@/modules/store/creatorFund';
@@ -22,7 +22,7 @@ import {
   fail,
   myPlaces,
   ok,
-  payout,
+  paid,
   place,
 } from './fixtures';
 import { PayoutsTab } from './PayoutsTab';
@@ -30,7 +30,6 @@ import { PayoutsTab } from './PayoutsTab';
 vi.mock('/@/lib/creatorFundApi', () => ({
   getCycles: vi.fn(),
   getEnrollment: vi.fn(),
-  getPayouts: vi.fn(),
   getPayoutWallet: vi.fn(),
   getPlaces: vi.fn(),
   putPayoutWallet: vi.fn(),
@@ -64,13 +63,31 @@ const WALLET: PayoutWallet = {
 
 const NEW_ADDRESS = '0x0000000000000000000000000000000000000002';
 
-const PAYOUTS = [
-  payout(LATEST_CLOSED, 'pending', [
-    [place('a', { title: 'Example Place A' }), 9],
-    [exampleWorld('w', { title: 'Example Karaoke', base_position: '2,1' }), 13],
-  ]),
-  payout(OLDEST_CLOSED, 'paid', [[place('b', { title: 'Example Place B' }), 5]]),
-];
+const UNPUBLISHED: Cycle = { ...OLDEST_CLOSED, leaderboard_published_at: null };
+
+/** `GET /places?cycle=` per closed cycle: the newest paid in one transaction, the oldest still processing. */
+const PAYOUT_PLACES = {
+  [LATEST_CLOSED.id]: myPlaces(
+    [
+      paid(place('a', { title: 'Example Place A' }), 9, LATEST_CLOSED),
+      paid(
+        exampleWorld('w', { title: 'Example Karaoke', base_position: '2,1' }),
+        13,
+        LATEST_CLOSED,
+      ),
+    ],
+    LATEST_CLOSED,
+  ),
+  [OLDEST_CLOSED.id]: myPlaces([place('b', { title: 'Example Place B' })], UNPUBLISHED),
+};
+
+/** Answers the places of the closed cycles; `GET /places` without a cycle stays on `api.getPlaces`. */
+const cyclePlaces = vi.fn();
+const activePlaces = vi.fn();
+const serveCycle = (forCycle: Cycle, places: CreatorFundPlace[]) =>
+  cyclePlaces.mockImplementation(async (cycleId: number) =>
+    ok(myPlaces(cycleId === forCycle.id ? places : [], forCycle)),
+  );
 
 function mountTab(store: ReturnType<typeof createTestStore>) {
   render(
@@ -167,8 +184,12 @@ describe('PayoutsTab', () => {
   beforeEach(() => {
     vi.mocked(api.getCycles).mockResolvedValue(ok(CYCLES));
     vi.mocked(api.getEnrollment).mockResolvedValue(ok(VERIFIED));
-    vi.mocked(api.getPlaces).mockResolvedValue(ok(myPlaces([place('a')])));
-    vi.mocked(api.getPayouts).mockResolvedValue(ok({ payouts: PAYOUTS }));
+    activePlaces.mockResolvedValue(ok(myPlaces([place('a')])));
+    cyclePlaces.mockImplementation(async (cycleId: number) =>
+      ok(PAYOUT_PLACES[cycleId] ?? { cycle: null, places: [] }),
+    );
+    vi.mocked(api.getPlaces).mockImplementation(((cycleId?: number) =>
+      cycleId === undefined ? activePlaces() : cyclePlaces(cycleId)) as never);
     vi.mocked(api.getPayoutWallet).mockResolvedValue(ok(WALLET));
     vi.mocked(Worlds.prototype.fetchWorldScenes).mockResolvedValue({ scenes: [], total: 3 } as any);
   });
@@ -180,7 +201,7 @@ describe('PayoutsTab', () => {
 
   describe('when the tab first loads', () => {
     it('should show only the spinner while the payouts and the payout wallet are pending', async () => {
-      vi.mocked(api.getPayouts).mockReturnValue(new Promise(() => {}));
+      cyclePlaces.mockReturnValue(new Promise(() => {}));
       vi.mocked(api.getPayoutWallet).mockReturnValue(new Promise(() => {}));
       await renderTab();
 
@@ -200,8 +221,8 @@ describe('PayoutsTab', () => {
       expect(screen.queryByRole('table')).toBeNull();
     });
 
-    it('should go from the spinner straight to the error block, never showing the cards, when the payouts fail', async () => {
-      vi.mocked(api.getPayouts).mockResolvedValue(fail(404));
+    it('should go from the spinner straight to the error block, never showing the cards, when the payout wallet fails', async () => {
+      vi.mocked(api.getPayoutWallet).mockResolvedValue(fail(500));
       const cards = watchFor(WALLET_CARD);
 
       try {
@@ -226,7 +247,7 @@ describe('PayoutsTab', () => {
     });
 
     it('should go back to the spinner on Retry', async () => {
-      vi.mocked(api.getPayouts).mockResolvedValueOnce(fail(500));
+      vi.mocked(api.getPayoutWallet).mockResolvedValueOnce(fail(500));
       await renderTab();
       fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
 
@@ -236,10 +257,9 @@ describe('PayoutsTab', () => {
     });
   });
 
-  describe('when the tab mounts again after its payouts failed', () => {
+  describe('when the tab mounts again after its payout wallet failed', () => {
     it('should go from the spinner to the error block without ever showing the cards', async () => {
-      vi.mocked(api.getPayouts).mockResolvedValue(fail(404));
-      vi.mocked(api.getPayoutWallet).mockResolvedValue(fail(404));
+      vi.mocked(api.getPayoutWallet).mockResolvedValue(fail(500));
       const store = await renderTab();
       await screen.findByRole('alert');
       cleanup();
@@ -264,7 +284,7 @@ describe('PayoutsTab', () => {
       const store = await renderTab();
       await screen.findByRole('table', { name: 'Payouts' });
       cleanup();
-      vi.mocked(api.getPayouts).mockClear();
+      cyclePlaces.mockClear();
       const spinner = watchFor(SPINNER);
 
       try {
@@ -273,7 +293,7 @@ describe('PayoutsTab', () => {
         expect(document.querySelector(WALLET_CARD)).toBeTruthy();
         expect(screen.getByRole('table', { name: 'Payouts' })).toBeTruthy();
         await waitFor(() => expect(store.getState().creatorFund.payouts.status).toBe('succeeded'));
-        expect(api.getPayouts).toHaveBeenCalledTimes(1);
+        expect(cyclePlaces).toHaveBeenCalledTimes(2);
         expect(document.querySelector(WALLET_CARD)).toBeTruthy();
         expect(spinner.seen()).toBe(false);
       } finally {
@@ -299,7 +319,9 @@ describe('PayoutsTab', () => {
       try {
         fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 
-        expect((await screen.findByRole('status')).textContent).toBe('Payout wallet updated');
+        await waitFor(() =>
+          expect(screen.getByRole('status').textContent).toBe('Payout wallet updated'),
+        );
         expect(document.querySelector(WALLET_CARD)).toBeTruthy();
         expect(spinner.seen()).toBe(false);
       } finally {
@@ -317,7 +339,7 @@ describe('PayoutsTab', () => {
         within(table)
           .getAllByRole('columnheader')
           .map(header => header.textContent),
-      ).toEqual(['Cycle', 'Status', 'Paid Places', 'Amount', 'Transaction']);
+      ).toEqual(['Cycle', 'Status', 'Places', 'Amount', 'Transaction']);
       expect(cycleButton(table, 'Oct 16 - Oct 31, 2026').getAttribute('aria-expanded')).toBe(
         'true',
       );
@@ -331,16 +353,10 @@ describe('PayoutsTab', () => {
     });
 
     it('should show a payout with cents to the cent, never rounded to whole USDC', async () => {
-      vi.mocked(api.getPayouts).mockResolvedValue(
-        ok({
-          payouts: [
-            payout(LATEST_CLOSED, 'paid', [
-              [place('a', { title: 'Example Place A' }), 1842.5],
-              [place('c', { title: 'Example Place C' }), 0.49],
-            ]),
-          ],
-        }),
-      );
+      serveCycle(LATEST_CLOSED, [
+        paid(place('a', { title: 'Example Place A' }), 1842.5, LATEST_CLOSED),
+        paid(place('c', { title: 'Example Place C' }), 0.49, LATEST_CLOSED),
+      ]);
       await renderTab();
 
       const table = await screen.findByRole('table', { name: 'Payouts' });
@@ -368,29 +384,126 @@ describe('PayoutsTab', () => {
       expect(await screen.findByText('example-world.dcl.eth - 2,1')).toBeTruthy();
     });
 
-    it('should show each status and open a paid transaction on Etherscan, with no button on a pending one', async () => {
+    it('should show each status and open a paid transaction on Etherscan, with no button on a processing one', async () => {
       await renderTab();
       const table = await screen.findByRole('table', { name: 'Payouts' });
       const rowOf = (status: string) =>
-        within(within(table).getByText(status).closest('[role="row"]') as HTMLElement);
-      const etherscan = { name: 'View transaction on Etherscan' };
+        within(within(table).getAllByText(status)[0].closest('[role="row"]') as HTMLElement);
+      const etherscan = { name: 'View transaction' };
 
       expect(within(table).getAllByRole('button', etherscan)).toHaveLength(1);
-      expect(rowOf('Pending').queryByRole('button', etherscan)).toBeNull();
-      expect(rowOf('Pending').getAllByRole('cell')).toHaveLength(5);
+      expect(rowOf('Processing').queryByRole('button', etherscan)).toBeNull();
+      expect(rowOf('Processing').getAllByRole('cell')).toHaveLength(5);
 
       fireEvent.click(rowOf('Paid').getByRole('button', etherscan));
 
       expect(misc.openExternal).toHaveBeenCalledTimes(1);
       expect(misc.openExternal).toHaveBeenCalledWith(
-        `https://etherscan.io/tx/0x${'1'.padStart(64, '0')}`,
+        `https://etherscan.io/tx/0x${String(LATEST_CLOSED.id).padStart(64, '0')}`,
       );
     });
   });
 
+  describe('when the places of a cycle were paid in separate transactions', () => {
+    it('should link only the cycle, to its first transaction', async () => {
+      serveCycle(LATEST_CLOSED, [
+        paid(place('a', { title: 'Example Place A' }), 9, LATEST_CLOSED),
+        paid(place('c', { title: 'Example Place C' }), 4, OLDEST_CLOSED),
+      ]);
+      await renderTab();
+
+      const table = await screen.findByRole('table', { name: 'Payouts' });
+      const rowOf = (text: string) =>
+        within(within(table).getByText(text).closest('[role="row"]') as HTMLElement);
+      const etherscan = { name: 'View transaction' };
+      expect(rowOf('Example Place A').queryByRole('button', etherscan)).toBeNull();
+      expect(rowOf('Example Place C').queryByRole('button', etherscan)).toBeNull();
+      fireEvent.click(rowOf('Oct 16 - Oct 31, 2026').getByRole('button', etherscan));
+
+      expect(misc.openExternal).toHaveBeenCalledWith(
+        `https://etherscan.io/tx/0x${String(LATEST_CLOSED.id).padStart(64, '0')}`,
+      );
+    });
+  });
+
+  describe('when a cycle has places in the program', () => {
+    it("should count them on the cycle row and leave each place's Places cell empty", async () => {
+      await renderTab();
+
+      const table = await screen.findByRole('table', { name: 'Payouts' });
+      const cellsOf = (text: string) =>
+        within(within(table).getByText(text).closest('[role="row"]') as HTMLElement).getAllByRole(
+          'cell',
+        );
+      expect(cellsOf('Oct 16 - Oct 31, 2026')[2].textContent).toBe('2');
+      expect(cellsOf('Example Place A')[2].textContent).toBe('');
+    });
+  });
+
+  describe('when a cycle is being paid', () => {
+    it('should mark the cycle and each of its unpaid places as Processing, with no amount', async () => {
+      serveCycle({ ...LATEST_CLOSED, leaderboard_published_at: null }, [
+        place('a', { title: 'Example Place A' }),
+        place('c', { title: 'Example Place C' }),
+      ]);
+
+      await renderTab();
+
+      const table = await screen.findByRole('table', { name: 'Payouts' });
+      expect(within(table).getAllByText('Processing')).toHaveLength(3);
+      expect(within(table).queryByText(/USDC/)).toBeNull();
+      expect(within(table).queryByRole('button', { name: 'View transaction' })).toBeNull();
+    });
+  });
+
+  describe('when the leaderboard went out without paying a place', () => {
+    it('should mark it Not Eligible and explain why in a tooltip', async () => {
+      serveCycle(LATEST_CLOSED, [
+        place('a', { title: 'Example Place A' }),
+        paid(place('c', { title: 'Example Place C' }), 5, LATEST_CLOSED),
+      ]);
+
+      await renderTab();
+
+      const table = await screen.findByRole('table', { name: 'Payouts' });
+      const placeRow = (title: string) =>
+        within(within(table).getByText(title).closest('[role="row"]') as HTMLElement);
+      expect(placeRow('Example Place C').getByText('Paid')).toBeTruthy();
+      fireEvent.mouseEnter(placeRow('Example Place A').getByText('Not Eligible'));
+
+      expect((await screen.findByRole('tooltip')).textContent).toBe(
+        'Not enough activity in the cycle to reach the 5 USDC minimum payout.',
+      );
+    });
+  });
+
+  describe('when no place was in the program in a closed cycle', () => {
+    it('should leave that cycle out', async () => {
+      cyclePlaces.mockImplementation(async (cycleId: number) =>
+        cycleId === LATEST_CLOSED.id
+          ? ok(myPlaces([place('a', { status: 'not_eligible' })], LATEST_CLOSED))
+          : ok(PAYOUT_PLACES[OLDEST_CLOSED.id]),
+      );
+
+      await renderTab();
+
+      const table = await screen.findByRole('table', { name: 'Payouts' });
+      expect(within(table).queryByRole('button', { name: 'Oct 16 - Oct 31, 2026' })).toBeNull();
+      expect(cycleButton(table, 'Oct 1 - Oct 15, 2026')).toBeTruthy();
+    });
+  });
+
   describe('when there are no payouts yet', () => {
-    it('should say the first one comes after the running cycle', async () => {
-      vi.mocked(api.getPayouts).mockResolvedValue(ok({ payouts: [] }));
+    beforeEach(() => {
+      cyclePlaces.mockImplementation(async () => ok(myPlaces([], LATEST_CLOSED)));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should say the first payout comes after the first eligible cycle ends', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-20T00:00:00Z') });
 
       await renderTab();
 
@@ -398,20 +511,78 @@ describe('PayoutsTab', () => {
         await screen.findByRole('heading', { level: 2, name: 'Your rewards journey starts here!' }),
       ).toBeTruthy();
       expect(
-        screen.getByText('Your first payout is coming after the Nov 1 - Nov 15 cycle ends.'),
+        screen.getByText('Your first payout will be made after your first eligible cycle ends.'),
       ).toBeTruthy();
+      expect(screen.queryByText(/Payouts are being processed/)).toBeNull();
       expect(screen.queryByRole('table')).toBeNull();
+    });
+
+    describe('and the last closed cycle is still being paid', () => {
+      it('should say when its payouts will be paid by', async () => {
+        vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-05T00:00:00Z') });
+
+        await renderTab();
+
+        expect(
+          await screen.findByText('Payouts are being processed and will be paid by Nov 15, 2026.'),
+        ).toBeTruthy();
+      });
     });
   });
 
-  describe('when the payouts fail to load', () => {
-    it('should offer a retry', async () => {
-      vi.mocked(api.getPayouts).mockResolvedValueOnce(fail(500));
+  describe('when the cycles fail to load', () => {
+    it('should keep the contact and wallet cards and offer a retry where the table goes', async () => {
+      vi.mocked(api.getCycles).mockResolvedValueOnce(fail(500));
 
       await renderTab();
-      fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+      const alert = await screen.findByRole('alert');
+
+      expect(alert.textContent).toBe('Something went wrong while loading your payouts.');
+      expect(document.querySelector(WALLET_CARD)).toBeTruthy();
+      expect(screen.getByTestId('payouts-contact-card')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
       expect(await screen.findByRole('table', { name: 'Payouts' })).toBeTruthy();
+      expect(document.querySelector(WALLET_CARD)).toBeTruthy();
+    });
+  });
+
+  describe("when one cycle's places fail to load", () => {
+    beforeEach(() => {
+      cyclePlaces.mockImplementation(async (cycleId: number) =>
+        cycleId === OLDEST_CLOSED.id ? fail(500) : ok(PAYOUT_PLACES[cycleId]),
+      );
+    });
+
+    it('should keep the cards and the other cycles, and mark that cycle with its own retry', async () => {
+      await renderTab();
+      const table = await screen.findByRole('table', { name: 'Payouts' });
+      const failedRow = within(
+        within(table)
+          .getByText(/Oct 1 - Oct 15, 2026/)
+          .closest('[role="row"]') as HTMLElement,
+      );
+
+      expect(document.querySelector(WALLET_CARD)).toBeTruthy();
+      expect(screen.getByTestId('payouts-contact-card')).toBeTruthy();
+      expect(within(table).getByText('Example Place A')).toBeTruthy();
+      expect(failedRow.getByText("Couldn't load this cycle.")).toBeTruthy();
+      expect(failedRow.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    });
+
+    it('should load only that cycle again on Retry and show its places', async () => {
+      await renderTab();
+      const table = await screen.findByRole('table', { name: 'Payouts' });
+      cyclePlaces.mockClear();
+      cyclePlaces.mockResolvedValue(ok(PAYOUT_PLACES[OLDEST_CLOSED.id]));
+
+      fireEvent.click(within(table).getByRole('button', { name: 'Retry' }));
+      fireEvent.click(await within(table).findByRole('button', { name: /Oct 1 - Oct 15, 2026/ }));
+
+      expect(await within(table).findByText('Example Place B')).toBeTruthy();
+      expect(cyclePlaces).toHaveBeenCalledExactlyOnceWith(OLDEST_CLOSED.id);
+      expect(within(table).queryByText("Couldn't load this cycle.")).toBeNull();
     });
   });
 
@@ -477,7 +648,9 @@ describe('PayoutsTab', () => {
       });
       fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 
-      expect((await screen.findByRole('status')).textContent).toBe('Payout wallet updated');
+      await waitFor(() =>
+        expect(screen.getByRole('status').textContent).toBe('Payout wallet updated'),
+      );
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(screen.getByText('0x00000...000002')).toBeTruthy();
       expect(api.getPayoutWallet).toHaveBeenCalledTimes(1);
@@ -1182,7 +1355,7 @@ describe('PayoutsTab', () => {
         fireEvent.click(continueButton(dialog));
         await waitFor(() => expect(api.putEnrollment).toHaveBeenCalledTimes(2));
         expect(vi.mocked(api.putEnrollment).mock.calls[1][0].email).toBe('jane.doe@example.net');
-        expect((await within(dialog).findByRole('status')).textContent).toBe(SEND_SOON);
+        expect((await within(dialog).findByText(SEND_SOON)).getAttribute('role')).toBe('status');
         expect(emailInput(dialog).value).toBe('jane.doe@example.net');
         expect(api.postEmailVerification).toHaveBeenCalledTimes(1);
       });
@@ -1224,7 +1397,7 @@ describe('PayoutsTab', () => {
           ...fail(403),
           body: { error: 'no_active_place' },
         });
-        vi.mocked(api.getPlaces)
+        activePlaces
           .mockResolvedValueOnce(ok(myPlaces([place('a')])))
           .mockResolvedValue(ok(myPlaces([])));
         const { dialog } = await openVerify();
@@ -1488,7 +1661,7 @@ describe('PayoutsTab', () => {
   describe('when none of the places is in the program', () => {
     beforeEach(() => {
       vi.mocked(api.getEnrollment).mockResolvedValue(ok(ENROLLMENT));
-      vi.mocked(api.getPlaces).mockResolvedValue(
+      activePlaces.mockResolvedValue(
         ok(myPlaces([place('a', { status: 'not_eligible', reasons: ['content_policy'] })])),
       );
     });
@@ -1553,7 +1726,7 @@ describe('PayoutsTab', () => {
 
   describe('when the places fail to load', () => {
     it('should leave the payout wallet of a verified email to the service', async () => {
-      vi.mocked(api.getPlaces).mockResolvedValue(fail(500));
+      activePlaces.mockResolvedValue(fail(500));
       await renderTab();
       const wallet = await walletCard();
 
@@ -1565,7 +1738,7 @@ describe('PayoutsTab', () => {
 
     it('should show the steps and leave VERIFY EMAIL to the service', async () => {
       vi.mocked(api.getEnrollment).mockResolvedValue(ok(ENROLLMENT));
-      vi.mocked(api.getPlaces).mockResolvedValue(fail(500));
+      activePlaces.mockResolvedValue(fail(500));
       await renderTab();
       const contact = await contactCard();
 
@@ -1578,7 +1751,7 @@ describe('PayoutsTab', () => {
   });
 
   describe('when a cycle row is closed', () => {
-    it('should point its disclosure at no rows, and span the place cell over three columns', async () => {
+    it('should point its disclosure at no rows, and give each place row every column', async () => {
       await renderTab();
       const table = await screen.findByRole('table', { name: 'Payouts' });
 
@@ -1586,10 +1759,8 @@ describe('PayoutsTab', () => {
       const controls = cycleButton(table, 'Oct 16 - Oct 31, 2026').getAttribute('aria-controls')!;
       expect(controls.split(' ').every(id => document.getElementById(id))).toBe(true);
       expect(
-        within(document.getElementById(controls.split(' ')[0])!)
-          .getAllByRole('cell')[0]
-          .getAttribute('aria-colspan'),
-      ).toBe('3');
+        within(document.getElementById(controls.split(' ')[0])!).getAllByRole('cell'),
+      ).toHaveLength(5);
     });
   });
 
@@ -1664,7 +1835,7 @@ describe('PayoutsTab', () => {
         ...fail(403),
         body: { error: 'no_active_place' },
       });
-      vi.mocked(api.getPlaces)
+      activePlaces
         .mockResolvedValueOnce(ok(myPlaces([place('a')])))
         .mockResolvedValue(ok(myPlaces([])));
 
@@ -1748,7 +1919,7 @@ describe('PayoutsTab', () => {
       await renderTab();
       const table = await screen.findByRole('table', { name: 'Payouts' });
 
-      fireEvent.click(within(table).getByRole('button', { name: 'View transaction on Etherscan' }));
+      fireEvent.click(within(table).getByRole('button', { name: 'View transaction' }));
 
       expect(tracked('Creator Fund Transaction Viewed')).toEqual([undefined]);
       expectNoPrivateValuesTracked();

@@ -2,8 +2,11 @@ import { isbot } from "isbot";
 
 import type { TelemetryEventName, TelemetryEvents } from "./events";
 
-/** The app a message belongs to: it selects the write key and the browser gates. */
-export type TelemetrySource = "sites" | "shop";
+/**
+ * The app a message belongs to: it selects the write key and the browser gates. `auth` is the sign-in
+ * pages (`/auth/*`), which report to the auth dapp's own Segment source, as decentraland.org/auth did.
+ */
+export type TelemetrySource = "sites" | "shop" | "auth";
 
 export type TrackContext = {
   sid: string;
@@ -175,7 +178,7 @@ export function adoptSitesSegmentConfig(config: { segmentWriteKey?: string; segm
 }
 
 function setting(
-  name: "SEGMENT_WRITE_KEY" | "SHOP_SEGMENT_WRITE_KEY" | "SEGMENT_API_HOST",
+  name: "SEGMENT_WRITE_KEY" | "SHOP_SEGMENT_WRITE_KEY" | "AUTH_SEGMENT_WRITE_KEY" | "SEGMENT_API_HOST",
 ): string | undefined {
   const v = typeof window === "undefined"
     ? env(name) ?? publicEnv(name)
@@ -183,13 +186,19 @@ function setting(
   return v && v !== "" ? v : undefined;
 }
 
+const WRITE_KEYS = {
+  sites: "SEGMENT_WRITE_KEY",
+  shop: "SHOP_SEGMENT_WRITE_KEY",
+  auth: "AUTH_SEGMENT_WRITE_KEY",
+} as const satisfies Record<TelemetrySource, Parameters<typeof setting>[0]>;
+
 /**
  * The public Segment write key of a source (config, not a secret: it ships in the bundle): Sites
- * reads `SEGMENT_WRITE_KEY`, the Shop its own `SHOP_SEGMENT_WRITE_KEY`, with no fallback between
- * them. Unset, that source's messages are a no-op.
+ * reads `SEGMENT_WRITE_KEY`, the Shop its own `SHOP_SEGMENT_WRITE_KEY`, the sign-in pages theirs,
+ * `AUTH_SEGMENT_WRITE_KEY`, with no fallback between them. Unset, that source's messages are a no-op.
  */
 export function segmentWriteKey(source: TelemetrySource = "sites"): string | undefined {
-  return setting(source === "shop" ? "SHOP_SEGMENT_WRITE_KEY" : "SEGMENT_WRITE_KEY");
+  return setting(WRITE_KEYS[source]);
 }
 
 /**
@@ -266,7 +275,12 @@ export type SegmentPayload<B extends SegmentBody = SegmentBody> = B & {
 
 export type SegmentTrackPayload = SegmentPayload<SegmentTrackBody>;
 
+/**
+ * The message's identity. The auth source sends the anonymous id only: whether sign-in analytics may name the wallet is
+ * not decided, so no auth-source message carries it, whatever the caller passed.
+ */
 function identity(ctx: TrackContext): SegmentIdentity {
+  if (ctx.source === "auth") return { anonymousId: ctx.sid };
   return { anonymousId: ctx.sid, ...(ctx.userId ? { userId: ctx.userId.toLowerCase() } : {}) };
 }
 
@@ -310,6 +324,66 @@ function timezone(): string | undefined {
 }
 
 /** The browser's page, as analytics.js reports it in `context.page` and a page call's properties. */
+/**
+ * The sign-in pages, by route: the only page names and paths the auth source sends. A pairing session and an approval
+ * request are short-lived capabilities, so their ids never leave; any other sign-in path is `/auth/*`.
+ */
+const AUTH_ROUTES: Array<[RegExp, string]> = [
+  [/^\/auth\/?$/i, "/auth"],
+  [/^\/auth\/login\/?$/i, "/auth/login"],
+  [/^\/auth\/callback\/?$/i, "/auth/callback"],
+  [/^\/auth\/mobile\/?$/i, "/auth/mobile"],
+  [/^\/auth\/native\/?$/i, "/auth/native"],
+  [/^\/auth\/pair\/[^/]+\/?$/i, "/auth/pair/:session"],
+  [/^\/auth\/requests\/[^/]+\/?$/i, "/auth/requests/:id"],
+];
+
+/** A sign-in page's route: its name, path and URL path on the auth source. */
+export function authPagePath(path: string): string {
+  const pathname = path.split(/[?#]/, 1)[0] ?? "";
+  return AUTH_ROUTES.find(([pattern]) => pattern.test(pathname))?.[1] ?? "/auth/*";
+}
+
+/** The origin alone, from a URL the visitor's browser reports; empty when it isn't an http(s) URL. */
+function originOf(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.origin : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The page as the auth source records it, from an allowlist: the route, the site's origin, the referring site's origin,
+ * and nothing the visitor's URL or the referring page carries. Sign-in URLs and the pages that link to them hold
+ * personal data and short-lived capabilities (an invite's wallet in the path or the query, an e-mail, a desktop sign-in's
+ * id and ephemeral key, a nested `redirectTo`), and counting a sign-in needs none of it.
+ */
+function authPage(): SegmentPage {
+  const path = authPagePath(window.location.pathname);
+  return {
+    url: `${originOf(window.location.href)}${path}`,
+    path,
+    referrer: typeof document !== "undefined" ? originOf(document.referrer) : "",
+    search: "",
+    title: "",
+  };
+}
+
+/** A campaign value worth keeping: short plain words, never an e-mail or a wallet. */
+const SAFE_CAMPAIGN_VALUE = /^[A-Za-z0-9 ._+-]{1,100}$/;
+const ADDRESS_LIKE = /0x[0-9a-f]{40}/i;
+
+function safeCampaign(utm: SegmentCampaign | undefined): SegmentCampaign | undefined {
+  if (!utm) return undefined;
+  const out: SegmentCampaign = {};
+  for (const [field, value] of Object.entries(utm) as Array<[keyof SegmentCampaign, string]>) {
+    if (SAFE_CAMPAIGN_VALUE.test(value) && !ADDRESS_LIKE.test(value)) out[field] = value;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function currentPage(): SegmentPage {
   return {
     url: withoutSensitiveParams(window.location.href),
@@ -354,11 +428,11 @@ function userAgentData(): SegmentUserAgentData | undefined {
 }
 
 /** Segment stamps `context.ip` only for a request marked `direct`, so the browser sets it and SSR does not. */
-function context(): SegmentContext {
+function context(source: TelemetrySource = "sites"): SegmentContext {
   if (!isBrowser()) return { library: LIBRARY };
   const tz = timezone();
-  const page = currentPage();
-  const utm = campaign(page.search);
+  const page = source === "auth" ? authPage() : currentPage();
+  const utm = source === "auth" ? safeCampaign(campaign(window.location.search ?? "")) : campaign(page.search);
   const uaData = userAgentData();
   return {
     direct: true,
@@ -376,6 +450,7 @@ export function buildSegmentPayload<B extends SegmentBody>(
   body: B,
   writeKey: string,
   now: Date = new Date(),
+  source: TelemetrySource = "sites",
 ): SegmentPayload<B> {
   const at = now.toISOString();
   const integrations: Record<string, never> = {};
@@ -386,7 +461,7 @@ export function buildSegmentPayload<B extends SegmentBody>(
     messageId: messageId(),
     timestamp: at,
     sentAt: at,
-    context: context(),
+    context: context(source),
   };
 }
 
@@ -476,7 +551,7 @@ function sendToSegment(body: SegmentBody, ctx: GateContext): boolean {
   }
 
   const url = segmentApiUrl(body.type);
-  const payload = JSON.stringify(buildSegmentPayload(body, writeKey));
+  const payload = JSON.stringify(buildSegmentPayload(body, writeKey, new Date(), ctx.source));
 
   if (browser) {
     try {
@@ -611,9 +686,10 @@ export function page(name: string, properties: Record<string, unknown>, ctx: Tra
     const sent = sendToSegment(
       {
         type: "page",
-        name: withoutSensitivePath(name),
+        name: ctx.source === "auth" ? authPagePath(name) : withoutSensitivePath(name),
         ...identity(ctx),
-        properties: sanitizedPageProperties({ ...currentPage(), ...properties }),
+        // The auth source's page fields are its allowlist (authPage) and nothing a caller passes.
+        properties: ctx.source === "auth" ? { ...authPage() } : sanitizedPageProperties({ ...currentPage(), ...properties }),
       },
       ctx,
     );
@@ -628,7 +704,8 @@ export function page(name: string, properties: Record<string, unknown>, ctx: Tra
  */
 export function identify(userId: string, traits: Record<string, unknown>, ctx: TrackContext): void {
   try {
-    if (!isBrowser() || !userId) return;
+    // The auth source names no wallet (see identity).
+    if (!isBrowser() || !userId || ctx.source === "auth") return;
     sendToSegment(
       { type: "identify", anonymousId: ctx.sid, userId: userId.toLowerCase(), traits },
       ctx,

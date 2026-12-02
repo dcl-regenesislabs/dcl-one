@@ -498,6 +498,21 @@ class DevelopmentWorkflowTest(unittest.TestCase):
             {'id': 29, 'ref': 'refs/heads/main', 'key': native('test', '2')},
             {'id': 30, 'ref': 'refs/pull/11/merge', 'key': native('relay-wake', '1')},
             {'id': 31, 'ref': 'refs/pull/11/merge', 'key': native('relay-wake', '2')},
+            # The optimised web target keeps its newest generation per ref, by creation time and
+            # not by id. The patch bases and the image bundles share its prefix without being
+            # generations of it: only a key that is the prefix and a digest belongs to the family.
+            {'id': 32, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-' + 'a' * 64,
+             'created_at': '2026-01-02T00:00:00Z'},
+            {'id': 33, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-' + 'b' * 64,
+             'created_at': '2026-01-01T00:00:00Z'},
+            {'id': 34, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-patch-bases-' + 'a' * 64},
+            {'id': 35, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-image-linux-arm64-' + 'c' * 40,
+             'created_at': '2026-01-03T00:00:00Z'},
+            # The v2 key is a family of its own: its newest generation stays beside v1's newest.
+            {'id': 36, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-v2-' + 'd' * 64,
+             'created_at': '2026-01-04T00:00:00Z'},
+            {'id': 37, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-v2-' + 'e' * 64,
+             'created_at': '2026-01-03T00:00:00Z'},
         ]
         with patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'schedule', 'PR_NUMBER': '',
                                      'GITHUB_REPOSITORY': 'decentraland/dcl-one'}), \
@@ -518,6 +533,8 @@ class DevelopmentWorkflowTest(unittest.TestCase):
             'repos/decentraland/dcl-one/actions/caches/26',
             'repos/decentraland/dcl-one/actions/caches/28',
             'repos/decentraland/dcl-one/actions/caches/30',
+            'repos/decentraland/dcl-one/actions/caches/33',
+            'repos/decentraland/dcl-one/actions/caches/37',
         ])
         self.assertEqual(sum('graphql' in call.args[0] for call in cli.call_args_list), 1)
 
@@ -599,18 +616,38 @@ class DevelopmentWorkflowTest(unittest.TestCase):
         found = dict(re.findall(r'(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)', source))
         label = "contains(github.event.pull_request.labels.*.name, 'ci:desktop')"
         linux = "contains(github.event.pull_request.labels.*.name, 'ci:linux')"
-        # main always builds; a skipped build is not a failure for the required check.
-        self.assertIn(f"    if: github.event_name != 'pull_request' || {label} || {linux}\n", found['creator-hub'])
+        # main always builds, in its own job; a skipped build is not a failure for the required check.
+        self.assertIn("    if: github.event_name != 'pull_request'\n", found['creator-hub'])
+        self.assertIn(f"    if: ${{{{ !cancelled() && needs.inspector-pr.result == 'success' "
+                      f"&& github.event_name == 'pull_request' && ({label} || {linux}) }}}}\n",
+                      found['creator-hub-pr'])
         # ci:desktop builds macOS, Windows and Linux, ci:linux builds Linux alone; main builds all three.
-        self.assertIn(f"      macos-windows: ${{{{ github.event_name != 'pull_request' || {label} }}}}\n", found['creator-hub'])
-        self.assertIn(f"      linux: ${{{{ github.ref == 'refs/heads/main' || {label} || {linux} }}}}\n", found['creator-hub'])
+        self.assertIn('      macos-windows: true\n', found['creator-hub'])
+        self.assertIn("      linux: ${{ github.ref == 'refs/heads/main' }}\n", found['creator-hub'])
+        self.assertIn(f'      macos-windows: ${{{{ {label} }}}}\n', found['creator-hub-pr'])
+        self.assertIn('      linux: true\n', found['creator-hub-pr'])
+        # Each event has its own package jobs: main and manual runs publish after the checks and the
+        # drop; a pull request builds after `changes` and the pending comment, without the checks.
+        self.assertIn("    if: github.event_name != 'pull_request'\n", found['drop_pre_release'])
+        self.assertIn("    if: github.event_name != 'pull_request'\n", found['asset-packs'])
+        self.assertIn('    needs: [ drop_pre_release ]\n', found['asset-packs'])
+        self.assertIn('    needs: [ changes, test_builds_pending ]\n', found['asset-packs-pr'])
+        self.assertIn("    if: ${{ !cancelled() && github.event_name == 'pull_request' "
+                      "&& needs.changes.outputs.creator-hub == 'true' }}\n", found['asset-packs-pr'])
+        self.assertIn('    needs: [ asset-packs-pr ]\n', found['inspector-pr'])
+        self.assertIn("    if: ${{ !cancelled() && needs.asset-packs-pr.result == 'success' }}\n",
+                      found['inspector-pr'])
+        self.assertIn('    needs: [ test_builds_pending, asset-packs-pr, inspector-pr, creator-hub-pr ]\n',
+                      found['test_builds_ended'])
+        self.assertIn("    if: ${{ always() && needs.test_builds_pending.result != 'skipped' }}\n",
+                      found['test_builds_ended'])
         self.assertIn('    needs: [ changes, creator-hub ]\n', found['prune_pre_releases'])
-        self.assertIn('creator-hub, prune_pre_releases ]', found['result'])
+        self.assertIn('creator-hub, asset-packs-pr, inspector-pr, creator-hub-pr, prune_pre_releases ]', found['result'])
         self.assertIn('any(.value.result == "failure" or .value.result == "cancelled")', found['result'])
         # No other job reads the label: the checks every pull request needs stay unconditional.
         conditions = {name: re.findall(r'(?m)^    if: (.*)$', job) for name, job in found.items()}
         self.assertEqual([name for name, lines in conditions.items() if any('ci:desktop' in line for line in lines)],
-                         ['creator-hub'])
+                         ['creator-hub-pr'])
         self.assertIn(f'          DESKTOP: ${{{{ {label} }}}}\n', found['changes'])
         self.assertIn('Add the ci:desktop label', found['changes'])
 
@@ -624,11 +661,13 @@ class DevelopmentWorkflowTest(unittest.TestCase):
         # Every job that publishes, or deletes a published pre-release, follows that decision.
         dry_run = "      dry-run: ${{ needs.changes.outputs.release != 'true' }}\n"
         self.assertEqual([name for name, job in found.items() if 'dry-run:' in job],
-                         ['drop_pre_release', 'creator-hub', 'prune_pre_releases'])
+                         ['drop_pre_release', 'creator-hub', 'creator-hub-pr', 'prune_pre_releases'])
         for name in ('drop_pre_release', 'creator-hub', 'prune_pre_releases'):
             with self.subTest(name=name):
                 self.assertIn(dry_run, found[name])
                 self.assertRegex(found[name], r'(?m)^    needs: \[ changes, ')
+        # The pull request's desktop build never publishes.
+        self.assertIn('      dry-run: true\n', found['creator-hub-pr'])
 
     def test_every_pull_request_runs_the_workflow_tests(self):
         changes = jobs()['changes']
@@ -652,13 +691,15 @@ class DevelopmentWorkflowTest(unittest.TestCase):
         self.assertIn('app: [sites, ui3]', web)
         steps = re.split(r'^      - ', web, flags=re.M)[1:]
         selected = [step for step in steps if 'needs.changes.outputs.web-units' in step]
-        self.assertEqual(len(selected), 4)
-        for app, command in [('ui3', 'ui3 test'), ('ui3', 'ui3 test:browser'),
+        self.assertEqual(len(selected), 6)
+        for app, command in [('ui3', 'ui3 test'), ('ui3', 'ui3 test:browser'), ('ui3', 'bevy-explorer/src/play test'),
+                             ('ui3', 'bevy-explorer/src/play test:browser'),
                              ('ui3', 'ui3/editor-scene test'), ('sites', 'sites test')]:
             step = next(step for step in selected if f'pnpm --dir apps/{command}\n' in step)
             self.assertIn(f"if: matrix.app == '{app}' && needs.changes.outputs.web-units != 'false'", step)
-        for app in ('ui3', 'sites'):
-            contracts = next(step for step in steps if f'pnpm --dir apps/{app} typecheck\n' in step)
+        # The /play web host's types are checked in the UI3 leg, which installs and tests it.
+        for package, app in (('ui3', 'ui3'), ('bevy-explorer/src/play', 'ui3'), ('sites', 'sites')):
+            contracts = next(step for step in steps if f'pnpm --dir apps/{package} typecheck\n' in step)
             self.assertIn(f"if: matrix.app == '{app}'\n", contracts)
         self.assertIn('typecheck:scripts', contracts)
         self.assertIn('gen:schemas:check', contracts)

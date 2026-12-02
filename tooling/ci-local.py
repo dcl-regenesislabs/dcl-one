@@ -112,12 +112,19 @@ class Step:
         self.name, self.command, self.nix, self.tools = name, command, nix, tools
 
 
+# The Sites /play web host: a package of its own that Sites compiles, tested with ui3's sources (web_steps).
+PLAY_HOST = 'apps/bevy-explorer/src/play'
+
+
 def web_steps(changed_ui3=True):
+    # The /play web host's tests load the apps/ui3 modules it imports, which resolve their packages from apps/ui3.
     install = Step('web install', 'pnpm --dir apps/ui3 install --frozen-lockfile --prefer-offline && '
+                   f'pnpm --dir {PLAY_HOST} install --frozen-lockfile --prefer-offline && '
                    'pnpm --dir apps/sites install --frozen-lockfile --prefer-offline', tools=('pnpm',))
     steps = [install]
     if changed_ui3:
         steps.append(Step('ui3 unit tests', 'pnpm --dir apps/ui3 test', tools=('pnpm',)))
+        steps.append(Step('/play web host unit tests', f'pnpm --dir {PLAY_HOST} test', tools=('pnpm',)))
         steps.append(Step('editor scene tests', 'pnpm --dir apps/ui3/editor-scene install --frozen-lockfile --prefer-offline && '
                           'pnpm --dir apps/ui3/editor-scene test', tools=('pnpm',)))
     steps.append(Step('sites unit tests', 'pnpm --dir apps/sites test', tools=('pnpm',)))
@@ -127,6 +134,8 @@ def web_steps(changed_ui3=True):
 # Without Nix, the steps that need the dev shell (Python 3.11+, bash 4+) are skipped rather than failed.
 STRUCTURE = [Step('ownership catalogue', 'python3 tooling/owners.py --check', tools=('python3',)),
              Step('module layers', 'bash services/catalyst/scripts/check-module-dag.sh', tools=('nix',))]
+# The nix shell's prebuilt V8 for catalyst's pin (flake.nix); left unset outside it.
+CATALYST_V8 = '{ [ -z "${CATALYST_RUSTY_V8_ARCHIVE:-}" ] || export RUSTY_V8_ARCHIVE="$CATALYST_RUSTY_V8_ARCHIVE"; }'
 # The development workflow's unused-dependency check, from the flake's nixpkgs.
 MACHETE = ('nix build --inputs-from . nixpkgs#cargo-machete -o .cache/cargo-machete && '
            '.cache/cargo-machete/bin/cargo-machete services/catalyst library/dcl-* apps/dcl-scene-cli')
@@ -140,10 +149,11 @@ WORKFLOW_TESTS = Step('workflow tests', 'python3 -m unittest tooling.tests.test_
                       tools=('nix',))
 
 
-# What ui3 builds from. Its `@dcl/one-ui` root import reaches every shared component and foundation, and
-# its Sites chrome imports reach the rest of library/ui/apps/sites; tooling/tests/test_ci_local.py checks that
-# every library/ui module ui3 imports falls under one of these.
-UI3_SOURCES = ('apps/ui3/*', 'library/catalyst-api/*', 'library/shop/*', 'library/web-core/*', 'library/explorer-core/*',
+# What ui3 and the /play web host (PLAY_HOST) build from. Its `@dcl/one-ui` root import reaches every shared
+# component and foundation, and its Sites chrome imports reach the rest of library/ui/apps/sites;
+# tooling/tests/test_ci_local.py checks that every library/ui module either imports falls under one of these.
+UI3_SOURCES = ('apps/ui3/*', f'{PLAY_HOST}/*', 'library/catalyst-api/*', 'library/shop/*', 'library/web-core/*',
+               'library/explorer-core/*',
                'library/ui/index.ts', 'library/ui/components/*', 'library/ui/foundations/*',
                'library/ui/apps/hud/*', 'library/ui/apps/shop/*', 'library/ui/apps/sites/*',
                'library/ui/figma/review/scripts/*')
@@ -157,7 +167,7 @@ def pre_commit_steps(changed):
         steps.append(Step('gateway configuration', 'python3 -m unittest discover -s infra/gateway/tests',
                           tools=('python3',)))
     if touches(changed, 'services/catalyst/*', 'schemas/*', 'apps/dcl-scene-cli/*', 'library/*', '.cargo/*'):
-        steps.append(Step('cargo check (node)', f'cd services/catalyst && cargo check --locked {NODE_CRATES} --all-targets',
+        steps.append(Step('cargo check (node)', f'cd services/catalyst && {CATALYST_V8} && cargo check --locked {NODE_CRATES} --all-targets',
                           tools=('cargo',)))
     if touches(changed, 'apps/dcl-scene-cli/*', 'library/*', '.cargo/*'):
         steps.append(Step('cargo check (sdk)', 'cd services/catalyst && cargo check --locked -p dcl-scene-cli --all-targets',
@@ -213,9 +223,9 @@ def pre_push_steps(changed):
     if development:
         steps.append(Step('dev stack smoke', 'bash tooling/dev-smoke.sh', tools=('nix',)))
         steps += web_steps()
-        steps.append(Step('catalyst clippy', 'cd services/catalyst && cargo clippy --locked '
+        steps.append(Step('catalyst clippy', f'cd services/catalyst && {CATALYST_V8} && cargo clippy --locked '
                           '--workspace --all-targets -- -D warnings', tools=('cargo',)))
-        steps.append(Step('catalyst clippy (ts)', 'cd services/catalyst && cargo clippy --locked '
+        steps.append(Step('catalyst clippy (ts)', f'cd services/catalyst && {CATALYST_V8} && cargo clippy --locked '
                           '--workspace --all-targets --features catalyst/ts -- -D warnings', tools=('cargo',)))
         steps.append(Step('unused dependencies', MACHETE, tools=('nix',)))
         steps.append(Step('rust and sites e2e suites', 'bash tooling/dev-test.sh', tools=('nix',)))

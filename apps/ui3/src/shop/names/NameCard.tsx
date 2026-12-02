@@ -38,17 +38,31 @@ export type NameCardProps = {
   onClick?: () => void;
 };
 
+/**
+ * A NAME's art: the gradient its length gives, the logomark, the name and DCL.ETH. A card draws it; `large` draws it in
+ * a page's preview, where it stands for the image a NAME doesn't have and reads as `label` (decorative without one).
+ */
+export function NameArt({ name, large = false, label }: { name: string; large?: boolean; label?: string }) {
+  return (
+    <span
+      className={`shop-namecard__art${large ? " shop-namecard__art--large" : ""}`}
+      {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
+      style={{ background: nameGradient(name) }}
+    >
+      <span className="shop-namecard__mark">
+        <DclLogomark size={large ? 64 : 40} />
+      </span>
+      <span className="shop-namecard__name">{name}</span>
+      <span className="shop-namecard__sub">DCL.ETH</span>
+    </span>
+  );
+}
+
 export default function NameCard({ name, priceWei, price, href, onClick }: NameCardProps) {
   const shown = priceWei != null ? manaText(priceWei) : price != null ? String(price) : null;
   const body = (
     <>
-      <span className="shop-namecard__art" aria-hidden="true" style={{ background: nameGradient(name) }}>
-        <span className="shop-namecard__mark">
-          <DclLogomark size={40} />
-        </span>
-        <span className="shop-namecard__name">{name}</span>
-        <span className="shop-namecard__sub">DCL.ETH</span>
-      </span>
+      <NameArt name={name} />
       <span className="shop-namecard__body">
         <span className="shop-namecard__row">
           <span className="shop-namecard__title u-truncate">{name}</span>

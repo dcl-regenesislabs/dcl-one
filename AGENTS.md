@@ -42,7 +42,7 @@ Code that serves none of these deliverables is removed, not kept for reference:
 
 1. landing page;
 2. What's On and discovery (places, events, map);
-3. `/play`: Explorer (`rendering/bevy-explorer`), HUD (`apps/ui3/src/play`), desktop packaging (`apps/bevy-explorer`);
+3. `/play`: Explorer (`rendering/bevy-explorer`), HUD (`library/ui/apps/hud`, `library/explorer-core`), its Sites web host (`apps/bevy-explorer/src/play`), desktop packaging (`apps/bevy-explorer`);
 4. `/shop`: Marketplace and Store merged;
 5. `/create`: creators landing, collections and curation; the Creator Hub desktop app `apps/creator-hub` (Electron app, `@dcl/inspector`, `@dcl/asset-packs`), with no web Creator Hub ([ADR](docs/adr/2026-11-19-creator-hub-desktop-only.md));
 6. `apps/dcl-scene-cli`: the `@dcl/sdk-commands` rewrite;
@@ -126,9 +126,9 @@ Code that serves none of these deliverables is removed, not kept for reference:
 ## Self-contained, public tree
 
 - Never add a dependency on a sibling checkout.
-- `rendering/bevy-explorer/source` is its own workspace; integration lives in `apps/bevy-explorer`.
+- `rendering/bevy-explorer/source` is its own workspace; integration lives in `apps/bevy-explorer`, including the Sites `/play` web host (`src/play`), which Sites compiles.
 - `rendering/avatar-preview` is its own workspace that links named Explorer crates by path and repeats the Explorer's patch table; it builds single-threaded wasm and never copies Explorer code ([ADR](docs/adr/2026-11-05-avatar-preview-renderer.md)).
-- Keep component licenses and pins (`upstream.lock.json`, `abgen-release.lock`, `livekit-release.lock`, `tooling/uuav/uuav-binaries.lock.json`).
+- Keep component licenses and pins (`upstream.lock.json`, `abgen-release.lock`, `livekit-release.lock`, `tooling/uuav/ffmpeg-windows.json`).
 - Regenerate `.github/CODEOWNERS` from `ownership.json` with `tooling/owners.py`.
 - No machine names, private addresses, home paths, personal emails or the operator's domain; deployments supply them via gitignored config.
 - Never delete the gitignored `credentials` and `data` directories.
@@ -137,7 +137,7 @@ Code that serves none of these deliverables is removed, not kept for reference:
 ## UI standards
 
 Before changing web UI in `apps/` (including the Play HUD in
-`apps/ui3/src/play/`), `library/ui/` (including the Explorer HUD UI in
+`apps/bevy-explorer/src/play/`), `library/ui/` (including the Explorer HUD UI in
 `library/ui/apps/hud/`, shared by both HUD hosts) or
 `rendering/bevy-explorer/source/react-web/`, read and follow
 [`docs/ui-standards.md`](docs/ui-standards.md). It defines component styling,
@@ -167,7 +167,8 @@ The end-to-end suite in `apps/bevy-explorer/e2e` and the Explorer's console surf
 change. That is any of: a HUD control's role, accessible name, placeholder, `aria-*` state or
 visibility; a page's heading or tablist; a key binding; a console command's name, arguments or
 reply; a launch option or the trusted-input contract; a visual scene, its parcels or the capture
-window; a move of a path under `apps/bevy-explorer`, `tooling/bevy-e2e-*.py` or the workflow
+window; a move of a path under `apps/bevy-explorer` (except under `apps/bevy-explorer/src/play`, which the
+suite does not read), `tooling/bevy-e2e-*.py` or the workflow
 `bevy-explorer-e2e.yml`; a rename of the CI workflow, its jobs or the web artifact.
 `apps/bevy-explorer/e2e/README.md`, "Keeping the suite true", maps each change to what it touches
 and the checks to run.

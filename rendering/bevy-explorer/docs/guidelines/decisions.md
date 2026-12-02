@@ -93,6 +93,15 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   multiplies that. Wearables are the exception: an avatar drops the strength, as Unity does, and
   draws a factor of 1 at 12.5 times a lit white surface, so a wearable glows as its creator saw
   it in Unity.
+- **A wearable asks for its glTF vertex colours.** A scene glTF's `COLOR_0` multiplies its base
+  colour. Unity's avatar shader takes no vertex colour, so a published wearable can carry any:
+  one whose vertices are black would draw black, not its texture. An avatar drops the attribute
+  from the meshes of a wearable unless its metadata sets `data.useVertexColor` to `true`; the
+  body is a wearable and answers for its own meshes. The absent flag is compatibility for the
+  wearables published before it existed, not the default for new ones: the creator tools are to
+  set it to `true` on every new wearable, and do not write it yet. Unity does not read the flag.
+  Emote props keep their colours. See the
+  [decision record](../../../../docs/adr/2026-11-30-wearable-vertex-colour-opt-in.md).
 - **A Material that names a glTF keeps the glTF's rules.** An SDK unlit material is opaque
   unless it has an alpha texture, whose brightness scales the alpha, and an SDK PBR emissive
   colour is drawn as it is, as in Unity. A glTF's own unlit material cuts out or blends through
@@ -283,8 +292,8 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   - Don't keep a muted mic's track published. Muting unpublishes it, so no audio leaves a muted
     user. In a stream `MuteSpeakerFromCommunityVoiceChat` is still sent, so every client shows the
     same state (a focus pause is the exception, below).
-  - Don't play calls at the nearby-voice volume. Calls and streams follow `Voice Chat Volume` and
-    nearby players `Voice Volume`, both scaled by `Master`.
+  - Don't play calls at the nearby-voice volume. Calls and community voice streams follow
+    `Voice Chat Volume` and nearby players `Voice Volume`, both scaled by `Master`.
   - Don't rebuild a microphone route to change its input. On the web, Settings › Sounds ›
     Microphone (`config.audio.microphone`) moves each live track in place with livekit's
     `setDeviceId`, under the same publication. An unplugged input is left to livekit, which
@@ -393,6 +402,13 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     unity-explorer's user menu has them; the request, blocked-list and community-member menus
     do not carry them.
   - Don't apply it to calls or community streams: as in unity-explorer it is nearby voice only.
+- **Videos and streams have their own volume.** unity-explorer
+  (`04c7a938ba06bffab6450070e49b5b6645b94bc5`) plays a scene's media players at the world
+  volume, the `In-World Music & SFX` slider. Here `Streaming Volume` sets the video players,
+  audio streams and livestreams that scenes play, and `Scene Volume` sets scene sounds only, so
+  a player can quiet one without the other. A saved configuration without a streaming value
+  starts at 100 and does not copy the saved Scene Volume: a missing value takes its default, as
+  for every other setting. A player who decreased Scene Volume sets the new slider once.
 - **Profiles from the centralized catalyst.** unity-explorer switches between the
   asset-bundle registry and a catalyst with `USE_CENTRALIZED_PROFILES` and reads a remote
   player's catalyst from their LiveKit metadata. We read the base-domain catalyst's lambdas:
@@ -761,8 +777,8 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   way the wheel turned, not how far, so the setting has nothing to scale there.
 - **Photo mode follows the engine's cursor convention.** unity-explorer's in-world camera has its
   own Lock/Unlock cursor actions. Here right-click toggles the lock as everywhere else, left-drag
-  looks while the cursor is free (Unity's drag), and Escape closes photo mode. The gallery key (G,
-  Unity's K) closes photo mode and opens the gallery, where Unity's K only closes it.
+  looks while the cursor is free (Unity's drag), and Escape closes photo mode. The gallery key (K,
+  as in Unity) closes photo mode and opens the gallery, where Unity's K only closes it.
 - **Left-drag camera: reticle at the centre, no per-frame cursor warp.** unity-explorer's
   left-button drag hides the cursor, shows its crosshair at the press point and warps the OS
   cursor back to the press point every frame. Here the drag holds the engine's `"camera"` cursor
@@ -894,8 +910,8 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   prompt, which shows what is being done (the URL to open, the realm to change to). So
   `requiredPermissions` is ignored, and nothing is asked before the scene starts. On native,
   `fetch` and WebSocket are asked per use like the rest (`dcl_deno`); on web they are not
-  permission-gated for any scene (scene code can reach the page's raw `fetch`), so a
-  declared-permission check on them would be bypassable.
+  permission-gated for any scene. WebSocket handshakes use the browser's WebSocket transport.
+  The sandbox's Content Security Policy blocks module loads.
 - **`portableExperiences: disabled` pauses every listed portable.** unity-explorer unloads smart
   wearables while the player stands in a scene that disables portable experiences and loads them
   again on leaving. Here every portable the player can see (not startup ones, not the HUD's scene)
@@ -960,10 +976,39 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   voice-stream panel's menu has none, as in unity-explorer. As there, a guest recipient is offered
   Gift too. A picker error is a toast and the
   picker stays open; unity-explorer closes its picker on SEND before it can show the error.
-- **Gifting's analytics events and popup sounds are not ported.** unity-explorer reports sent,
-  successful, failed and cancelled gifts and plays a sound with the sent and received popups; this
-  port leaves both out for now. The shell's "Preparing Gift for" tile shows the
-  marketplace index's item category (wearable or emote), so its corner glyph is the generic one.
+- **A gift is reported as sent when it is confirmed in the shell.** The four gift events
+  (`sent_gift`, `successful_gift`, `failed_gift`, `canceled_gift`) carry unity-explorer's
+  properties. unity-explorer reports `sent_gift` as its transfer view opens from the picker; here
+  the shell's confirm step comes first, so `sent_gift` goes out on SEND GIFT there, and again on
+  each TRY AGAIN the player confirms. Closing on the confirm step reports nothing, since no
+  transfer started; closing before the wallet signed reports `canceled_gift`. The shell cannot
+  reach analytics, so it tells the HUD how each transfer went and the HUD reports it. The sent and
+  received popups play unity-explorer's gift sound; its sound for the gift toast is not ported.
+- **The gift tile's corner glyph is the generic one.** The shell's "Preparing Gift for" tile shows
+  the marketplace index's item category (wearable or emote), not the item's own.
+- **The Credits balance shows on `/play` only, and not for a guest.** The lobby's top bar and the
+  rail's Shop panel show the account's Credits in full (`1250`); the Shop's header shows the same
+  balance shortened (`1.25K`). The balance is read
+  signed as the account, which only the Sites `/play` web shell can do, so the Explorer's own HUD
+  shows none. unity-explorer shows the balance to a guest too and answers a press with its
+  upgrade-account prompt; here a guest has no balance to read, and the amount is left out.
+- **Buy Credits is the web shell's dialog, on `/play` only.** BUY CREDITS in the rail's Shop
+  panel, the lobby's Credits, the Shop's Credits pill and the purchase dialog's "Buy credits" open
+  it: the packs, the payment page in another tab, then the Credits once the order is granted. The
+  pack order is signed with the login, which only the Sites `/play` web shell holds; no wallet
+  signs, so any account that is not a guest can buy. Elsewhere, and for a guest, BUY CREDITS opens
+  the web Shop's credits page. The order is watched as unity-explorer watches it (every 1.5 s for
+  a minute, then every 10 s for ten more), and closing the dialog stops nothing: a payment made
+  after is still granted, and the balance is read again. Two differences: an unknown pack says to
+  reload the page, not to restart the client, and an order the watch never saw paid says no
+  payment was seen yet, where unity-explorer keeps its waiting step. Its analytics events are not
+  reported.
+- **The Shop's header shows MANA only to a buyer who can pay in it.** Beside the Credits, the
+  header shows the MANA the buyer holds on the chain the Shop settles on, to two decimals and
+  never rounded up, and none under 0.01 MANA or when the read fails, as unity-explorer's does.
+  It follows the one rule for MANA here (a web3 wallet sign-in with `shop-mana-in-world` on),
+  so an in-app (managed) sign-in sees no MANA balance, where unity-explorer shows it to any
+  account while its MANA payments are on.
 - **Media reopens on the web.** The web backend keeps unity-explorer's counts and delays: a
   failed URL source is reopened up to 5 times, 2, 4, 8, 16 and 32 s after each failure, the count
   restarts when the scene changes the source, and a source that gave up stays failed until the
@@ -1027,9 +1072,16 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   make the HUD request a host of its choosing. unity-explorer loads the scene's own icon only
   under `alfa-map-pins-custom-icons`, and otherwise always shows its default pin. The title is cut
   to 100 characters. The pin doesn't pulse.
-  This explorer loads no global portable experience at startup: unity-explorer loads the quests'
-  one (`globalpx.dcl.eth`) from `alfa-global-portable-experiences`; here it is loaded with the
-  launch option (`--portables` or `?portables=`, e.g. `movecontroller.dcl.eth;globalpx.dcl.eth`).
+  The global portable experiences run as unity-explorer's do: once the session's flags are read,
+  the worlds `alfa-global-portable-experiences` lists (its `csv-variant` payload's first row; today
+  the quests' `globalpx.dcl.eth`) join the startup portables beside the movement controller. Only
+  world names are taken from the payload, never a url. They join a session that names no portables
+  of its own (`--portables` / `?portables=` keep to their list), and not the scene editor or a
+  preview, so no quest runs or pins the map while building a scene, nor tests or the autopilot.
+  Unlike the other startup portables they load beside the world rather than ahead of it, as
+  unity-explorer starts them without waiting, and they are left out of the page's `?portables=`,
+  so a reload follows the flag again. A flag that is off or unreadable runs none;
+  `?ff=-alfa-global-portable-experiences` turns them off for one session.
 - **Arrival is checked on every position report.** unity-explorer checks the route only after
   the player's squared distance from the map's origin has changed by 300 map units, which can
   skip the arrival spot when the player stops on it or reaches it sideways, so the route never
@@ -1112,6 +1164,77 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   show seams between the slices, so here they are radii, borders and gradients with the sprites'
   colours. The canvas scales by the smaller of width and height, as every menu page does, where
   unity-explorer's scales by width.
+- **The ground, sand and cliff textures** are unity-explorer's own files, and differ in how they
+  reach the GPU.
+  - They ship as JPEG (colour) and PNG (splat, cliff normal) at 1024 by 1024, the ground texture
+    scaled down from Unity's 2048, and the engine builds their mip chains on the CPU as each
+    loads (box filter, colour averaged in linear light, normals renormalised). KTX2 with prebuilt
+    mips is the intended format; its encoder was not available when they were added. Until then
+    they sit uncompressed on the GPU (RGBA8 with mips, about 28 MB for the five), where Unity's
+    import compresses them.
+  - Until a texture has loaded, and for good if it fails to decode, its one-texel stand-in is
+    drawn: the ground flat green, the rock grey. Unity has no such state; its textures ship in
+    the build.
+- **Grass, flowers and reeds** are placed by unity-explorer's scatter rules (its hash, its 16 by
+  16 jittered grid of 256 grass instances a parcel, 16 flowers of each of two kinds where the
+  ground is not sandy, 16 reeds shared out over the sandy 4 m cells), its 256-parcel limit and
+  its wind and fade values, and differ in these ways.
+  - The meshes and the grass mask are built in code, and the wind and colour shader is written
+    from the meaning of the material's values: Unity's grass and flower meshes, textures and
+    shader come from commercial packages that cannot be redistributed. A grass instance is built
+    as Unity's grass card, two crossed quads (0.64 m wide, 0.27 m tall at scale 1) cut out at 0.5
+    by a mask of grass blades, with a mask drawn in code where Unity has a texture. A flower is a
+    stem under a five-petal daisy or a four-petal bell, a reed a stem, a leaf and a seed head.
+  - The scatter runs on the CPU once per parcel, and each parcel draws one mesh of its blades and
+    one of its flowers and reeds, where Unity scatters every frame on the GPU and draws
+    instanced. The vertex shader stands each instance on the terrain, so a change of
+    heights rebuilds nothing. Reeds take the sandy cells in cell order, where Unity's GPU threads
+    list them in whatever order they run, so here a parcel's reeds are the same every time.
+  - The bevy-only grass density setting stays: High is Unity's density, Mid and Low thin the
+    grid to 128 and 64 instances a parcel (flowers and reeds in proportion) by an ordered
+    dither, and Off grows nothing.
+  - Grass grows on the parcels whose square comes within the reach of the player, the nearest
+    256, where Unity takes those in the camera's view out to 180 m. The reach is the 100 m the
+    instances fade out by, measured to the nearest point of a parcel's square, and a parcel is
+    drawn while its centre is within 100 m plus half its diagonal, so no parcel is built that is
+    never drawn.
+    Only parcels the realm has confirmed empty and that lie inside the coast carry grass.
+  - Instances stand upright, where Unity tilts each to the terrain's normal. They are lit as
+    the slope they stand on: with the ground material's surface values and the normal of the
+    terrain across 4 m to each side of their root (four more height samples per vertex), so a
+    tuft takes the light of its hillside. The ground's own normal, which Unity's scatter reads
+    1 m to each side, turns so much from one metre to the next that tufts lit by it stood out
+    from their neighbours as light and dark patches; over 4 m the bumps average out and the
+    tufts of a patch share their light, at the price of not following each bump's shading.
+    That light is worked out as if the camera looked straight down the slope's normal, so a
+    tuft looks the same from every angle, as Unity's does with its highlights off: bevy's
+    diffuse light and highlight both change with the view, which showed as a sheen coming and
+    going as the camera turned. The ground keeps bevy's view-dependent light, so seen low it
+    can differ from the grass on it.
+  - A grass instance takes the colour Unity's scatter gives it: the ground and sand textures
+    under the splat's weights, all three read under its root at the splat's 1024 m tiling, so
+    the colour changes over metres and the tufts of a patch share it. A tuft is that colour from
+    root to tip, as Unity draws it: the material's darkening, vertex darkening and colour-map
+    height are not carried (they act through the package's shader, on its meshes' vertex data),
+    and its hue variation is switched off. Unity's grass material has specular highlights and
+    environment reflections switched off; here the grass keeps the ground's surface, whatever
+    that reflects, so that it never differs from the ground. Flowers and reeds blend toward
+    that colour by 0.241 over their lowest 0.178.
+  - Flowers and reeds use the grass material's wind; the flower material's own wind values act
+    through the package's shader, whose meaning is not known here.
+  - Until the splat and both ground textures have loaded, and for good if one fails, no flowers
+    or reeds grow: their one-texel stand-ins would read as sand everywhere and grow reeds on
+    every parcel. Unity's textures ship in the build.
+  - Instances fade out between 50 and 100 m by shrinking toward their roots, so the fade needs
+    no blending, and a parcel more than 100 m plus half its diagonal from the camera is not
+    drawn. Nothing casts shadows, as in Unity; the grass, like the ground, receives the softened
+    sun shadows of the scene materials.
+- **Bevy's procedural cliffs stay and take Unity's cliff rock texture.** Unity places cliff
+  prefabs along the terrain bounds; the procedural cliff keeps its shape and has no uvs, so the
+  rock texture (Unity's cliff material: its colour and normal map, its moss colour on upward
+  faces and its smoothness) is projected along the three world axes, at the texel density of
+  Unity's cliff mesh (17.08 m per repeat). The rock's per-facet grey tint is gone; the sand
+  below keeps bevy's colour and shore effects rather than Unity's beach material.
 - **Jump to Location closes the passport once it has somewhere to go.** unity-explorer's passport
   closes when its header button is clicked, whatever the jump finds, and stays open after the same
   entry of its options menu; here both close it once the friend's parcel or World is
@@ -1177,16 +1300,19 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   reads the depth buffer and, where the view has depth of field's transparent focus texture, the
   transparent coverage in it. A view without that texture (every MSAA view) is hidden only by
   opaque geometry, not by imposters. The flare is off while a scene hides the sun and moon discs.
-- **Graphics presets set fewer settings than Unity's, and four differently.** Low, Medium and High
+- **Graphics presets set fewer settings than Unity's, and some differently.** Low, Medium and High
   carry Unity's values for the frame rate, VSync, render scale, avatar outline, jiggle bones, sun
   shadow quality, the Low and High shadow distances and scene lights; Medium is the default and
   the one every saved config migrates to, except jiggle bones, which stay off by default (see the
-  spring bones ADR). Anti-aliasing and depth of field differ (next entry). Every preset keeps
+  spring bones ADR), and the scene loading rings, which generation 7 keeps and may raise: an old
+  load distance becomes the widest live ring whose reach along the axes fits inside it, at most
+  3, so that config reads as Custom. Anti-aliasing and depth of field differ (next entry). Every preset keeps
   bloom on, as Unity's Medium and High do; Unity turns bloom off on
   Low. Medium's sun shadow distance is 20 m, not 60 m: Medium
   has one cascade (above), which stops at 40 m, and at 20 m its texels are half as large as at
-  40 m. The presets leave out Unity's scene distance (in parcels, where far scenes load as
-  LODs; here imposters draw them and the load distance stays the player's), the landscape
+  40 m. Each preset also sets the four scene loading rings and Distant Scene Rendering (the
+  scene streaming ADR has the table) in place of Unity's single scene distance. The presets
+  leave out the landscape
   distance (read only at startup; its default is Medium's 1000 m), current-scene streams and
   HDR (always on). The preset is not stored: the HUD reads it off the settings, and any
   difference shows as Custom.
@@ -1288,9 +1414,70 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   and clips playing together mix by their normalised weights. Unity's player for legacy clips
   passes `speed` and `weight` through, starts every clip on its first frame, leaves a dropped
   clip as it was and gives each clip a layer of its own. Do not copy those.
+- **The local player's animation states (#2576).** The movement scene's animator table
+  (`movement-scene/src/character-animator.ts`) carries the base layer of Unity's avatar animator
+  with its values. Kept differences:
+  - Locomotion plays one clip instead of blending the Movement tree. The glide loop likewise
+    plays one of its poses, picked by horizontal speed. The trees still time the transitions.
+    Weighted blending needs the engine (#2698).
+    - The clip is the tree's dominant child at the movement blend, the same pick that gives the
+      jump states their tier, at the rate the tree plays. A gait change or a stop switches
+      between the clips (a stop from jog passes through walk to idle) where Unity fades their
+      weights.
+    - An avatar moving under its keys plays at least the walk: below a blend of 0.5, where Idle
+      has the largest weight, a slow walk (a scene's walk speed of 0.6 m/s settles at 0.4) and
+      the first 0.1 s of every start play Walk at the tree's rate, where Unity mixes up to half
+      walk into Idle.
+    - A switch between Walk, Jog and Run starts the new clip at the normalized time the engine
+      reports for the clip it replaces, as the tree's children share one normalized time: the
+      three clips put each foot down at nearly the same normalized time (the right at 0.03 to
+      0.10, the left at 0.53 to 0.60), so no clip has an offset. A switch from or to Idle starts
+      the clip at its first frame.
+    - Every switch between Idle, Walk, Jog and Run cross-fades over 0.1 s. The clip switches at
+      the blend's midpoint between two gaits, where Unity has already moved half the weight, so
+      a 0.2 s fade showed each gait about 0.1 s late: full Jog 0.52 s into a start, full Run
+      0.28 s after Shift, full Idle 0.38 s after a stop from jog and 0.50 s from run (Unity 0.38
+      to 0.40, 0.18 to 0.20, 0.33 to 0.35 and 0.42 s). With 0.1 s: 0.42, 0.18, 0.32 and 0.40 s.
+      A start switches from Idle to Walk on its first tick, so Walk is full at 0.12 s, where
+      Unity reaches it at 0.18 to 0.20 s as the blend rises to 1.
+    - Above a gait's default speed, where the blend stays at the gait's index, the clip plays
+      faster by the ground speed over that default: a scene's walk of 7.5 m/s plays Walk 5 times
+      as fast. Unity keeps the tree's rate there, so its feet slide.
+    - A rate that keeps the feet planted at every speed, the ground speed over the clip's foot
+      speed, was tried and looked worse: the default jog would cycle 2.14 times as fast, so the
+      rate only grows above the gait's default speed.
+  - No jump or double jump starts while the glider is open, opening included: the glider is
+    part of the glide clips, and a jump clip would hide it.
+  - When the glide's end and its loop are both due on one update, the end plays; in Unity the
+    end interrupts the loop's cross-fade on the next update, so the loop only flashes.
+  - A landing with the glider open plays the tier's landing clip with the glider closing in it
+    (`Gliding_*_Jump_EndRig`). Unity closes its glider prop apart from the animator; here the
+    glider exists only in the clips.
+  - Up keeps the jump's start clip instead of the rise loops, which never lead in Unity either:
+    the next state interrupts the cross-fade into Up on the next update.
+  - No slide while falling (the movement model has no slope sliding), and the double jump
+    clips do not loop: the air jump leaves at 0.778 of its clip.
+  - A requested emote also waits while a jump state is being blended into; Unity reads only the
+    state blended from.
+
+  Jog_Stop is left out, as in Unity, where its transition is muted.
+- **The local player turns toward its heading at the same pace at every frame rate.** The
+  movement scene's facing takes 1/6 of the rotation left to its heading every 1/60 s
+  (`movement-scene/src/turn.ts`): a frame runs its whole steps, then the part of a step left
+  over as exactly that part of a step's turn. It turns as unity-explorer's does at 60 fps and
+  faces the same way after the same time at any frame rate, from 10 to 240 fps and on uneven
+  frames. unity-explorer lerps by 10 × the frame time each frame: an about-turn opens 53° in one
+  30 fps frame against 44° over two 60 fps frames, and at 10 fps or below it snaps to the
+  heading in one frame. Don't copy the per-frame share, and don't give a part of a step a share
+  compounded from 1/6: the lerp's share does not add up over a wide gap, and an about-turn at
+  144 fps runs 2° behind 60 fps after 0.1 s.
 
 ## Deliberate choices that look like mistakes
 
+- **The imposter debug tint wraps boimp's shaders at runtime.** Explorer owns the requested
+  tile identity and sets the per-mesh color tag. Session-only forward wrappers delegate
+  sampling, lighting and depth to boimp, keeping its render and bake shaders general-purpose.
+  Turning the tint off restores the original shaders.
 - **Fog does not hide the loading edge.** The fog is the sky preset's: one exponential density
   (0.0005 per metre) and a colour by time of day, as the Unity client renders it. It does not
   thicken with a shorter scene load distance, so the edge of the loaded scenes shows through it,
@@ -1366,6 +1553,10 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 - **Native HUD preferences are persisted by the engine** (`hud-prefs.json`), because CEF's
   `localStorage` does not survive.
 - **Web is Chrome only.**
+- **The ground has no normal maps.** Unity's ground material binds ground and sand normal maps,
+  but its shader variant is built without its normal-map keyword, so they never reach the
+  lighting. Bringing them would make the ground bumpier than Unity's; they stay out until Unity
+  applies them.
 - **HLS plays natively on the web.** A media source is assigned to the element's `src` whatever
   its format; there is no hls.js. Desktop Chrome plays TS and fMP4 HLS, live streams included,
   through a plain `src` with `crossOrigin = "anonymous"`, and its frames copy into a

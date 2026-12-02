@@ -2,7 +2,7 @@
 // (`usePlaceActions`, which also holds the votes, favourite, home, share and JUMP IN).
 
 import { useMemo, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { openPopup } from '../../design'
+import { Avatar, openPopup } from '../../design'
 import closeIcon from '../../assets/events/close-icn-thin.png'
 import defaultPlace from '../../assets/map/panel/default-place.png'
 import navigationIcon from '../../assets/map/panel/navigation.png'
@@ -59,7 +59,7 @@ function Creator({ place, signed }: { place: DetailPlace; signed: SignedPlace | 
       <span>created by</span>
       {profile?.picture != null && (
         <button type="button" className={styles.creatorPicture} style={{ '--creator-color': color } as CSSProperties} aria-label={`Open ${name}'s passport`} onClick={() => openPassport(profile.address)}>
-          <img src={profile.picture} alt="" draggable={false} />
+          <Avatar src={profile.picture} name={name} alt="" aria-hidden="true" color={color} size={24} className={styles.creatorAvatar} />
         </button>
       )}
       <b style={{ color }}>{name}</b>

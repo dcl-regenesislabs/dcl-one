@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { reviewAttempt } from "@shop/model/review";
 import { join } from "node:path";
 
 import { QueryClient, type InfiniteData } from "@tanstack/react-query";
@@ -12,7 +13,7 @@ import { COUPON_MANAGER_ABI, COUPON_MANAGERS, MARKETPLACE_ABI, latestOffChainMar
 import type { MyAsset } from "../../market/lib/api";
 import { createPrimaryUsdPeggedListing, TRADE_ASSET, type Trade } from "../../market/lib/trades";
 import { fakeChain, fakeShop, fakeWallet, noWait } from "../../market/testing";
-import { fetchPublishableItems, isPublishable, RARITY_MAX_SUPPLY } from "./builder";
+import { fetchCreatorCollections, fetchPublishableItems, isPublishable, RARITY_MAX_SUPPLY } from "./builder";
 import { fetchCreatorSaleState, sanitizeCollectionName } from "./collections";
 import {
   collectionsRoot,
@@ -86,7 +87,7 @@ describe("creator sales (coupons)", () => {
     expect(hash(couponTypes())).toBe(eip712.typeHashes.find((t) => t.constant === "COUPON_TYPE_HASH")!.computed);
     const wallet = fakeWallet();
     const sale = await createCollectionSale(
-      { provider: wallet, chainId: CHAIN.POLYGON, collections: [BOOK.collection], discountPct: 30, endsAtMs: NOW + 7 * DAY },
+      { review: reviewAttempt(), provider: wallet, chainId: CHAIN.POLYGON, collections: [BOOK.collection], discountPct: 30, endsAtMs: NOW + 7 * DAY },
       { now: () => NOW, salt: () => `0x${"cd".repeat(32)}`, readIndexes: async () => ({ contractSignatureIndex: 0, signerSignatureIndex: 1 }) },
     );
     expect(sale).toMatchObject({ discount: 300_000, discountType: 1, network: "MATIC", collections: [BOOK.collection] });
@@ -144,12 +145,12 @@ describe("creator sales (coupons)", () => {
       state: null,
       status: "active",
     };
-    await endSale({ provider: wallet, sale, wait: noWait });
+    await endSale({ review: reviewAttempt(), provider: wallet, sale, wait: noWait });
     expect(wallet.sent[0]!.to).toBe(COUPON_MANAGERS.v2[CHAIN.POLYGON]!.address);
     expect(wallet.sent[0]!.data.slice(0, 10)).toBe(selectors.CouponManager!.functions[Object.keys(selectors.CouponManager!.functions).find((k) => k.startsWith("cancelSignature("))!]);
     expect(decodeFunctionData({ abi: COUPON_MANAGER_ABI, data: wallet.sent[0]!.data }).functionName).toBe("cancelSignature");
     expect(findCouponContracts(CHAIN.POLYGON, "0x0000000000000000000000000000000000000001")).toBeNull();
-    await expect(endSale({ provider: wallet, sale: { ...sale, couponManager: "0x0000000000000000000000000000000000000001" } })).rejects.toThrow(/not one this build knows/);
+    await expect(endSale({ review: reviewAttempt(), provider: wallet, sale: { ...sale, couponManager: "0x0000000000000000000000000000000000000001" } })).rejects.toThrow(/not one this build knows/);
     expect(liveSaleStatus({ ...sale, status: "active" }, NOW + 2 * DAY)).toBe("ended");
     expect(liveSaleStatus({ ...sale, checks: { ...sale.checks, effective: NOW + DAY } }, NOW)).toBe("scheduled");
     expect(liveSaleStatus({ ...sale, status: "cancelled" }, NOW)).toBe("cancelled");
@@ -200,7 +201,7 @@ describe("listing import is restricted to eligible primary inventory", () => {
     const { setShopClient } = await import("../../api/host");
     setShopClient(shop.client);
     try {
-      await expect(importListing(importItem("secondary"), 15, { provider: wallet, wait: noWait })).rejects.toBeInstanceOf(ImportRestrictedError);
+      await expect(importListing(importItem("secondary"), 15, { review: reviewAttempt(), provider: wallet, wait: noWait })).rejects.toBeInstanceOf(ImportRestrictedError);
     } finally {
       setShopClient(null);
     }
@@ -218,7 +219,7 @@ describe("listing import is restricted to eligible primary inventory", () => {
         [BOOK.collection]: { abi: (await import("@shop/market/lib/contracts")).COLLECTION_V2_ABI, answer: (fn) => (fn === "globalMinters" ? true : 0n) },
       },
     });
-    const old = await createPrimaryUsdPeggedListing({ provider: wallet, item: { contractAddress: BOOK.collection, itemId: "7", chainId: CHAIN.POLYGON }, usdCents: 50, expiresAtMs: Date.now() + DAY });
+    const old = await createPrimaryUsdPeggedListing({ review: reviewAttempt(), provider: wallet, item: { contractAddress: BOOK.collection, itemId: "7", chainId: CHAIN.POLYGON }, usdCents: 50, expiresAtMs: Date.now() + DAY });
     let posts = 0;
     const shop = fakeShop([
       { method: "GET", path: /^\/v1\/trades\/old-1$/, reply: () => ({ body: { ok: true, data: { ...old, id: "old-1", contract: market.address } } }) },
@@ -234,7 +235,7 @@ describe("listing import is restricted to eligible primary inventory", () => {
     setShopClient(shop.client);
     let created: Trade;
     try {
-      created = await importListing(importItem("primary"), 15, { provider: wallet, onPhase: (p) => phases.push(p.step), wait: noWait, sleep: async () => {} });
+      created = await importListing(importItem("primary"), 15, { review: reviewAttempt(), provider: wallet, onPhase: (p) => phases.push(p.step), wait: noWait, sleep: async () => {} });
     } finally {
       setShopClient(null);
     }
@@ -250,13 +251,13 @@ describe("listing import is restricted to eligible primary inventory", () => {
     const wallet = fakeWallet();
     const market = latestOffChainMarketplace(CHAIN.POLYGON);
     restore = fakeChain({ contracts: { [market.address]: { abi: MARKETPLACE_ABI, answer: () => 0n } } });
-    const old = await createPrimaryUsdPeggedListing({ provider: wallet, item: { contractAddress: BOOK.collection, itemId: "7", chainId: CHAIN.POLYGON }, usdCents: 50, expiresAtMs: Date.now() + DAY });
+    const old = await createPrimaryUsdPeggedListing({ review: reviewAttempt(), provider: wallet, item: { contractAddress: BOOK.collection, itemId: "7", chainId: CHAIN.POLYGON }, usdCents: 50, expiresAtMs: Date.now() + DAY });
     const shop = fakeShop([{ method: "GET", path: /^\/v1\/trades\/old-1$/, reply: () => ({ body: { ok: true, data: { ...old, id: "old-1", contract: market.address } } }) }]);
     globalThis.fetch = (async () => new Response(JSON.stringify({ ok: true, txHash: `0x${"a".repeat(64)}` }))) as typeof fetch;
     const { setShopClient } = await import("../../api/host");
     setShopClient(shop.client);
     try {
-      await expect(importListing(importItem("primary"), 15, { provider: wallet, wait: noWait })).rejects.toBeInstanceOf(RelistFailedError);
+      await expect(importListing(importItem("primary"), 15, { review: reviewAttempt(), provider: wallet, wait: noWait })).rejects.toBeInstanceOf(RelistFailedError);
     } finally {
       setShopClient(null);
     }
@@ -384,7 +385,7 @@ describe("creations and sale state", () => {
             rarity: "common",
             total_supply: 2,
             is_published: true,
-            createdAt: 1_700_000_000_000,
+            createdAt: "2023-11-14T22:13:20.000Z",
             image: "https://peer.test/thumbnail",
           },
         ],
@@ -394,6 +395,41 @@ describe("creations and sale state", () => {
     expect(rest).toHaveLength(0);
     expect(item).toMatchObject({ contractAddress: contract, blockchainItemId: "0", isApproved: true, createdAt: 1_700_000_000_000, thumbnail: "https://peer.test/thumbnail" });
     expect(isPublishable(item!)).toBe(true);
+  });
+
+  it("matches the node's on-chain item rows, keyed by contract, to its collection rows, keyed by the builder id", async () => {
+    const signer = { address: BOOK.creator, sign: async () => ({}) };
+    const contract = BOOK.collection.toLowerCase();
+    const fetchImpl = (async (url: string) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/collections"))
+        return Response.json({ ok: true, data: [{ id: "c011ec71-0000-4000-8000-000000000103", name: "Neon", eth_address: BOOK.creator, contract_address: contract, is_published: true, is_approved: true, item_count: "1", minters: [] }] });
+      return Response.json({
+        ok: true,
+        data: [{ id: `${contract}-0`, collection_id: contract, contract_address: contract, blockchain_item_id: "0", name: "Jacket", rarity: "common", total_supply: 2, is_published: true }],
+      });
+    }) as typeof fetch;
+    const items = await fetchPublishableItems(BOOK.creator, { signer, base: "https://node.test", fetchImpl, includeSoldOut: true });
+    expect(items.map((i) => [i.name, i.collectionId, i.contractAddress])).toEqual([["Jacket", "c011ec71-0000-4000-8000-000000000103", contract]]);
+  });
+
+  it("asks the node for the published collections only and keeps the ones with a contract", async () => {
+    const signer = { address: BOOK.creator, sign: async () => ({}) };
+    const contract = BOOK.collection.toLowerCase();
+    const asked: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      asked.push(new URL(url).search);
+      return Response.json({
+        ok: true,
+        data: [
+          { id: "c011ec71-0000-4000-8000-000000000103", name: "Neon", eth_address: BOOK.creator, contract_address: contract, is_published: true, is_approved: true, item_count: "1", minters: [] },
+          { id: "c011ec71-0000-4000-8000-000000000105", name: "Linked", eth_address: "", contract_address: null, is_published: true, is_approved: false, item_count: "1", minters: [] },
+        ],
+      });
+    }) as typeof fetch;
+    const collections = await fetchCreatorCollections(BOOK.creator, { signer, base: "https://node.test", fetchImpl });
+    expect(asked).toEqual(["?is_published=true"]);
+    expect(collections.map((c) => c.name)).toEqual(["Neon"]);
   });
 
   it("marks USD-pegged primary listings by their exact credits and classic ones by their MANA", async () => {

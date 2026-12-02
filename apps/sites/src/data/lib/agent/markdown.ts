@@ -8,6 +8,7 @@ import {
 import type { Place } from "../catalyst/schema";
 import { playUrl } from "../catalyst/bases";
 import { eventOccurrence, eventCoords, formatEventWhen, type Event } from "../catalyst/places/events";
+import { placeHref } from "../catalyst/places/place-path";
 import type { ShopPageData } from "../shop/pages";
 import type { ProfileVM } from "../catalyst/social/profile";
 import { heroEventCards, hotspotCards, ritualCards, type HomeContent } from "../catalyst/landings/home";
@@ -306,7 +307,7 @@ export function placesIndexToMarkdown(list: Place[]): string {
       heading(2, p.title || "Untitled Place"),
       p.description ? clean(p.description) : "",
       facts ? `_${facts}_` : "",
-      `[View](/places/${encodeURIComponent(p.id)})`,
+      `[View](${placeHref(p)})`,
     ]);
   });
 

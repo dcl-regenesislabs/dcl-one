@@ -15,6 +15,7 @@ import {
   CodeInput,
   ColorPicker,
   DateField,
+  FieldError,
   FieldLabel,
   SubmitField,
   Slider
@@ -85,11 +86,18 @@ const networks = [
 ] as const
 type Network = (typeof networks)[number]['value']
 
-function SingleDropdownDemo({ initial }: { initial: Network | null }) {
+function SingleDropdownDemo({
+  initial,
+  variant
+}: {
+  initial: Network | null
+  variant?: 'light' | 'dark'
+}) {
   const [value, setValue] = useState<Network | null>(initial)
   return (
     <div className={layout.field}>
       <Dropdown
+        variant={variant}
         label="Network"
         placeholder="Choose a network"
         options={networks}
@@ -390,6 +398,37 @@ export const formEntries: GalleryEntry[] = [
             </WebSelect>
           </div>
         )
+      },
+      {
+        id: 'labelled',
+        title: 'Label, description and error',
+        render: () => (
+          <div className={layout.stack}>
+            <WebSelect
+              label="Network"
+              description="Where the item is minted."
+              defaultValue="polygon"
+            >
+              <option value="ethereum">Ethereum</option>
+              <option value="polygon">Polygon</option>
+            </WebSelect>
+            <WebSelect
+              label={
+                <span>
+                  Reason <span aria-hidden="true">*</span>
+                </span>
+              }
+              error="Choose a reason"
+              defaultValue=""
+              required
+            >
+              <option value="" disabled>
+                Choose a reason
+              </option>
+              <option value="spam">Spam</option>
+            </WebSelect>
+          </div>
+        )
       }
     ]
   },
@@ -413,6 +452,56 @@ export const formEntries: GalleryEntry[] = [
             <WebTextarea aria-label="Description (disabled)" disabled rows={2} />
           </div>
         )
+      },
+      {
+        id: 'labelled',
+        title: 'Label, hint and error',
+        render: () => (
+          <div className={layout.stack}>
+            <WebTextarea label="Description" hint="Up to 500 characters." rows={3} />
+            <WebTextarea label="Details" error="Add a few words" rows={3} />
+          </div>
+        )
+      }
+    ]
+  },
+  {
+    name: 'FieldError',
+    group: 'Forms',
+    summary: 'The shared fields’ error line, for a control without a shared field around it.',
+    components: ['FieldError'],
+    examples: [
+      {
+        id: 'surfaces',
+        title: 'Web and Explorer, on one line and wrapping',
+        render: () => (
+          <div className={`${layout.stack} ${layout.narrow}`}>
+            <FieldError>Please upload the evidence of your issue</FieldError>
+            <FieldError>
+              You must confirm this information is accurate before you submit the report
+            </FieldError>
+            <FieldError surface="explorer">Name taken</FieldError>
+            <FieldError surface="explorer">
+              This name is already claimed by another player in this world
+            </FieldError>
+          </div>
+        )
+      },
+      {
+        id: 'checkbox',
+        title: 'Under a checkbox that it describes',
+        render: () => (
+          <div className={`${layout.stack} ${layout.narrow}`}>
+            <CheckboxLabel
+              label="I confirm this report is accurate."
+              aria-invalid
+              aria-describedby="gallery-confirm-error"
+            />
+            <FieldError id="gallery-confirm-error">
+              You must confirm this information is accurate
+            </FieldError>
+          </div>
+        )
       }
     ]
   },
@@ -432,6 +521,11 @@ export const formEntries: GalleryEntry[] = [
         id: 'chosen',
         title: 'Single, chosen',
         render: () => <SingleDropdownDemo initial="ethereum" />
+      },
+      {
+        id: 'dark',
+        title: 'Dark, chosen (the Places filters)',
+        render: () => <SingleDropdownDemo initial="ethereum" variant="dark" />
       },
       { id: 'multiple', title: 'Multiple', render: () => <MultipleDropdownDemo /> },
       {

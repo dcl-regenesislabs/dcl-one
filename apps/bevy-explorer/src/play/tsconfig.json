@@ -1,0 +1,66 @@
+{
+  // The Sites /play web host, under the compiler profile the Explorer HUD was written for upstream
+  // (rendering/bevy-explorer/source/react-web): strict, without the index-access, implicit-return and
+  // override checks. Sites type-checks what it imports from here with its own profile.
+  "compilerOptions": {
+    "paths": {
+      // The Shop and data modules this host shares with the web Shop, until they move to library/.
+      "@ui/*": ["../../../ui3/src/*"],
+      // `dcl-validate-impl` is the seam the performance-mode build swaps; types resolve to the checking one.
+      "dcl-validate-impl": ["../../../../library/web-core/validate/checked.ts"],
+      "@web-core/*": ["../../../../library/web-core/*"],
+      "@catalyst-api/*": ["../../../../library/catalyst-api/*"],
+      "@shop/*": ["../../../../library/shop/*"],
+      // The Explorer HUD UI both HUD hosts compile, and the behaviours this host supplies to it.
+      "@hud/*": ["../../../../library/ui/apps/hud/*"],
+      "@explorer-core/*": ["../../../../library/explorer-core/*"],
+      "@hud-host": ["./host.ts"],
+      // What this host supplies to the in-world Shop UI (library/ui/apps/shop).
+      "@shop-host": ["./shopHost.ts"],
+      // library/ has no node_modules of its own: its packages resolve to this package's copies.
+      "react": ["./node_modules/@types/react"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react-dom": ["./node_modules/@types/react-dom"],
+      "react-dom/*": ["./node_modules/@types/react-dom/*"],
+      "@tanstack/react-query": ["./node_modules/@tanstack/react-query"],
+      "@testing-library/*": ["./node_modules/@testing-library/*"],
+      "@noble/*": ["./node_modules/@noble/*"],
+      "viem": ["./node_modules/viem"],
+      "viem/*": ["./node_modules/viem/*"],
+      "zod": ["./node_modules/zod"],
+      "@walletconnect/sign-client": ["./node_modules/@walletconnect/sign-client"],
+      "qrcode-generator": ["./node_modules/qrcode-generator"],
+      "vitest": ["./node_modules/vitest"],
+      // The shared UI library, imported as source (docs/ui-standards.md, "Integration").
+      "@dcl/one-ui": ["../../../../library/ui/index.ts"],
+      "@dcl/one-ui/*": ["../../../../library/ui/*"]
+    },
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "types": ["vite/client", "node"],
+    "moduleDetection": "force",
+    "useDefineForClassFields": true,
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "forceConsistentCasingInFileNames": true,
+    "allowImportingTsExtensions": true,
+    "strict": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "allowUnreachableCode": true
+  },
+  // The Shop's data and payment modules it reuses read ui3's window globals.
+  "include": [".", "../../../ui3/src/overlay/dcl-globals.d.ts"],
+  "exclude": ["node_modules"]
+}

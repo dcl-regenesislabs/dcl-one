@@ -14,6 +14,13 @@
 //!   `/snapshots`; B syncs from A's `/snapshots` + `/pointer-changes` and ends
 //!   with A's active entities, generates the same CIDs from them, and on a
 //!   fresh bootstrap from A skips every snapshot it generated itself.
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    reason = "test fixtures and measurements use small values"
+)]
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1022,6 +1029,9 @@ fn sync_settings(peer: &str) -> SyncSettings {
         max_retries: 3,
         retry_concurrency: 2,
         prune_ttl_days: 7,
+        item_replay_interval: None,
+        item_replay_page_pause: std::time::Duration::from_millis(200),
+        item_replay_concurrency: 8,
         discard_overtaken: false,
     }
 }

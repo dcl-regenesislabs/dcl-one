@@ -1,3 +1,10 @@
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
+
 use super::SnapshotPassVerdict::*;
 use super::*;
 use serde_json::{Value, json};
@@ -577,6 +584,18 @@ async fn test_orchestrator(
     Arc<LiveDeploymentRepository>,
     std::path::PathBuf,
 ) {
+    test_orchestrator_control(pool, config, SyncControl::default()).await
+}
+
+async fn test_orchestrator_control(
+    pool: &sqlx::PgPool,
+    config: SyncOrchestratorConfig,
+    control: SyncControl,
+) -> (
+    Arc<SyncOrchestrator>,
+    Arc<LiveDeploymentRepository>,
+    std::path::PathBuf,
+) {
     use crate::batch_deployer::BatchDeployerConfig;
     use crate::bloom_filter::BloomFilter;
     use crate::failed_deployments_store::LiveFailedDeploymentsStore;
@@ -609,7 +628,7 @@ async fn test_orchestrator(
             processed_store: Arc::new(LiveProcessedSnapshotStore::new(pool.clone())),
             deployment_repo: repo.clone(),
             status,
-            control: SyncControl::default(),
+            control,
         },
     ));
     (orchestrator, repo, temp)
@@ -1090,4 +1109,130 @@ async fn stop_cancels_a_stalled_deployment_after_the_drain_budget() {
         repo.get_server_sync_cursor(&peer.url).await.unwrap(),
         cursor
     );
+}
+
+#[tokio::test]
+async fn every_peer_observes_force_even_when_it_arrives_before_the_backoff_wait() {
+    use crate::operator_control::{SyncAction, edit_sync};
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let replica = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let first = SyncControl::durable(pool.clone());
+    let second = SyncControl::durable(replica.clone());
+    let first_revision = first.read().await.unwrap().revision;
+    let second_revision = second.read().await.unwrap().revision;
+    let mut conn = replica.acquire().await.unwrap();
+    edit_sync(&mut conn, SyncAction::Force).await.unwrap();
+    // A force committed while the peer was working cannot be lost between a
+    // notification and registering its backoff waiter. Neither peer consumes it.
+    first.read().await.unwrap();
+    for (peer, revision) in [(&first, first_revision), (&second, second_revision)] {
+        tokio::time::timeout(Duration::from_secs(2), peer.changed_since(revision))
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn pause_during_bootstrap_stays_pending_without_retry_growth_or_stream_failures() {
+    use crate::operator_control::{SyncAction, edit_sync};
+    use axum::{Json, Router, routing::get};
+    let Some(pool) = crate::db::scratch::isolated_pool(6).await else {
+        return;
+    };
+    let first = Arc::new(AtomicBool::new(true));
+    let app = Router::new()
+        .route("/snapshots", get(|| async { Json(json!([])) }))
+        .route("/pointer-changes", get({
+            let pool = pool.clone();
+            move || {
+                let pool = pool.clone();
+                let first = first.clone();
+                async move {
+                    if first.swap(false, SeqCst) {
+                        edit_sync(&mut pool.acquire().await.unwrap(), SyncAction::Pause).await.unwrap();
+                        let now = chrono::Utc::now().timestamp_millis();
+                        Json(json!({"deltas": [{"entityId": "ignored", "localTimestamp": now,
+                            "entityTimestamp": now, "entityType": "scene", "pointers": [], "authChain": []}],
+                            "pagination": {"moreData": true}}))
+                    } else {
+                        Json(json!({"deltas": [], "pagination": {"moreData": false}}))
+                    }
+                }
+            }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let http = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (_recorder, recorded) = crate::sync::metrics::local_recorder();
+    let config = SyncOrchestratorConfig {
+        phased_sync: false,
+        entity_types: Some(HashSet::new()),
+        ..fast_config()
+    };
+    let initial_retry = config.bootstrap_reconnect_time_ms.approx_f64();
+    let (orchestrator, _, temp) =
+        test_orchestrator_control(&pool, config, SyncControl::durable(pool.clone())).await;
+    let handle = orchestrator
+        .sync_with_servers([url.clone()].into_iter().collect())
+        .await
+        .unwrap();
+    wait_until("bootstrap pause observation", async || {
+        orchestrator.control().is_paused()
+            && orchestrator
+                .control()
+                .observed_revision()
+                .is_some_and(|r| r > 0)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    {
+        let servers = orchestrator.inner.servers.lock().await;
+        let peer = &servers[&url];
+        assert_eq!(peer.phase, ServerPhase::BootstrappingPointerChanges);
+        assert_eq!(peer.retry_delay_ms, initial_retry);
+    }
+    edit_sync(&mut pool.acquire().await.unwrap(), SyncAction::Resume)
+        .await
+        .unwrap();
+    wait_until("resumed bootstrap completion", async || {
+        orchestrator.state() == SyncState::Syncing
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    edit_sync(&mut pool.acquire().await.unwrap(), SyncAction::Pause)
+        .await
+        .unwrap();
+    wait_until("steady-state pause observation", async || {
+        orchestrator.control().is_paused()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let rendered = recorded.render();
+    let origin = crate::sync::metrics::remote_server(&url);
+    assert!(
+        crate::sync::metrics::sample(
+            &rendered,
+            &format!("dcl_deployments_stream_reconnection_count{{remote_server=\"{origin}\"}}")
+        )
+        .unwrap_or(0.0)
+            > 0.0
+    );
+    assert_eq!(
+        crate::sync::metrics::sample(
+            &rendered,
+            &format!("dcl_deployments_stream_failure_count{{remote_server=\"{origin}\"}}")
+        )
+        .unwrap_or(0.0),
+        0.0
+    );
+    orchestrator.stop().await;
+    drop(handle);
+    http.abort();
+    let _ = std::fs::remove_dir_all(temp);
 }

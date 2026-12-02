@@ -26,9 +26,11 @@
 //! imposter as "none yet"). One periodic job sweeps interrupted landings and
 //! evicts down to the byte budget.
 //!
-//! The bake queue sits beside the store and one leased process bakes it, so
-//! every process serving the store (an API replica too) serves the route
-//! alike and its misses all get baked. The operator subcommands
+//! The bake queue sits under the store root and one leased process bakes
+//! it: with a root local to each process, the lease holder bakes its own
+//! misses, and a store root shared between processes lets every replica's
+//! misses reach it ([`bake`]). A local store refills from the upstream when
+//! one is configured. The operator subcommands
 //! `catalyst bvimposters seed <dir>` ([`seed`]) and `catalyst bvimposters
 //! quarantine [list]` ([`quarantine_list::apply`]) work on the same store.
 
@@ -169,13 +171,18 @@ impl Settings {
                 .store_max_bytes
                 .filter(|b| *b > 0)
                 .unwrap_or(DEFAULT_STORE_MAX_BYTES),
-            mem_cache_bytes: raw
-                .mem_cache_bytes
-                .filter(|b| *b > 0)
-                .unwrap_or(DEFAULT_MEM_CACHE_BYTES) as usize,
+            mem_cache_bytes: crate::casts::to_usize(
+                raw.mem_cache_bytes
+                    .filter(|b| *b > 0)
+                    .unwrap_or(DEFAULT_MEM_CACHE_BYTES),
+            ),
             upstream,
             bake,
-            bake_max_failures: raw.bake.max_failures.filter(|n| *n > 0).unwrap_or(3) as u32,
+            bake_max_failures: raw
+                .bake
+                .max_failures
+                .filter(|n| *n > 0)
+                .map_or(3, |n| u32::try_from(n).unwrap_or(u32::MAX)),
             bake_quarantine_secs: raw.bake.quarantine_secs.unwrap_or(86_400),
         })
     }
@@ -426,7 +433,7 @@ async fn spec(state: &Shared, level: &str, file: &str) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     };
     match zips::extract_spec(&zip, &key) {
-        Ok(spec) => (
+        Ok(Some(spec)) => (
             [(
                 header::CONTENT_TYPE,
                 HeaderValue::from_static("application/json"),
@@ -434,8 +441,14 @@ async fn spec(state: &Shared, level: &str, file: &str) -> Response {
             spec,
         )
             .into_response(),
+        Ok(None) => {
+            tracing::warn!(%level, %file, "stored zip missing spec member");
+            StatusCode::NOT_FOUND.into_response()
+        }
+        // Bytes that are no readable zip are a bad entry: evicted.
         Err(e) => {
-            tracing::warn!(%level, %file, error = %e, "stored zip missing spec member");
+            tracing::warn!(%level, %file, error = %format!("{e:#}"), "stored zip unreadable, evicting");
+            state.supply.discard(&key, &key.rel());
             StatusCode::NOT_FOUND.into_response()
         }
     }
@@ -642,8 +655,9 @@ mod tests {
         );
     }
 
-    /// An API replica runs no baker, yet its miss is baked: the marker it
-    /// leaves beside the shared store reaches the process holding the lease.
+    /// With a store root shared between processes, an API replica runs no
+    /// baker, yet its miss is baked: the marker it leaves under the shared
+    /// root reaches the process holding the lease.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_replica_miss_is_baked_by_the_leased_baker() {
@@ -739,6 +753,24 @@ mod tests {
             .unwrap();
         let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["crc"], 3504527830u64);
+
+        // A readable zip without the spec member is kept.
+        let stored = state.store.path(&key.rel()).unwrap();
+        std::fs::write(&stored, zips::test_zip_bytes(1, 1, 3504527830)).unwrap();
+        let fresh = || State::new(state.settings.clone(), crate::http::Outbound::for_tests());
+        assert_eq!(
+            path(&fresh().await.unwrap()).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert!(stored.exists());
+
+        // Bytes that are no readable zip are bad: evicted.
+        std::fs::write(&stored, b"not a zip").unwrap();
+        assert_eq!(
+            path(&fresh().await.unwrap()).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert!(!stored.exists());
     }
 
     #[test]

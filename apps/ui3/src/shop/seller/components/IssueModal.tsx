@@ -40,8 +40,8 @@ export function IssueForm({ item, chainId = settlementChainId(), onClose }: { it
       onSubmit={(e) => {
         e.preventDefault();
         if (!valid) return;
-        void write.run("Confirm in your wallet (no gas needed)…", "Issued.", async () => {
-          const hash = await issueTokens({ provider, contractAddress: item.contractAddress, chainId, entries: rows, itemId: item.blockchainItemId });
+        void write.run("Confirm in your wallet (no gas needed)…", "Issued.", async (_progress, review) => {
+          const hash = await issueTokens({ provider, review, contractAddress: item.contractAddress, chainId, entries: rows, itemId: item.blockchainItemId });
           await qc.invalidateQueries({ queryKey: ["store-catalogue"] });
           return hash;
         });

@@ -475,7 +475,7 @@ async fn refresh_queued_worlds(pool: &PgPool, content_public_url: &str) -> sqlx:
              ORDER BY queued_at, world_name LIMIT $1 FOR UPDATE SKIP LOCKED
          ) RETURNING world_name",
     )
-    .bind(WORLD_UPDATE_BATCH as i64)
+    .bind(crate::casts::len_i64(WORLD_UPDATE_BATCH))
     .fetch_all(&mut *tx)
     .await?;
     if !worlds.is_empty() {
@@ -625,7 +625,7 @@ async fn run_once_with_storage(
             .bind(scope == DeriveScope::Local)
             .fetch_all(pool)
             .await?;
-        let fetched = rows.len() as i64;
+        let fetched = crate::casts::len_i64(rows.len());
         let mut candidates = Vec::with_capacity(rows.len());
         for row in &rows {
             last_id = row.try_get("id")?;
@@ -718,11 +718,13 @@ async fn run_once_with_storage(
         .rows_affected();
     let mut tx = pool.begin().await?;
     lock_world_projection(&mut tx).await?;
-    derived += sqlx::query(UPSERT_LOCAL_WORLDS)
-        .bind(content_public_url)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected() as usize;
+    derived += crate::casts::to_usize(
+        sqlx::query(UPSERT_LOCAL_WORLDS)
+            .bind(content_public_url)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected(),
+    );
     sqlx::query(DISPLACE_MIRRORED_WORLDS)
         .bind(None::<Vec<String>>)
         .execute(&mut *tx)
@@ -1258,23 +1260,20 @@ mod tests {
 
     #[tokio::test]
     async fn scene_metadata_cache_avoids_reads_and_isolates_storage_faults() {
-        let Ok(base) = std::env::var("CATALYST_TEST_DATABASE_URL") else {
+        // Its own database (`catalyst_test_lib_<pid>_scene_cache_*`): a test that
+        // panics or is killed before the drop below leaves it to the next
+        // test process's sweep.
+        let Some(db) = crate::db::scratch::OwnedDatabase::new(
+            "scene_cache",
+            crate::db::scratch::Schema::Full,
+            2,
+        )
+        .await
+        else {
             return;
         };
-        let opts: sqlx::postgres::PgConnectOptions = base.parse().unwrap();
-        let admin = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(1)
-            .connect_with(opts.clone().database("postgres"))
-            .await
-            .unwrap();
+        let pool = db.pool.clone();
         let token = uuid::Uuid::new_v4().simple().to_string();
-        let name = format!("catalyst_z_scene_cache_{token}");
-        crate::db::scratch::create_database_with_schema(&admin, &name).await;
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(2)
-            .connect_with(opts.database(&name))
-            .await
-            .unwrap();
         let root = std::env::temp_dir().join(format!("scene-cache-{token}"));
         let storage = crate::storage::Storage::from_config(&root).await.unwrap();
         let first = scene(&pool, "first", "1,1", &["1,1"], None).await;
@@ -1348,14 +1347,7 @@ mod tests {
             2
         );
         tokio::fs::remove_dir_all(root).await.unwrap();
-        pool.close().await;
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "DROP DATABASE \"{name}\" WITH (FORCE)"
-        )))
-        .execute(&admin)
-        .await
-        .unwrap();
-        admin.close().await;
+        db.drop().await;
     }
 
     /// The local scope derives this node's own scenes (not a synced one, not
@@ -1364,25 +1356,16 @@ mod tests {
     /// the place on the next pass.
     #[tokio::test]
     async fn local_scenes_become_places_beside_the_mirror_and_leave_when_unpublished() {
-        let Ok(base) = std::env::var("CATALYST_TEST_DATABASE_URL") else {
+        // Its own database (`catalyst_test_lib_<pid>_derive_*`): a test that
+        // panics or is killed before the drop below leaves it to the next
+        // test process's sweep.
+        let Some(db) =
+            crate::db::scratch::OwnedDatabase::new("derive", crate::db::scratch::Schema::Full, 2)
+                .await
+        else {
             return;
         };
-        let opts: sqlx::postgres::PgConnectOptions = base.parse().expect("a postgres DSN");
-        let admin = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(1)
-            .connect_with(opts.clone().database("postgres"))
-            .await
-            .unwrap();
-        let name = format!(
-            "catalyst_z_derive_{}",
-            &uuid::Uuid::new_v4().simple().to_string()[..12]
-        );
-        crate::db::scratch::create_database_with_schema(&admin, &name).await;
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(2)
-            .connect_with(opts.database(&name))
-            .await
-            .unwrap();
+        let pool = db.pool.clone();
         let t = uuid::Uuid::new_v4().simple().to_string();
         let (x, y) = (
             i64::from_str_radix(&t[..4], 16).unwrap() % 150,
@@ -1533,13 +1516,7 @@ mod tests {
         assert_eq!(title, "upstream");
 
         let _ = (&synced_id, &local_id);
-        pool.close().await;
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "DROP DATABASE \"{name}\" WITH (FORCE)"
-        )))
-        .execute(&admin)
-        .await
-        .unwrap();
+        db.drop().await;
     }
 
     async fn world(pool: &PgPool, name: &str, mirror: Option<&str>, access: &str) {
@@ -1582,25 +1559,19 @@ mod tests {
     /// local scene prunes the row and the mirror lists the world again.
     #[tokio::test]
     async fn local_worlds_reach_the_catalogue_once_and_leave_when_blocked_or_unpublished() {
-        let Ok(base) = std::env::var("CATALYST_TEST_DATABASE_URL") else {
+        // Its own database (`catalyst_test_lib_<pid>_derive_worlds_*`): a test that
+        // panics or is killed before the drop below leaves it to the next
+        // test process's sweep.
+        let Some(db) = crate::db::scratch::OwnedDatabase::new(
+            "derive_worlds",
+            crate::db::scratch::Schema::Full,
+            2,
+        )
+        .await
+        else {
             return;
         };
-        let opts: sqlx::postgres::PgConnectOptions = base.parse().expect("a postgres DSN");
-        let admin = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(1)
-            .connect_with(opts.clone().database("postgres"))
-            .await
-            .unwrap();
-        let name = format!(
-            "catalyst_z_derive_worlds_{}",
-            &uuid::Uuid::new_v4().simple().to_string()[..12]
-        );
-        crate::db::scratch::create_database_with_schema(&admin, &name).await;
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(2)
-            .connect_with(opts.database(&name))
-            .await
-            .unwrap();
+        let pool = db.pool.clone();
 
         let upstream = |id: &str| json!({ "id": id, "world_name": id, "title": "upstream" });
         for id in ["local.dcl.eth", "mirrored.dcl.eth"] {
@@ -1812,12 +1783,6 @@ mod tests {
             .unwrap();
         assert_eq!(listed("local.dcl.eth").await, mirrored("local.dcl.eth"));
 
-        pool.close().await;
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "DROP DATABASE \"{name}\" WITH (FORCE)"
-        )))
-        .execute(&admin)
-        .await
-        .unwrap();
+        db.drop().await;
     }
 }

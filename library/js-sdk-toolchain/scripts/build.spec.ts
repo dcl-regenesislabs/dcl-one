@@ -51,7 +51,6 @@ flow('build-all', () => {
   commonChecks()
 
   flow('@dcl/js-runtime', () => {
-
     it('compile protos', async () => {
       const rpcProtoPath = path.resolve(__dirname, 'rpc-api-generation', 'src', 'proto')
       removeSync(rpcProtoPath)
@@ -129,6 +128,7 @@ flow('build-all', () => {
           `--dcl_ts_proto_out=${generatedPath}`,
           `--proto_path=${path.resolve('node_modules/@dcl/protocol/proto')}`,
           'decentraland/sdk/development/local_development.proto',
+          'decentraland/kernel/comms/rfc5/ws_comms.proto',
           'decentraland/realm/about.proto',
           'decentraland/common/border_rect.proto',
           'decentraland/common/vectors.proto'
@@ -137,6 +137,7 @@ flow('build-all', () => {
       })
       ensureFileExists('src/generated/decentraland/sdk/development/local_development.gen.ts', SDK_COMMANDS_PATH)
       ensureFileExists('src/generated/decentraland/realm/about.gen.ts', SDK_COMMANDS_PATH)
+      ensureFileExists('src/generated/decentraland/kernel/comms/rfc5/ws_comms.gen.ts', SDK_COMMANDS_PATH)
     })
 
     itExecutes(`${PNPM} --silent run build`, SDK_COMMANDS_PATH)

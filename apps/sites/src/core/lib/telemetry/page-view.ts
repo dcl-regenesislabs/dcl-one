@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useRouteLoaderData } from "react-router";
 
-import { adoptSitesSegmentConfig, page } from "./track";
+import { adoptSitesSegmentConfig, page, type TelemetrySource } from "./track";
 import { trackedUserDropped } from "./tracked-user";
 
 /** A Segment page call's name and properties, as the legacy site's `usePageViewTracking` took them. */
@@ -31,7 +31,7 @@ export function isPageTrackingExempt(path: string): boolean {
  * Marketplace (the Shop reports its own views to its own source), the Builder, the Explorer, the docs
  * (docs.decentraland.org was its own site, and its responses here carry no session) and auth or
  * internal endpoints. Their pages send no Sites page view. A page new to this site outside these
- * (`/communities/new`) follows the legacy Layout's rule instead: `page(pathname)`.
+ * follows the legacy Layout's rule instead: `page(pathname)`.
  */
 const OUTSIDE_LEGACY_SITES = [
   "/shop",
@@ -84,7 +84,12 @@ export function useAnalyticsSid(): string {
  * A sign-out in progress leaves the account out at the moment of sending, whichever session (root's
  * or a fetched one) supplied it.
  */
-function useSendPageView(view: PageView | null | undefined, sid: string, userId: string): void {
+function useSendPageView(
+  view: PageView | null | undefined,
+  sid: string,
+  userId: string,
+  source: TelemetrySource = "sites",
+): void {
   const { pathname } = useLocation();
   // The key only compares views; what is sent is the view itself, so an undefined property survives.
   const key = view?.name ? JSON.stringify([pathname, view.name, view.properties ?? {}]) : null;
@@ -100,8 +105,13 @@ function useSendPageView(view: PageView | null | undefined, sid: string, userId:
     if (!sid || sent.current === key) return;
     sent.current = key;
     const user = trackedUserDropped() ? "" : userId;
-    page(current.name, current.properties ?? {}, { sid, ...(user ? { userId: user } : {}) });
-  }, [key, sid, userId]);
+    page(current.name, current.properties ?? {}, {
+      sid,
+      ...(source !== "sites" ? { source } : {}),
+      // The auth source sends the anonymous id only (track.ts identity).
+      ...(user && source !== "auth" ? { userId: user } : {}),
+    });
+  }, [key, sid, userId, source]);
 }
 
 /**
@@ -111,15 +121,27 @@ function useSendPageView(view: PageView | null | undefined, sid: string, userId:
  * nothing. The session id and the verified wallet come from the root loader; without a session id
  * nothing is sent.
  */
-export function usePageView(view: PageView | null | undefined): void {
+export function usePageView(view: PageView | null | undefined, source: TelemetrySource = "sites"): void {
   const { sid, userId } = useRootSession();
-  useSendPageView(view, sid, userId);
+  useSendPageView(view, sid, userId, source);
 }
 
-/** The root's page view: `page(pathname)`, except under `isPageTrackingExempt` and `isOutsideLegacySites`. */
+/** The sign-in pages, which report to the auth dapp's Segment source, never the Sites one. */
+export function isAuthSurface(path: string): boolean {
+  const pathname = path.toLowerCase();
+  return pathname === "/auth" || pathname.startsWith("/auth/");
+}
+
+/**
+ * The root's page view: `page(pathname)`, except under `isPageTrackingExempt` and `isOutsideLegacySites`. The
+ * sign-in pages send theirs to the auth source instead, as decentraland.org/auth's `analytics.page()` did on each
+ * location: the warehouse's auth pages come from there.
+ */
 export function useRoutePageView(): void {
   const { pathname } = useLocation();
-  usePageView(isPageTrackingExempt(pathname) || isOutsideLegacySites(pathname) ? null : { name: pathname });
+  const auth = isAuthSurface(pathname);
+  const tracked = auth || !(isPageTrackingExempt(pathname) || isOutsideLegacySites(pathname));
+  usePageView(tracked ? { name: pathname } : null, auth ? "auth" : "sites");
 }
 
 export const SESSION_ENDPOINT = "/internal/session";

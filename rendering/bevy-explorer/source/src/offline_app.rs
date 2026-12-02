@@ -74,7 +74,6 @@ pub fn offline_app(config: AppConfig, realm: &str, content_server: String) -> Ap
                 preview: false,
                 starting_realm: Some(map_realm_name(realm)),
                 content_server_override: Some(content_server),
-                assets_root: Default::default(),
                 num_slots: config.max_concurrent_remotes,
             })
             .add_before::<IpfsIoPlugin>(NftReaderPlugin),
@@ -87,6 +86,10 @@ pub fn offline_app(config: AppConfig, realm: &str, content_server: String) -> Ap
         load: config.scene_load_distance,
         unload: config.scene_unload_extra_distance,
         load_imposter: 0.0,
+        // the live keep ring alone, as headless: this app renders avatars and has no use for
+        // the stand-ins' rings
+        ring: config.ring_range(false),
+        stand_ins: false,
     });
     app.insert_resource(config.audio.clone());
     app.insert_resource(config);

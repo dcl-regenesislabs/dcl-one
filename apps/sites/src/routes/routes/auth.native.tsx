@@ -93,7 +93,7 @@ const button: CSSProperties = {
   padding: "10px 22px",
   borderRadius: 8,
   border: "none",
-  background: "var(--brand-cta)",
+  background: "var(--dcl-primary-primary-dark-2)",
   color: "#fff",
   fontSize: 15,
   fontWeight: 600,

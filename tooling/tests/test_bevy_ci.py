@@ -97,6 +97,18 @@ class WorkflowTest(unittest.TestCase):
             source,
         )
 
+    def test_the_play_web_host_starts_the_image_build_but_not_the_suite_or_the_scenes(self):
+        local = load_tool('ci-local')
+        host, sibling, suite = (ci.PLAY_HOST + 'App.tsx', 'apps/bevy-explorer/src/other.ts',
+                                'apps/bevy-explorer/e2e/specs/chat.test.ts')
+        for workflow, event, expected in (('bevy-explorer-e2e.yml', 'pull_request', [sibling, suite]),
+                                          ('bevy-explorer-scenes.yml', 'push', [sibling, suite]),
+                                          ('bevy-explorer-ci.yml', 'push', [host, sibling, suite]),
+                                          ('development.yml', 'push', [host])):
+            with self.subTest(workflow=workflow):
+                paths = local.workflow_paths(workflow, event, source=ci.ROOT)
+                self.assertEqual(local.matching_paths([host, sibling, suite], paths), expected)
+
     def test_preview_patches_match_the_explorer_pins(self):
         preview = tomllib.loads((ci.ROOT / 'rendering/avatar-preview/Cargo.toml').read_text())
         explorer = tomllib.loads((ci.ROOT / 'rendering/bevy-explorer/source/Cargo.toml').read_text())
@@ -127,6 +139,18 @@ class WorkflowTest(unittest.TestCase):
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(any(fnmatch.fnmatchcase(path.lstrip('/'), pattern) for pattern in ci.IMAGES_INPUTS))
+
+    def test_every_path_the_play_contract_reads_is_watched_by_image_selection(self):
+        # The Sites image carries the Explorer build play.nix verifies, the avatar preview among it: a change
+        # to any path that build is checked against has to rebuild the image, or the old build keeps serving.
+        contract = (ci.ROOT / 'infra/packages/play.nix').read_text()
+        listed = contract.split('lib.fileset.maybeMissing (root + p)) [', 1)[1].split(']', 1)[0]
+        paths = re.findall(r'(?<![\w.-])/([\w.-][\w./-]*)', listed)
+        self.assertIn('rendering/avatar-preview', paths)
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertTrue(any(fnmatch.fnmatchcase(candidate, pattern)
+                                    for candidate in (path, path + '/file') for pattern in ci.IMAGES_INPUTS))
 
     def test_workflow_filters_watch_the_in_tree_crates_and_only_this_workflow_watches_the_patch_tool(self):
         def watched(name, path):
@@ -369,7 +393,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_pure_nix_hud_corpus_runs_after_nix_install_and_before_heavy_builds(self):
         workflow = (ci.ROOT / '.github/workflows/apis-sites-images.yml').read_text()
-        install = workflow.index('cachix/install-nix-action@')
+        install = workflow.index('uses: ./.github/actions/install-nix\n')
         corpus = workflow.index('run: python3 tooling/tests/check_hud_manifest_nix.py')
         build = workflow.index('run: nix build')
         self.assertLess(install, corpus)
@@ -444,6 +468,16 @@ class WorkflowTest(unittest.TestCase):
         self.assertFalse((compile_name + ' / packages (amd64, ubuntu-26.04)').startswith('APIs + Sites / build ('))
         # The rollout reads the published package and waits for the guards itself.
         self.assertEqual(needs('rollout-web'), {'source', 'publish-web'})
+        rollout = jobs['rollout-web']
+        self.assertIn("    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n", rollout)
+        self.assertIn('registry.npmjs.org/-/package/@dcl-regenesislabs%2Fbevy-explorer-web/dist-tags', rollout)
+        self.assertIn('if [ "$newest" -gt "$own" ]; then', rollout)
+        self.assertEqual(rollout.count("        if: steps.newest.outputs.rollout == 'true'\n"), 2)
+        self.assertLess(rollout.index('id: newest'), rollout.index('decentraland/actions/cdn-deploy@'))
+        queued = 'group: bevy-explorer-cdn-rollout\n{}queue: max\n'
+        self.assertIn(queued.format(' ' * 6), rollout)
+        manual = (ci.ROOT / '.github/workflows/bevy-explorer-rollout-manual.yml').read_text(encoding='utf-8')
+        self.assertIn(queued.format(' ' * 2), manual)
         stop = jobs['stop-builds']
         self.assertEqual(needs('stop-builds'), {'source', 'fmt', 'toml'})
         self.assertIn("    if: failure() && github.event_name == 'pull_request' && "
@@ -453,6 +487,46 @@ class WorkflowTest(unittest.TestCase):
         # No other job may cancel a run.
         self.assertEqual(workflow.count('actions: write'), 1)
         self.assertEqual(workflow.count('gh run cancel'), 1)
+
+    def test_the_rollout_rolls_out_nothing_older_than_next(self):
+        workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
+        step = workflow.split('      - name: Roll out nothing older than the next dist-tag\n', 1)[1]
+        body = re.split(r'\n {6}(?=\S)', step.split('        run: |\n', 1)[1], maxsplit=1)[0]
+        script = re.sub(r'(?m)^ {10}', '', body)
+        self.assertNotIn('${{', script)
+        own = '0.1.0-102.commit-bbbbbbb'
+
+        def run(next_tag, version=own, reachable=True, body=None):
+            with tempfile.TemporaryDirectory() as directory:
+                stub, output = Path(directory, 'curl'), Path(directory, 'output')
+                stub.write_text('#!/bin/sh\n[ "$REACHABLE" = 1 ] || exit 22\nprintf %s "$TAGS"\n')
+                stub.chmod(0o755)
+                output.write_text('')
+                tags = {'latest': '0.1.0-1.commit-0000000', **({'next': next_tag} if next_tag else {})}
+                env = {**os.environ, 'PATH': directory + os.pathsep + os.environ['PATH'], 'VERSION': version,
+                       'TAGS': json.dumps(tags) if body is None else body, 'REACHABLE': '1' if reachable else '0',
+                       'GITHUB_OUTPUT': str(output)}
+                result = subprocess.run(['bash', '-e', '-c', script], env=env, capture_output=True, text=True,
+                                        timeout=30)
+                return result.returncode, output.read_text(), result.stdout
+
+        self.assertEqual(run('0.1.0-100.commit-aaaaaaa')[:2], (0, 'rollout=true\n'))
+        self.assertEqual(run('0.1.0-99.commit-aaaaaaa')[:2], (0, 'rollout=true\n'))
+        self.assertEqual(run('0.1.0-1000.commit-ccccccc')[:2], (0, 'rollout=false\n'))
+        self.assertEqual(run(own)[:2], (0, 'rollout=true\n'))
+        code, output, log = run('0.1.0-103.commit-ccccccc')
+        self.assertEqual((code, output), (0, 'rollout=false\n'))
+        self.assertIn('::warning::', log)
+        for case in ({'next_tag': '0.2.0'}, {'next_tag': '1.0.0-rc.1'}, {'next_tag': None},
+                     {'next_tag': None, 'body': 'not json'},
+                     {'next_tag': '0.1.0-100.commit-aaaaaaa', 'version': '0.2.0'},
+                     {'next_tag': '0.1.0-100.commit-aaaaaaa', 'reachable': False}):
+            with self.subTest(**case):
+                code, output, log = run(**case)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(output, '')
+                self.assertIn('::error::', log)
+                self.assertIn('bevy-explorer-rollout-manual.yml', log)
 
     def test_the_gate_requires_every_check_build_and_test(self):
         workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
@@ -496,6 +570,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("      - name: Upload the stamped package for publication\n"
                       "        if: needs.build-deploy-web.outputs.publish == 'true'\n", job)
         self.assertIn("\n  publish-web:\n    if: needs.build-deploy-web.outputs.publish == 'true'\n", workflow)
+        self.assertIn("(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' ||\n"
+                      "          !startsWith(github.ref, 'refs/heads/') ||\n"
+                      "          inputs.publish-tag == 'next' || inputs.publish-tag == 'latest')\n", workflow)
         # No label gates the preview or its removal.
         self.assertNotIn('ci:preview', workflow)
         cleanup = workflow.split('\n  preview-cleanup:\n', 1)[1].split('\n    name:', 1)[0]
@@ -539,7 +616,14 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn(f"      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16\n"
                       f"        if: {either}\n", job)
         restore = job.index('Restore the avatar preview target cache')
-        times = job.index("bevy-mtimes.py\" restore ../../avatar-preview/target")
+        # One restore for the engine and the preview targets: a manifest of one cannot rewind an input that the
+        # other target's build compiled with different bytes.
+        times = job.index('bevy-mtimes.py" restore target ../../avatar-preview/target')
+        self.assertEqual(job.count('bevy-mtimes.py" restore'), 1)
+        for cache in ('Restore the pull request wasm target cache', 'Restore wasm target cache'):
+            self.assertLess(job.index(f'      - name: {cache}\n'), times)
+        # Main saves timed manifests under v2, starting from a v1 entry rather than a cold build.
+        self.assertIn('          restore-keys: |\n            avatar-preview-target-v2-\n            avatar-preview-target-v1-\n', job)
         build = job.index('      - name: Build and test the local web app')
         record = job.index("bevy-mtimes.py\" record ../../avatar-preview/target")
         save = job.index('      - name: Save the avatar preview target cache\n'
@@ -564,11 +648,14 @@ class WorkflowTest(unittest.TestCase):
         hashes = [re.search(r'echo "hash=(\$\{\{ hashFiles\(.*?\) \}\})"', step(job, 'Identify the wasm dependencies'),
                             re.S).group(1) for job in (web, main)]
         self.assertEqual(hashes[0], hashes[1])
-        optimised = re.search(r'key: bevy-explorer-web-(\$\{\{ hashFiles\(.*?\) \}\})',
+        optimised = re.search(r'key: bevy-explorer-web-v2-(\$\{\{ hashFiles\(.*?\) \}\})',
                               step(web, 'Restore wasm target cache'), re.S).group(1)
         self.assertEqual(hashes[0], optimised)
         # The new family must not start with the optimised cache's restore prefix.
-        self.assertTrue(step(web, 'Restore wasm target cache').endswith('          restore-keys: bevy-explorer-web-'))
+        # Main saves timed manifests under v2, starting from a v1 entry rather than a cold build.
+        self.assertTrue(step(web, 'Restore wasm target cache').endswith(
+            '          # v1 entries hold manifests without a record time: main restores one once and saves it under v2.\n'
+            '          restore-keys: |\n            bevy-explorer-web-v2-\n            bevy-explorer-web-'))
         self.assertNotIn('bevy-explorer-web-unopt', workflow)
 
         main_key = ('bevy-web-unopt-v1-main-${{ steps.wasm-deps.outputs.hash }}-'
@@ -593,10 +680,12 @@ class WorkflowTest(unittest.TestCase):
                       "          github.event.pull_request.head.repo.full_name == github.repository\n", save)
         self.assertIn('          key: ${{ steps.wasm-own-cache.outputs.cache-primary-key }}', save)
         # Cargo compares file times in both modes.
-        for name, verb in (("Restore the path dependencies' cached file times", 'restore'),
-                           ("Record the path dependencies' file times for the cache", 'record')):
-            self.assertEqual(step(web, name), "        if: steps.engine-cache.outputs.cache-matched-key == ''\n"
-                             f'        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" {verb} target')
+        self.assertTrue(step(web, "Restore the path dependencies' cached file times").startswith(
+            "        if: (steps.engine-cache.outputs.cache-matched-key == '' || steps.preview-cache.outputs.cache-matched-key == '')\n"
+            '        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore target ../../avatar-preview/target'))
+        self.assertEqual(step(web, "Record the path dependencies' file times for the cache"),
+                         "        if: steps.engine-cache.outputs.cache-matched-key == ''\n"
+                         '        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" record target')
         order = [web.index(f'      - name: {name}\n') for name in (
             'Identify the wasm dependencies', 'Restore the pull request wasm target cache',
             "Restore the pull request's own wasm target cache",
@@ -811,6 +900,9 @@ class SelectionTest(unittest.TestCase):
 
     def test_shared_hud_sources_validate_web_only(self):
         for name in SHARED:
+            if name in ci.GATEWAY_HUD_INPUTS:
+                # the route contract also reads it (test_the_web_hud_gateway_resolvers_select_...)
+                continue
             with self.subTest(path=name):
                 before = self.git('rev-parse', 'HEAD')
                 self.write(name, 'changed')
@@ -857,6 +949,33 @@ class SelectionTest(unittest.TestCase):
                 selected = ci.select(before, self.commit())
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
                                   if selected[lane]}, set())
+
+    def test_the_play_web_host_selects_images_but_no_lane_or_scene(self):
+        # Sites compiles the /play web host into its image; no Explorer lane, its web artifact or the scenes read it.
+        for name, packaging in (('App.tsx', False), ('shell/shop/purchase.ts', False), ('test/host.test.ts', False),
+                                ('package.json', True), ('pnpm-lock.yaml', True)):
+            with self.subTest(path=name):
+                before = self.git('rev-parse', 'HEAD')
+                self.write(ci.PLAY_HOST + name, 'changed')
+                head = self.commit()
+                selected = ci.select(before, head)
+                self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes', 'relay-wake')
+                                  if selected[lane]}, set())
+                self.assertFalse(ci.scenes_plan('pull_request', before, head)['scenes'])
+                self.assertTrue(ci.consumer_changed(before, head, 'images'))
+                self.assertEqual(ci.consumer_plan('pull_request', before, head, '')['images'], packaging)
+
+    def test_paths_beside_the_play_web_host_still_select_every_job(self):
+        # Only the host folder narrows: a sibling, a name that shares its prefix and an unknown app file stay
+        # conservative, and a host change cannot hide one of them.
+        for name in ('apps/bevy-explorer/src/other.ts', 'apps/bevy-explorer/src/playground/App.tsx',
+                     'apps/bevy-explorer/src/play.ts', 'apps/bevy-explorer/new-tool.py'):
+            with self.subTest(path=name):
+                before = self.git('rev-parse', 'HEAD')
+                self.write(ci.PLAY_HOST + 'App.tsx', 'host ' + name)
+                self.write(name, 'changed')
+                selected = ci.select(before, self.commit())
+                self.assertTrue(all(selected[lane] for lane in (*ci.LANES, 'native-matrix', 'scenes')))
 
     def test_web_change_cannot_hide_a_native_or_shared_input_change(self):
         self.write('rendering/bevy-explorer/source/react-web/src/App.tsx', 'web edit')
@@ -1020,7 +1139,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_gateway_contract_inputs_select_only_the_linux_test_lane_on_prs(self):
         for name in ('infra/gateway/gateway.py', 'infra/gateway/routes.nix',
-                     'apps/ui3/src/play/lib/baseDomain.ts',
+                     ci.PLAY_HOST + 'lib/baseDomain.ts',
                      'library/explorer-core/engine/generated/serviceTable.ts'):
             with self.subTest(path=name):
                 before = self.git('rev-parse', 'HEAD')
@@ -1028,6 +1147,17 @@ class SelectionTest(unittest.TestCase):
                 selected = ci.plan('pull_request', before, self.commit(), '')
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
                                   if selected[lane]}, {'test'})
+
+    def test_the_web_hud_gateway_resolvers_select_the_route_contract_and_the_web_lane(self):
+        for name in ('rendering/bevy-explorer/source/react-web/src/lib/baseDomain.ts',
+                     'rendering/bevy-explorer/source/react-web/src/lib/bootMode.ts',
+                     'library/explorer-core/lib/gateway.ts'):
+            with self.subTest(path=name):
+                before = self.git('rev-parse', 'HEAD')
+                self.write(name, 'changed')
+                selected = ci.plan('pull_request', before, self.commit(), '')
+                self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes') if selected[lane]},
+                                 {'test', 'web'})
 
     def test_upstream_watch_and_manual_packaging_are_not_ci_build_inputs(self):
         for name in ('upstream', 'desktop', 'rollout-manual'):
@@ -1051,6 +1181,14 @@ class SelectionTest(unittest.TestCase):
             self.assertTrue(selected['headless'])
             self.assertFalse(selected['web'])
             self.assertFalse(selected['test'])
+
+    def test_avatar_preview_page_change_rebuilds_images(self):
+        # The page Sites serves at /avatar-preview/ comes from this tree: changing only it must still
+        # build the images, or dcl.dev keeps the previous page.
+        self.write('rendering/avatar-preview/web/index.html', 'changed')
+        head = self.commit()
+        self.assertTrue(ci.consumer_changed(self.base, head, 'images'))
+        self.assertTrue(ci.select(self.base, head)['web'])
 
     def test_image_only_change_selects_consumer_without_engine(self):
         self.write('apps/sites/server.ts', 'changed')
@@ -1291,6 +1429,35 @@ class SelectionTest(unittest.TestCase):
                 baselines = {**dict.fromkeys(ci.LANES, self.base), 'web': web}
                 with patch.object(ci, 'main_baselines', return_value=baselines):
                     self.assertEqual(ci.plan('push', self.base, head, 'example/project')['relay-wake'], expected)
+
+    def test_the_movement_scene_checks_follow_the_scene_and_the_workflow(self):
+        cases = {
+            'rendering/bevy-explorer/source/movement-scene/src/vertical.ts': True,
+            'rendering/bevy-explorer/source/movement-scene/test/run.mjs': True,
+            'rendering/bevy-explorer/source/movement-scene/package.json': True,
+            'rendering/bevy-explorer/source/movement-scene/pnpm-lock.yaml': True,
+            ci.WORKFLOW: True,
+            'rendering/bevy-explorer/source/movement-scene/README.md': False,
+            'rendering/bevy-explorer/source/crates/avatar/src/animate.rs': False,
+            'rendering/bevy-explorer/source/react-web/bridge-scene/src/index.ts': False,
+        }
+        for path, expected in cases.items():
+            with self.subTest(path=path):
+                before = self.git('rev-parse', 'HEAD')
+                self.write(path, 'changed')
+                self.assertEqual(ci.select(before, self.commit())['movement-scene'], expected)
+        self.assertTrue(ci.full_selection('Manual full run')['movement-scene'])
+
+    def test_on_main_the_movement_scene_checks_follow_the_web_baseline(self):
+        self.write('rendering/bevy-explorer/source/movement-scene/src/index.ts', 'scene change')
+        changed = self.commit()
+        self.write('apps/bevy-explorer/nginx.conf', 'web change')
+        head = self.commit()
+        for web, expected in ((self.base, True), (changed, False)):
+            with self.subTest(web=web):
+                baselines = {**dict.fromkeys(ci.LANES, self.base), 'web': web}
+                with patch.object(ci, 'main_baselines', return_value=baselines):
+                    self.assertEqual(ci.plan('push', self.base, head, 'example/project')['movement-scene'], expected)
 
     def test_unknown_inputs_and_shared_protoc_changes_run_all_platforms_and_scenes(self):
         for path in ('apps/bevy-explorer/future-build-input', 'apps/bevy-explorer/install-protoc.py',

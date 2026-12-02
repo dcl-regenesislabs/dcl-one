@@ -9,7 +9,10 @@
 //!   upstream managers, and the endpoint serves the configured chain. Any
 //!   failed or unreadable check refuses issuance (fail closed); the verdict
 //!   is memoised for [`GATE_TTL`], so a flipped flag stops issuance within a
-//!   minute.
+//!   minute. A publication credit ([`IssuanceGate::check_publication`])
+//!   also needs the manager to allow the collection manager's
+//!   `createCollection` as a custom external call and the external-call
+//!   signer to hold `EXTERNAL_CALL_SIGNER_ROLE`.
 //! - **Settlement** ([`settle`]): the CreditUsed logs the index wrote
 //!   (`credits.usages`) become ledger effects exactly once per log
 //!   (`credits.usage_settlements`, PK = the log's key, written in the
@@ -26,13 +29,18 @@
 //!   settlement's transaction, the last once that rolled back.
 //! - **Revocation** ([`Revoker`], the `credits-settlement` job): the outbox
 //!   `credits.revocations` is drained with `revokeCredits(bytes32[])` from
-//!   the `CREDITS_REVOKER_KEY_FILE` signer when one is configured. The row is
-//!   claimed, the broadcast runs outside the claim, and `revokeCredits` is
-//!   idempotent on chain, so a kill between broadcast and the `sent` write
-//!   costs a harmless re-send, never a missed revocation.
+//!   the `CREDITS_REVOKER_KEY_FILE` signer when one is configured. Each
+//!   transaction is signed and recorded (`pending` to `sent`, with its hash
+//!   and bytes, fenced on `pending`) before it is sent, so of two passes over
+//!   the same row only the one that records sends. A `sent` row without a
+//!   receipt re-sends its recorded bytes; one that can never mine (two dead
+//!   looks ten minutes apart) returns to `pending` and is signed again.
+//!   Every later write is fenced on the status and hash the pass read, so a
+//!   stale pass cannot move a row backwards or overwrite its outcome.
 
 use std::str::FromStr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
@@ -47,7 +55,8 @@ use super::metrics;
 use super::reconcile::CreditUsageDiff;
 use super::store::{Credits, now};
 use crate::evm::chain::ChainComponent;
-use crate::evm::signer::{DirectSigner, ReceiptOutcome};
+use crate::evm::errors::ApiError as SendError;
+use crate::evm::signer::{DirectSigner, Rebroadcast, ReceiptOutcome, SignedTx};
 use crate::jobs::{JobContext, Jobs, PeriodicCfg};
 use crate::policy_entry::EXECUTOR_EXECUTE_SELECTOR;
 use crate::shared::cache::TtlMap;
@@ -62,6 +71,14 @@ pub const JOB_NAME: &str = "credits-settlement";
 const REVOCATIONS_PER_PASS: i64 = 20;
 const REVOCATION_MAX_ATTEMPTS: i32 = 10;
 const REVOCATION_GAS_CAP: u64 = 300_000;
+/// How far apart two dead looks at a recorded revocation must be before the
+/// row goes back to `pending`: one lookup can be wrong (a lagging
+/// load-balanced backend), two looks ten minutes apart agreeing are taken as final.
+const REVOCATION_DEAD_CONFIRM_SECS: u32 = 600;
+/// The oldest recorded send a dead look may release. Nodes may prune the
+/// lookup index of old transactions, so for an older send a missing receipt
+/// is not evidence: it is logged and left for manual reconciliation.
+const REVOCATION_DEAD_RELEASE_MAX_AGE_DAYS: i32 = 7;
 /// Logs one settlement statement lists (keyset over the log key).
 const SETTLE_BATCH: i64 = 200;
 
@@ -73,6 +90,17 @@ pub const SHARED_MANAGERS: [&str; 4] = [
     "0x8052a560e6e6ac86eeb7e711a4497f639b322fb3",
     "0x037566bc90f85e76587e1b07f9184585f09c1420",
 ];
+
+/// Why `CREDITS_MANAGER_CONTRACT` issues nothing when it names a manager
+/// this node does not own; `None` when it names one it does.
+pub fn shared_manager(manager: Address) -> Option<String> {
+    let lower = format!("{manager:#x}");
+    SHARED_MANAGERS.contains(&lower.as_str()).then(|| {
+        format!(
+            "CREDITS_MANAGER_CONTRACT {lower} is a shared upstream manager (docs/shop/CONTRACTS.md)"
+        )
+    })
+}
 
 /// The pass-through NAME executors (CORAL/Squid and Across), whose
 /// `execute` selector is [`EXECUTOR_EXECUTE_SELECTOR`]: a manager that
@@ -100,6 +128,10 @@ pub fn credits_signer_role() -> B256 {
     keccak256(b"CREDITS_SIGNER_ROLE")
 }
 
+pub fn external_call_signer_role() -> B256 {
+    keccak256(b"EXTERNAL_CALL_SIGNER_ROLE")
+}
+
 /// `revokeCredits([hash])` calldata.
 pub fn revoke_calldata(credit_hash: B256) -> Bytes {
     Bytes::from(
@@ -115,6 +147,15 @@ pub fn revoke_calldata(credit_hash: B256) -> Bytes {
 pub trait IssuanceGate: Send + Sync {
     /// `Err(reason)` refuses; the reason names the check, never a URL.
     async fn check(&self, manager: Address, signer: Address) -> Result<(), String>;
+
+    /// Whether `manager` executes `createCollection` on `collection_manager`
+    /// as a custom external call co-signed by `signer`.
+    async fn check_publication(
+        &self,
+        manager: Address,
+        signer: Address,
+        collection_manager: Address,
+    ) -> Result<(), String>;
 }
 
 /// The gate over a JSON-RPC endpoint of the credits chain.
@@ -122,6 +163,7 @@ pub struct ChainGate {
     chain: Arc<ChainComponent>,
     chain_id: u64,
     memo: TtlMap<(Address, Address), Result<(), String>>,
+    publication_memo: TtlMap<(Address, Address, Address), Result<(), String>>,
 }
 
 impl ChainGate {
@@ -130,7 +172,47 @@ impl ChainGate {
             chain,
             chain_id,
             memo: TtlMap::new(GATE_TTL),
+            publication_memo: TtlMap::new(GATE_TTL),
         }
+    }
+
+    async fn evaluate_publication(
+        &self,
+        manager: Address,
+        signer: Address,
+        collection_manager: Address,
+    ) -> Result<(), String> {
+        let allowed = ICreditsManager::allowedCustomExternalCallsCall {
+            target: collection_manager,
+            selector: super::publication::createCollectionCall::SELECTOR.into(),
+        }
+        .abi_encode();
+        if !self
+            .read_bool(
+                manager,
+                allowed,
+                "allowedCustomExternalCalls(CollectionManager, createCollection)",
+            )
+            .await?
+        {
+            return Err(format!(
+                "the manager does not allow createCollection on {collection_manager:#x} as a custom external call"
+            ));
+        }
+        let role = ICreditsManager::hasRoleCall {
+            role: external_call_signer_role(),
+            account: signer,
+        }
+        .abi_encode();
+        if !self
+            .read_bool(manager, role, "hasRole(EXTERNAL_CALL_SIGNER_ROLE, signer)")
+            .await?
+        {
+            return Err(format!(
+                "the configured external-call signer {signer:#x} does not hold EXTERNAL_CALL_SIGNER_ROLE on the manager"
+            ));
+        }
+        Ok(())
     }
 
     async fn read_bool(&self, manager: Address, data: Vec<u8>, what: &str) -> Result<bool, String> {
@@ -144,11 +226,8 @@ impl ChainGate {
     }
 
     async fn evaluate(&self, manager: Address, signer: Address) -> Result<(), String> {
-        let lower = format!("{manager:#x}");
-        if SHARED_MANAGERS.contains(&lower.as_str()) {
-            return Err(format!(
-                "CREDITS_MANAGER_CONTRACT {lower} is a shared upstream manager (docs/shop/CONTRACTS.md)"
-            ));
+        if let Some(refusal) = shared_manager(manager) {
+            return Err(refusal);
         }
         let chain =
             self.chain.get_chain_id().await.map_err(|e| {
@@ -253,6 +332,24 @@ impl IssuanceGate for ChainGate {
             .await;
         verdict.unwrap_or_else(|_| Err("gate unavailable".to_string()))
     }
+
+    async fn check_publication(
+        &self,
+        manager: Address,
+        signer: Address,
+        collection_manager: Address,
+    ) -> Result<(), String> {
+        let verdict: Result<Result<(), String>, ()> = self
+            .publication_memo
+            .get_or_fetch((manager, signer, collection_manager), || async {
+                Ok::<_, ()>(
+                    self.evaluate_publication(manager, signer, collection_manager)
+                        .await,
+                )
+            })
+            .await;
+        verdict.unwrap_or_else(|_| Err("gate unavailable".to_string()))
+    }
 }
 
 /// No endpoint to read the manager from: issuance stays refused.
@@ -263,6 +360,15 @@ impl IssuanceGate for ClosedGate {
     async fn check(&self, _manager: Address, _signer: Address) -> Result<(), String> {
         Err("no RPC endpoint reads the CreditsManager (RPC_ENDPOINT_POLYGON with CREDITS_USAGE_INDEX_ENABLED)".to_string())
     }
+
+    async fn check_publication(
+        &self,
+        manager: Address,
+        signer: Address,
+        _collection_manager: Address,
+    ) -> Result<(), String> {
+        self.check(manager, signer).await
+    }
 }
 
 /// The tests' gate: a fixed verdict.
@@ -271,6 +377,15 @@ pub struct FixedGate(pub Result<(), String>);
 #[async_trait]
 impl IssuanceGate for FixedGate {
     async fn check(&self, _manager: Address, _signer: Address) -> Result<(), String> {
+        self.0.clone()
+    }
+
+    async fn check_publication(
+        &self,
+        _manager: Address,
+        _signer: Address,
+        _collection_manager: Address,
+    ) -> Result<(), String> {
         self.0.clone()
     }
 }
@@ -743,9 +858,11 @@ fn leak(s: String) -> &'static str {
         "primary_mint" => "primary_mint",
         "primary_name_registration" => "primary_name_registration",
         "secondary" => "secondary",
+        "publication_fee" => "publication_fee",
         "wearable" => "wearable",
         "emote" => "emote",
         "name" => "name",
+        "collection" => "collection",
         _ => "other",
     }
 }
@@ -780,7 +897,48 @@ pub struct RevocationOutcome {
     pub confirmed: usize,
     pub failed: usize,
     pub errors: usize,
+    /// Recorded sends that can never mine, returned to `pending` to be signed again.
+    pub released: usize,
 }
+
+/// One unfinished `credits.revocations` row as a pass read it.
+#[derive(Debug, Clone)]
+pub(super) struct RevocationRow {
+    pub credit_hash: String,
+    pub contract: String,
+    pub status: String,
+    pub tx_hash: Option<String>,
+    pub signed_tx: Option<String>,
+}
+
+impl RevocationRow {
+    fn from_row(r: &sqlx::postgres::PgRow) -> Self {
+        Self {
+            credit_hash: r.get("credit_hash"),
+            contract: r.get("contract"),
+            status: r.get("status"),
+            tx_hash: r.get("tx_hash"),
+            signed_tx: r.get("signed_tx"),
+        }
+    }
+}
+
+/// What one row's step did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RevocationStep {
+    Sent,
+    Confirmed,
+    Failed,
+    Error,
+    Released,
+    /// Nothing to do yet, or another pass moved the row first.
+    Nothing,
+}
+
+/// How far the record step of a broadcast got.
+const RECORD_NOT_REACHED: u8 = 0;
+const RECORD_LOST: u8 = 1;
+const RECORD_STORED: u8 = 2;
 
 /// The `revokeCredits` sender: the revoker key over the credits chain.
 pub struct Revoker {
@@ -806,7 +964,8 @@ impl Revoker {
             Duration::from_secs(1),
             Duration::from_secs(60),
         )
-        .map_err(|_| "invalid CREDITS_REVOKER_KEY: not a 32-byte secp256k1 key".to_string())?;
+        .map_err(|_| "invalid CREDITS_REVOKER_KEY: not a 32-byte secp256k1 key".to_string())?
+        .with_nonce_lock(credits.pool.clone());
         Ok(Self {
             credits,
             signer: Arc::new(signer),
@@ -823,89 +982,317 @@ impl Revoker {
             if ctx.is_some_and(|c| c.is_cancelled()) {
                 break;
             }
-            let credit_hash: String = r.get("credit_hash");
-            let contract: String = r.get("contract");
-            let status: String = r.get("status");
-            let tx_hash: Option<String> = r.get("tx_hash");
-            match status.as_str() {
-                "pending" => match self.broadcast(&credit_hash, &contract).await {
-                    Ok(hash) => {
-                        self.mark(&credit_hash, "sent", Some(&hash), None).await?;
-                        outcome.sent += 1;
-                    }
-                    Err(e) => {
-                        self.mark(&credit_hash, "pending", None, Some(&e)).await?;
-                        outcome.errors += 1;
-                    }
-                },
-                _ => {
-                    let Some(hash) = tx_hash else { continue };
-                    match self.signer.fetch_receipt_once(&hash).await {
-                        Ok((ReceiptOutcome::Confirmed, _)) => {
-                            self.mark(&credit_hash, "confirmed", Some(&hash), None)
-                                .await?;
-                            outcome.confirmed += 1;
-                        }
-                        Ok((ReceiptOutcome::Reverted, _)) => {
-                            self.mark(
-                                &credit_hash,
-                                "failed",
-                                Some(&hash),
-                                Some("revokeCredits reverted"),
-                            )
-                            .await?;
-                            outcome.failed += 1;
-                        }
-                        Ok((ReceiptOutcome::Pending, _)) => {}
-                        Err(e) => {
-                            self.mark(&credit_hash, "sent", Some(&hash), Some(&e.to_string()))
-                                .await?;
-                            outcome.errors += 1;
-                        }
-                    }
-                }
+            match self.step(&RevocationRow::from_row(&r)).await? {
+                RevocationStep::Sent => outcome.sent += 1,
+                RevocationStep::Confirmed => outcome.confirmed += 1,
+                RevocationStep::Failed => outcome.failed += 1,
+                RevocationStep::Error => outcome.errors += 1,
+                RevocationStep::Released => outcome.released += 1,
+                RevocationStep::Nothing => {}
             }
         }
         if let Some(ctx) = ctx {
             ctx.progress(format!(
-                "revocations: {} sent, {} confirmed, {} failed, {} errors",
-                outcome.sent, outcome.confirmed, outcome.failed, outcome.errors
+                "revocations: {} sent, {} confirmed, {} failed, {} errors, {} released",
+                outcome.sent, outcome.confirmed, outcome.failed, outcome.errors, outcome.released
             ));
         }
         Ok(outcome)
     }
 
-    async fn broadcast(&self, credit_hash: &str, contract: &str) -> Result<String, String> {
-        let hash =
-            B256::from_str(credit_hash).map_err(|_| "credit hash is not bytes32".to_string())?;
-        let to =
-            Address::from_str(contract).map_err(|_| "manager is not an address".to_string())?;
-        self.signer
-            .send_direct_call(to, revoke_calldata(hash))
-            .await
-            .map_err(|e| e.to_string())
+    /// Drives one row from the state a pass read. Every write is fenced on
+    /// that state (the status and, past `pending`, the recorded hash), so a
+    /// pass working from a stale read changes nothing another pass moved.
+    pub(super) async fn step(&self, row: &RevocationRow) -> Result<RevocationStep, ApiError> {
+        if row.status == "pending" {
+            return self.broadcast(row).await;
+        }
+        let Some(hash) = row.tx_hash.as_deref() else {
+            return Ok(RevocationStep::Nothing);
+        };
+        let settled = |moved: bool, step: RevocationStep| {
+            if moved { step } else { RevocationStep::Nothing }
+        };
+        match self.signer.fetch_receipt_once(hash).await {
+            Ok((ReceiptOutcome::Confirmed, _)) => Ok(settled(
+                self.settle(&row.credit_hash, hash, "confirmed", None)
+                    .await?,
+                RevocationStep::Confirmed,
+            )),
+            Ok((ReceiptOutcome::Reverted, _)) => Ok(settled(
+                self.settle(
+                    &row.credit_hash,
+                    hash,
+                    "failed",
+                    Some("revokeCredits reverted"),
+                )
+                .await?,
+                RevocationStep::Failed,
+            )),
+            Ok((ReceiptOutcome::Pending, _)) => match row.signed_tx.as_deref() {
+                Some(raw) => self.resend(&row.credit_hash, hash, raw).await,
+                // A send recorded without its bytes is left to its receipt.
+                None => Ok(RevocationStep::Nothing),
+            },
+            Err(e) => {
+                self.note_sent_error(&row.credit_hash, hash, &e.to_string(), true)
+                    .await?;
+                Ok(RevocationStep::Error)
+            }
+        }
     }
 
-    async fn mark(
+    /// Signs `revokeCredits` and records it before it is sent: the record
+    /// moves the row from `pending` to `sent` with the hash and the signed
+    /// bytes, fenced on `pending`, so of two passes over the same row one
+    /// records and sends and the other sends nothing.
+    async fn broadcast(&self, row: &RevocationRow) -> Result<RevocationStep, ApiError> {
+        let call = B256::from_str(&row.credit_hash)
+            .map_err(|_| "credit hash is not bytes32".to_string())
+            .and_then(|hash| {
+                Address::from_str(&row.contract)
+                    .map(|to| (to, revoke_calldata(hash)))
+                    .map_err(|_| "manager is not an address".to_string())
+            });
+        let (to, data) = match call {
+            Ok(call) => call,
+            Err(e) => {
+                self.note_pending_error(&row.credit_hash, &e).await?;
+                return Ok(RevocationStep::Error);
+            }
+        };
+        let stage = AtomicU8::new(RECORD_NOT_REACHED);
+        let recorded = std::sync::OnceLock::<String>::new();
+        let pool = &self.credits.pool;
+        let credit_hash = row.credit_hash.as_str();
+        let sent = self
+            .signer
+            .send_direct_call_recorded(to, data, |signed| {
+                let (stage, recorded) = (&stage, &recorded);
+                async move {
+                    let stored = record_revocation_send(pool, credit_hash, &signed).await?;
+                    if stored {
+                        let _ = recorded.set(signed.hash.clone());
+                    }
+                    stage.store(
+                        if stored { RECORD_STORED } else { RECORD_LOST },
+                        Ordering::SeqCst,
+                    );
+                    if stored {
+                        Ok(())
+                    } else {
+                        Err(SendError::Conflict(format!(
+                            "revocation {credit_hash} is no longer pending; nothing was sent"
+                        )))
+                    }
+                }
+            })
+            .await;
+        match (sent, stage.load(Ordering::SeqCst)) {
+            (Ok(_), _) => Ok(RevocationStep::Sent),
+            // Another pass recorded first: its transaction is the row's.
+            (Err(_), RECORD_LOST) => Ok(RevocationStep::Nothing),
+            // Recorded, the send failed: the next pass re-sends the bytes,
+            // so the failure is noted without spending an attempt.
+            (Err(e), RECORD_STORED) => {
+                tracing::warn!(credit_hash = %row.credit_hash, error = %e, "recorded revokeCredits was not sent; the next pass re-sends it");
+                if let Some(hash) = recorded.get() {
+                    self.note_sent_error(&row.credit_hash, hash, &e.to_string(), false)
+                        .await?;
+                }
+                Ok(RevocationStep::Error)
+            }
+            (Err(e), _) => {
+                self.note_pending_error(&row.credit_hash, &e.to_string())
+                    .await?;
+                Ok(RevocationStep::Error)
+            }
+        }
+    }
+
+    /// Re-sends the recorded bytes of a `sent` row with no receipt. A send
+    /// that can never mine (a finalized transaction holds its nonce),
+    /// confirmed by two looks [`REVOCATION_DEAD_CONFIRM_SECS`] apart, goes
+    /// back to `pending` so the next pass signs it again. Waiting for
+    /// finality or a refused send spends no attempt: the row stays in the
+    /// sweep until it settles. Recorded bytes that cannot be re-sent (not
+    /// hex, or hashing to another hash than the row's) spend one, so such a
+    /// row leaves the sweep at the attempt limit.
+    async fn resend(
         &self,
         credit_hash: &str,
-        status: &str,
-        tx_hash: Option<&str>,
-        error: Option<&str>,
-    ) -> Result<(), ApiError> {
-        sqlx::query(
-            "UPDATE credits.revocations SET status = $2, tx_hash = COALESCE($3, tx_hash), last_error = $4, \
-                 attempts = attempts + CASE WHEN $4 IS NULL THEN 0 ELSE 1 END, updated_at = timezone('UTC', now()) \
-             WHERE credit_hash = $1",
+        tx_hash: &str,
+        raw: &str,
+    ) -> Result<RevocationStep, ApiError> {
+        match self.signer.rebroadcast(tx_hash, raw).await {
+            Ok(Rebroadcast::Dead) => self.dead_look(credit_hash, tx_hash).await,
+            Ok(_) => {
+                sqlx::query(
+                    "UPDATE credits.revocations SET dead_seen_at = NULL \
+                     WHERE credit_hash = $1 AND status = 'sent' AND tx_hash = $2 AND dead_seen_at IS NOT NULL",
+                )
+                .bind(credit_hash)
+                .bind(tx_hash)
+                .execute(&self.credits.pool)
+                .await?;
+                Ok(RevocationStep::Nothing)
+            }
+            Err(e) => {
+                let permanent = matches!(e, SendError::Internal(_));
+                self.note_sent_error(credit_hash, tx_hash, &e.to_string(), permanent)
+                    .await?;
+                Ok(RevocationStep::Error)
+            }
+        }
+    }
+
+    /// Notes a dead look at the recorded send and releases the row once an
+    /// earlier look at least [`REVOCATION_DEAD_CONFIRM_SECS`] ago agrees.
+    async fn dead_look(
+        &self,
+        credit_hash: &str,
+        tx_hash: &str,
+    ) -> Result<RevocationStep, ApiError> {
+        let looked: Option<(bool, bool)> = sqlx::query_as(
+            "UPDATE credits.revocations SET dead_seen_at = COALESCE(dead_seen_at, timezone('UTC', now())) \
+             WHERE credit_hash = $1 AND status = 'sent' AND tx_hash = $2 \
+             RETURNING dead_seen_at <= timezone('UTC', now()) - make_interval(secs => $3) AS confirmed, \
+                       COALESCE(sent_at >= timezone('UTC', now()) - make_interval(days => $4), false) AS recent",
         )
         .bind(credit_hash)
-        .bind(status)
         .bind(tx_hash)
+        .bind(f64::from(REVOCATION_DEAD_CONFIRM_SECS))
+        .bind(REVOCATION_DEAD_RELEASE_MAX_AGE_DAYS)
+        .fetch_optional(&self.credits.pool)
+        .await?;
+        match looked {
+            None | Some((false, true)) => Ok(RevocationStep::Nothing),
+            Some((_, false)) => {
+                tracing::error!(credit_hash = %credit_hash, tx_hash = %tx_hash, "recorded revokeCredits looks dead but was sent too long ago to trust a missing receipt; reconcile manually");
+                self.note_sent_error(
+                    credit_hash,
+                    tx_hash,
+                    "recorded transaction looks dead but is too old to release; reconcile manually",
+                    true,
+                )
+                .await?;
+                Ok(RevocationStep::Error)
+            }
+            Some((true, true)) => {
+                if !release_dead_revocation(&self.credits.pool, credit_hash, tx_hash).await? {
+                    return Ok(RevocationStep::Nothing);
+                }
+                tracing::error!(credit_hash = %credit_hash, tx_hash = %tx_hash, "recorded revokeCredits can never mine; signing it again");
+                Ok(RevocationStep::Released)
+            }
+        }
+    }
+
+    /// Moves a `sent` row to its outcome; `false` when the row no longer
+    /// holds `tx_hash` as `sent` (another pass settled or released it).
+    async fn settle(
+        &self,
+        credit_hash: &str,
+        tx_hash: &str,
+        status: &str,
+        error: Option<&str>,
+    ) -> Result<bool, ApiError> {
+        let res = sqlx::query(
+            "UPDATE credits.revocations SET status = $3, last_error = $4, dead_seen_at = NULL, \
+                 attempts = attempts + CASE WHEN $4 IS NULL THEN 0 ELSE 1 END, updated_at = timezone('UTC', now()) \
+             WHERE credit_hash = $1 AND status = 'sent' AND tx_hash = $2",
+        )
+        .bind(credit_hash)
+        .bind(tx_hash)
+        .bind(status)
+        .bind(error)
+        .execute(&self.credits.pool)
+        .await?;
+        Ok(res.rows_affected() == 1)
+    }
+
+    /// Notes a failure before anything was recorded, on a row still `pending`.
+    async fn note_pending_error(&self, credit_hash: &str, error: &str) -> Result<(), ApiError> {
+        sqlx::query(
+            "UPDATE credits.revocations SET last_error = $2, attempts = attempts + 1, \
+                 updated_at = timezone('UTC', now()) \
+             WHERE credit_hash = $1 AND status = 'pending'",
+        )
+        .bind(credit_hash)
         .bind(error)
         .execute(&self.credits.pool)
         .await?;
         Ok(())
     }
+
+    /// Notes a failure on a row still `sent` with `tx_hash`; `count` spends
+    /// one of its attempts.
+    async fn note_sent_error(
+        &self,
+        credit_hash: &str,
+        tx_hash: &str,
+        error: &str,
+        count: bool,
+    ) -> Result<(), ApiError> {
+        sqlx::query(
+            "UPDATE credits.revocations SET last_error = $3, \
+                 attempts = attempts + CASE WHEN $4 THEN 1 ELSE 0 END, updated_at = timezone('UTC', now()) \
+             WHERE credit_hash = $1 AND status = 'sent' AND tx_hash = $2",
+        )
+        .bind(credit_hash)
+        .bind(tx_hash)
+        .bind(error)
+        .bind(count)
+        .execute(&self.credits.pool)
+        .await?;
+        Ok(())
+    }
+}
+
+/// The record step of a revocation's broadcast: `pending` to `sent` with the
+/// signed transaction, before it is sent. `false` when the row is no longer
+/// `pending`, and then nothing may be sent.
+pub(super) async fn record_revocation_send(
+    pool: &sqlx::PgPool,
+    credit_hash: &str,
+    signed: &SignedTx,
+) -> sqlx::Result<bool> {
+    let res = sqlx::query(
+        "UPDATE credits.revocations SET status = 'sent', tx_hash = $2, signed_tx = $3, \
+             sent_at = timezone('UTC', now()), dead_seen_at = NULL, last_error = NULL, \
+             updated_at = timezone('UTC', now()) \
+         WHERE credit_hash = $1 AND status = 'pending'",
+    )
+    .bind(credit_hash)
+    .bind(&signed.hash)
+    .bind(&signed.raw)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected() == 1)
+}
+
+/// Returns a dead recorded send to `pending`. Fenced on the send still being
+/// the row's and its first dead look still being at least
+/// [`REVOCATION_DEAD_CONFIRM_SECS`] old, so a look that found it alive in
+/// between releases nothing.
+pub(super) async fn release_dead_revocation(
+    pool: &sqlx::PgPool,
+    credit_hash: &str,
+    tx_hash: &str,
+) -> Result<bool, ApiError> {
+    let res = sqlx::query(
+        "UPDATE credits.revocations SET status = 'pending', tx_hash = NULL, signed_tx = NULL, \
+             sent_at = NULL, dead_seen_at = NULL, last_error = $3, updated_at = timezone('UTC', now()) \
+         WHERE credit_hash = $1 AND status = 'sent' AND tx_hash = $2 \
+           AND dead_seen_at <= timezone('UTC', now()) - make_interval(secs => $4)",
+    )
+    .bind(credit_hash)
+    .bind(tx_hash)
+    .bind(format!("recorded transaction {tx_hash} can never mine; signed again"))
+    .bind(f64::from(REVOCATION_DEAD_CONFIRM_SECS))
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected() == 1)
 }
 
 /// How often the settlement job reports the processing orders past
@@ -1221,7 +1608,7 @@ async fn revocation_batch(
                 .bind(chain).bind(REVOCATION_MAX_ATTEMPTS).bind(sweep.started_at).fetch_one(&mut *sweep.tx).await?;
             sweep.key_ceiling = vec![upper.unwrap_or_default()];
         }
-        rows = sqlx::query("SELECT credit_hash, contract, status, tx_hash, attempts FROM credits.revocations WHERE status IN ('pending', 'sent') AND chain_id = $1 AND attempts < $2 AND credit_hash > $3 AND credit_hash <= $4 AND created_at <= $6 ORDER BY credit_hash LIMIT $5")
+        rows = sqlx::query("SELECT credit_hash, contract, status, tx_hash, signed_tx, attempts FROM credits.revocations WHERE status IN ('pending', 'sent') AND chain_id = $1 AND attempts < $2 AND credit_hash > $3 AND credit_hash <= $4 AND created_at <= $6 ORDER BY credit_hash LIMIT $5")
             .bind(chain).bind(REVOCATION_MAX_ATTEMPTS).bind(&sweep.key_position[0]).bind(&sweep.key_ceiling[0]).bind(REVOCATIONS_PER_PASS).bind(sweep.started_at)
             .fetch_all(&mut *sweep.tx).await?;
         if let Some(last) = rows.last() {

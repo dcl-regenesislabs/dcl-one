@@ -18,17 +18,30 @@
 -- an economy broker purchase, reconciled on read.
 --
 -- Authority: the credits ledger, checkouts, authorizations and the operator
--- audit are LOCAL authority behind OPS_WRITES_ENABLED (default false; 503
--- envelope like src/social/writes.rs). The former `telemetry` schema (the
--- Sentry/Segment sink and its console) is retired: a database stamped before
--- the removal drops it through schemas/releases/telemetry-retired.sql;
--- client telemetry goes to Segment.
+-- audit use the owning route's write gate (OPS_WRITES_ENABLED defaults false;
+-- 503 envelope like src/social/writes.rs). Emergency relayer toggle/signer
+-- routes deliberately write shop.relayer_control and this audit even with
+-- DATA_WRITES_ENABLED and OPS_WRITES_ENABLED off, behind the economy bearer.
+-- Their committed control applies to every replica sharing this database.
+-- The former `telemetry` schema (the Sentry/Segment sink and its console) is
+-- retired: a database stamped before the removal drops it through
+-- schemas/releases/telemetry-retired.sql; client telemetry goes to Segment.
 --
 -- Domain agents append ONLY inside the `-- ==== section: ... ====` blocks at
 -- the end, after re-reading this file.
 
 CREATE SCHEMA credits;
 CREATE SCHEMA ops;
+
+-- Each serve replaces its diagnostic snapshot as a unit. This is not job authority.
+CREATE TABLE ops.process_jobs (
+    process_id uuid PRIMARY KEY,
+    process_label text NOT NULL CHECK (length(process_label) <= 256),
+    sampled_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', clock_timestamp()),
+    jobs jsonb NOT NULL CHECK (jsonb_typeof(jobs) = 'array' AND jsonb_array_length(jobs) <= 512 AND octet_length(jobs::text) <= 4194304),
+    truncated boolean NOT NULL DEFAULT false
+);
+CREATE INDEX process_jobs_sampled_at_idx ON ops.process_jobs (sampled_at);
 
 -- ══════════════════════════════════════════════════════════════════════════
 -- credits
@@ -520,7 +533,9 @@ CREATE INDEX authorizations_address_created_idx ON credits.authorizations (addre
 -- The lines of one credit, in request order: what each line bought (the
 -- payment rule's derivation: `sale_kind`/`asset_kind` are what
 -- shop::policy derived from the mirrors and the decoded order, never a
--- client flag), what it was quoted and charged. SUM(charged_cents) over a
+-- client flag), what it was quoted and charged. A collection's publication
+-- fee is one line (`publication_fee`, `collection`, the contract the
+-- collection deploys at). SUM(charged_cents) over a
 -- credit's lines equals the credit's usd_cents by construction (the
 -- reconciler checks it). Lines share their credit's lifecycle: a group is
 -- settled, retired or expired as one.
@@ -544,8 +559,8 @@ CREATE TABLE credits.authorization_lines (
         REFERENCES credits.authorizations (id) ON DELETE CASCADE,
     CONSTRAINT authorization_lines_quoted_check CHECK (quoted_cents > 0),
     CONSTRAINT authorization_lines_charged_check CHECK (charged_cents >= quoted_cents AND charged_cents % 10 = 0),
-    CONSTRAINT authorization_lines_sale_kind_check CHECK (sale_kind IN ('primary_mint', 'primary_name_registration')),
-    CONSTRAINT authorization_lines_asset_kind_check CHECK (asset_kind IN ('wearable', 'emote', 'name')),
+    CONSTRAINT authorization_lines_sale_kind_check CHECK (sale_kind IN ('primary_mint', 'primary_name_registration', 'publication_fee')),
+    CONSTRAINT authorization_lines_asset_kind_check CHECK (asset_kind IN ('wearable', 'emote', 'name', 'collection')),
     CONSTRAINT authorization_lines_asset_contract_check CHECK (asset_contract ~ '^0x[0-9a-f]{40}$'),
     CONSTRAINT authorization_lines_position_check CHECK (position >= 0 AND position < 30)
 );
@@ -586,9 +601,15 @@ CREATE INDEX usage_settlements_authorization_idx ON credits.usage_settlements (a
 -- indexed, and on a refund), drained by the `credits-revocations` job with
 -- the `CREDITS_REVOKER_KEY_FILE` signer when one is configured. The row is
 -- written in the transaction that decides the revocation; the broadcast
--- runs outside it, `tx_hash` is stored before `eth_sendRawTransaction`
--- (a kill between the two leaves a pollable row; re-sending revokeCredits
--- for an already revoked hash is a no-op on chain).
+-- runs outside it. Each transaction is recorded before
+-- `eth_sendRawTransaction`: `pending` becomes `sent` with `tx_hash`, its
+-- signed bytes (`signed_tx`) and `sent_at`, fenced on `pending`, so only one
+-- of two overlapping passes sends. A `sent` row without a receipt re-sends
+-- `signed_tx`; one that can never mine is first noted in `dead_seen_at` and
+-- returns to `pending` (hash and bytes cleared) only when a second look at
+-- least ten minutes later agrees. Every status change is fenced on the
+-- status and `tx_hash` the pass read. Re-sending revokeCredits for an
+-- already revoked hash is a no-op on chain.
 CREATE TABLE credits.revocations (
     credit_hash text NOT NULL,
     authorization_id text NOT NULL,
@@ -601,6 +622,9 @@ CREATE TABLE credits.revocations (
     last_error text,
     created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
     updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    signed_tx text,
+    sent_at timestamp without time zone,
+    dead_seen_at timestamp without time zone,
     CONSTRAINT revocations_pkey PRIMARY KEY (credit_hash),
     CONSTRAINT revocations_credit_hash_check CHECK (credit_hash ~ '^0x[0-9a-f]{64}$'),
     CONSTRAINT revocations_contract_check CHECK (contract ~ '^0x[0-9a-f]{40}$'),

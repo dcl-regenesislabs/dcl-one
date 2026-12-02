@@ -12,17 +12,18 @@
 //!   colliders block as soon as the model is processed, whether or not anything is drawn, and the
 //!   glTF goes then, leaving the collider shapes in main-world memory. A colliders part is never
 //!   interrupted: it goes with its scene.
-//! - Visuals, for the scenes in view under "Max Near LODs" (`GltfPart::Visuals`): the same asset
-//!   the live scene loads, drawn once every model is processed. When the cap is full, one behind
-//!   the camera makes way for one in view; dropping it frees its textures and meshes once nothing
-//!   else holds the glTF, and coming back reloads from the disk cache the colliders part filled.
+//! - Visuals, for the scenes in view under the near LOD count (`AppConfig::near_lods_cap`,
+//!   `GltfPart::Visuals`): the same asset the live scene loads, drawn once every model is
+//!   processed. When the cap is full, one behind the camera makes way for one in view, then one
+//!   in view at least two rings farther than the newcomer; dropping it frees its textures and
+//!   meshes once nothing else holds the glTF, and coming back reloads from the disk cache the
+//!   colliders part filled.
 //!
-//! A far LOD has visuals only, under "Max Far LODs" by the same rule, and no colliders. It goes
+//! A far LOD has visuals only, under the far LOD count (`AppConfig::far_lods_cap`) by the same
+//! rule, and no colliders. It goes
 //! when the near one shows; any stand-in goes, all its parts with it, in the frame the live
 //! scene's content is first on screen. The live scene's containers made before then name the
 //! same files and share the loaded glTFs.
-
-use std::ops::RangeInclusive;
 
 use bevy::{
     asset::{io::Reader, AssetLoader, LoadContext, LoadState},
@@ -36,7 +37,7 @@ use common::{
     bounds_calc::scene_regions,
     partition::{LoadPriority, Tier},
     sets::SceneSets,
-    structs::{AppConfig, PreviewMode, SceneMeta, FAR_LOD_RINGS, LIVE_SCENE_RINGS, NEAR_LOD_RINGS},
+    structs::{AppConfig, PreviewMode, Rings, SceneMeta, FAR_LOD_MAX_TILE_LEVEL},
 };
 use console::{AddDebugSection, DebugInput, DebugInputKind, DebugSection, DoAddConsoleCommand};
 use dcl_component::{
@@ -45,7 +46,10 @@ use dcl_component::{
     SceneEntityId,
 };
 use dcl_types::SceneId;
-use ipfs::{bevy_variants::FarLodSource, EntityDefinition, IpfsAssetServer, IpfsResource};
+use ipfs::{
+    bevy_variants::{FarLodSource, VariantEntityKind},
+    EntityDefinition, IpfsAssetServer, IpfsResource,
+};
 use scene_material::{BoundRegion, SceneBounds, SceneMaterial};
 use serde::Deserialize;
 use serde_json::json;
@@ -67,69 +71,13 @@ use crate::{
     vec3_to_parcel, PrimaryUser, SceneEntity,
 };
 
-/// The streaming bands, in Chebyshev parcel rings of the player's parcel
-/// (`Partition::parcel_distance`; one ring is 16 m), from the "Live Scene Ring", "Near LOD Ring"
-/// and "Far LOD Ring" settings. Each keep ring is one past its start ring, so a player walking
-/// along an edge does not start and drop a scene or stand-in every few steps.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Rings {
-    /// a scene with a parcel within this ring goes live whatever the load distance
-    pub(crate) live: u16,
-    /// a live scene is kept until it is past this ring (and past the load distance and margin)
-    pub(crate) live_keep: u16,
-    /// a scene that is not live starts a near LOD within this ring; at or inside the live ring
-    /// that leaves near LODs only to live scenes still loading
-    pub(crate) near_start: u16,
-    /// a near LOD is kept until its scene is past this ring
-    pub(crate) near_keep: u16,
-    /// a far LOD, the pipeline's one mesh for the scene, starts from this ring: past the near
-    /// keep ring, and past the live keep ring when the live ring reaches further
-    pub(crate) far_start: u16,
-    /// the far LOD's outer bound; the imposter tiles may end it sooner
-    /// (`FAR_LOD_MAX_TILE_LEVEL`). Beyond either only the imposters remain
-    pub(crate) far: u16,
-}
-
-impl Rings {
-    /// The rings the settings give, each clamped to its setting's range, so a hand-edited config
-    /// cannot widen the parcel scan past it.
-    pub(crate) fn from_config(config: &AppConfig) -> Self {
-        let clamp =
-            |value: u16, range: RangeInclusive<u16>| value.clamp(*range.start(), *range.end());
-        let live = clamp(config.live_scene_ring, LIVE_SCENE_RINGS);
-        let near_start = clamp(config.near_lod_ring, NEAR_LOD_RINGS);
-        Self {
-            live,
-            live_keep: live + 1,
-            near_start,
-            near_keep: near_start + 1,
-            far_start: near_start.max(live) + 2,
-            far: clamp(config.far_lod_ring, FAR_LOD_RINGS),
-        }
-    }
-
-    /// The ring the stand-ins' parcel scan covers: both LOD bands.
-    pub(crate) fn scan(&self) -> u16 {
-        self.far.max(self.near_keep)
-    }
-}
-
-/// The largest imposter tile level (tiles of 2^level parcels a side) a far LOD may sit in. The
-/// imposters split any tile with a stand-in's parcel in it down to single parcels; keeping far
-/// LODs out of larger tiles keeps that split to the small tiles near the player, so the edge
-/// between far LODs and imposters falls on a tile boundary. At the default imposter distances
-/// tiles of level 2 (4 parcels a side) start 200 m away, so far LODs end between about 200 m and
-/// 290 m, depending on how the tiles align. The edge has no hysteresis: holding a far LOD past it
-/// would split a level-2 tile, so a far LOD goes, and its tile is drawn, as soon as the focus
-/// parcel moves its tile out of level 1.
-pub(crate) const FAR_LOD_MAX_TILE_LEVEL: usize = 1;
-
 /// The imposters' tile layout around the focus, which they write when it changes.
-/// `SceneLodPlugin` registers it as `Off`, the fallback for an app without imposters; the
-/// imposter plugin replaces it with `Pending` and owns it from then on.
+/// `SceneLodPlugin` registers it as `Off`, which only an app without the imposter plugin keeps;
+/// the imposter plugin replaces it with `Pending` and owns it from then on, and never writes
+/// `Off`: without imposter distances there are no far LODs (`AppConfig::far_lods_cap`).
 #[derive(Resource, Default, PartialEq)]
 pub enum ImposterTiling {
-    /// no imposters: only the far ring bounds a far LOD
+    /// no imposter plugin: only the far ring bounds a far LOD
     #[default]
     Off,
     /// the imposters run but have not laid their tiles out yet: no far LOD fits
@@ -181,8 +129,8 @@ impl Tiling {
 }
 
 /// Whether a far LOD may cover these parcels: each lies in an imposter tile no larger than
-/// `FAR_LOD_MAX_TILE_LEVEL`, so no larger tile is split around it. Without imposters only the far
-/// ring bounds it; before they publish a layout none fits.
+/// `FAR_LOD_MAX_TILE_LEVEL`, so no larger tile is split around it. Without the imposter plugin
+/// only the far ring bounds it; before the imposters publish a layout none fits.
 fn far_lod_fits(tiling: &ImposterTiling, parcels: &[IVec2]) -> bool {
     match tiling {
         ImposterTiling::Off => true,
@@ -232,7 +180,7 @@ impl Plugin for SceneLodPlugin {
                         "Near LODs not drawn (behind, out of range or over the limit)",
                         "near.waiting",
                     ),
-                    ("Max Near LODs (setting)", "near.max"),
+                    ("Near LOD count (from the ring)", "near.max"),
                     ("Scenes without a near LOD", "near.none"),
                     ("Far LODs shown", "far.shown"),
                     ("Far LODs loading", "far.loading"),
@@ -240,7 +188,7 @@ impl Plugin for SceneLodPlugin {
                         "Far LODs not drawn (behind, out of range or over the limit)",
                         "far.waiting",
                     ),
-                    ("Max Far LODs (setting)", "far.max"),
+                    ("Far LOD count (from the ring)", "far.max"),
                     ("Scenes without a far LOD", "far.none"),
                     ("Far LODs the server has none for", "far.missing"),
                     ("Far LOD requests failed in a row", "far.failures"),
@@ -384,15 +332,15 @@ fn lod_state(
         }
     }
     let mut near = level_counts(counts[0]);
-    near["max"] = json!(config.max_near_lods);
+    near["max"] = json!(config.near_lods_cap());
     near["colliders"] = json!(counts[0][4]);
     let mut far = level_counts(counts[1]);
-    far["max"] = json!(config.max_far_lods);
+    far["max"] = json!(config.far_lods_cap());
     let health = ipfs.far_lod_status();
     far["missing"] = json!(health.missing);
     far["failures"] = json!(health.failures);
     far["paused_s"] = json!(health.paused_for.map(|left| left.as_secs()));
-    let rings = Rings::from_config(&config);
+    let rings = config.rings();
     let rings = json!({
         "live": rings.live,
         "live_keep": rings.live_keep,
@@ -482,7 +430,7 @@ pub enum Visuals {
 }
 
 impl Visuals {
-    /// Takes a place under "Max Near LODs".
+    /// Takes a place under the near LOD count.
     fn started(&self) -> bool {
         matches!(self, Visuals::Loading | Visuals::Shown)
     }
@@ -697,7 +645,7 @@ fn update_scene_lods(
     let Ok(focus) = focus.single() else {
         return;
     };
-    let rings = Rings::from_config(&config);
+    let rings = config.rings();
     let center = vec3_to_parcel(focus.translation());
     if in_range.read_for
         != Some((
@@ -711,8 +659,9 @@ fn update_scene_lods(
         in_range.read(center, rings.scan(), preview.is_preview, &pointers, &tiling);
     }
     let scenes = &in_range.scenes;
-    // no far LOD can be offered this session: none is kept or spawned
-    let far_off = ipfs.far_lods_off();
+    // no far LOD can be offered this session, or none may show (Distant Scene Rendering off or
+    // a far LOD count of 0): none is kept or spawned
+    let far_off = ipfs.far_lods_off() || config.far_lods_cap() == 0;
 
     let shown = |hash: &str| {
         live_scenes
@@ -819,11 +768,20 @@ fn in_draw_band(level: LodLevel, partition: &Partition, near_waiting: bool, ring
         }
 }
 
+/// How many rings farther than a newcomer a started stand-in in view must be to make way for it
+/// when every place is taken. More than one, so a step across a parcel edge, which moves each
+/// scene's ring by at most one, never reverses a swap: the stand-in that made way is still no
+/// nearer than the one that took its place. The margin is against parcel steps only, not facing:
+/// when the nearer one goes behind the camera the farther one takes the place back, and gives it
+/// up again once the nearer one is in view, each a reload from the cache.
+const IN_VIEW_MAKE_WAY_RINGS: u16 = 2;
+
 /// The visuals of `level` to start and to stop this frame, keeping at most `max` started. Those
 /// whose models are known and that are in the level's band (`in_draw_band`) start, nearest first
 /// (by the download key: ring, then distance), while there is a free place. With none free, one
-/// started behind the camera makes way for each in view, the farthest first; one in view never
-/// does. Once the setting is lowered, the farthest over it stop, those behind the camera first.
+/// started behind the camera makes way for each in view, then one in view at least two rings
+/// farther than the newcomer ([`IN_VIEW_MAKE_WAY_RINGS`]), the farthest first. Once the count is
+/// lowered, the farthest over it stop, those behind the camera first.
 /// Visuals with no partition yet are kept. At most `max_starts` start, and those of the scenes in
 /// `blocked` never do.
 fn visual_changes(
@@ -886,16 +844,24 @@ fn visual_changes(
         count -= 1;
     }
     let mut start = Vec::new();
-    for (_, entity) in candidates.into_iter().take(max_starts) {
+    for (candidate_key, entity) in candidates.into_iter().take(max_starts) {
         if count < max {
             start.push(entity);
             count += 1;
             continue;
         }
-        // full: one behind the camera makes way, never one in view
-        match evictable.next_if(|(key, _)| key.is_some_and(|key| key.is_behind)) {
-            Some((_, behind)) => {
-                stop.push(behind);
+        // full: one behind the camera makes way, then one in view far enough beyond the newcomer
+        match evictable.next_if(|(key, _)| {
+            key.is_some_and(|key| {
+                key.is_behind
+                    || key.parcel_distance
+                        >= candidate_key
+                            .parcel_distance
+                            .saturating_add(IN_VIEW_MAKE_WAY_RINGS)
+            })
+        }) {
+            Some((_, made_way)) => {
+                stop.push(made_way);
                 start.push(entity);
             }
             None => break,
@@ -904,23 +870,23 @@ fn visual_changes(
     (start, stop)
 }
 
-/// The visuals to start and to stop this frame: near LODs under "Max Near LODs", then far LODs
-/// under "Max Far LODs", at most `far_max_starts` of them starting. A scene in the near band whose near
+/// The visuals to start and to stop this frame: near LODs under the near LOD count, then far LODs
+/// under the far LOD count, at most `far_max_starts` of them starting. A scene in the near band whose near
 /// LOD is not drawn this frame (no free place, stopped, or nothing to show) may draw its far LOD
 /// instead; while its near LOD is shown, the scene's far visuals stop and none start.
 fn lod_visual_changes(
     lods: &[LodRow<'_>],
-    config: &AppConfig,
+    rings: &Rings,
+    (near_cap, far_cap): (usize, usize),
     far_max_starts: usize,
 ) -> (Vec<Entity>, Vec<Entity>) {
-    let rings = Rings::from_config(config);
     let none = HashSet::new();
     let (mut start, mut stop) = visual_changes(
         lods,
         LodLevel::Near,
-        config.max_near_lods,
+        near_cap,
         &none,
-        &rings,
+        rings,
         usize::MAX,
         &none,
     );
@@ -932,7 +898,7 @@ fn lod_visual_changes(
             else {
                 return false;
             };
-            if in_draw_band(LodLevel::Near, partition, false, &rings) {
+            if in_draw_band(LodLevel::Near, partition, false, rings) {
                 match (&lod.state, &lod.visuals) {
                     (LodState::Ready(_), Visuals::Off) => !start.contains(entity),
                     (LodState::Ready(_), Visuals::Loading | Visuals::Shown) => {
@@ -960,9 +926,9 @@ fn lod_visual_changes(
     let (far_start, mut far_stop) = visual_changes(
         lods,
         LodLevel::Far,
-        config.max_far_lods,
+        far_cap,
         &near_waiting,
-        &rings,
+        rings,
         far_max_starts,
         &near_drawn,
     );
@@ -1002,7 +968,7 @@ fn start_scene_lods(
     // absent without the render storage-buffer assets (tests), as for the live scene's bounds
     mut storage_buffers: Option<ResMut<Assets<ShaderStorageBuffer>>>,
 ) {
-    let rings = Rings::from_config(&config);
+    let rings = config.rings();
     // set once a far LOD's source is not known yet: the answer is the same for every scene
     let mut far_not_yet = false;
     for (root, lod, partition) in lods.iter_mut() {
@@ -1063,7 +1029,9 @@ fn start_scene_lods(
                 };
                 // the scene's Bevy variants manifest, alongside its entity file: the stand-in
                 // loads the same converted files the live scene will
-                ipfas.ipfs().request_bevy_variants(&lod.hash);
+                ipfas
+                    .ipfs()
+                    .request_bevy_variants(&lod.hash, VariantEntityKind::Scene);
                 commands
                     .entity(root)
                     .insert(SceneEntityDefinitionHandle(definition.clone()));
@@ -1300,7 +1268,8 @@ fn update_lod_visuals(
             .iter()
             .map(|(entity, lod, partition, ..)| (entity, lod, partition))
             .collect::<Vec<_>>(),
-        &config,
+        &config.rings(),
+        (config.near_lods_cap(), config.far_lods_cap()),
         far_max_starts,
     );
     for root in stop {
@@ -1546,7 +1515,7 @@ mod tests {
         rows: &[(Entity, SceneLod, Partition)],
         max: usize,
     ) -> (Vec<Entity>, Vec<Entity>) {
-        let rings = Rings::from_config(&AppConfig::default());
+        let rings = AppConfig::default().rings();
         visual_changes(
             &as_rows(rows),
             LodLevel::Near,
@@ -1562,7 +1531,7 @@ mod tests {
     /// far LOD starts wherever it exists.
     #[test]
     fn colliders_start_by_distance_alone() {
-        let rings = Rings::from_config(&AppConfig::default());
+        let rings = AppConfig::default().rings();
         let near = LodLevel::Near;
         assert!(may_start(near, Some(&at_ring(1, true)), &rings));
         assert!(may_start(
@@ -1580,12 +1549,13 @@ mod tests {
     }
 
     fn from_settings(live_scene_ring: u16, near_lod_ring: u16, far_lod_ring: u16) -> Rings {
-        Rings::from_config(&AppConfig {
+        AppConfig {
             live_scene_ring,
             near_lod_ring,
             far_lod_ring,
             ..Default::default()
-        })
+        }
+        .rings()
     }
 
     /// At the default rings near visuals draw within ring 3; far visuals past ring 4, or nearer
@@ -1593,7 +1563,7 @@ mod tests {
     /// camera.
     #[test]
     fn visuals_draw_in_their_bands() {
-        let rings = Rings::from_config(&AppConfig::default());
+        let rings = AppConfig::default().rings();
         assert_eq!(rings, rings_of(1, 2, 3, 4, 5, 20));
         let band =
             |level, ring, behind, over| in_draw_band(level, &at_ring(ring, behind), over, &rings);
@@ -1668,7 +1638,7 @@ mod tests {
     fn rings_are_clamped_to_their_settings() {
         assert_eq!(
             from_settings(u16::MAX, 0, u16::MAX),
-            rings_of(3, 4, 1, 2, 5, 40)
+            rings_of(4, 5, 1, 2, 6, 30)
         );
         assert_eq!(from_settings(0, u16::MAX, 0), rings_of(0, 1, 8, 9, 10, 5));
     }
@@ -1689,13 +1659,9 @@ mod tests {
         };
         rows.push(far(&mut world, "first"));
         rows.push(far(&mut world, "second"));
-        let config = AppConfig {
-            max_near_lods: 1,
-            max_far_lods: 5,
-            ..Default::default()
-        };
+        let (rings, caps) = (AppConfig::default().rings(), (1, 5));
         assert_eq!(
-            lod_visual_changes(&as_rows(&rows), &config, usize::MAX),
+            lod_visual_changes(&as_rows(&rows), &rings, caps, usize::MAX),
             (vec![rows[0].0, rows[3].0], vec![])
         );
     }
@@ -1707,17 +1673,13 @@ mod tests {
         let mut lod = lod(LodState::Ready(Vec::new()), Visuals::Off);
         lod.level = LodLevel::Far;
         let rows = [(world.spawn_empty().id(), lod, at_ring(8, false))];
-        let config = AppConfig {
-            max_near_lods: 1,
-            max_far_lods: 5,
-            ..Default::default()
-        };
+        let (rings, caps) = (AppConfig::default().rings(), (1, 5));
         assert_eq!(
-            lod_visual_changes(&as_rows(&rows), &config, 0),
+            lod_visual_changes(&as_rows(&rows), &rings, caps, 0),
             (vec![], vec![])
         );
         assert_eq!(
-            lod_visual_changes(&as_rows(&rows), &config, usize::MAX),
+            lod_visual_changes(&as_rows(&rows), &rings, caps, usize::MAX),
             (vec![rows[0].0], vec![])
         );
     }
@@ -1727,7 +1689,7 @@ mod tests {
     #[test]
     fn a_far_lod_stands_in_between_the_near_rings() {
         let mut world = World::new();
-        let ring = Rings::from_config(&AppConfig::default()).near_keep;
+        let ring = AppConfig::default().rings().near_keep;
         let near = |world: &mut World, state, visuals| {
             (
                 world.spawn_empty().id(),
@@ -1740,11 +1702,7 @@ mod tests {
             lod.level = LodLevel::Far;
             (world.spawn_empty().id(), lod, at_ring(ring, false))
         };
-        let config = AppConfig {
-            max_near_lods: 1,
-            max_far_lods: 5,
-            ..Default::default()
-        };
+        let (rings, caps) = (AppConfig::default().rings(), (1, 5));
         // a near LOD that never started (after a teleport) or whose visuals are off
         for (state, visuals) in [
             (LodState::Pending, Visuals::Off),
@@ -1752,7 +1710,7 @@ mod tests {
         ] {
             let rows = [near(&mut world, state, visuals), far(&mut world)];
             assert_eq!(
-                lod_visual_changes(&as_rows(&rows), &config, usize::MAX),
+                lod_visual_changes(&as_rows(&rows), &rings, caps, usize::MAX),
                 (vec![rows[1].0], vec![])
             );
         }
@@ -1762,7 +1720,7 @@ mod tests {
             far(&mut world),
         ];
         assert_eq!(
-            lod_visual_changes(&as_rows(&rows), &config, usize::MAX),
+            lod_visual_changes(&as_rows(&rows), &rings, caps, usize::MAX),
             (vec![], vec![])
         );
     }
@@ -1783,17 +1741,13 @@ mod tests {
             far(Visuals::Off, 6, false),
             far(Visuals::Off, 7, false),
         ];
-        let config = AppConfig {
-            max_near_lods: 1,
-            max_far_lods: 2,
-            ..Default::default()
-        };
+        let (rings, caps) = (AppConfig::default().rings(), (1, 2));
         assert_eq!(
-            lod_visual_changes(&as_rows(&rows), &config, 1),
+            lod_visual_changes(&as_rows(&rows), &rings, caps, 1),
             (vec![rows[2].0], vec![rows[1].0])
         );
         assert_eq!(
-            lod_visual_changes(&as_rows(&rows), &config, usize::MAX),
+            lod_visual_changes(&as_rows(&rows), &rings, caps, usize::MAX),
             (vec![rows[2].0, rows[3].0], vec![rows[1].0, rows[0].0])
         );
     }
@@ -1815,13 +1769,9 @@ mod tests {
             ),
             far(&mut world, Visuals::Shown),
         ];
-        let config = AppConfig {
-            max_near_lods: 1,
-            max_far_lods: 5,
-            ..Default::default()
-        };
+        let (rings, caps) = (AppConfig::default().rings(), (1, 5));
         assert_eq!(
-            lod_visual_changes(&as_rows(&rows), &config, usize::MAX),
+            lod_visual_changes(&as_rows(&rows), &rings, caps, usize::MAX),
             (vec![], vec![rows[1].0])
         );
         // stopped, it is not started again while the near LOD shows
@@ -1830,7 +1780,7 @@ mod tests {
             far(&mut world, Visuals::Off),
         ];
         assert_eq!(
-            lod_visual_changes(&as_rows(&rows), &config, usize::MAX),
+            lod_visual_changes(&as_rows(&rows), &rings, caps, usize::MAX),
             (vec![], vec![])
         );
     }
@@ -1860,7 +1810,7 @@ mod tests {
     }
 
     /// With every place taken, one started behind the camera makes way for one in view, the
-    /// farthest first; one in view never does.
+    /// farthest first.
     #[test]
     fn one_behind_makes_way_for_one_in_view() {
         let mut world = World::new();
@@ -1881,7 +1831,123 @@ mod tests {
         );
     }
 
-    /// Lowering "Max Near LODs" stops the farthest over it, those behind the camera first.
+    /// [`near_changes`] for far LODs: the same rows, each made a far LOD.
+    fn far_changes(
+        rows: &mut [(Entity, SceneLod, Partition)],
+        max: usize,
+    ) -> (Vec<Entity>, Vec<Entity>) {
+        for (_, lod, _) in rows.iter_mut() {
+            lod.level = LodLevel::Far;
+        }
+        let rings = AppConfig::default().rings();
+        visual_changes(
+            &as_rows(rows),
+            LodLevel::Far,
+            max,
+            &HashSet::new(),
+            &rings,
+            usize::MAX,
+            &HashSet::new(),
+        )
+    }
+
+    /// With every place taken by far LODs in view (those of a place the player left), one in a
+    /// nearer ring takes the place of the farthest started one, the nearest first.
+    #[test]
+    fn a_nearer_one_in_view_takes_the_place_of_a_farther_one() {
+        let mut world = World::new();
+        let mut rows = rows(
+            &mut world,
+            &[
+                (15, false, true),
+                (16, false, true),
+                (15, false, true),
+                (6, false, false),
+                (5, false, false),
+            ],
+        );
+        let changes = far_changes(&mut rows, 3);
+        assert_eq!(
+            changes,
+            (vec![rows[4].0, rows[3].0], vec![rows[1].0, rows[0].0])
+        );
+    }
+
+    /// In view, one in the same ring as a started one, or a farther one, never takes its place.
+    #[test]
+    fn in_view_stand_ins_in_the_same_ring_never_swap() {
+        let mut world = World::new();
+        let mut rows = rows(
+            &mut world,
+            &[
+                (8, false, true),
+                (8, false, true),
+                (8, false, false),
+                (8, false, false),
+                (9, false, false),
+            ],
+        );
+        assert_eq!(far_changes(&mut rows, 2), (vec![], vec![]));
+    }
+
+    /// One ring nearer is not enough: a step across a parcel edge moves rings by one, and must not
+    /// swap two stand-ins in view back and forth.
+    #[test]
+    fn one_ring_nearer_does_not_take_a_place_in_view() {
+        let mut world = World::new();
+        let mut one_apart = rows(&mut world, &[(9, false, true), (8, false, false)]);
+        assert_eq!(far_changes(&mut one_apart, 1), (vec![], vec![]));
+        // two rings nearer takes the place
+        let mut two_apart = rows(&mut world, &[(10, false, true), (8, false, false)]);
+        assert_eq!(
+            far_changes(&mut two_apart, 1),
+            (vec![two_apart[1].0], vec![two_apart[0].0])
+        );
+    }
+
+    /// The margin does not cover facing: a nearer stand-in that took a place gives it back once
+    /// it is behind the camera, and takes it again when it returns to view.
+    #[test]
+    fn a_swap_in_view_reverses_while_the_nearer_one_is_behind() {
+        let mut world = World::new();
+        let (nearer, farther) = (world.spawn_empty().id(), world.spawn_empty().id());
+        let far = |visuals| {
+            let mut lod = lod(LodState::Ready(Vec::new()), visuals);
+            lod.level = LodLevel::Far;
+            lod
+        };
+        let changes = |nearer_behind, nearer_drawn: bool| {
+            let (near_visuals, far_visuals) = if nearer_drawn {
+                (Visuals::Shown, Visuals::Off)
+            } else {
+                (Visuals::Off, Visuals::Shown)
+            };
+            let mut rows = [
+                (nearer, far(near_visuals), at_ring(8, nearer_behind)),
+                (farther, far(far_visuals), at_ring(10, false)),
+            ];
+            far_changes(&mut rows, 1)
+        };
+        // both in view, the nearer one drawn: nothing changes
+        assert_eq!(changes(false, true), (vec![], vec![]));
+        // the nearer one goes behind the camera: the farther one takes the place
+        assert_eq!(changes(true, true), (vec![farther], vec![nearer]));
+        // while it stays behind, the farther one keeps it
+        assert_eq!(changes(true, false), (vec![], vec![]));
+        // back in view, the nearer one takes it again
+        assert_eq!(changes(false, false), (vec![nearer], vec![farther]));
+    }
+
+    /// Near LODs follow the same rule: with every place taken by one in view, a near LOD in view at
+    /// least two rings nearer takes its place.
+    #[test]
+    fn a_nearer_near_lod_in_view_takes_the_place_of_a_farther_one() {
+        let mut world = World::new();
+        let rows = rows(&mut world, &[(3, false, true), (1, false, false)]);
+        assert_eq!(near_changes(&rows, 1), (vec![rows[1].0], vec![rows[0].0]));
+    }
+
+    /// Lowering the near LOD count stops the farthest over it, those behind the camera first.
     #[test]
     fn lowering_the_cap_stops_behind_then_in_view() {
         let mut world = World::new();

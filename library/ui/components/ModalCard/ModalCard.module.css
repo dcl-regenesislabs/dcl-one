@@ -170,6 +170,12 @@
     inset: 0;
     z-index: var(--z-popup, 10000); /* the HUD's popup layer; 10000 in a host without that token */
   }
+  /* A host's focus trap parks the focus on the layer (as the card does on itself), and a press on its content that
+     lands on no control leaves it there: the layer is no control, so a key pressed then rings nothing around the
+     screen. The controls on it keep the keyboard's ring. */
+  .backdrop:focus {
+    outline: none;
+  }
   /* The scrim is the host's reference canvas: sized at 100% / scale and scaled back from the top left, so content
      in reference pixels is centred without a transform of its own. Its padding is reference pixels too: viewport
      units would ignore the scale. The scale is the host's `--ui-scale`, which the Explorer HUD sets on the page. */

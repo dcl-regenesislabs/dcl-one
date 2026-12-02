@@ -74,9 +74,10 @@ impl From<SystemAction> for Action {
     }
 }
 
-/// The HUD's full-screen menu pages. Named after the SystemAction that toggles each, so the
-/// HUD's uiFocus report (`menu`) is that action's name; `action()` is the edge to synthesize to
-/// open the page from the engine side (OpenExplorerUi).
+/// The HUD's full-screen menu pages, as its uiFocus report (`menu`) names them. A page a
+/// SystemAction toggles is named after that action; `action()` is the edge to synthesize to
+/// open it from the engine side (OpenExplorerUi). The Shop has no such action: the engine asks
+/// for it on the shop request stream.
 #[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy, Hash, Debug)]
 pub enum HudPanel {
     Settings,
@@ -86,18 +87,20 @@ pub enum HudPanel {
     Communities,
     Places,
     Events,
+    Shop,
 }
 
 impl HudPanel {
-    pub fn action(self) -> SystemAction {
+    pub fn action(self) -> Option<SystemAction> {
         match self {
-            Self::Settings => SystemAction::Settings,
-            Self::Map => SystemAction::Map,
-            Self::Backpack => SystemAction::Backpack,
-            Self::Gallery => SystemAction::Gallery,
-            Self::Communities => SystemAction::Communities,
-            Self::Places => SystemAction::Places,
-            Self::Events => SystemAction::Events,
+            Self::Settings => Some(SystemAction::Settings),
+            Self::Map => Some(SystemAction::Map),
+            Self::Backpack => Some(SystemAction::Backpack),
+            Self::Gallery => Some(SystemAction::Gallery),
+            Self::Communities => Some(SystemAction::Communities),
+            Self::Places => Some(SystemAction::Places),
+            Self::Events => Some(SystemAction::Events),
+            Self::Shop => None,
         }
     }
 }
@@ -484,7 +487,7 @@ impl Default for InputMap {
                     Action::System(SystemAction::HideNames),
                     vec![InputIdentifier::Key(KeyCode::KeyN)],
                 ),
-                // unbound by default: KeyT/KeyG are used for Microphone/Gallery
+                // unbound by default: KeyT, RollLeft's old default, is the Microphone's
                 (Action::System(SystemAction::RollLeft), vec![]),
                 (Action::System(SystemAction::RollRight), vec![]),
                 (
@@ -656,7 +659,7 @@ impl Default for InputMap {
                 ),
                 (
                     Action::System(SystemAction::Gallery),
-                    vec![InputIdentifier::Key(KeyCode::KeyG)],
+                    vec![InputIdentifier::Key(KeyCode::KeyK)],
                 ),
                 (
                     Action::System(SystemAction::Settings),

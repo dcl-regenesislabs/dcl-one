@@ -77,6 +77,7 @@ pub(crate) fn market_settings(
                     .as_deref(),
                 config.marketplace.wert_api_url.as_deref(),
                 config.marketplace.wert_api_key.as_deref(),
+                config.marketplace.wert_sign_requests_per_minute,
                 self_hosts,
                 || {
                     let credits_manager = Config::non_empty(&config.shop.credits_manager_contract)
@@ -85,9 +86,12 @@ pub(crate) fn market_settings(
                         })
                         .transpose()?
                         .map(|address| (ChainId(config.economy.collections_chain_id), address));
-                    let publication_manager =
-                        EvmAddress::parse(catalyst_builder::publication::COLLECTION_MANAGER)
-                            .context("Builder's Polygon CollectionManager")?;
+                    let publication_manager = EvmAddress::parse(
+                        catalyst_builder::network::for_eth_network(&config.node.eth_network)
+                            .unwrap_or_default()
+                            .collection_manager,
+                    )
+                    .context("Builder's Polygon CollectionManager")?;
                     shop::market::wert::WertPolicy::new(
                         credits_manager,
                         publication_manager,

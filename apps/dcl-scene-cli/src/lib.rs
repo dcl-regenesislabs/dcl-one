@@ -2,6 +2,7 @@ pub mod abgen_embed;
 pub mod asset_bundles;
 pub mod build;
 pub mod build_script;
+pub mod casts;
 pub mod check_server;
 pub mod check_stamp;
 pub mod code_to_composite;
@@ -28,7 +29,6 @@ pub mod netinfo;
 pub mod pack;
 pub mod play_embed;
 pub mod prebuilt;
-pub mod project_sync;
 #[cfg(feature = "rolldown")]
 pub mod rolldown_backend;
 pub mod scene;

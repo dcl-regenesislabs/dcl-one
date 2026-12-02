@@ -5,6 +5,7 @@
 // is read from the target chain's RPC; a mined revert is final, a missing receipt is "pending", never a
 // failure to retry around (re-sending could run a transfer or a mint twice).
 
+import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import { encodeFunctionData, type Abi } from "viem";
 
 import type { Eip1193Provider } from "../../../data/auth/wallet";
@@ -133,6 +134,11 @@ export type WriteCall = {
   account?: string;
   /** Bound on the wallet's network and account reads before the prompt: a late answer ends the call unprompted. */
   readTimeoutMs?: number;
+  /**
+   * The buyer's confirmation this call is for (`@shop/model/review`): read after the network and account reads, right
+   * before the wallet is asked. Ended, nothing is asked of it (`ReviewEndedError`).
+   */
+  review: ReviewToken;
 };
 
 /** Sends one contract call from the wallet. Throws WrongNetworkError without prompting on another chain. */
@@ -144,6 +150,7 @@ export async function sendCall(provider: Eip1193Provider, call: WriteCall): Prom
   const data = encodeFunctionData({ abi: call.abi, functionName: call.functionName, args: call.args } as never);
   const tx: Record<string, string> = { from, to: call.to, data };
   if (call.value) tx.value = `0x${call.value.toString(16)}`;
+  assertReviewLive(call.review);
   const hash = (await provider.request({ method: "eth_sendTransaction", params: [tx] })) as string;
   if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error("The wallet did not return a transaction hash.");
   return hash;
@@ -197,8 +204,12 @@ function jsonSafe(value: unknown): unknown {
   return value;
 }
 
-/** `eth_signTypedData_v4`, with the EIP712Domain type derived from the domain's fields. */
-export async function signTypedData(provider: Eip1193Provider, account: string, data: TypedData): Promise<`0x${string}`> {
+/**
+ * `eth_signTypedData_v4`, with the EIP712Domain type derived from the domain's fields. `review` is read right before the
+ * wallet is asked; whatever posts the signature reads it again once it is back.
+ */
+export async function signTypedData(provider: Eip1193Provider, account: string, data: TypedData, review: ReviewToken): Promise<`0x${string}`> {
+  assertReviewLive(review);
   const domainFields: { name: string; type: string }[] = [];
   if ("name" in data.domain) domainFields.push({ name: "name", type: "string" });
   if ("version" in data.domain) domainFields.push({ name: "version", type: "string" });

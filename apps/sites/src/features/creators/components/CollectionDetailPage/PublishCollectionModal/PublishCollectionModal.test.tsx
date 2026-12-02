@@ -43,9 +43,17 @@ vi.mock('./ConfirmItemsStep', () => ({
   )
 }))
 vi.mock('./PaymentStep', () => ({
-  PaymentStep: (props: { email: string; onFailed: (error: PublishCollectionError) => void }) => (
-    <div data-testid="payment-step" data-email={props.email}>
+  PaymentStep: (props: {
+    email: string
+    creditsUnavailable: boolean
+    onFailed: (error: PublishCollectionError) => void
+  }) => (
+    <div data-testid="payment-step" data-email={props.email} data-credits-unavailable={String(props.creditsUnavailable)}>
       <button data-testid="tos-fails" onClick={() => props.onFailed(new PublishCollectionError('tos_failed'))} />
+      <button
+        data-testid="credits-unavailable"
+        onClick={() => props.onFailed(new PublishCollectionError('credits_unavailable'))}
+      />
     </div>
   )
 }))
@@ -155,6 +163,25 @@ describe('PublishCollectionModal contact email', () => {
     await userEvent.click(screen.getByTestId('confirm-details'))
     await userEvent.click(screen.getByTestId('items-confirm'))
     expect(screen.getByTestId('payment-step')).toHaveAttribute('data-email', 'sam@example.org')
+  })
+
+  describe('and the node cannot issue a credit for the fee', () => {
+    beforeEach(async () => {
+      renderModal({
+        resume: { paymentMethod: 'credits', termsAccepted: true, email: 'jane.doe@example.com', orderId: null }
+      })
+      await userEvent.click(screen.getByTestId('credits-unavailable'))
+    })
+
+    it('should return to the payment step with credits off, so MANA is the way to pay', async () => {
+      await userEvent.click(screen.getByTestId('publish-error-retry'))
+      expect(screen.getByTestId('payment-step')).toHaveAttribute('data-credits-unavailable', 'true')
+    })
+
+    it('should keep the email the terms were recorded with', async () => {
+      await userEvent.click(screen.getByTestId('publish-error-retry'))
+      expect(screen.getByTestId('payment-step')).toHaveAttribute('data-email', 'jane.doe@example.com')
+    })
   })
 
   it('sends the creator back to the email when the ToS record fails', async () => {

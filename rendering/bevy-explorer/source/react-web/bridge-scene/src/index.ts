@@ -9,6 +9,7 @@
 import { ReactEcsRenderer } from '@dcl/sdk/react-ecs'
 import { startBridge } from './bridge'
 import { registerAvatarPreview } from './domains/avatarPreview'
+import { registerPassportPreview } from './domains/passportPreview'
 import { registerMinimap } from './domains/minimap'
 import { renderSceneUi } from './ui'
 import { registerSession } from './domains/session'
@@ -54,6 +55,7 @@ import { registerMapPins } from './domains/mapPins'
 import { registerPortables } from './domains/portables'
 import { registerWorldAccess } from './domains/worldAccess'
 import { registerItemPurchase } from './domains/itemPurchase'
+import { registerShopRequest } from './domains/shopRequest'
 import { registerPlatformBan } from './domains/platformBan'
 import { registerEditor } from './domains/editor'
 
@@ -107,9 +109,11 @@ export function main(): void {
     registerMapPins(ctx)
     registerWorldAccess(ctx)
     registerItemPurchase(ctx)
+    registerShopRequest(ctx)
     registerPlatformBan(ctx)
     registerEditor(ctx)
     registerAvatarPreview(ctx)
+    registerPassportPreview(ctx)
     registerMinimap(ctx)
   })
 

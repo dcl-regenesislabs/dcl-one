@@ -25,7 +25,7 @@ on:
       - 'apps/ui3/**'
       # the Sites /play web host, which Sites compiles
       - 'apps/bevy-explorer/src/play/**'
-      # the editor scene's install copies it (apps/ui3/editor-scene/pnpm-workspace.yaml)
+      # the editor scene's install copies it (apps/sites/editor-scene/pnpm-workspace.yaml)
       - 'apps/creator-hub/packages/zip-extract/**'
       - 'schemas/**'
       - 'Makefile'
@@ -523,8 +523,8 @@ jobs:
         if: matrix.app == 'ui3' && needs.changes.outputs.web-units != 'false'
         timeout-minutes: 20
         run: |
-          nix develop --command pnpm --dir apps/ui3/editor-scene install --frozen-lockfile
-          nix develop --command pnpm --dir apps/ui3/editor-scene test
+          nix develop --command pnpm --dir apps/sites/editor-scene install --frozen-lockfile
+          nix develop --command pnpm --dir apps/sites/editor-scene test
       - name: Check UI3 types
         if: matrix.app == 'ui3'
         timeout-minutes: 15

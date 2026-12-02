@@ -1,10 +1,10 @@
 // The Creator Hub scene editor frames this app as its viewport: `?systemScene=` names the editor's
-// own scene (served by Sites next to /play, apps/ui3/editor-scene) and the fragment carries the
+// own scene (served by Sites next to /play, apps/sites/editor-scene) and the fragment carries the
 // editor's session (`#editorSession=<uuid>`). Not part of upstream react-web.
 
 import { PAGE_DIR } from './publicUrl'
 
-// The static realm `pnpm run build` in apps/ui3/editor-scene exports into ui3/public/editor-scene.
+// The static realm `pnpm run build` in apps/sites/editor-scene exports into apps/sites/public/editor-scene.
 export const EDITOR_SCENE = new URL('../editor-scene/EditorScene', PAGE_DIR).href
 
 const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i

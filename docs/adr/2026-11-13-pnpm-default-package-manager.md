@@ -7,7 +7,7 @@
 ## Context
 
 dcl-one has no JavaScript workspace at its root: each JavaScript project keeps its own manifest
-and lockfile. `apps/sites`, `apps/ui3`, `apps/ui3/editor-scene`, `library/ui`,
+and lockfile. `apps/sites`, `apps/ui3`, `apps/sites/editor-scene`, `library/ui`,
 `tooling/shop-parity` and `tooling/shop-trade-journey` installed with pnpm, and
 `library/js-sdk-toolchain`, `library/protocol` and the Explorer's bridge scene moved to it with
 the [local hashing library](2026-11-13-hashing-in-dcl-one.md). The Explorer's end-to-end suite,
@@ -63,7 +63,7 @@ decisions; the rest of both stands.
 Where the layout differs from pnpm's default:
 
 - `library/js-sdk-toolchain`, `library/protocol`, the scenes built with the SDK
-  (`apps/ui3/editor-scene`, the Explorer's bridge and movement scenes, the Creator Hub's Bevy
+  (`apps/sites/editor-scene`, the Explorer's bridge and movement scenes, the Creator Hub's Bevy
   agent) and
   `apps/creator-hub` set `nodeLinker: hoisted`. The SDK's published type declarations reach a
   sibling package by relative path, and the Creator Hub's packaging and tests read one flat
@@ -75,7 +75,7 @@ Where the layout differs from pnpm's default:
   where pnpm would deduplicate them to another locked version, each until its dependent's next
   upgrade. Its `electron-builder.cjs` makes electron-builder collect dependencies by walking
   `node_modules`, since the pnpm collector picks registry copies of workspace packages.
-- `apps/creator-hub`, the Creator Hub's Bevy agent and `apps/ui3/editor-scene` install a published
+- `apps/creator-hub`, the Creator Hub's Bevy agent and `apps/sites/editor-scene` install a published
   `@dcl/sdk-commands` that depends on `@dcl/quests-client`, and an override keeps that package's
   request for the `latest` `@dcl/sdk` on the SDK each project pins.
 

@@ -5,7 +5,7 @@
 
 /// The slot file for the write numbered `seq`.
 pub(crate) fn slot_name(name: &str, seq: u64) -> String {
-    format!("{name}.{}", if seq % 2 == 0 { "a" } else { "b" })
+    format!("{name}.{}", if seq.is_multiple_of(2) { "a" } else { "b" })
 }
 
 /// Both slot files of `name`.
@@ -59,7 +59,7 @@ mod tests {
             newest(&[older.clone(), newer.clone()]),
             Some((5, "[\"café\"]".into()))
         );
-        let cut = newer[..newer.len() - 4].to_vec();
+        let cut = newer[..newer.len() - 3].to_vec();
         assert!(std::str::from_utf8(&cut).is_err());
         assert_eq!(newest(&[cut, older]), Some((4, "[\"plaza\"]".into())));
         assert_eq!(newest(&[b"not a slot".to_vec()]), None);

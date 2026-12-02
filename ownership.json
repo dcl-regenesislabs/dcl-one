@@ -294,6 +294,16 @@
       ]
     },
     {
+      "id": "play-host",
+      "description": "The Sites /play web host that Sites compiles; listed after explorer-client so the narrower path wins",
+      "owners": [
+        "@decentraland/web-applications"
+      ],
+      "paths": [
+        "/apps/bevy-explorer/src/play/"
+      ]
+    },
+    {
       "id": "explorer-rust",
       "description": "Explorer Rust source, its workspace manifest, build script and Cargo configuration, the Rust harness crates, the vendored Rust crates, and the upstream references and patch series of Bevy and the forked crates",
       "owners": [

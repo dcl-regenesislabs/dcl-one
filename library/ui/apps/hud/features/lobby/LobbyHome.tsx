@@ -35,7 +35,7 @@ import * as lobbyAnalytics from '@explorer-core/features/lobby/lobbyAnalytics'
 import type { Community, EventData, Friend } from '@explorer-core/engine/protocol'
 import { modalHole } from '../backpack/BackpackModal'
 import { EngineViewport } from '../engine/EngineViewport'
-import { DEGREES_PER_PX } from '../engine/AvatarDragSurface'
+import { createAvatarTurner, type AvatarTurner } from '../engine/avatarTurner'
 import { openCommunityModal } from '../communities/CommunityModal'
 import { useBuyCredits, useCredits, wholeCredits } from '../credits/useCredits'
 import { openEventDetail } from '../events/EventDetail'
@@ -482,6 +482,12 @@ export function LobbyHome({
   }
 
   const press = useRef<{ id: number; x: number; lastX: number; dragging: boolean } | null>(null)
+  // The avatar's turn under the drag, coasting after it as the Backpack's does; stopped when the lobby goes.
+  const turnLobby = useRef(session.turnLobbyAvatar)
+  turnLobby.current = session.turnLobbyAvatar
+  const turner = useRef<AvatarTurner | null>(null)
+  turner.current ??= createAvatarTurner((degrees) => turnLobby.current(degrees))
+  useEffect(() => () => turner.current?.stop(), [])
   // a press that turned the avatar ends in no click
   const dragged = useRef(false)
   const onAvatarDown = (e: React.PointerEvent): void => {
@@ -505,7 +511,7 @@ export function LobbyHome({
     rotateAt.current = at
     placeAt(rotateRef.current, at)
     setRotating(true)
-    session.turnLobbyAvatar(((e.clientX - p.lastX) / scale) * DEGREES_PER_PX)
+    turner.current?.drag(e.clientX - p.lastX)
     p.lastX = e.clientX
   }
   const onAvatarUp = (e: React.PointerEvent): void => {

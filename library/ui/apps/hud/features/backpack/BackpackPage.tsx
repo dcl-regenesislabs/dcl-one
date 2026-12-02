@@ -5,8 +5,8 @@
 // of fetchWearablesPage; equipping goes back through setAvatar.
 
 import { Button, EmptyState, KeyCap, MaskIcon, Skeleton } from '@dcl/one-ui'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Chip, ColorPicker, HintsButton, OptionMenu, Pager, SearchField, Tabs, WearableCard, showConfirm, rarityPanel, rarityTile, type Rarity, type TabItem, NameSeal } from '../../design'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Chip, ColorPicker, HintsButton, OptionMenu, Pager, SearchField, Tabs, WearableCard, showConfirm, preloadRarityPanels, rarityPanel, rarityTile, type Rarity, type TabItem, NameSeal } from '../../design'
 import allIcon from '../../assets/category-icons/all.png'
 import arrowLeftIcon from '../../assets/backpack/icon-arrow-left.webp'
 import emptySearchArt from '../../assets/backpack/empty-search.webp'
@@ -72,12 +72,15 @@ const VIEWS: { id: ViewKey; label: string }[] = [
   { id: 'collectibles', label: 'Collectibles only' },
   { id: 'smart', label: 'Smart Wearables only' }
 ]
-const HINTS = [
-  { icon: <MaskIcon src={leftClickIcon} size={20} />, text: 'Left-click and drag avatar to rotate.' },
-  { icon: <MaskIcon src={leftClickIcon} size={20} />, text: 'Click items x1 to view their info. x2 to equip/unequip.' },
-  { icon: <KeyCap label="1" />, text: 'Hover an emote, then press the numeral key of the slot where you want to equip it.' }
+const HINT_ROTATE = { icon: <MaskIcon src={leftClickIcon} size={20} />, text: 'Left-click and drag avatar to rotate.' }
+// Both share the mouse's icon, the only one the HUD has.
+const HINTS_CAMERA = [
+  { icon: <MaskIcon src={leftClickIcon} size={20} />, text: 'Scroll to zoom in/out.' },
+  { icon: <MaskIcon src={leftClickIcon} size={20} />, text: 'Right-click and drag avatar to pan.' }
 ]
-const HINTS_MODAL = [HINTS[0], { icon: <MaskIcon src={leftClickIcon} size={20} />, text: 'Double-click items to equip.' }, HINTS[2]]
+const HINT_EMOTE = { icon: <KeyCap label="1" />, text: 'Hover an emote, then press the numeral key of the slot where you want to equip it.' }
+const HINTS = [HINT_ROTATE, ...HINTS_CAMERA, { icon: <MaskIcon src={leftClickIcon} size={20} />, text: 'Click items x1 to view their info. x2 to equip/unequip.' }, HINT_EMOTE]
+const HINTS_MODAL = [HINT_ROTATE, ...HINTS_CAMERA, { icon: <MaskIcon src={leftClickIcon} size={20} />, text: 'Double-click items to equip.' }, HINT_EMOTE]
 
 const RARITIES: Rarity[] = ['base', 'common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic', 'unique', 'exotic']
 const RARITY_RANK: Record<string, number> = Object.fromEntries(RARITIES.map((r, i) => [r, i]))
@@ -332,8 +335,6 @@ export function BackpackPage({
   initialTab?: 'wearables' | 'emotes'
 }): React.JSX.Element | null {
   const [tab, setTab] = useState<BackpackTab>(initialTab)
-  // The engine's camera view (the 960×960 preview), which the drag surface measures its zoom anchor on.
-  const previewBox = useRef<HTMLDivElement>(null)
   const previewFocus = useRef<HTMLDivElement>(null)
   // Over the lobby the preview runs past the modal: the engine draws it only inside the page's box.
   const pageBox = useRef<HTMLDivElement>(null)
@@ -345,6 +346,16 @@ export function BackpackPage({
   // The emote wheel slot (0–9) an assigned emote will go into; the left list selects it.
   const [emoteSlot, setEmoteSlot] = useState(1)
   const [emotePage, setEmotePage] = useState(0)
+  // Only an emote this page played is stopped: the lobby's avatar, which the modal shares, plays its own.
+  const emoting = useRef(false)
+  const playOnPreview = useCallback((urn: string): void => {
+    emoting.current = true
+    backpack.emote(urn)
+  }, [backpack.emote])
+  const equipEmote = useCallback((slot: number, urn: string): void => {
+    emotes.equip(slot, urn)
+    playOnPreview(urn)
+  }, [emotes.equip, playOnPreview])
   // Filter & sort (client-side, on the loaded catalog).
   const [showFilter, setShowFilter] = useState(false)
   const [sortKey, setSortKey] = useState<SortKey>('newest')
@@ -375,11 +386,16 @@ export function BackpackPage({
     const onKey = (e: KeyboardEvent): void => {
       if (!/^[0-9]$/.test(e.key) || isEditableTarget(e.target)) return
       e.preventDefault()
-      emotes.equip(Number(e.key), hoveredEmote)
+      equipEmote(Number(e.key), hoveredEmote)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [backpack.open, tab, hoveredEmote, emotes])
+  }, [backpack.open, tab, hoveredEmote, equipEmote])
+
+  // The detail panel's art for every rarity, fetched ahead so a picked item's panel shows with its text.
+  useEffect(() => {
+    if (backpack.open) preloadRarityPanels()
+  }, [backpack.open])
 
   // Ignores force render so a slot shown anyway keeps its toggle.
   const hiders = useMemo(() => hiddenBy([...equippedByCat.values()], []), [equippedByCat])
@@ -466,11 +482,23 @@ export function BackpackPage({
     }
   }, [backpack.open, backpack.preview])
 
+  const showingEmotes = backpack.open && tab === 'emotes'
+  useEffect(() => {
+    if (showingEmotes || !emoting.current) return
+    emoting.current = false
+    backpack.emote(null)
+  }, [showingEmotes, backpack.emote])
+
   // A refused outfit save or delete is told in the Outfits tab until the player leaves it.
   const showingOutfits = backpack.open && tab === 'wearables' && section === 'outfits'
   useEffect(() => {
     if (!showingOutfits) backpack.dismissOutfitError()
   }, [showingOutfits, backpack.dismissOutfitError])
+  useEffect(() => {
+    if (!showingOutfits) return
+    backpack.showOutfits(true)
+    return () => backpack.showOutfits(false)
+  }, [showingOutfits, backpack.showOutfits])
   // An outfit shown but not equipped leaves the avatar with the Saved Outfits.
   const outfitsWereShown = useRef(false)
   useEffect(() => {
@@ -498,6 +526,10 @@ export function BackpackPage({
       : equipSetWith(w)
     backpack.equip(next)
     backpack.preview(null)
+  }
+  const selectEmote = (e: Emote): void => {
+    setSelected(e)
+    playOnPreview(e.urn)
   }
   // Selecting an item (card click) — show it in the detail panel only. It is NOT equipped, and the
   // avatar is left untouched; equipping is an explicit action (the card's EQUIP pill or a double-click).
@@ -580,14 +612,12 @@ export function BackpackPage({
         <div className={styles.stage}>
           <div className={`${styles.frame} ${styles.fadeIn}`}>
             {/* The engine draws the avatar preview here, seen through the backdrop's hole. */}
-            <div ref={previewBox} className={styles.preview}>
+            <div className={styles.preview}>
               <EngineViewport region="avatarPreview" report={setEngineViewport} focus={previewFocus} clip={modal ? pageBox : undefined} />
               <div ref={previewFocus} className={styles.previewFocus} />
             </div>
-            {/* Drag to turn the avatar, the wheel to zoom toward the pointer (HINTS); the zoom's anchor is
-                measured on the camera's whole view, wider than the column that takes the pointer. */}
             <div className={styles.avatarDrag}>
-              <AvatarDragSurface onRotate={backpack.rotate} onZoom={backpack.zoom} view={() => previewBox.current?.getBoundingClientRect() ?? null} />
+              <AvatarDragSurface onRotate={backpack.rotate} onScroll={tab === 'wearables' ? backpack.scroll : undefined} onPan={tab === 'wearables' ? backpack.pan : undefined} />
             </div>
             <HintsButton className={styles.hints} hints={modal ? HINTS_MODAL : HINTS} />
             <RandomizeBar
@@ -629,7 +659,8 @@ export function BackpackPage({
                           const i = row * 5 + k
                           const slot = backpack.outfits.find((o) => o.slot === i)
                           const saved = slot?.outfit ?? null
-                          const firstEmpty = saved == null && Array.from({ length: 5 }, (_, n) => row * 5 + n).find((n) => !backpack.outfits.some((o) => o.slot === n)) === i
+                          // Only the first slot invites saving, and only while no slot holds an outfit; any empty one does on hover.
+                          const firstEmpty = i === 0 && !backpack.outfits.some((o) => o.outfit != null)
                           return (
                             <OutfitSlotCard
                               key={i}
@@ -755,7 +786,7 @@ export function BackpackPage({
                           aria-pressed={emoteSlot === num}
                           onClick={() => {
                             setEmoteSlot(num)
-                            if (e) setSelected(e)
+                            if (e) selectEmote(e)
                           }}
                         >
                           <span className={styles.emoteSlotSelected} aria-hidden="true" />
@@ -797,9 +828,9 @@ export function BackpackPage({
                           slotNumber={e.slot ?? undefined}
                           selected={selected != null && 'urn' in selected && selected.urn === e.urn}
                           categoryIcon={<MaskIcon src={emotesIcon} size={16} />}
-                          onClick={() => setSelected(e)}
-                          onDoubleClick={() => { if (e.slot == null) emotes.equip(emoteSlot, e.urn) }}
-                          onEquip={() => (e.slot != null ? emotes.equip(e.slot, '') : emotes.equip(emoteSlot, e.urn))}
+                          onClick={() => selectEmote(e)}
+                          onDoubleClick={() => { if (e.slot == null) equipEmote(emoteSlot, e.urn) }}
+                          onEquip={() => (e.slot != null ? emotes.equip(e.slot, '') : equipEmote(emoteSlot, e.urn))}
                           onHoverChange={(on) => setHoveredEmote((h) => (on ? e.urn : h === e.urn ? null : h))}
                         />
                       ))}

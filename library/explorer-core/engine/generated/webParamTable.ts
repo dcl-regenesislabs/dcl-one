@@ -75,12 +75,6 @@ export const WEB_PARAMS: WebParam[] = [
     "doc": "Asset-bundle generator CDN (Bevy variants, the scenes' near-LOD descriptors and far-LOD meshes); absent = `https://abgen-cdn.<base>`"
   },
   {
-    "name": "storage",
-    "kind": "string",
-    "delivery": "resolved",
-    "doc": "World storage; absent = `https://storage.<base>`. https only: an http instance is never signed for (the delegation claim must not go out in cleartext)"
-  },
-  {
     "name": "ethereumRpc",
     "kind": "string",
     "delivery": "resolved",

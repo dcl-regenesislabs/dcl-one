@@ -19,9 +19,13 @@
 //!
 //! The walk keeps each `SetApproved` and `RescueItem` log's transaction hash
 //! with the event, and the collections gate resolves the curator from the
-//! transaction. A read answers each collection on its own: its curations
-//! once every such event of it is resolved, unknown until then
-//! ([`curations`], [`latest_curations`]).
+//! transaction ([`committee_call`]): an event is settled once its transaction
+//! names a curator, or is proven to call no committee function (`strict`). A
+//! committee call the rule names no curator for, or an answer that proves
+//! nothing, leaves it unsettled; so does a NULL curator resolved before the
+//! strict rule, until the gate checks it again. A read answers each
+//! collection on its own: its curations once every such event of it is
+//! settled, unknown until then ([`curations`], [`latest_curations`]).
 
 use std::collections::HashMap;
 
@@ -77,6 +81,36 @@ pub fn curator_of(from: &str, input: &str) -> Option<String> {
     is_address(&curator).then_some(curator)
 }
 
+/// What a transaction is to the committee rule, read strictly: unlike
+/// [`curator_of`], which reads every non-curator alike, it tells a call of
+/// no committee function from one whose curator the rule cannot read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Committee {
+    /// It calls none of the [`COMMITTEE_SELECTORS`]: no curation.
+    NotCalled,
+    /// A committee call, and the curator the rule names.
+    Curator(String),
+    /// A committee call the rule names no curator for.
+    Undecodable,
+}
+
+/// [`Committee`] for a transaction sent by `from` with `input`, or `None`
+/// when either is not well-formed (`from` an address, `input` `0x` and
+/// whole bytes of hex, either case): an answer that proves nothing.
+pub fn committee_call(from: &str, input: &str) -> Option<Committee> {
+    let from = from.to_ascii_lowercase();
+    let input = input.to_ascii_lowercase();
+    let digits = input.strip_prefix("0x")?;
+    if !is_address(&from) || digits.len() % 2 != 0 || !digits.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    if !COMMITTEE_SELECTORS.iter().any(|s| input.starts_with(s)) {
+        return Some(Committee::NotCalled);
+    }
+    Some(curator_of(&from, &input).map_or(Committee::Undecodable, Committee::Curator))
+}
+
 fn is_address(s: &str) -> bool {
     s.len() == 42
         && s.starts_with("0x")
@@ -100,39 +134,179 @@ pub struct Curation {
     pub timestamp: i64,
 }
 
+/// The events that can be a curation by the rules above, as the CTE
+/// `candidates`, each with what it carries: `start` is the placeholder of
+/// [`rescue_start`], `through` that of the highest block, and `filter`
+/// narrows them (for example to a list of collections). The read
+/// ([`curations`]) and the repair ([`rowless_candidates`],
+/// [`repair_counts`]) take them from here alone.
+fn candidates_cte(start: &str, through: &str, filter: &str) -> String {
+    format!(
+        "candidates AS ( \
+            SELECT e.block_number, e.log_index, e.contract_address, e.block_time, e.flag AS is_approved, \
+                   e.kind, e.item_id::text AS item_id, e.flag, e.content_hash, e.metadata \
+            FROM shop.collection_event e \
+            WHERE e.network = 'matic' AND e.kind = 'set_approved' AND e.block_number < {start} \
+              AND e.block_number <= {through} {filter} \
+            UNION ALL \
+            SELECT r.block_number, r.log_index, r.contract_address, r.block_time, true, \
+                   r.kind, r.item_id::text, r.flag, r.content_hash, r.metadata \
+            FROM ( \
+                SELECT e.block_number, e.log_index, e.contract_address, e.block_time, e.kind, e.item_id, \
+                       e.flag, e.content_hash, e.metadata, \
+                       lag(e.content_hash) OVER item AS previous_hash, \
+                       count(*) FILTER (WHERE e.kind = 'add_item') \
+                           OVER (item ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS added \
+                FROM shop.collection_event e \
+                WHERE e.network = 'matic' AND e.kind IN ('add_item', 'rescue_item') \
+                  AND e.block_number <= {through} {filter} \
+                WINDOW item AS (PARTITION BY e.contract_address, e.item_id ORDER BY e.block_number, e.log_index) \
+            ) r \
+            WHERE r.kind = 'rescue_item' \
+              AND (r.block_number = {start} \
+                   OR (r.block_number > {start} AND r.added > 0 \
+                       AND r.previous_hash IS DISTINCT FROM r.content_hash)) \
+        )"
+    )
+}
+
+/// A candidate event with no `collection_event_tx` row: what the repair of
+/// pre-upgrade history confirms. Its fields are the stored event's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    pub block_number: i64,
+    pub log_index: i32,
+    pub collection: String,
+    pub block_time: i64,
+    pub kind: String,
+    pub item_id: Option<String>,
+    pub flag: Option<bool>,
+    pub content_hash: Option<String>,
+    pub metadata: Option<String>,
+}
+
+/// The candidates with no row at or below `$2`, oldest first, at most `$3`
+/// (`$1` is [`rescue_start`]).
+static ROWLESS_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "WITH {} \
+         SELECT c.block_number, c.log_index, c.contract_address, c.block_time, c.kind, c.item_id, \
+                c.flag, c.content_hash, c.metadata \
+         FROM candidates c \
+         WHERE NOT EXISTS (SELECT 1 FROM shop.collection_event_tx x WHERE x.network = 'matic' \
+                           AND x.block_number = c.block_number AND x.log_index = c.log_index) \
+         ORDER BY c.block_number, c.log_index LIMIT $3",
+        candidates_cte("$1", "$2", "")
+    )
+});
+
+/// The candidates of chain `chain_id`'s Polygon catalogue at or below block
+/// `through` that have no row yet, oldest first, at most `limit`.
+pub async fn rowless_candidates(
+    conn: &mut PgConnection,
+    chain_id: i64,
+    through: i64,
+    limit: i64,
+) -> sqlx::Result<Vec<Candidate>> {
+    let rows = sqlx::query(sqlx::AssertSqlSafe(ROWLESS_SQL.as_str()))
+        .bind(rescue_start(chain_id))
+        .bind(through)
+        .bind(limit)
+        .fetch_all(&mut *conn)
+        .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(Candidate {
+                block_number: r.try_get("block_number")?,
+                log_index: r.try_get("log_index")?,
+                collection: r.try_get("contract_address")?,
+                block_time: r.try_get("block_time")?,
+                kind: r.try_get("kind")?,
+                item_id: r.try_get("item_id")?,
+                flag: r.try_get("flag")?,
+                content_hash: r.try_get("content_hash")?,
+                metadata: r.try_get("metadata")?,
+            })
+        })
+        .collect()
+}
+
+/// How far the curation history is from complete, at or below a block: the
+/// candidates with no row, those with a row not resolved yet, those resolved
+/// with a NULL curator before the strict rule and not checked again yet, and
+/// the collections any of them leaves unknown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairCounts {
+    pub rowless: i64,
+    pub unresolved: i64,
+    pub unchecked: i64,
+    pub unknown_collections: i64,
+}
+
+impl RepairCounts {
+    /// Whether every candidate is settled: none row-less, unresolved or
+    /// unchecked. The posture that drops the collections subgraph URLs, and
+    /// the Builder queue's move to the native curation read (#2806 step B),
+    /// must refuse while it is false.
+    pub fn complete(&self) -> bool {
+        self.rowless == 0 && self.unresolved == 0 && self.unchecked == 0
+    }
+}
+
+/// A row's settlement in the read: resolved with a curator, or with a NULL
+/// curator proven under the strict rule. A row resolved NULL before it (not
+/// `strict`) is unsettled until the gate checks it again.
+const SETTLED: &str = "(x.resolved AND (x.curator IS NOT NULL OR x.strict))";
+
+static COUNTS_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "WITH {} \
+         SELECT count(*) FILTER (WHERE x.network IS NULL) AS rowless, \
+                count(*) FILTER (WHERE x.network IS NOT NULL AND NOT x.resolved) AS unresolved, \
+                count(*) FILTER (WHERE x.resolved AND x.curator IS NULL AND NOT x.strict) AS unchecked, \
+                count(DISTINCT c.contract_address) FILTER (WHERE {SETTLED} IS NOT TRUE) AS unknown_collections \
+         FROM candidates c \
+         LEFT JOIN shop.collection_event_tx x \
+           ON x.network = 'matic' AND x.block_number = c.block_number AND x.log_index = c.log_index",
+        candidates_cte("$1", "$2", "")
+    )
+});
+
+/// [`RepairCounts`] of chain `chain_id`'s Polygon catalogue at or below
+/// block `through`.
+pub async fn repair_counts(
+    conn: &mut PgConnection,
+    chain_id: i64,
+    through: i64,
+) -> sqlx::Result<RepairCounts> {
+    let row = sqlx::query(sqlx::AssertSqlSafe(COUNTS_SQL.as_str()))
+        .bind(rescue_start(chain_id))
+        .bind(through)
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(RepairCounts {
+        rowless: row.try_get("rowless")?,
+        unresolved: row.try_get("unresolved")?,
+        unchecked: row.try_get("unchecked")?,
+        unknown_collections: row.try_get("unknown_collections")?,
+    })
+}
+
 /// The curations of the collections in `$2`, at or below block `$3`, by the
 /// rules above (`$1` is [`rescue_start`]), and the collections whose
 /// curations are unknown: those with an event that can be one (a
-/// candidate) without a resolved transaction, as rows with `unknown` set.
+/// candidate) without a settled transaction ([`SETTLED`]), as rows with
+/// `unknown` set.
 /// The other collections' curations follow, each collection's newest first
 /// in the subgraph's order. Every row, and the one row there is when no
 /// collection has any, carries `walked`: the chain the collections index
 /// walks on `matic`. One statement, so all of it sees one snapshot.
-const CURATIONS_SQL: &str = "\
-    WITH candidates AS ( \
-        SELECT e.block_number, e.log_index, e.contract_address, e.block_time, e.flag AS is_approved \
-        FROM shop.collection_event e \
-        WHERE e.network = 'matic' AND e.kind = 'set_approved' AND e.block_number < $1 \
-          AND e.contract_address = ANY($2) AND e.block_number <= $3 \
-        UNION ALL \
-        SELECT r.block_number, r.log_index, r.contract_address, r.block_time, true \
-        FROM ( \
-            SELECT e.block_number, e.log_index, e.contract_address, e.block_time, e.kind, e.content_hash, \
-                   lag(e.content_hash) OVER item AS previous_hash, \
-                   count(*) FILTER (WHERE e.kind = 'add_item') \
-                       OVER (item ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS added \
-            FROM shop.collection_event e \
-            WHERE e.network = 'matic' AND e.kind IN ('add_item', 'rescue_item') \
-              AND e.contract_address = ANY($2) AND e.block_number <= $3 \
-            WINDOW item AS (PARTITION BY e.contract_address, e.item_id ORDER BY e.block_number, e.log_index) \
-        ) r \
-        WHERE r.kind = 'rescue_item' \
-          AND (r.block_number = $1 \
-               OR (r.block_number > $1 AND r.added > 0 \
-                   AND r.previous_hash IS DISTINCT FROM r.content_hash)) \
-    ), \
+static CURATIONS_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "WITH {}, \
     joined AS ( \
-        SELECT c.*, x.tx_hash, x.curator, x.resolved \
+        SELECT c.*, x.tx_hash, x.curator, {SETTLED} AS resolved \
         FROM candidates c \
         LEFT JOIN shop.collection_event_tx x \
           ON x.network = 'matic' AND x.block_number = c.block_number AND x.log_index = c.log_index \
@@ -153,7 +327,10 @@ const CURATIONS_SQL: &str = "\
             WHERE c.indexer = 'collections' AND c.network = 'matic') AS walked, r.* \
     FROM (SELECT 1) one \
     LEFT JOIN answers r ON true \
-    ORDER BY r.contract_address, r.block_time DESC, r.id COLLATE \"C\" DESC";
+    ORDER BY r.contract_address, r.block_time DESC, r.id COLLATE \"C\" DESC",
+        candidates_cte("$1", "$3", "AND e.contract_address = ANY($2)")
+    )
+});
 
 /// Why a curations read gave no answer.
 #[derive(Debug, thiserror::Error)]
@@ -176,9 +353,11 @@ pub enum CurationsError {
 /// under the caller's own spelling (an address is matched lowercased):
 ///
 /// - `None` while one of its events at or below `through` that can be a
-///   curation by the rules above has no resolved transaction (the gate is
-///   still reading it, or the walk has not read it with its hash): its
-///   curator is unknown, so no list of its curations is known complete. A
+///   curation by the rules above has no settled transaction (the gate is
+///   still reading it, cannot read its curator, has not checked a NULL
+///   curator resolved before the strict rule, or the walk has not read it
+///   with its hash): its curator is unknown, so no list of its curations is
+///   known complete. A
 ///   `SetApproved` past the rescue start, or a `RescueItem` that changes
 ///   nothing, never makes it unknown, and another collection's never does.
 /// - Otherwise its curations, newest first, as the subgraph orders a
@@ -197,7 +376,7 @@ pub async fn curations(
     through: i64,
 ) -> Result<HashMap<String, Option<Vec<Curation>>>, CurationsError> {
     let lowered: Vec<String> = collections.iter().map(|c| c.to_ascii_lowercase()).collect();
-    let rows = sqlx::query(CURATIONS_SQL)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(CURATIONS_SQL.as_str()))
         .bind(rescue_start(chain_id))
         .bind(&lowered)
         .bind(through)
@@ -335,6 +514,38 @@ mod tests {
             Some(format!("0x{}", &input[31..71]))
         );
         assert_eq!(curator_of(SENDER, "0x07bd35220000"), None);
+    }
+
+    /// Read strictly, a call of no committee function, a committee call and
+    /// one whose curator the rule cannot read are three things; an answer
+    /// that is not well-formed is none of them.
+    #[test]
+    fn the_strict_reading_tells_no_call_from_an_unreadable_one() {
+        let manage = format!("0x81c9308e{}", "00".repeat(96));
+        assert_eq!(
+            committee_call(SENDER, "0xa9059cbb00"),
+            Some(Committee::NotCalled)
+        );
+        assert_eq!(committee_call(SENDER, "0x"), Some(Committee::NotCalled));
+        assert_eq!(
+            committee_call(
+                &SENDER.to_uppercase().replace("0X", "0x"),
+                &manage.to_uppercase().replace("0X", "0x")
+            ),
+            Some(Committee::Curator(SENDER.to_string()))
+        );
+        assert_eq!(
+            committee_call(SENDER, &meta("0x")),
+            Some(Committee::Curator(format!("0x{SIGNER}")))
+        );
+        assert_eq!(
+            committee_call(SENDER, "0x0c53c51c00"),
+            Some(Committee::Undecodable)
+        );
+        assert_eq!(committee_call("0x12", &manage), None);
+        assert_eq!(committee_call(SENDER, "0xzz"), None);
+        assert_eq!(committee_call(SENDER, "0xa9059cbb0"), None);
+        assert_eq!(committee_call(SENDER, ""), None);
     }
 
     #[test]

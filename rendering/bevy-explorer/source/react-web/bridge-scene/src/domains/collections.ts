@@ -11,6 +11,8 @@ export type ItemDef = {
   thumbnail?: string
   collectionAddress?: string
   data?: HideData & { category?: string }
+  /** Unchecked JSON: the item's names by language. */
+  i18n?: unknown
 }
 
 export type ItemKind = 'wearables' | 'emotes'

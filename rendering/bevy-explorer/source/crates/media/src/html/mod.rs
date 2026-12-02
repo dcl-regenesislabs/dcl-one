@@ -10,6 +10,8 @@
 pub mod host;
 pub mod plugin;
 
+pub use host::on_page_gesture;
+
 use common::sync::MutexExt;
 use std::sync::{
     Mutex,

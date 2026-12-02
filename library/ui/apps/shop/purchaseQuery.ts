@@ -10,6 +10,7 @@
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef } from 'react'
 import type { CatalogItem } from '@shop/discovery/lib/catalogItem'
+import type { ManaWei } from '@shop/model/money'
 import { inShell, onShellMessage, shellRequest } from '@explorer-core/lib/shell'
 import { isShellError, ShellError } from '@explorer-core/lib/shellReply'
 import {
@@ -19,6 +20,7 @@ import {
   SHOP_EVENT,
   SHOP_METHODS,
   SHOP_PROTOCOL,
+  UINT,
   type ShopBuyNameRequest,
   type ShopBuyRequest,
   type ShopCapabilities,
@@ -78,6 +80,20 @@ export function useBuyCredits(): ((input?: PressedWith) => void) | undefined {
 /** The buyer's whole Credits, or undefined until known (signed out: never). */
 export function useCreditsBalance(buyer: string | null): number | undefined {
   return useQuery(purchaseQueries.balance(buyer)).data?.credits
+}
+
+/** The least MANA the Shop's header shows: a balance under a hundredth of a MANA reads as none. */
+export const MIN_SHOWN_MANA_WEI = 10n ** 16n
+
+/**
+ * The MANA the buyer holds, in wei, read with the Credits balance; undefined where the shell names none (a buyer
+ * not shown MANA, a read that failed) and for a balance under MIN_SHOWN_MANA_WEI.
+ */
+export function useManaBalance(buyer: string | null): ManaWei | undefined {
+  const mana = useQuery(purchaseQueries.balance(buyer)).data?.mana
+  if (typeof mana !== 'string' || !UINT.test(mana)) return undefined
+  const wei = BigInt(mana)
+  return wei >= MIN_SHOWN_MANA_WEI ? (wei as ManaWei) : undefined
 }
 
 export interface ShopPurchase {

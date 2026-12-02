@@ -27,6 +27,13 @@
 //! answers 404. [`produce`] runs that once per image for every concurrent
 //! reader, under one budget, and warms the faces of listed profiles.
 //!
+//! A render that fails because the avatar cannot be drawn complete (the renderer
+//! exits non-zero without pictures, see [`render`]) answers 503 with
+//! `Retry-After`. The worker retries that avatar alone after a minute, then two,
+//! and then ends its job `failed`; a reader reopens a failed job an hour later
+//! at the earliest, so a broken avatar does not hold a renderer slot against
+//! every other profile.
+//!
 //! Deviation from the old `PROFILE_IMAGES_BACKEND=render|proxy|disabled`:
 //! the content path is always on, and every configured source is tried in
 //! order (the snapshot file, the origin, the renderer) before the answer is

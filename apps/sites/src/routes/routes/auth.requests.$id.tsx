@@ -1,13 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import { Button } from "@dcl/one-ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { data, useLoaderData } from "react-router";
 
 import { useAuth } from "@/data/lib/auth/context";
@@ -17,7 +8,6 @@ import { magicApiKey } from "@/data/lib/auth/magic-config";
 import { hasMagicSession, magicClient } from "@/data/lib/auth/magic-session";
 import { signInKindFor } from "@/data/lib/auth/signin-kind";
 import { getThirdwebSession, makeInAppSigner } from "@/data/lib/auth/thirdweb";
-import { formatUntrustedLabel } from "@/data/lib/auth/untrusted-label";
 import { MetaTransactionError } from "@/data/lib/creators/chain/metaTransaction";
 import {
   connectWallet,
@@ -47,7 +37,6 @@ import {
   isDeepLinkFlowEnabled,
   isSameHandoff,
   isValidUuidV4,
-  launchDeepLink,
   resolveAuthApiUrl,
   startsRequestRecovery,
   type DeepLinkSessionStep,
@@ -55,11 +44,6 @@ import {
 } from "../lib/auth-deeplink";
 import { isFramed, NO_FRAMES } from "../lib/auth-framing";
 import { OPTION_TITLES, requestedOption } from "@/features/auth/login/options";
-import {
-  acknowledgmentBlocked,
-  gatesOnPayloadReading,
-  isScrolledToEnd,
-} from "../lib/auth-message-scroll";
 import { runExclusive } from "../lib/auth-reentrancy";
 import { hasWalletConnect, pairWalletConnectForApproval } from "@/data/lib/auth/walletconnect";
 import {
@@ -68,7 +52,7 @@ import {
   SignedByAnotherAccount,
   walletConnectVerifiable,
   WALLETCONNECT_METHODS,
-  walletConnectChainFor,
+  walletConnectApprovalChain,
   walletConnectRequestProvider,
   approvalSignerFor,
   failureCode,
@@ -83,11 +67,8 @@ import {
   RPC_USER_REJECTED,
   approveBlocked,
   buildWalletRequest,
-  decodeSignatureMessage,
   denialSender,
-  isOpaqueSignatureMessage,
   isSameAccount,
-  previewTransaction,
   rejectionOutcome,
   type RejectionKind,
   type RequestRejection,
@@ -99,56 +80,41 @@ import {
   type LoadResult,
   type ReadyRequest,
 } from "../lib/auth-request-recovery";
-import { MALICIOUS_REQUEST_TITLE, requestWarnings } from "../lib/auth-request-warnings";
+import styles from "../lib/auth-request.module.css";
 import {
-  ackRow,
-  brandFooter,
-  button,
-  card,
-  chip,
-  codeBox,
-  codeDigits,
-  codeLabel,
-  denyButton,
-  detailBox,
-  subtle,
-  warningBox,
-  warningList,
-  warningTitle,
-} from "../lib/auth-request-styles";
+  ApprovalCard,
+  CheckAgain,
+  ContinueInApp,
+  DeepLinkContinueCard,
+  DeliveryRetry,
+  formatCountdown,
+  previewIncomplete,
+  shorten,
+  Terminal,
+  TerminalAction,
+  TOO_LARGE_FOR_PAGE,
+  WalletConnectPanel,
+} from "../lib/auth-request-views";
 import { isDecentralandCollection, relayChainFor, trustedRpc } from "../lib/auth-relay-contracts";
-import { RELAY_POST_DEADLINE_MS, relayReviewedCall } from "../lib/auth-request-relay";
-import { ownSubmission, submissionOwner, type OwnerView, type SubmissionOwner } from "../lib/auth-relayed-owner";
+import { relayReviewedCall } from "../lib/auth-request-relay";
+import type { SubmissionOwner } from "../lib/auth-relayed-owner";
 import {
-  asSettled,
-  awaitRelayedSubmission,
   canAnswerRelayedRequests,
-  claimRelayedAnswer,
   claimRelayedSubmission,
-  markRelayedSubmissionDelivered,
   readRelayedSubmission,
-  type Ending,
-  type SettledSubmission,
   type Settlement,
-  type SubmissionClaim,
-  type SubmissionOutcome,
 } from "../lib/auth-relayed-submissions";
+import { unconfirmedOutcome, useRelayedSubmission } from "../lib/use-relayed-submission";
 import { routeTransaction, type TransactionRoute } from "../lib/auth-request-route";
-import actions from "../lib/auth-request-actions.module.css";
-import { relayedFacts, type RelayedFact } from "../lib/auth-relay-facts";
+import { relayedFacts } from "../lib/auth-relay-facts";
 import { notifyTip } from "../lib/auth-tip-forward";
 import { fetchCreatorPlace, fetchTokenMetadata, transferReview, type TransferReview } from "../lib/auth-transfer";
 import { TransferConfirmCard, TransferOutcome } from "../lib/auth-transfer-views";
 import { creditsReview, fetchCollectionItem, type CreditsReview } from "../lib/auth-credits-review";
 import { fetchAuthorizedCharge, readManaUsdRate } from "../lib/auth-credits-pricing";
 import { checkCreditsMetaTransaction } from "../lib/auth-credits-purchase";
-import { CreditsPurchaseCard, CreditsPurchaseOutcome, type SignatureDelivery } from "../lib/auth-credits-views";
-import {
-  escapeUnreadableTypedDataText,
-  sanitizeTypedDataForDisplay,
-  MAX_DISPLAYED_TYPED_DATA_CHARS,
-  truncateForDisplay,
-} from "../lib/auth-typed-data-escape";
+import { CreditsPurchaseCard, CreditsPurchaseOutcome } from "../lib/auth-credits-views";
+import { escapeUnreadableTypedDataText, truncateForDisplay } from "../lib/auth-typed-data-escape";
 
 import type { Route } from "./+types/auth.requests.$id";
 
@@ -162,8 +128,6 @@ export function headers(): Record<string, string> {
 
 const ID_RE = /^[0-9a-fA-F-]{30,80}$/;
 const NO_STORE = { headers: { "cache-control": "no-store" } };
-
-const useIsomorphicLayoutEffect = typeof document === "undefined" ? useEffect : useLayoutEffect;
 
 type LoadedRequest = {
   id: string;
@@ -245,124 +209,26 @@ const REJECTION_COPY: Record<RejectionKind, string> = {
     "The credits this purchase would take from your balance don't match what it says, so it was blocked.",
 };
 
-const UNVERIFIABLE_NOTICE: Record<UnverifiableReason, string> = {
-  opaque_message:
-    "This message doesn't look like readable text, so you can't check what you're signing. It could be a hash that authorizes an action in a contract. Only sign it if you trust the app that requested it.",
-  unverified_message:
-    "Reading this message says nothing about what the signature is then used for. It could log you in to another site or app as you, or authorize an off-chain order, listing or spending permission over your assets. Only sign it if you trust the app that requested it.",
-  unrecognized_typed_data:
-    "This page can't preview what this signature authorizes. Only sign it if you trust the app that requested it.",
-  unsimulated_transaction:
-    "This page can't preview what this transaction will do with your assets. Only send it if you trust the app that requested it.",
-};
-
-// The payload as the card would show it whole; `shown` then cuts it to what the page can display.
-function typedDataText(value: unknown): string {
-  if (typeof value === "string") {
-    try {
-      return JSON.stringify(sanitizeTypedDataForDisplay(JSON.parse(value)), null, 2);
-    } catch {
-      return escapeUnreadableTypedDataText(value);
-    }
-  }
-  return JSON.stringify(sanitizeTypedDataForDisplay(value), null, 2);
-}
-
-function messageParamsText(params: unknown[]): string {
-  return JSON.stringify(sanitizeTypedDataForDisplay(params), null, 2);
-}
-
-const MAX_LISTED_DROPPED_FIELDS = 3;
-
-function droppedFieldsText(dropped: string[]): string {
-  const listed = dropped
-    .slice(0, MAX_LISTED_DROPPED_FIELDS)
-    .map((name) => formatUntrustedLabel(name));
-  const rest = dropped.length - listed.length;
-  return `Not sent to the wallet: ${listed.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`;
-}
-
-/**
- * What the card shows of a request. `truncated`: the page cut the detail or the note short, measured on the whole text
- * before cutting (never read back from what is shown, which a message could imitate).
- */
-type RequestSummary = { title: string; detail: string; note?: string; truncated: boolean };
-
-export function describeRequest(request: ReadyRequest): RequestSummary {
-  let truncated = false;
-  const shown = (text: string): string => {
-    if (text.length > MAX_DISPLAYED_TYPED_DATA_CHARS) truncated = true;
-    return truncateForDisplay(text);
-  };
-  switch (request.method) {
-    case "personal_sign": {
-      const message = decodeSignatureMessage(request.params[0]);
-      const detail =
-        message === null
-          ? shown(messageParamsText(request.params))
-          : shown(isOpaqueSignatureMessage(message) ? escapeUnreadableTypedDataText(message) : message);
-      return { title: "Sign a message", detail, truncated };
-    }
-    case "eth_signTypedData_v3":
-    case "eth_signTypedData_v4": {
-      const detail = shown(typedDataText(request.params[1]));
-      return { title: "Sign typed data", detail, truncated };
-    }
-    case "eth_sendTransaction": {
-      const { shown: fields, dropped } = previewTransaction(request.params);
-      const note = dropped.length > 0 ? shown(droppedFieldsText(dropped)) : undefined;
-      return { title: "Send a transaction", detail: JSON.stringify(fields, null, 2), note, truncated };
-    }
-  }
-}
-
-/**
- * Whether the card could not show the whole request: an account the page signs for has no wallet window to show the
- * rest, so it can't approve what the card cut short.
- */
-export function previewIncomplete(request: ReadyRequest): boolean {
-  return describeRequest(request).truncated;
-}
-
 const REQUEST_CHANGED = "The request changed before it was signed. Reopen the link.";
 const EXPIRED_BEFORE_SIGNED = "This request expired before it was signed.";
 const ACCOUNT_CHANGED = "Your wallet switched accounts before signing. Switch back, then reopen this link.";
 
-const TOO_LARGE_FOR_PAGE =
-  "This request is too large to show here in full, so this account can't approve it from this page.";
-
-// What the app is told when a relayed call went to the relayer and nothing says it wasn't sent.
-const SUBMISSION_UNCONFIRMED =
-  "The transaction was signed and handed to Decentraland's relayer, but no answer says it wasn't sent, so it may still go through. Check the account's activity before trying again.";
-
 const SUBMISSION_NOT_RECORDED =
   "This browser couldn't hold the transaction for this page alone or keep a record of it, so nothing was sent. Try again from an up-to-date browser that allows this site to store data.";
 
-// What a page shows for an answer it couldn't make durable: nothing would hold back another page's claim, so the app
-// isn't told, and the request stays open.
 // What a page shows when another page of this browser held the request's lock, without recording anything, for longer
 // than a claim waits: nothing of this page's went out, and the reader can try again.
 const SIGNATURE_NOT_SENT_BUSY =
   "Another tab of this browser was busy with this request, so your signature wasn't sent and nothing went out. Approve it again.";
-const ANSWER_NOT_SENT_BUSY = "Another tab of this browser was busy with this request, so your answer wasn't sent. Try again in a moment.";
 
 /** An account of an address's length, to size a claim record before the request's own account is known. */
 const ANY_ACCOUNT = `0x${"0".repeat(40)}`;
-
-const ANSWER_NOT_RECORDED =
-  "This browser couldn't keep a record of this answer, so the app wasn't told and nothing was sent. The request stays open until it expires; to answer it, try again from an up-to-date browser that allows this site to store data.";
 
 // What a page shows for a relayed request in a browser without Web Locks, or whose storage takes no claim record, before
 // any wallet or pairing prompt: nothing there can keep the approval to one tab (auth-relayed-submissions.ts), so it
 // isn't approved from there.
 const RELAYED_NEEDS_LOCKS =
   "This browser can't keep this approval to a single tab, so nothing was signed or sent, and the app wasn't told. The request stays open until it expires; to approve it, try again from an up-to-date browser that allows this site to store data.";
-
-/**
- * How long a page waits for another page of this browser that is submitting the request's relayed call: past the
- * relayer's own deadline, so a page that is still running has recorded its answer by then.
- */
-const SUBMITTER_WAIT_MS = RELAY_POST_DEADLINE_MS + 30_000;
 
 /** Another page, or an earlier attempt, submitted this request's relayed call: this one sends nothing. */
 class SubmissionTaken extends Error {}
@@ -375,23 +241,6 @@ class RequestNotPending extends Error {
   constructor(readonly status: Exclude<LoadResult, { kind: "ok" }>) {
     super(status.kind === "error" ? status.message : `The request is ${status.kind}.`);
   }
-}
-
-/**
- * The outcome the app is told for a relayed call whose fate is unknown. The relayer's own code and message, when it
- * answered with them, are kept in it.
- */
-function unconfirmedOutcome(err: MetaTransactionError | null): SubmissionOutcome {
-  const diagnostic = err && err.cause === undefined ? ` The relayer answered ${err.code}: ${err.message}` : "";
-  return { error: { code: failureCode(err), message: `${SUBMISSION_UNCONFIRMED}${diagnostic}` } };
-}
-
-
-function formatCountdown(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
 type Phase =
@@ -424,9 +273,6 @@ type Phase =
   | "continue_in_app"
   | "client_login_error"
   | "lookup_unavailable";
-
-/** What a page shows for a request as it ended in this browser (auth-relayed-submissions.ts). */
-const ENDING_PHASE: Record<Ending, Phase> = { sent: "done", unknown: "unconfirmed", denied: "denied", failed: "error" };
 
 /** The app's answer for a request the reader declined, on the page or in the wallet. */
 const DECLINED: Settlement = { outcome: { error: { code: RPC_USER_REJECTED, message: "Request rejected" } }, ending: "denied" };
@@ -507,8 +353,6 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
   // the domain's salt, so a phone wallet is paired and asked on it rather than on what the domain alone would say.
   const [purchaseChainId, setPurchaseChainId] = useState<number | null>(null);
   const [callbackAcknowledged, setCallbackAcknowledged] = useState(false);
-  // What became of an executed request's answer: the purchase outcome says it, rather than claim more than it knows.
-  const [delivery, setDelivery] = useState<SignatureDelivery>("delivering");
   // Bumped to look the request up again after Decentraland's RPC couldn't check its contract.
   const [attempt, setAttempt] = useState(0);
   const [rejection, setRejection] = useState<RequestRejection | null>(null);
@@ -577,172 +421,33 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     setAttempt((n) => n + 1);
   }, []);
 
-  // This document's owner of the request's relayed answer (auth-relayed-owner.ts): the one this page claimed, or one a
-  // page shown earlier in this document claimed (`adopted`), whose outcome then decides what this page shows. The page
-  // only subscribes to it: leaving the page leaves the owner to finish telling the app and to let go of the lock.
-  const [owned, setOwned] = useState<{ owner: SubmissionOwner; adopted: boolean } | null>(null);
-  useEffect(() => {
-    if (!owned) return;
-    const { owner, adopted } = owned;
-    const show = (view: OwnerView) => {
-      setDelivery(view.delivery === "delivered" ? "delivered" : view.delivery === "failed" ? "failed" : "delivering");
-      if (!adopted) return;
-      if (!view.settlement) {
-        setPhase("submitting_elsewhere");
-        return;
-      }
-      const { outcome, ending } = view.settlement;
-      if (ending === "failed" && "error" in outcome) setError(outcome.error.message);
-      setPhase(ENDING_PHASE[ending]);
-    };
-    show(owner.view());
-    return owner.subscribe(show);
-  }, [owned]);
+  // Where the request's answer moves the page: a phase, and the error shown with it when there is one.
+  const onPhase = useCallback((next: Phase, nextError?: string) => {
+    if (nextError !== undefined) setError(nextError);
+    setPhase(next);
+  }, []);
 
-  // Hands a claim on the request to its owner for this document, and shows it here.
-  const own = useCallback(
-    (claim: SubmissionClaim, sender: string) => {
-      const owner = ownSubmission(loaded.id, claim, sender, (to, outcome) =>
-        authApi.deliverOutcome(loaded.id, { sender: to, ...outcome }),
-      );
-      if (mountedRef.current) setOwned({ owner, adopted: false });
-      return owner;
-    },
-    [authApi, loaded.id],
-  );
-
-  // Tells the app how the request ended in this browser, from its record. The record stays as the request's marker until
-  // the request expires; a report that doesn't get through leaves it undelivered, to be delivered again.
-  const deliverSubmission = useCallback(
-    async (sender: string, { outcome, ending }: Settlement) => {
-      setDelivery("delivering");
-      const delivered = await authApi.deliverOutcome(loaded.id, { sender, ...outcome });
-      if (delivered) markRelayedSubmissionDelivered(loaded.id, { outcome, ending });
-      if (mountedRef.current) setDelivery(delivered ? "delivered" : "failed");
-    },
-    [authApi, loaded.id],
-  );
-
-  // How a relayed request ended in this browser, as recorded: shown, and delivered unless the app already has it,
-  // instead of anything to approve.
-  const showSubmission = useCallback(
-    async (submission: SettledSubmission, fallbackSender: string) => {
-      const { outcome, ending } = submission;
-      if (ending === "failed" && "error" in outcome) setError(outcome.error.message);
-      setPhase(ENDING_PHASE[ending]);
-      if (submission.delivered) {
-        setDelivery("delivered");
-        return;
-      }
-      await deliverSubmission(submission.sender || fallbackSender, { outcome, ending });
-    },
-    [deliverSubmission],
-  );
-
-  // A relayed request another page of this browser answered, or is answering. One claimed in this document is shown
-  // from its owner. Otherwise the page holding the request's lock is waited for rather than guessed: once this page
-  // holds the lock, a record still without an outcome was left by a page that never heard back, and is settled as
-  // unknown; no record at all means that page sent nothing and let go, so the request is looked up again. A page still
-  // holding the lock when the wait ends may yet record a hash: nothing is settled or told for it, and the reader can
-  // check again.
-  const followSubmission = useCallback(
-    async (fallbackSender: string) => {
-      const mine = submissionOwner(loaded.id);
-      if (mine) {
-        setOwned((current) => (current?.owner === mine ? current : { owner: mine, adopted: true }));
-        return;
-      }
-      const recorded = readRelayedSubmission(loaded.id);
-      const known = recorded && asSettled(recorded);
-      if (known) {
-        await showSubmission(known, fallbackSender);
-        return;
-      }
-      setPhase("submitting_elsewhere");
-      const settled = await awaitRelayedSubmission(loaded.id, SUBMITTER_WAIT_MS, unconfirmedOutcome(null));
-      if (!mountedRef.current) return;
-      if (settled === "pending") {
-        setPhase("still_submitting");
-        return;
-      }
-      // The page that held the request told the app an outcome this browser couldn't keep.
-      if (settled === "delivered") {
-        setPhase("fulfilled");
-        return;
-      }
-      if (settled === "unrecoverable") {
-        setPhase("recovery_unavailable");
-        return;
-      }
-      if (!settled) {
-        onLookAgain();
-        return;
-      }
-      await showSubmission(settled, fallbackSender);
-    },
-    [showSubmission, onLookAgain, loaded.id],
-  );
-
-  // A wallet's answer to a request that isn't relayed, kept once the wallet gave it: the app is told it, and told it
-  // again from here if that report didn't get through, without asking the wallet again.
-  const directAnswerRef = useRef<{ sender: string; result: unknown } | null>(null);
-  const deliverDirectAnswer = useCallback(async () => {
-    const answer = directAnswerRef.current;
-    if (!answer) return;
-    setDelivery("delivering");
-    const delivered = await authApi.deliverOutcome(loaded.id, answer);
-    if (mountedRef.current) setDelivery(delivered ? "delivered" : "failed");
-  }, [authApi, loaded.id]);
-
-  // "Tell the app again" and "Check again": an outcome this page or this document's owner holds is told again; any other
-  // is followed.
-  const onFollowSubmission = useCallback(() => {
-    if (directAnswerRef.current) {
-      void deliverDirectAnswer();
-      return;
-    }
-    const owner = owned?.owner;
-    if (owner?.view().settlement) {
-      owner.deliver();
-      return;
-    }
-    void followSubmission(request?.sender ?? "");
-  }, [owned, followSubmission, request, deliverDirectAnswer]);
-
-  // Gives the request a terminal answer that sends nothing through the relayer: a denial, the wallet's refusal, a
-  // failure. For a relayed request, the page first claims the request (auth-relayed-submissions.ts): a page that loses
-  // to another one (submitting the call, or answered first) follows that page instead of telling the app something
-  // else, and a page that can't store the claim record tells the app nothing, since nothing would hold back another
-  // page's claim. `show` shows this page's own answer.
-  const answerRequest = useCallback(
-    async (sender: string, answer: Settlement, show: () => void) => {
-      if (route?.kind !== "relayed" || !request) {
-        await authApi.reportOutcome(loaded.id, { sender, ...answer.outcome });
-        show();
-        return;
-      }
-      const claim = await claimRelayedAnswer(loaded.id, sender, Date.parse(request.expiration));
-      if (claim === "taken") {
-        // Taken by a page that recorded nothing and held on past the wait: this answer isn't sent, and the reader is told.
-        if (!readRelayedSubmission(loaded.id)) {
-          setError(ANSWER_NOT_SENT_BUSY);
-          setPhase("ready");
-          return;
-        }
-        await followSubmission(sender);
-        return;
-      }
-      if (claim === "unrecorded") {
-        setError(ANSWER_NOT_RECORDED);
-        setPhase("error");
-        return;
-      }
-      const owner = own(claim, sender);
-      show();
-      owner.settle(answer);
-    },
-    [route, request, authApi, loaded.id, followSubmission, own],
-  );
+  // How the request's answer goes (use-relayed-submission.ts): its owner in this document, a request another page of
+  // this browser answered, an answer that sends nothing, and telling the app (again) what a wallet answered.
+  const {
+    delivery,
+    markDelivering,
+    markDeliveryFailed,
+    own,
+    followSubmission,
+    answerRequest,
+    keepDirectAnswer,
+    deliverDirectAnswer,
+    onFollowSubmission,
+  } = useRelayedSubmission({
+    id: loaded.id,
+    authApi,
+    request,
+    route,
+    mountedRef,
+    onPhase,
+    onLookAgain,
+  });
 
   useEffect(() => {
     if (framed !== false || !startsRequestRecovery(loaded) || startedRef.current) return;
@@ -954,18 +659,15 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       });
       try {
         if (signer.kind === "browser" && pairsPhone) {
-          // Paired for the signature the wallet is asked for, on the chain it signs for, so the wallet's own check of the
-          // typed data's domain holds: for a relayed call, its MetaTransaction on the relay's chain; for a credits
-          // purchase, the chain it was validated for, which its domain carries in the salt. Any other typed data's salt
-          // stays opaque: its chain is the domain's chainId, or mainnet.
+          // Paired for the signature the wallet is asked for (a relayed call's is its MetaTransaction), on the chain it
+          // signs for (walletConnectApprovalChain).
           const pairMethod = relayed ? "eth_signTypedData_v4" : request.method;
-          const chainId = relayed
-            ? relayed.contract.chainId
-            : purchaseChainId !== null
-              ? purchaseChainId
-              : WALLETCONNECT_METHODS.has(request.method)
-                ? walletConnectChainFor(request.method, request.params)
-                : null;
+          const chainId = walletConnectApprovalChain({
+            method: request.method,
+            params: request.params,
+            relayedChainId: relayed ? relayed.contract.chainId : null,
+            purchaseChainId,
+          });
           // Nothing a phone wallet could sign, or nothing this page could check its signature of: the request stays open
           // for a device that can approve it.
           if (chainId === null) {
@@ -1124,8 +826,8 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
           if (pairingAborted?.aborted && route?.kind !== "relayed") return;
           // Any other wallet's answer is kept as soon as it is in, before anything else here can throw: the app is told
           // it, and told it again from here if that report doesn't get through, without asking the wallet again.
-          if (!submission.owner) directAnswerRef.current = { sender, result };
-          setDelivery("delivering");
+          if (!submission.owner) keepDirectAnswer({ sender, result });
+          markDelivering();
           setPhase("done");
           // The creator is told about a tip by the node, which only takes the tipper's own signature: the site's session,
           // when it is that account. The notice is a courtesy that can't change the tip: it runs on its own, and nothing
@@ -1144,7 +846,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
           if (executed) {
             console.error("Error delivering the outcome of an executed wallet interaction", err);
             // A relayed call's owner tells the app on its own, and shows how that went.
-            if (!submission.owner) setDelivery("failed");
+            if (!submission.owner) markDeliveryFailed();
             return;
           }
           // The relay wraps what went wrong in a MetaTransactionError; the wallet's own error, when there was one, is its
@@ -1244,7 +946,10 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     purchaseChainId,
     own,
     answerRequest,
+    keepDirectAnswer,
     deliverDirectAnswer,
+    markDelivering,
+    markDeliveryFailed,
     followSubmission,
     callbackAcknowledged,
     phase,
@@ -1396,8 +1101,8 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
 
   if (phase === "loading") {
     return (
-      <div style={card}>
-        <p style={subtle}>Loading the sign-in request&#x2026;</p>
+      <div className={styles.card}>
+        <p className={styles.text}>Loading the sign-in request&#x2026;</p>
       </div>
     );
   }
@@ -1434,7 +1139,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
         {rejection ? (
           <>
             <br />
-            <span style={{ ...chip, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+            <span className={`${styles.chip} ${styles.chipMessage}`}>
               {truncateForDisplay(escapeUnreadableTypedDataText(rejection.message))}
             </span>
           </>
@@ -1448,9 +1153,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       <Terminal
         title="We couldn't verify this request yet"
         action={
-          <button style={button} onClick={onLookAgain}>
-            Try again
-          </button>
+          <TerminalAction onClick={onLookAgain}>Try again</TerminalAction>
         }
       >
         Decentraland&#x2019;s network couldn&#x2019;t be reached to check the contract this request targets. Nothing was
@@ -1472,16 +1175,14 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       <Terminal
         title="Couldn't complete the sign-in"
         action={
-          <button style={button} onClick={onRetryClientLogin}>
-            Try again
-          </button>
+          <TerminalAction onClick={onRetryClientLogin}>Try again</TerminalAction>
         }
       >
         Something went wrong handing your sign-in to the app.
         {error ? (
           <>
             <br />
-            <span style={{ color: "#ff5c77" }} role="alert">
+            <span className={styles.errorText} role="alert">
               {error}
             </span>
           </>
@@ -1506,9 +1207,9 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
 
   if (phase === "deeplink_checking" || phase === "deeplink_redirecting") {
     return (
-      <div style={card}>
-        <h2 style={{ margin: "0 0 4px" }}>{`Sign in to ${loaded.target.appName}`}</h2>
-        <p style={subtle}>
+      <div className={styles.card}>
+        <h2 className={styles.title}>{`Sign in to ${loaded.target.appName}`}</h2>
+        <p className={styles.text}>
           {phase === "deeplink_redirecting" ? "Taking you to sign in\u{2026}" : "Checking your sign-in\u{2026}"}
         </p>
       </div>
@@ -1536,7 +1237,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     return (
       <Terminal title="Wrong wallet connected">
         This request is for{" "}
-        <span style={chip}>{shorten(expectedAccount ?? request?.sender ?? "")}</span>. Switch to
+        <span className={styles.chip}>{shorten(expectedAccount ?? request?.sender ?? "")}</span>. Switch to
         that account in your wallet, then reopen this link.
       </Terminal>
     );
@@ -1547,7 +1248,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       <>
         <CreditsPurchaseOutcome review={credits} outcome={phase === "done" ? "signed" : "cancelled"} delivery={delivery} />
         {phase === "done" && delivery === "failed" ? (
-          <div style={card}>
+          <div className={styles.card}>
             <DeliveryRetry onRetry={onFollowSubmission} />
           </div>
         ) : null}
@@ -1560,7 +1261,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       <>
         <TransferOutcome review={transfer} outcome={phase === "done" ? "sent" : "cancelled"} />
         {delivery === "failed" ? (
-          <div style={card}>
+          <div className={styles.card}>
             <DeliveryRetry onRetry={onFollowSubmission} />
           </div>
         ) : null}
@@ -1731,487 +1432,6 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       onDeny={onDeny}
     />
   );
-}
-
-/**
- * A phone wallet's approval in progress: the pairing code until it pairs, then Cancel until it answers (a wallet that
- * never shows the prompt can't hold the reader).
- */
-function WalletConnectPanel({
-  pairing,
-  waiting,
-  onCancel,
-}: {
-  pairing: { qrDataUrl: string; uri: string } | null;
-  waiting: boolean;
-  onCancel?: () => void;
-}) {
-  if (pairing) {
-    // Part of the page, not a modal: it takes no focus, so it is a labelled region rather than a dialog.
-    return (
-      <div className={actions.panel} role="region" aria-label="Pair your phone wallet">
-        <p className={actions.hint}>Scan this code with your phone wallet, then approve the request there.</p>
-        <img src={pairing.qrDataUrl} alt="WalletConnect pairing code" width={220} height={220} className={actions.qr} />
-        <a href={pairing.uri} className={actions.walletLink}>
-          Open in your wallet app
-        </a>
-        <Button variant="outline" size="md" onClick={onCancel}>
-          Cancel WalletConnect
-        </Button>
-      </div>
-    );
-  }
-  // The status stays mounted, empty until the phone has the request, so screen readers announce the hint when it comes.
-  return (
-    <div className={waiting ? actions.panel : undefined}>
-      <p className={actions.status} role="status">
-        {waiting ? "Approve the request in your phone wallet. If it doesn\u2019t show it, cancel and try again." : null}
-      </p>
-      {waiting ? (
-        <Button variant="outline" size="md" onClick={onCancel}>
-          Cancel WalletConnect
-        </Button>
-      ) : null}
-    </div>
-  );
-}
-
-type ApprovalCardProps = {
-  host: string;
-  request: ReadyRequest;
-  remaining: number | null;
-  mustValidate: boolean;
-  acknowledged: boolean;
-  onAcknowledged: (checked: boolean) => void;
-  unverifiable: UnverifiableReason | null;
-  effectsAcknowledged: boolean;
-  onEffectsAcknowledged: (checked: boolean) => void;
-  error: string | null;
-  isSigning: boolean;
-  walletDetected: boolean;
-  /** The page signs for this account (an email or social sign-in), so there is no wallet window to wait for. */
-  signsInPage?: boolean;
-  /** A phone wallet approves through WalletConnect: Approve shows a pairing code first. */
-  viaWalletConnect?: boolean;
-  /** The pairing code while it waits for the phone wallet. */
-  pairing?: { qrDataUrl: string; uri: string } | null;
-  /** The phone wallet paired and has the request: Cancel stays until it answers. */
-  walletConnectWaiting?: boolean;
-  onCancelPairing?: () => void;
-  /** The transaction is relayed through Decentraland (auth-request-route.ts): what the decoded call does. */
-  relayed?: RelayedFact[] | null;
-  onApprove: () => void;
-  onDeny: () => void;
-};
-
-export function ApprovalCard({
-  host,
-  request,
-  remaining,
-  mustValidate,
-  acknowledged,
-  onAcknowledged,
-  unverifiable,
-  effectsAcknowledged,
-  onEffectsAcknowledged,
-  error,
-  isSigning,
-  walletDetected,
-  signsInPage = false,
-  viaWalletConnect = false,
-  pairing = null,
-  walletConnectWaiting = false,
-  onCancelPairing,
-  relayed = null,
-  onApprove,
-  onDeny,
-}: ApprovalCardProps) {
-  const summary = useMemo(() => describeRequest(request), [request]);
-  const tooLargeForPage = signsInPage && summary.truncated;
-  const isTransaction = request.method === "eth_sendTransaction";
-  const blocked = approveBlocked({
-    isSigning,
-    mustValidate,
-    acknowledged,
-    unverifiable,
-    effectsAcknowledged,
-  });
-
-  const gatesOnReading = gatesOnPayloadReading(unverifiable);
-  const detailRef = useRef<HTMLPreElement>(null);
-  const [readToEnd, setReadToEnd] = useState(true);
-  const measureDetail = useCallback(() => {
-    const element = detailRef.current;
-    if (element && isScrolledToEnd(element)) setReadToEnd(true);
-  }, []);
-  useIsomorphicLayoutEffect(() => {
-    if (!gatesOnReading) return;
-    if (detailRef.current) detailRef.current.scrollTop = 0;
-    setReadToEnd(false);
-    measureDetail();
-    window.addEventListener("resize", measureDetail);
-    return () => window.removeEventListener("resize", measureDetail);
-  }, [gatesOnReading, measureDetail, summary.detail]);
-  const ackBlocked = acknowledgmentBlocked(gatesOnReading, readToEnd);
-
-  return (
-    <div style={card}>
-      <h2 style={{ margin: "0 0 4px" }}>Approve this request</h2>
-      <p style={subtle}>
-        The app on your device is asking your wallet to approve the action below on{" "}
-        <strong>{host}</strong>.
-      </p>
-
-      <div style={codeBox}>
-        <div style={codeDigits}>{String(request.code).padStart(2, "0")}</div>
-        <div style={codeLabel}>Verification code</div>
-      </div>
-      <p style={{ ...subtle, fontSize: 14, marginTop: 0 }}>
-        Only continue if this code matches the one shown on your device. If it doesn't, close this
-        tab {"\u{2014}"} someone may be trying to trick you.
-      </p>
-
-      <p
-        id="auth-payload-label"
-        style={{ ...subtle, fontWeight: 600, color: "#fcfcfc", margin: "18px 0 4px", textAlign: "left" }}
-      >
-        {summary.title}
-      </p>
-      {isTransaction ? null : (
-        <p style={{ ...subtle, fontSize: 13, textAlign: "left", margin: "0 0 6px" }}>
-          Wallet method <span style={chip}>{request.method}</span>
-        </p>
-      )}
-      <pre
-        style={detailBox}
-        ref={detailRef}
-        onScroll={measureDetail}
-        role="region"
-        aria-labelledby="auth-payload-label"
-        tabIndex={0}
-      >
-        {summary.detail}
-      </pre>
-      {summary.note ? (
-        <p style={{ ...subtle, fontSize: 13, textAlign: "left", margin: "-8px 2px 16px" }}>
-          {summary.note}
-        </p>
-      ) : null}
-      {relayed ? (
-        <div role="note" aria-label="What this call does" style={{ textAlign: "left", margin: "-6px 2px 16px" }}>
-          <dl style={{ margin: 0, fontSize: 13 }} data-testid="relayed-facts">
-            {relayed.map((fact) => (
-              <div key={fact.label} style={{ display: "flex", gap: 8, marginBottom: 4 }}>
-                <dt style={{ ...subtle, fontSize: 13, minWidth: 92 }}>{fact.label}</dt>
-                <dd style={{ margin: 0, wordBreak: "break-all", color: "#fcfcfc" }}>{fact.value}</dd>
-              </div>
-            ))}
-          </dl>
-          <p style={{ ...subtle, fontSize: 13, margin: "6px 0 0" }}>
-            Decentraland sends it and pays the network fee: you sign a message, not a transaction.
-          </p>
-        </div>
-      ) : null}
-
-      {request.sender ? (
-        <p style={{ ...subtle, fontSize: 13 }}>
-          For account <span style={chip}>{shorten(request.sender)}</span>
-        </p>
-      ) : null}
-
-      {remaining !== null ? (
-        <p style={{ ...subtle, fontSize: 13 }}>Expires in {formatCountdown(remaining)}</p>
-      ) : null}
-
-      {mustValidate ? (
-        <label style={ackRow}>
-          <input
-            type="checkbox"
-            checked={acknowledged}
-            onChange={(event) => onAcknowledged(event.target.checked)}
-            style={{ marginTop: 3 }}
-          />
-          <span>I confirm the code above matches the one shown on my device.</span>
-        </label>
-      ) : null}
-
-      {unverifiable !== null ? (
-        <>
-          <p style={{ ...subtle, fontSize: 14, textAlign: "left", margin: "14px 2px 0" }} role="note">
-            {UNVERIFIABLE_NOTICE[unverifiable]}
-          </p>
-          {ackBlocked ? (
-            <p style={{ ...subtle, fontSize: 13, textAlign: "left", margin: "8px 2px 0" }}>
-              Scroll to the end of the content before continuing.
-            </p>
-          ) : null}
-          <div style={warningBox} role="alert">
-            <p style={warningTitle}>{MALICIOUS_REQUEST_TITLE}</p>
-            <ul style={warningList}>
-              {requestWarnings(request.method).map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          </div>
-          <label style={ackRow}>
-            <input
-              type="checkbox"
-              checked={effectsAcknowledged}
-              disabled={ackBlocked}
-              onChange={(event) => onEffectsAcknowledged(event.target.checked)}
-              style={{ marginTop: 3 }}
-            />
-            <span>
-              I have read everything above and I take full responsibility for what this action does
-              with my wallet, including any loss of assets.
-            </span>
-          </label>
-        </>
-      ) : null}
-
-      {error ? (
-        <p style={{ ...subtle, color: "#ff5c77", marginTop: 12 }} role="alert">
-          {error}
-        </p>
-      ) : null}
-
-      {tooLargeForPage ? (
-        <p style={{ ...subtle, color: "#ff5c77", marginTop: 12 }} role="note">
-          {TOO_LARGE_FOR_PAGE}
-        </p>
-      ) : null}
-
-      <WalletConnectPanel pairing={pairing} waiting={walletConnectWaiting} onCancel={onCancelPairing} />
-
-      <button style={button} onClick={onApprove} disabled={blocked || ackBlocked || tooLargeForPage}>
-        {signsInPage
-          ? isSigning
-            ? "Signing\u{2026}"
-            : "Approve"
-          : isSigning
-            ? "Waiting for your wallet\u{2026}"
-            : viaWalletConnect
-              ? "Approve with WalletConnect"
-              : "Approve in wallet"}
-      </button>
-      <button style={denyButton} onClick={onDeny} disabled={isSigning}>
-        Deny
-      </button>
-
-      {!walletDetected && !signsInPage && !viaWalletConnect ? (
-        <p style={{ ...subtle, fontSize: 13, marginTop: 12 }}>
-          No wallet detected in this browser. Approving will prompt you to connect one.
-        </p>
-      ) : null}
-
-      <p style={brandFooter}>
-        This page approves a single request from a Decentraland app. Your wallet key never leaves
-        your wallet.
-      </p>
-    </div>
-  );
-}
-
-/** A submission another tab still holds: looked at again on request, with nothing signed, sent or told meanwhile. */
-function CheckAgain({ onCheck }: { onCheck: () => void }) {
-  return (
-    <div className={actions.action}>
-      <Button size="md" onClick={onCheck}>
-        Check again
-      </Button>
-    </div>
-  );
-}
-
-/** An outcome the app hasn't been told yet: delivered again on request, with nothing signed or sent again. */
-function DeliveryRetry({ onRetry }: { onRetry: () => void }) {
-  return (
-    <div className={actions.action}>
-      <p className={actions.hint}>The app that asked for this hasn&#x2019;t been told yet.</p>
-      <Button size="md" onClick={onRetry}>
-        Tell the app again
-      </Button>
-    </div>
-  );
-}
-
-function Terminal({
-  title,
-  children,
-  action,
-}: {
-  title: string;
-  children: ReactNode;
-  action?: ReactNode;
-}) {
-  return (
-    <div style={card}>
-      <h2>{title}</h2>
-      <p style={subtle}>{children}</p>
-      {action}
-    </div>
-  );
-}
-
-type DeepLinkContinueCardProps = {
-  appName: string;
-  host: string;
-  account: string;
-  /** The session ends within a day: it is not handed over, and the visitor signs in again instead. */
-  renew: boolean;
-  /** The app's method, named, when the session was signed in another way. */
-  requestedMethod: string | null;
-  isSigningIn: boolean;
-  error: string | null;
-  onContinue: () => void;
-  /** Signs out, then the sign-in page (with the app's method, if any), which comes back here. */
-  onSignInAgain: () => void;
-};
-
-/**
- * A deep-link sign-in in a browser that is already signed in. The visitor hands that account to the app, or signs out
- * and signs in again: with another account, with the method the app asked for, or for a fresh session when this one is
- * about to end. The page is opened by a link, so nothing is handed over or signed out without a click here.
- */
-export function DeepLinkContinueCard({
-  appName,
-  host,
-  account,
-  renew,
-  requestedMethod,
-  isSigningIn,
-  error,
-  onContinue,
-  onSignInAgain,
-}: DeepLinkContinueCardProps) {
-  return (
-    <div style={card}>
-      <h2 style={{ margin: "0 0 4px" }}>{`Sign in to ${appName}`}</h2>
-      <p style={subtle}>
-        {`${appName} on this device is waiting for you to sign in. You're signed in on `}
-        <strong>{host}</strong> as:
-        <br />
-        <span style={{ ...chip, wordBreak: "break-all" }}>{account}</span>
-      </p>
-      {renew ? (
-        <p style={{ ...subtle, fontSize: 14 }}>
-          This session ends in less than a day, so it can&#x2019;t be handed to the app. Sign in again to start a fresh
-          one.
-        </p>
-      ) : (
-        <>
-          {requestedMethod ? (
-            <p style={{ ...subtle, fontSize: 14 }}>{`${appName} asked you to sign in with ${requestedMethod}.`}</p>
-          ) : null}
-          <p style={{ ...subtle, fontSize: 14 }}>
-            {`Continue only if you started this sign-in in ${appName}: it signs the app in with this account, sharing this browser's session. It costs nothing and moves no funds.`}
-          </p>
-        </>
-      )}
-
-      {error ? (
-        <p style={{ ...subtle, color: "#ff5c77", marginTop: 12 }} role="alert">
-          {error}
-        </p>
-      ) : null}
-
-      {renew ? (
-        <button style={button} onClick={onSignInAgain} disabled={isSigningIn}>
-          Sign in again
-        </button>
-      ) : (
-        <>
-          <button style={button} onClick={onContinue} disabled={isSigningIn}>
-            {isSigningIn ? "Signing you in\u{2026}" : "Continue"}
-          </button>
-          <button style={denyButton} onClick={onSignInAgain} disabled={isSigningIn}>
-            {requestedMethod ? `Sign in with ${requestedMethod}` : "Use another account"}
-          </button>
-        </>
-      )}
-
-      <p style={brandFooter}>This page signs you in to a Decentraland app on this device.</p>
-    </div>
-  );
-}
-
-const CONTINUE_COUNTDOWN_SECONDS = 5;
-
-// Sign-in has already succeeded here, so a launch the page can't confirm is never reported as a
-// failure: the browser's "Open the app?" prompt keeps the page in focus, which looks the same
-// as a launch that didn't happen.
-function ContinueInApp({ appName, deepLinkUrl }: { appName: string; deepLinkUrl: string }) {
-  const [countdown, setCountdown] = useState(CONTINUE_COUNTDOWN_SECONDS);
-  const [hasAttempted, setHasAttempted] = useState(false);
-  const [hasLaunched, setHasLaunched] = useState(false);
-  const [launchUnconfirmed, setLaunchUnconfirmed] = useState(false);
-  const isLaunchingRef = useRef(false);
-
-  const attemptDeepLink = useCallback(async () => {
-    if (isLaunchingRef.current) return;
-    isLaunchingRef.current = true;
-    setHasAttempted(true);
-    setLaunchUnconfirmed(false);
-    try {
-      const wasLaunched = await launchDeepLink(deepLinkUrl);
-      setHasLaunched(wasLaunched);
-      setLaunchUnconfirmed(!wasLaunched);
-    } finally {
-      isLaunchingRef.current = false;
-    }
-  }, [deepLinkUrl]);
-
-  useEffect(() => {
-    if (hasAttempted) return;
-    const interval = setInterval(() => {
-      setCountdown((prev) => (prev <= 0 ? 0 : prev - 1));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [hasAttempted]);
-
-  useEffect(() => {
-    if (hasAttempted) return;
-    if (countdown === 0) void attemptDeepLink();
-  }, [attemptDeepLink, countdown, hasAttempted]);
-
-  let status: string;
-  if (hasLaunched) {
-    status = `Opening ${appName}\u{2026} You can close this tab once the app opens.`;
-  } else if (launchUnconfirmed) {
-    status =
-      `If your browser asks to open ${appName}, allow it. ` +
-      `If nothing happens, make sure ${appName} is installed and try again.`;
-  } else if (hasAttempted) {
-    status = `Opening ${appName}\u{2026}`;
-  } else {
-    status = `Returning you to ${appName} in ${countdown}\u{2026}`;
-  }
-
-  return (
-    <div style={card}>
-      <h2>Sign-in successful</h2>
-      <p style={subtle}>{status}</p>
-      <button style={button} onClick={() => void attemptDeepLink()}>
-        {`Return to ${appName}`}
-      </button>
-      {launchUnconfirmed ? (
-        <p style={brandFooter}>
-          <a href={deepLinkUrl} style={{ color: "inherit" }}>
-            Open the link directly
-          </a>
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function shorten(address: string): string {
-  if (!address) return address;
-  const cut =
-    address.length < 12
-      ? address
-      : `${address.slice(0, 6)}\u{2026}${address.slice(-4)}`;
-  return escapeUnreadableTypedDataText(cut);
 }
 
 /** A WalletConnect session's own deadline (web-core's `TimeoutError`), which came before anything was posted. */

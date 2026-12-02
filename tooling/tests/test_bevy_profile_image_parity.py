@@ -1,12 +1,15 @@
 """The profile picture parity check: PNG decoding, the silhouette fit, edge figures, tolerances, payloads."""
 import argparse
 import contextlib
+import http.client
+import http.server
 import importlib.util
 import io
 import json
 from pathlib import Path
 import struct
 import tempfile
+import threading
 import unittest
 from unittest import mock
 import zlib
@@ -372,22 +375,26 @@ class ReferenceCacheTest(unittest.TestCase):
     def test_a_label_reused_for_another_entity_gets_that_entity_pictures(self):
         served = []
 
+        def picture(url):
+            return parity.encode_png(1, 1, bytes((sum(url.encode()) % 256, 7, 7, 255)))
+
         def http(url, *args, **kwargs):
             served.append(url)
-            return url.encode()
+            return picture(url)
 
+        base = "https://pictures.example/entities/"
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(parity, "http", http):
             cache, prod = Path(folder) / "reference", Path(folder) / "prod"
             prod.mkdir()
             parity.fetch_reference("https://pictures.example/", "entityA", cache, prod, "p1")
-            self.assertEqual((prod / "p1_face.png").read_bytes(), b"https://pictures.example/entities/entityA/face.png")
+            self.assertEqual((prod / "p1_face.png").read_bytes(), picture(base + "entityA/face.png"))
             parity.fetch_reference("https://pictures.example/", "entityB", cache, prod, "p1")
-            self.assertEqual((prod / "p1_face.png").read_bytes(), b"https://pictures.example/entities/entityB/face.png")
-            self.assertEqual((prod / "p1_body.png").read_bytes(), b"https://pictures.example/entities/entityB/body.png")
+            self.assertEqual((prod / "p1_face.png").read_bytes(), picture(base + "entityB/face.png"))
+            self.assertEqual((prod / "p1_body.png").read_bytes(), picture(base + "entityB/body.png"))
             self.assertEqual(len(served), 4)
             parity.fetch_reference("https://pictures.example/", "entityA", cache, prod, "p1")
             self.assertEqual(len(served), 4)  # kept by entity id, not fetched again
-            self.assertEqual((prod / "p1_face.png").read_bytes(), b"https://pictures.example/entities/entityA/face.png")
+            self.assertEqual((prod / "p1_face.png").read_bytes(), picture(base + "entityA/face.png"))
 
     def test_an_entity_id_cannot_leave_the_cache(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -415,6 +422,152 @@ class ReferenceCacheTest(unittest.TestCase):
                     codes.append(parity.main(["--out", str(root / "out"), "--profiles", str(listing), "--shots", "face",
                                               "--bevy", str(root / "bevy"), "--no-large", "--max-scale-error", "0.05"]))
             self.assertEqual(codes, [0, 1])  # the second profile picture is 25% larger, not the first one
+
+
+class ServerTest(unittest.TestCase):
+    """The command against a local server whose replies are cut short or wrong: exit 2 with a message, not a traceback."""
+
+    def serve(self, reply):
+        """A server answering every GET and POST with `reply(handler)`; returns its root URL."""
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                reply(self)
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                reply(self)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    @staticmethod
+    def truncated(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Length", "100")
+        handler.end_headers()
+        handler.wfile.write(b"[{")
+        handler.wfile.flush()
+        handler.close_connection = True
+
+    @staticmethod
+    def json_reply(value):
+        def reply(handler):
+            body = json.dumps(value).encode()
+            handler.send_response(200)
+            handler.send_header("Content-Length", str(len(body)))
+            handler.end_headers()
+            handler.wfile.write(body)
+        return reply
+
+    def command(self, *argv):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as shown, \
+                mock.patch.object(parity.time, "sleep"), tempfile.TemporaryDirectory() as folder:
+            code = parity.main(["--out", folder, *argv])
+        return code, shown.getvalue()
+
+    def test_a_truncated_body_is_retried_and_ends_in_exit_2(self):
+        url = self.serve(self.truncated)
+        with mock.patch.object(parity.time, "sleep") as slept:
+            with self.assertRaises(http.client.IncompleteRead):
+                parity.http(url + "/x")
+            self.assertEqual(slept.call_count, 2)  # tried three times
+        code, message = self.command("--address", "0xexample", "--catalyst", url)
+        self.assertEqual(code, 2)
+        self.assertIn("IncompleteRead", message)
+
+    def test_an_entity_without_an_id_ends_in_exit_2(self):
+        entity = {"type": "profile", "timestamp": 1, "metadata": {"avatars": [{"avatar": {}}]}}
+        url = self.serve(self.json_reply([entity]))
+        code, message = self.command("--address", "0xexample", "--catalyst", url)
+        self.assertEqual(code, 2)
+        self.assertIn("no id", message)
+        with self.assertRaises(ValueError):
+            parity.profile_from_entity(entity)
+
+    def test_an_unexpected_error_is_exit_2_and_never_1(self):
+        with tempfile.TemporaryDirectory() as folder:
+            listing = Path(folder) / "list.json"
+            listing.write_text(json.dumps([{"avatar": {}}]))  # an entry without an entity: a KeyError
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as shown:
+                code = parity.main(["--out", str(Path(folder) / "out"), "--profiles", str(listing)])
+        self.assertEqual(code, 2)
+        self.assertIn("KeyError", shown.getvalue())
+
+    def test_a_response_that_is_not_a_png_is_not_cached(self):
+        url = self.serve(self.json_reply({"error": "not found, but with status 200"}))
+        with tempfile.TemporaryDirectory() as folder:
+            cache, prod = Path(folder) / "reference", Path(folder) / "prod"
+            prod.mkdir()
+            with self.assertRaises(ValueError):
+                parity.fetch_reference(url, "entityA", cache, prod, "p1")
+            self.assertEqual(list(cache.iterdir()), [])
+            self.assertEqual(list(prod.iterdir()), [])
+
+
+class CompletePngCacheTest(unittest.TestCase):
+    def test_what_counts_as_a_complete_png(self):
+        good = parity.encode_png(2, 2, bytes(16))
+        self.assertTrue(parity.complete_png(good))
+        self.assertFalse(parity.complete_png(good[:-3]))
+        self.assertFalse(parity.complete_png(b"<html>200 OK</html>"))
+        self.assertFalse(parity.complete_png(b""))
+
+    def test_a_bad_cached_file_is_fetched_again_and_a_write_leaves_no_part_file(self):
+        good = parity.encode_png(2, 2, bytes(16))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(parity, "http", return_value=good) as fetched:
+            cache, prod = Path(folder) / "reference", Path(folder) / "prod"
+            prod.mkdir()
+            cache.mkdir()
+            (cache / "entityA_face.png").write_bytes(b"cut sho")  # what an older run could leave behind
+            parity.fetch_reference("https://pictures.example", "entityA", cache, prod, "p1")
+            self.assertEqual((cache / "entityA_face.png").read_bytes(), good)
+            self.assertEqual((prod / "p1_body.png").read_bytes(), good)
+            self.assertEqual(fetched.call_count, 2)  # the bad face, and the body that was not there
+            self.assertEqual(sorted(p.name for p in cache.iterdir()), ["entityA_body.png", "entityA_face.png"])
+            parity.fetch_reference("https://pictures.example", "entityA", cache, prod, "p1")
+            self.assertEqual(fetched.call_count, 2)  # complete files are kept
+
+    def test_a_failed_write_leaves_the_cache_without_the_file(self):
+        good = parity.encode_png(2, 2, bytes(16))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(parity, "http", return_value=good), \
+                mock.patch.object(parity.os, "replace", side_effect=OSError("disk full")):
+            cache, prod = Path(folder) / "reference", Path(folder) / "prod"
+            prod.mkdir()
+            with self.assertRaises(OSError):
+                parity.fetch_reference("https://pictures.example", "entityA", cache, prod, "p1")
+            self.assertEqual(list(cache.iterdir()), [])
+
+
+class BatchFailureTest(unittest.TestCase):
+    def test_the_failed_batch_names_the_profile_the_log_names(self):
+        profiles = [{"label": "p1", "entity": "entityA"}, {"label": "p2", "entity": "entityB"}]
+        self.assertEqual(parity.blamed_profiles("ERROR avatar entityB failed to load", profiles), ["p2"])
+        self.assertEqual(parity.blamed_profiles("nothing useful", profiles), [])
+
+    def test_exit_2_and_a_message_about_the_whole_batch(self):
+        def http(url, *args, **kwargs):
+            return parity.encode_png(2, 2, bytes(16))
+
+        def render(binary, payload, catalyst, log):
+            Path(log).write_text("panic: wearable of entityB did not load\n")
+            return 1
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(parity, "http", http), \
+                mock.patch.object(parity, "render", render):
+            listing = Path(folder) / "list.json"
+            listing.write_text(json.dumps([{"entity": "entityA", "avatar": {}}, {"entity": "entityB", "avatar": {}}]))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as shown:
+                code = parity.main(["--out", str(Path(folder) / "out"), "--profiles", str(listing),
+                                    "--avatar-render", "renderer"])
+        self.assertEqual(code, 2)
+        self.assertIn("batch of 2 profile(s) has no pictures", shown.getvalue())
+        self.assertIn("log names p2", shown.getvalue())
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@
 // item's name and picture are fetched last and can't decide anything.
 import type { AuthIdentity } from "@/data/lib/auth/types";
 import { formatUntrustedLabel } from "@/data/lib/auth/untrusted-label";
+import { itemUrn } from "@shop/detail/lib/urn";
 
 import {
   CENTS_PER_CREDIT,
@@ -25,7 +26,7 @@ import {
   type ChargeVerdict,
   type ManaUsdRate,
 } from "./auth-credits-pricing";
-import { manaContract } from "./auth-relay-contracts";
+import { AMOY, manaContract, POLYGON } from "./auth-relay-contracts";
 import { RPC_INVALID_PARAMS, type RequestRejection } from "./auth-request-params";
 import { RefusedDecentralandCall } from "./auth-request-route";
 import { RARITIES, readCapped } from "./auth-transfer";
@@ -102,18 +103,27 @@ export type CreditsReviewDeps = {
   now?: () => number;
 };
 
+type Counterparties = {
+  /** The ones without code, other than the buyer's; null when any is code the request chose, or couldn't be checked. */
+  callbackAddresses: string[] | null;
+  /** Whether each address with code was a collection Decentraland deployed (false when that couldn't be checked). */
+  collections: ReadonlyMap<string, boolean>;
+};
+
 /**
  * Whether every address the purchase reaches is one the screen can stand behind; the ones without code, other than the
- * buyer's, are returned so approval can ask about them. Null when any is code the request chose, or couldn't be checked.
+ * buyer's, are returned so approval can ask about them. The collection check each address with code needed is kept, so
+ * the item's contract isn't asked about twice.
  */
 async function checkCounterparties(
   purchase: CreditsPurchase,
   signer: string,
   chainId: number,
   deps: CreditsReviewDeps,
-): Promise<string[] | null> {
+): Promise<Counterparties> {
   const recognized = new Set([purchase.settlementAddress, manaContract(chainId)?.address ?? ""]);
   const empty: string[] = [];
+  const collections = new Map<string, boolean>();
   const verdicts = await Promise.all(
     purchaseCounterparties(purchase).map(async (address) => {
       try {
@@ -122,13 +132,17 @@ async function checkCounterparties(
           if (address !== signer) empty.push(address);
           return true;
         }
-        return await deps.isCollection(address, chainId);
+        // The enclosing catch would make this address's verdict false on its own; this one also records the failed
+        // check as `false`, so the item's contract reads it from the map rather than being asked again.
+        const collection = await deps.isCollection(address, chainId).catch(() => false);
+        collections.set(address, collection);
+        return collection;
       } catch {
         return false;
       }
     }),
   );
-  return verdicts.every(Boolean) ? empty.sort() : null;
+  return { callbackAddresses: verdicts.every(Boolean) ? empty.sort() : null, collections };
 }
 
 export async function creditsReview(
@@ -169,11 +183,8 @@ export async function creditsReview(
   // Every lookup is made, and the ledger's answer is read whatever else couldn't be had: a credit the ledger shows debits
   // something else refuses the purchase even where the screen couldn't vouch for its counterparties or its price.
   const identity = deps.identity;
-  const [callbackAddresses, fromCollection, charge, rate] = await Promise.all([
+  const [counterparties, charge, rate] = await Promise.all([
     settled(() => checkCounterparties(purchase, signer, chainId, deps), null),
-    // The collection the item comes from must be one Decentraland deployed: an address that merely has no code delivers
-    // nothing. The counterparty check alone would let that through.
-    settled(() => deps.isCollection(purchase.asset.contractAddress, chainId), false),
     identity
       ? settled(() => deps.charge(purchase.creditSalt, identity), { status: "unavailable" } as AuthorizedChargeResult)
       : null,
@@ -196,7 +207,15 @@ export async function creditsReview(
       },
     };
   }
-  if (verdict !== "verified" || charge?.status !== "found" || !callbackAddresses || !fromCollection) return generic;
+  if (verdict !== "verified" || charge?.status !== "found" || !counterparties?.callbackAddresses) return generic;
+  const { callbackAddresses, collections } = counterparties;
+  // The collection the item comes from must be one Decentraland deployed: an address that merely has no code delivers
+  // nothing, and the counterparty check alone would let that through. Its answer for the item's contract is reused; an
+  // item contract it didn't ask about (one without code, say) is asked about here.
+  const asset = purchase.asset.contractAddress;
+  const fromCollection =
+    collections.get(asset) ?? (await settled(() => deps.isCollection(asset, chainId), false));
+  if (!fromCollection) return generic;
   const credits = BigInt(charge.charge.cents) / CENTS_PER_CREDIT;
   const pricing: CreditsPricing =
     purchase.price.kind === "mana" && rate
@@ -207,7 +226,6 @@ export async function creditsReview(
   return { kind: "screen", review: { purchase, pricing, item, chainId, callbackAddresses } };
 }
 
-const ITEM_URN_NETWORKS: Readonly<Record<number, string>> = { 137: "matic", 80002: "amoy" };
 const MAX_ENTITY_BYTES = 256 * 1024;
 
 /**
@@ -221,9 +239,9 @@ export async function fetchCollectionItem(
   chainId: number,
   fetchImpl: typeof fetch = fetch,
 ): Promise<PurchasedItem> {
-  const network = ITEM_URN_NETWORKS[chainId];
-  if (!network) throw new Error(`Collection items aren't indexed on chain ${chainId}`);
-  const urn = `urn:decentraland:${network}:collections-v2:${contractAddress.toLowerCase()}:${itemId}`;
+  // Polygon's items are `matic` URNs, and Amoy's `amoy` (itemUrn): no other chain's.
+  const urn = chainId === POLYGON || chainId === AMOY ? itemUrn({ contractAddress, itemId, chainId }) : null;
+  if (!urn) throw new Error(`Collection items aren't indexed on chain ${chainId}`);
   const res = await fetchImpl("/content/entities/active", {
     method: "POST",
     headers: { "content-type": "application/json" },

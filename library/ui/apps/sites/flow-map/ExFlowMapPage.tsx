@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 
 import FlowMapPage, { Hourglass } from './FlowMapPage'
 import type { LinkComponentProps } from './FlowMapPage'
+import styles from './FlowMapPage.module.css'
 import {
   EXPLORER_ASCII_SOURCE as ASCII_SOURCE,
   EXPLORER_MACHINE_PATHS as MACHINE_PATHS,
@@ -21,44 +22,43 @@ export default function ExFlowMapPage({ LinkComponent = undefined }: ExFlowMapPa
       stats={STATS}
       ascii={ASCII_SOURCE}
       copy={{
-        backHref: '/play/',
+        backHref: '/play',
         backLabel: '\u{2190} Play',
-        backPlain: true,
         crumb: 'sites / explorer / map',
         lede: (
           <>
-            The complete click/state sitemap of the Explorer &#x2014; the /play web client. Nodes
-            are URLs and component states; every edge is <strong>one user click</strong> &#x2014; or
-            a{' '}
-            <strong className="fm-lede-load">
-              <Hourglass className="fm-inline-hg" /> load
+            The click/state sitemap of the Explorer, the /play web client. Nodes are URLs, screens
+            and engine states; every edge is <strong>one user click</strong>, or a{' '}
+            <strong className={styles.ledeLoad}>
+              <Hourglass className={styles.inlineHourglass} /> load
             </strong>{' '}
-            whenever the product makes you wait more than 100&thinsp;ms: engine boot, signed
-            deploys, teleports. Hover or focus anything to light its full path. Surveyed against the
-            live overlay, the engine page, and the engine crates.
+            whenever the product makes you wait more than 100&thinsp;ms: engine boot, profile
+            deploys, travel. Hover or focus anything to light its full path. Surveyed against the
+            shared HUD, the Explorer page core and the engine crates.
           </>
         ),
         machineTitle: (m) => MACHINE_PATHS[m] ?? m,
         asciiLabel: 'Explorer sitemap, ascii original',
         honesty: (
           <>
-            Source of truth: the overlay sources under <code>catalyrst/ui3/src/app</code>,{' '}
-            <code>catalyrst/ui3/src/explorer</code> and <code>catalyrst/ui3/src/overlay</code>, plus
-            the engine page <code>engine/deploy/web/index.html</code>; every bridge claim checked
-            against <code>catalyrst/ui3/src/generated/bridge/BridgeAction.ts</code>. Honesty notes:
-            the jump-in loading overlay dismisses on a <strong>3.5&thinsp;s timer</strong>, not on
-            arrival confirmation; the chat dock is <strong>Nearby-only</strong> (no DM or channel
-            tabs on web); the login-code modal only appears on an engine push; the fatal-error modal
-            covers only overlay render errors &#x2014; the native crash overlay owns engine launch
-            and crash cases; friend actions here ride <code>SignRequest</code> (
-            <code>upsert_friendship</code>). Scene-lifecycle notes (all constants quoted from{' '}
-            <code>engine/crates</code>): a broken scene shows no banner on web &#x2014; the
-            &#x201C;not responding&#x201D; countdown streams engine-side only; as coded the unload
-            check compares against the 15&thinsp;m <em>extra</em> distance alone, leaving the
-            hysteresis band empty so scenes despawn right at the 50&thinsp;m load radius; a
-            scene-pack hash mismatch silently falls back to per-file fetch (log-only); imposter
-            states surface only behind <code>/debug_imposters</code>. Deliberately excluded: the
-            engine page's dev launcher form and <code>?preview</code> editor mode.
+            Source of truth: the shared HUD in <code>library/ui/apps/hud</code>, the page core and
+            its engine protocol in <code>library/explorer-core</code> (
+            <code>engine/protocol.ts</code>), the Sites host in{' '}
+            <code>apps/bevy-explorer/src/play</code> and the engine in{' '}
+            <code>rendering/bevy-explorer/source</code>; each section&#x2019;s chips name its files.
+            Wire names (<code>sendChat</code>, <code>friendAction</code>, <code>setSetting</code>,{' '}
+            <code>permissionResolve</code>) are the page-to-engine messages. Honesty notes: the
+            scene loader clears when the engine reports the travel and the scene ready, not on a
+            timer; the &#x201C;Where do you want to go?&#x201D; picker is left out, since no current
+            sign-in path reaches it (every one lands in the lobby or on the link&#x2019;s place);
+            the crash dialog does not close by itself when frames resume. Scene-lifecycle notes
+            (constants from <code>rendering/bevy-explorer/source/crates</code>
+            ): a broken scene shows no banner on web, the &#x201C;not responding&#x201D; countdown
+            is engine-side only; a failed parcel lookup retries the next frame, with no back-off; a
+            missing Bevy variant falls back to the original file, logged at debug level; imposter
+            and LOD states surface only behind <code>/debug_imposters</code> and{' '}
+            <code>/scene_lod_state</code>. Deliberately excluded: the editor (<code>?preview</code>,
+            Create) and the debug-only launch parameters.
           </>
         )
       }}

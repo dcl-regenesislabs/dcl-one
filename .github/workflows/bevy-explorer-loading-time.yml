@@ -1,0 +1,214 @@
+# Loading time of the live web client, three times a day: `pnpm run loading-time`
+# (apps/bevy-explorer/e2e, "Loading-time check") opens the client at the fixed locations of
+# `loading-time.json`, records the time to world and the teleport time between them, and keeps
+# each run's readings as an artifact. A run over a threshold opens one issue or comments on the
+# open one; a run that could not take a reading does the same on an issue of its own, so trouble
+# with the runner never reads as a slower client.
+#
+# It runs on the Windows GPU runner the end-to-end suite uses (BEVY_E2E_WINDOWS_RUNNER), and only
+# while the BEVY_EXPLORER_LOADING_TIME repository variable is `true`; otherwise every job is
+# skipped, a manual run included. The variable stays off until the production owners agree to the
+# guest profiles and sessions each run adds, and the live client reports `firstRing`. Each client
+# signs in as a guest, so the measuring job holds no secret and no write permission; the issue is
+# written by a hosted job that reads the uploaded readings as data.
+name: Bevy Explorer / Loading time
+'on':
+  schedule:
+    - cron: '17 1,9,17 * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: bevy-explorer-loading-time
+  cancel-in-progress: false
+jobs:
+  measure:
+    name: Measure (Windows GPU)
+    if: vars.BEVY_E2E_WINDOWS_RUNNER != '' && vars.BEVY_EXPLORER_LOADING_TIME == 'true'
+    runs-on: ${{ vars.BEVY_E2E_WINDOWS_RUNNER }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      # `nvidia` once the probe verified that WebGPU runs on the NVIDIA adapter's hardware,
+      # `default` otherwise (no NVIDIA adapter, or the browser stayed on another or the fallback
+      # one); empty when the probe did not finish
+      adapter: ${{ steps.gpu.outputs.adapter }}
+    defaults:
+      run:
+        shell: powershell
+        working-directory: apps/bevy-explorer/e2e
+    env:
+      WEBGPU_FLAGS: --enable-unsafe-webgpu --ignore-gpu-blocklist
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            apps/bevy-explorer/e2e
+            rendering/bevy-explorer/source/local-harness/web-driver
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Install the suite
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      # As in Bevy Explorer / E2E: the image's Chrome, else the pinned Chrome for Testing build.
+      - name: Find a browser
+        working-directory: ${{ runner.temp }}
+        env:
+          CHROME_VERSION: '157.0.8103.38'
+          CHROME_SHA256: ae0deef27d449e1d7529df7705d609bab102de48464da13567ed3dd2ee1a0586
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $installed = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LocalAppData\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($installed) { Write-Output "Chrome: $installed"; exit 0 }
+          $zip = 'chrome-win64.zip'
+          Invoke-WebRequest -UseBasicParsing -Uri "https://storage.googleapis.com/chrome-for-testing-public/$env:CHROME_VERSION/win64/$zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:CHROME_SHA256) { throw "$zip has sha256 $hash, not $env:CHROME_SHA256" }
+          Expand-Archive -Path $zip -DestinationPath chrome -Force
+          $exe = Join-Path (Get-Location) 'chrome\chrome-win64\chrome.exe'
+          if (-not (Test-Path $exe)) { throw "$zip holds no chrome-win64\chrome.exe" }
+          Write-Output "Chrome for Testing $env:CHROME_VERSION at $exe"
+          Add-Content -Path $env:GITHUB_ENV -Value "CHROME_PATH=$exe"
+      # As in Bevy Explorer / E2E: start the browser on the NVIDIA adapter, not the VM's
+      # paravirtual one, where WebGPU finds no hardware. The probe runs under node itself, since
+      # Windows PowerShell turns pnpm's stderr line into an error that ends the step.
+      - name: GPU probe
+        id: gpu
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          Add-Content -Path $env:GITHUB_ENV -Value "CHROME_EXTRA_ARGS=$env:WEBGPU_FLAGS"
+          $ErrorActionPreference = 'Continue'
+          $env:CHROME_EXTRA_ARGS = $env:WEBGPU_FLAGS
+          $lines = node scripts/gpu-probe.ts --adapter nvidia 2>&1 | ForEach-Object { "$_" }
+          $lines
+          $luid = ($lines | Select-String -Pattern '^adapter-luid: (\S+)' | Select-Object -First 1)
+          if ($luid) {
+            $value = $luid.Matches[0].Groups[1].Value
+            Add-Content -Path $env:GITHUB_ENV -Value "CHROME_EXTRA_ARGS=$env:WEBGPU_FLAGS --use-adapter-luid=$value"
+          }
+          # `adapter-luid` names the adapter asked for; only `adapter-verified` says WebGPU runs on it
+          if ($lines | Select-String -Pattern '^adapter-verified: 0x10de$' -Quiet) {
+            Add-Content -Path $env:GITHUB_OUTPUT -Value 'adapter=nvidia'
+          } else {
+            Write-Output "::warning title=GPU probe::WebGPU does not run on the NVIDIA adapter's hardware; a slow reading is not judged"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value 'adapter=default'
+          }
+      - name: Measure the live web client
+        timeout-minutes: 45
+        run: |
+          node scripts/loading-time.ts
+          Get-Content report/loading-time/summary.md | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+      # Kept per run: a week of runs is the comparison the thresholds are set from. A re-run of
+      # this job replaces the run's readings (the artifact name stays the run's), so the issue job
+      # never files from an earlier attempt's.
+      - name: Upload the readings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bevy-explorer-loading-time-${{ github.run_id }}
+          path: apps/bevy-explorer/e2e/report/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 90
+  # timeout-minutes counts only once a job starts: a measuring job that never leaves the queue (the
+  # runner offline, or busy with the scenarios job) would wait 24 hours and file nothing. Past the
+  # queue limit this cancels the run, and the issue job files a scheduled run's cancel as
+  # could-not-run.
+  watchdog:
+    name: Queue watchdog
+    if: vars.BEVY_E2E_WINDOWS_RUNNER != '' && vars.BEVY_EXPLORER_LOADING_TIME == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 160
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      # the scenarios job on the same runner can hold it for up to 100 minutes
+      QUEUE_TIMEOUT_MINUTES: 150
+    steps:
+      - name: Wait for the measuring job to start
+        run: |
+          deadline=$((SECONDS + 60 * QUEUE_TIMEOUT_MINUTES))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "Measure (Windows GPU)") | .status' || true)
+            case "$status" in
+              in_progress | completed) exit 0 ;;
+            esac
+            sleep 60
+          done
+          echo "::warning title=Queue watchdog::the measuring job had not started after $QUEUE_TIMEOUT_MINUTES minutes; cancelling the run"
+          gh run cancel "$GITHUB_RUN_ID"
+  issue:
+    name: File the issue
+    needs: measure
+    # a scheduled run past the job's timeout ends `cancelled`, as does any cancel of a scheduled
+    # run; a dispatched run that is cancelled files nothing
+    if: always() && needs.measure.result != 'skipped' && (needs.measure.result != 'cancelled' || github.event_name == 'schedule')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      MEASURE_RESULT: ${{ needs.measure.result }}
+      GPU_ADAPTER: ${{ needs.measure.outputs.adapter }}
+    steps:
+      - name: Download the readings
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bevy-explorer-loading-time-${{ github.run_id }}
+          path: report
+      # A reading over its threshold, taken on the NVIDIA adapter, files the slow-client issue.
+      # Otherwise a reading not taken, a slow reading on the fallback adapter, no readable readings,
+      # or a measuring job that did not succeed (a run cut short leaves only the readings it
+      # finished) files the could-not-measure one.
+      - name: Open or update the issue
+        run: |
+          results=report/loading-time/results.json
+          readable=false
+          if [ -f "$results" ] && jq -e '(.slow | type == "array") and (.unmeasured | type == "array")' "$results" >/dev/null; then
+            readable=true
+          fi
+          slow=0
+          unmeasured=0
+          if [ "$readable" = true ]; then
+            slow=$(jq '.slow | length' "$results")
+            unmeasured=$(jq '.unmeasured | length' "$results")
+          fi
+          if [ "$slow" != 0 ] && [ "$GPU_ADAPTER" = nvidia ]; then
+            export TITLE='Loading-time check: the live web client is over its threshold'
+          elif [ "$readable" = false ] || [ "$MEASURE_RESULT" != success ] || [ "$unmeasured" != 0 ] || [ "$slow" != 0 ]; then
+            export TITLE='Loading-time check: the measurement could not run'
+          else
+            echo 'Every reading is within its threshold.'
+            exit 0
+          fi
+          if [ -f report/loading-time/summary.md ]; then
+            cp report/loading-time/summary.md body.md
+          else
+            printf 'The loading-time check wrote no readings: [run](%s).\n' "$RUN_URL" > body.md
+          fi
+          if [ "$MEASURE_RESULT" != success ]; then
+            printf '\nThe measuring job ended with `%s`: readings after the last one above were not taken.\n' "$MEASURE_RESULT" >> body.md
+          fi
+          if [ "$slow" != 0 ] && [ "$GPU_ADAPTER" != nvidia ]; then
+            printf '\nThe GPU probe did not verify WebGPU on the NVIDIA adapter (adapter: `%s`), so a slow reading is not judged.\n' "${GPU_ADAPTER:-none}" >> body.md
+          fi
+          # only this workflow's own issue: one anybody else titles the same is not commented on
+          number=$(gh issue list --state open --author app/github-actions --search "\"$TITLE\" in:title" --json number,title \
+            --jq "map(select(.title == env.TITLE)) | first | .number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file body.md
+          else
+            gh issue create --title "$TITLE" --body-file body.md
+          fi

@@ -350,6 +350,11 @@ writers stopped before restarting them with `MARKETPLACE_COLLECTIONS_INDEX_OWNS=
 A Polygon walk left running with that list can publish a fold without projecting
 it, making the owned Polygon catalogue refuse even descriptive reads.
 
+On an existing `shop.sale_event` table, migration `0064_shop_sale_accounting` adds the bid-fee
+check as `NOT VALID`. After `catalyst schema migrate` commits, validate the historical rows in
+a separate transaction. The [sales accounting upgrade instructions](../../DATABASE.md#historical-marketplace-sale-inputs)
+give the SQL command.
+
 Trade digest upgrade: run `catalyst schema migrate` before deploying. Step `0069_shop_trade_digest` adds
 `shop.trades.trade_digest` and `shop.trade_chain_state.digest_failed_at`, and needs no backfill: the next
 trade-events fold settles every V3 trade's digest. Every route that lists, prices or reports the status of

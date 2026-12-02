@@ -4,6 +4,15 @@
 //! godot-explorer client's `--avatar-renderer` mode on a throwaway X display.
 //! Both take the same `avatars.json` payload. Only `catalyst profile-images`
 //! starts one ([`super::worker`]).
+//!
+//! Exit contract of `avatar_render`: 0 with every picture written; non-zero
+//! with none written (1) means an avatar of the run could not be drawn
+//! complete (a body, wearable model, wearable fetch or texture failed to
+//! load). The worker then runs each avatar of the run alone, and one that
+//! stays broken is retried with a growing wait and ends its job `failed`, so
+//! it is not rendered again on every request. A renderer that could not start
+//! is the node's own trouble and counts against no avatar. Pictures written
+//! by a non-zero exit are still kept.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -23,6 +32,13 @@ pub const FACE_H: u32 = 256;
 
 /// What each avatar after the first adds to a run's time limit.
 const ENTRY_TIMEOUT: Duration = Duration::from_secs(15);
+/// A run's work directory older than this was left by a run that never
+/// cleaned up (its worker was killed); far past any run's time limit.
+const STALE_WORKDIR_AGE: Duration = Duration::from_secs(60 * 60);
+/// What every run's work directory is named with. The rest is unique per
+/// run: every pod runs as process 1, so a process id alone would let two
+/// workers on one volume share, and delete, one directory.
+const WORKDIR_PREFIX: &str = "run-";
 
 /// Which renderer `PROFILE_IMAGES_RENDERER` names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,6 +150,11 @@ pub struct AvatarRenderer {
 
 impl AvatarRenderer {
     pub fn new(cfg: RenderSettings, content_base: String) -> Self {
+        // A worker that was killed left its runs' work directories behind.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let root = PathBuf::from(&cfg.workdir_root);
+            runtime.spawn_blocking(move || sweep_stale_workdirs(&root, STALE_WORKDIR_AGE));
+        }
         Self { cfg, content_base }
     }
 
@@ -295,7 +316,7 @@ impl Draw for AvatarRenderer {
     fn draw(&self, entries: Vec<Entry>) -> BoxFuture<'_, Run> {
         Box::pin(async move {
             let workdir = Path::new(&self.cfg.workdir_root).join(format!(
-                "run-{}-{}",
+                "{WORKDIR_PREFIX}{}-{}",
                 std::process::id(),
                 uuid::Uuid::new_v4().simple()
             ));
@@ -352,6 +373,37 @@ fn kill_process_group(pgid: u32) {
 #[cfg(not(unix))]
 fn kill_process_group(_pgid: u32) {}
 
+/// Removes work directories older than `max_age`, which a killed worker
+/// left behind (a random name is never reused, so nothing else would). Age
+/// keeps a run still going in another worker safe; the engine's data
+/// directory beside them is not a run's and stays. Best effort.
+fn sweep_stale_workdirs(root: &Path, max_age: Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let stale = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(WORKDIR_PREFIX)
+            && entry.metadata().is_ok_and(|m| {
+                m.is_dir()
+                    && m.modified()
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age >= max_age)
+            });
+        if stale && std::fs::remove_dir_all(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        tracing::info!(removed, root = %root.display(), "removed abandoned render work directories");
+    }
+    removed
+}
+
 /// A picture smaller than this is a blank frame, not an avatar.
 const BLANK_BYTES_THRESHOLD: u64 = 3000;
 
@@ -384,6 +436,33 @@ fn tail_of(stderr: &[u8], stdout: &[u8]) -> String {
 #[cfg(test)]
 mod peer_base_tests {
     use super::{peer_base_of, whole_png};
+
+    // A directory handle to set its time on: Unix only.
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_work_directory_is_swept_and_a_fresh_one_and_the_engine_data_kept() {
+        use super::{STALE_WORKDIR_AGE, sweep_stale_workdirs};
+        let root =
+            std::env::temp_dir().join(format!("render-sweep-{}", uuid::Uuid::new_v4().simple()));
+        let (old, fresh, engine) = (
+            root.join("run-1-a"),
+            root.join("run-1-b"),
+            root.join("engine"),
+        );
+        for dir in [&old, &fresh, &engine] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let aged = std::time::SystemTime::now() - 2 * STALE_WORKDIR_AGE;
+        for dir in [&old, &engine] {
+            std::fs::File::open(dir)
+                .unwrap()
+                .set_modified(aged)
+                .unwrap();
+        }
+        assert_eq!(sweep_stale_workdirs(&root, STALE_WORKDIR_AGE), 1);
+        assert!(!old.exists() && fresh.exists() && engine.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn a_png_cut_short_is_not_a_picture() {

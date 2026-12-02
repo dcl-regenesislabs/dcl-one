@@ -23,6 +23,8 @@ on:
       - '.cargo/**'
       - 'apps/sites/**'
       - 'apps/ui3/**'
+      # the Sites /play web host, which Sites compiles
+      - 'apps/bevy-explorer/src/play/**'
       # the editor scene's install copies it (apps/ui3/editor-scene/pnpm-workspace.yaml)
       - 'apps/creator-hub/packages/zip-extract/**'
       - 'schemas/**'
@@ -362,7 +364,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.PNPM_STORE }}
-          key: foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/*/pnpm-lock.yaml') }}
+          key: foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/*/pnpm-lock.yaml', 'apps/bevy-explorer/src/play/pnpm-lock.yaml') }}
           restore-keys: |
             foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-
       - name: Start the API and web app without upstream data
@@ -483,21 +485,31 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.PNPM_STORE }}
-          key: foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/*/pnpm-lock.yaml') }}
+          key: foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/*/pnpm-lock.yaml', 'apps/bevy-explorer/src/play/pnpm-lock.yaml') }}
           restore-keys: |
             foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-
+      # The /play web host's tests load the apps/ui3 modules it imports, which resolve their packages from apps/ui3.
       - name: Install web dependencies
         run: |
           nix develop --command pnpm --dir apps/ui3 install --frozen-lockfile
+          nix develop --command pnpm --dir apps/bevy-explorer/src/play install --frozen-lockfile
           nix develop --command pnpm --dir apps/sites install --frozen-lockfile
       - name: Run UI3 unit tests
         if: matrix.app == 'ui3' && needs.changes.outputs.web-units != 'false'
         timeout-minutes: 20
         run: nix develop --command pnpm --dir apps/ui3 test
+      - name: Run the /play web host unit tests
+        if: matrix.app == 'ui3' && needs.changes.outputs.web-units != 'false'
+        timeout-minutes: 20
+        run: nix develop --command pnpm --dir apps/bevy-explorer/src/play test
       - name: Run UI3 browser tests
         if: matrix.app == 'ui3' && needs.changes.outputs.web-units != 'false'
         timeout-minutes: 10
         run: nix develop --command pnpm --dir apps/ui3 test:browser
+      - name: Run the /play web host browser tests
+        if: matrix.app == 'ui3' && needs.changes.outputs.web-units != 'false'
+        timeout-minutes: 10
+        run: nix develop --command pnpm --dir apps/bevy-explorer/src/play test:browser
       - name: Run Sites unit tests
         id: sites-tests
         if: matrix.app == 'sites' && needs.changes.outputs.web-units != 'false'
@@ -517,6 +529,10 @@ jobs:
         if: matrix.app == 'ui3'
         timeout-minutes: 15
         run: nix develop --command pnpm --dir apps/ui3 typecheck
+      - name: Check the /play web host types
+        if: matrix.app == 'ui3'
+        timeout-minutes: 15
+        run: nix develop --command pnpm --dir apps/bevy-explorer/src/play typecheck
       - name: Check Sites types and generated artifacts
         if: matrix.app == 'sites'
         timeout-minutes: 15

@@ -592,6 +592,22 @@ enum SchemaCommand {
     Functions,
 }
 
+/// `catalyst storage gc`: one collection under the fleet-wide run lock `POST /gc` takes, or
+/// an error while another run holds it.
+async fn storage_gc(
+    pool: &sqlx::PgPool,
+    storage: &storage::Storage,
+    globals: &[String],
+    options: storage::gc::GcOptions,
+) -> anyhow::Result<storage::gc::GcReport> {
+    let Some(run_lock) = storage::gc::try_lock_run(pool).await? else {
+        anyhow::bail!("another storage gc run is in progress; try again once it ends");
+    };
+    let report = storage::gc::collect(pool, storage, globals, options).await?;
+    run_lock.commit().await?;
+    Ok(report)
+}
+
 /// A one-connection pool over a bootstrapped database, for an operator command.
 async fn operator_pool(database_url: &str) -> anyhow::Result<sqlx::PgPool> {
     tracing_subscriber::fmt().with_target(false).init();
@@ -1312,7 +1328,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             let pool = db::connect_pool(
                 &database_url,
                 &db::PoolSettings {
-                    max_connections: 2,
+                    // One holds the run lock for the whole collection.
+                    max_connections: 3,
                     ..Default::default()
                 },
             )
@@ -1330,7 +1347,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     .max(storage::gc::MIN_ORPHAN_AGE),
                 allow_empty_reference_set,
             };
-            let report = storage::gc::collect(&pool, &storage, &globals, options).await?;
+            let report = storage_gc(&pool, &storage, &globals, options).await?;
             println!("{}", serde_json::to_string(&report)?);
             Ok(())
         }

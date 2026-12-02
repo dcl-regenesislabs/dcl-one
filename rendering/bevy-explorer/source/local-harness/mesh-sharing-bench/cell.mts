@@ -39,6 +39,8 @@ export interface Stats {
   mesh_gpu_bytes: number
   main_world_meshes: number
   main_world_mesh_bytes: number
+  other_meshes: number
+  other_mesh_bytes: number
   collision_shapes_built: number
   collision_shapes_live: number
   scenes_live: number
@@ -88,13 +90,13 @@ const parcel = (at: string): [number, number] => {
 }
 
 /** Read the stats until `ready` holds and two readings `SETTLE_MS` apart agree. */
-async function settled(driver: Driver, explorer: Explorer, ready: (stats: Stats) => boolean, timeoutMs: number, what: string): Promise<Stats> {
+async function settled(driver: Driver, explorer: Explorer, command: string, ready: (stats: Stats) => boolean, timeoutMs: number, what: string): Promise<Stats> {
   const deadline = Date.now() + timeoutMs
   let last: Stats | undefined
   for (;;) {
     const left = deadline - Date.now()
     if (left <= 0) throw new Error(`timed out waiting for ${what}; last reading ${JSON.stringify(last)}`)
-    const stats = await driver.until(() => explorer.json<Stats>(STATS), ready, { timeoutMs: left, intervalMs: POLL_MS, what })
+    const stats = await driver.until(() => explorer.json<Stats>(command), ready, { timeoutMs: left, intervalMs: POLL_MS, what })
     if (last && same(last, stats)) return stats
     last = stats
     await driver.sleep(SETTLE_MS)
@@ -118,7 +120,7 @@ async function main(): Promise<void> {
   if (values.platform !== 'native' && values.platform !== 'web') throw new Error('--platform must be native or web')
   if (!values.cell || !values.manifest) throw new Error('--cell and --manifest are required')
   if (values.phases !== 'full' && values.phases !== 'memory') throw new Error('--phases must be full or memory')
-  const manifest = JSON.parse(await readFile(values.manifest, 'utf8')) as { cells: CellManifest[] }
+  const manifest = JSON.parse(await readFile(values.manifest, 'utf8')) as { cells: CellManifest[]; mesh_bytes_b: number }
   const contentRoot = path.dirname(values.manifest)
   const cell = manifest.cells.find((entry) => path.resolve(contentRoot, 'cells', entry.id) === path.resolve(values.cell!))
   if (!cell) throw new Error(`${values.cell} is no cell of ${values.manifest}`)
@@ -155,21 +157,24 @@ async function main(): Promise<void> {
       })
     ])
     const explorer = session.explorer
+    // the mesh readings count only the scenes' meshes, all b bytes; the guest's avatar, its
+    // nametag or a scene's LOD can come or stay between readings
+    const statsCommand = `${STATS} --scene-mesh-bytes ${manifest.mesh_bytes_b}`
     await explorer.run(SCENE_DISTANCE)
     const allLive = (stats: Stats): boolean => wanted.every((id) => stats.live_scenes.includes(id))
     const noneLive = (stats: Stats): boolean => wanted.every((id) => !stats.live_scenes.includes(id))
     const loaded = (stats: Stats): boolean => allLive(stats) && stats.gltf_containers_loaded >= 2 * cell.scenes
 
-    result.baseline = await settled(driver, explorer, noneLive, UNLOAD_TIMEOUT_MS, 'the baseline at the marker')
+    result.baseline = await settled(driver, explorer, statsCommand, noneLive, UNLOAD_TIMEOUT_MS, 'the baseline at the marker')
     const [x, y] = parcel(cell.parcels[0]!)
     const [farX, farY] = parcel(cell.farParcel)
     await explorer.teleport(x, y, { timeoutMs: ARRIVAL_TIMEOUT_MS })
-    result.loaded = await settled(driver, explorer, loaded, LOAD_TIMEOUT_MS, `${cell.scenes} live scenes with ${2 * cell.scenes} loaded glTF containers`)
+    result.loaded = await settled(driver, explorer, statsCommand, loaded, LOAD_TIMEOUT_MS, `${cell.scenes} live scenes with ${2 * cell.scenes} loaded glTF containers`)
     if (values.phases === 'full') {
       await explorer.teleport(farX, farY, { timeoutMs: ARRIVAL_TIMEOUT_MS })
-      result.unloaded = await settled(driver, explorer, noneLive, UNLOAD_TIMEOUT_MS, 'the scenes to unload')
+      result.unloaded = await settled(driver, explorer, statsCommand, noneLive, UNLOAD_TIMEOUT_MS, 'the scenes to unload')
       await explorer.teleport(x, y, { timeoutMs: ARRIVAL_TIMEOUT_MS })
-      result.returned = await settled(driver, explorer, loaded, LOAD_TIMEOUT_MS, 'the scenes to load again')
+      result.returned = await settled(driver, explorer, statsCommand, loaded, LOAD_TIMEOUT_MS, 'the scenes to load again')
     }
   } catch (error) {
     result.status = 'failed'

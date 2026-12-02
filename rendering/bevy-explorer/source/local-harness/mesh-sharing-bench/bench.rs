@@ -323,7 +323,8 @@ fn native_toolchain(repo: &Path, pr: &str) -> Result<String> {
 /// the crates that differ and their dependents.
 fn prepare_worktree(repo: &Path, dir: &Path, rev: &str, patch: &Path) -> Result<()> {
     // the worktree sits deep under the output folder; on Windows git writes paths past 260
-    // characters only with core.longpaths
+    // characters only with core.longpaths. core.autocrlf=false checks files out as committed:
+    // Git for Windows turns it on, and the web build hashes its inputs against a committed manifest
     if dir.join(".git").exists() {
         run_in(
             dir,
@@ -331,6 +332,8 @@ fn prepare_worktree(repo: &Path, dir: &Path, rev: &str, patch: &Path) -> Result<
             &[
                 "-c",
                 "core.longpaths=true",
+                "-c",
+                "core.autocrlf=false",
                 "checkout",
                 "--detach",
                 "--force",
@@ -346,6 +349,8 @@ fn prepare_worktree(repo: &Path, dir: &Path, rev: &str, patch: &Path) -> Result<
             &[
                 "-c",
                 "core.longpaths=true",
+                "-c",
+                "core.autocrlf=false",
                 "worktree",
                 "add",
                 "--detach",
@@ -499,7 +504,23 @@ fn keep_native(source: &Path, dest: &Path) -> Result<()> {
             fs::copy(entry.path(), dest.join(&name)).map_err(|e| e.to_string())?;
         }
     }
-    copy_dir(&source.join("assets"), &dest.join("assets"))
+    copy_dir(&source.join("assets"), &dest.join("assets"))?;
+    // on Windows the client loads CEF from its own folder, where the desktop package puts it
+    if cfg!(windows) {
+        let cef = PathBuf::from(env::var_os("CEF_PATH").ok_or("CEF_PATH is not set")?);
+        for entry in fs::read_dir(&cef).map_err(|e| format!("{}: {e}", cef.display()))? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if [".dll", ".bin", ".pak", ".dat", ".json"]
+                .iter()
+                .any(|ext| name.ends_with(ext))
+            {
+                fs::copy(entry.path(), dest.join(entry.file_name())).map_err(|e| e.to_string())?;
+            }
+        }
+        copy_dir(&cef.join("locales"), &dest.join("locales"))?;
+    }
+    Ok(())
 }
 
 fn build_platform(plan: &BuildPlan, platform: &str, builds: &[Build]) -> Result<()> {

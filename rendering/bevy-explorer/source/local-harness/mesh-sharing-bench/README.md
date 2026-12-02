@@ -12,8 +12,9 @@ one JSON object:
 
 | Field | Meaning |
 |---|---|
-| `uploaded_meshes`, `mesh_gpu_bytes` | `Mesh` assets whose usage includes `RENDER_WORLD`; bytes = vertex count × vertex stride + index bytes |
-| `main_world_meshes`, `main_world_mesh_bytes` | `Mesh` assets that keep main-world data, and their bytes |
+| `uploaded_meshes`, `mesh_gpu_bytes` | the scenes' `Mesh` assets whose usage includes `RENDER_WORLD`; bytes = vertex count × vertex stride + index bytes, recorded when the mesh is added |
+| `main_world_meshes`, `main_world_mesh_bytes` | the scenes' `Mesh` assets that keep main-world data, and their bytes |
+| `other_meshes`, `other_mesh_bytes` | every other `Mesh` asset whose usage includes `RENDER_WORLD`, for reference |
 | `collision_shapes_built` | collision shapes built from a mesh since start (`gltf_container::collider_shape`) |
 | `collision_shapes_live` | distinct shapes the colliders hold |
 | `scenes_live`, `live_scenes`, `gltf_containers`, `gltf_containers_loaded` | that a cell has loaded |
@@ -51,8 +52,11 @@ the engine's heap, not the process; its single reading per cell is shown, not ju
 
 K = 0 (no shared data) and S = 1 (no second scene) are controls: both builds must agree there.
 
-Every reading is compared per run, as the run's `loaded` minus its own `baseline`: meshes that
-are not the scenes' (the guest's avatar, its wearables, its nametag) are in both and cancel out.
+A mesh counts as the scenes' when it has their geometry's size, b bytes: `cell.mts` passes b to
+the command (`--scene-mesh-bytes`). Meshes that are not the scenes' (the guest's avatar, its
+wearables, its nametag, a scene's LOD) can appear or stay between readings, so they are counted
+apart, in `other_meshes`. Every reading is compared per run, as the run's `loaded` minus its
+own `baseline`.
 Expected differences, PR − base:
 
 | Reading | Merge base | PR | Expected Δ |

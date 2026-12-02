@@ -20,10 +20,10 @@ index fead197f3a..8fcd6ec2dd 100644
          }
 diff --git a/rendering/bevy-explorer/source/crates/scene_runner/src/mesh_bench_stats.rs b/rendering/bevy-explorer/source/crates/scene_runner/src/mesh_bench_stats.rs
 new file mode 100644
-index 0000000000..a37bfc04f7
+index 0000000000..dd1923ceb1
 --- /dev/null
 +++ b/rendering/bevy-explorer/source/crates/scene_runner/src/mesh_bench_stats.rs
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,196 @@
 +//! `/mesh_bench_stats`: the mesh, collision shape and memory readings of the mesh-sharing
 +//! benchmark (`local-harness/mesh-sharing-bench`), as one JSON object. The benchmark applies this
 +//! module as a patch to each build it compares; it is not part of the engine.
@@ -95,7 +95,13 @@ index 0000000000..a37bfc04f7
 +/// Mesh, collision shape and memory readings for the mesh-sharing benchmark, as JSON.
 +#[derive(clap::Parser, ConsoleCommand)]
 +#[command(name = "/mesh_bench_stats")]
-+struct MeshBenchStatsCommand;
++struct MeshBenchStatsCommand {
++    /// Count only meshes of this many bytes, the scenes' own geometry, in the mesh readings;
++    /// every other render-world mesh (the guest's avatar and wearables, its nametag, a scene's
++    /// LOD) goes to `other_meshes`.
++    #[arg(long)]
++    scene_mesh_bytes: Option<u64>,
++}
 +
 +/// Vertex count × vertex stride + index bytes: what an upload of the mesh's data takes.
 +fn mesh_bytes(mesh: &Mesh) -> u64 {
@@ -129,15 +135,26 @@ index 0000000000..a37bfc04f7
 +    ),
 +    memory: (Option<Res<MemoryStatus>>, Option<Res<GpuMemoryBudget>>),
 +) {
-+    if input.take().is_none() {
++    let Some(Ok(command)) = input.take() else {
 +        return;
-+    }
++    };
 +
 +    let (mut uploaded_meshes, mut mesh_gpu_bytes) = (0u64, 0u64);
 +    let (mut main_world_meshes, mut main_world_mesh_bytes) = (0u64, 0u64);
++    let (mut other_meshes, mut other_mesh_bytes) = (0u64, 0u64);
 +    for (id, mesh) in meshes.iter() {
 +        // every mesh is added after the plugin is, so its bytes are recorded
 +        let bytes = recorded.0.get(&id).copied().unwrap_or(0);
++        if command
++            .scene_mesh_bytes
++            .is_some_and(|scene_bytes| bytes != scene_bytes)
++        {
++            if mesh.asset_usage.contains(RenderAssetUsages::RENDER_WORLD) {
++                other_meshes += 1;
++                other_mesh_bytes += bytes;
++            }
++            continue;
++        }
 +        if mesh.asset_usage.contains(RenderAssetUsages::RENDER_WORLD) {
 +            uploaded_meshes += 1;
 +            mesh_gpu_bytes += bytes;
@@ -189,6 +206,8 @@ index 0000000000..a37bfc04f7
 +            "mesh_gpu_bytes": mesh_gpu_bytes,
 +            "main_world_meshes": main_world_meshes,
 +            "main_world_mesh_bytes": main_world_mesh_bytes,
++            "other_meshes": other_meshes,
++            "other_mesh_bytes": other_mesh_bytes,
 +            "collision_shapes_built": COLLISION_SHAPES_BUILT.load(Ordering::Relaxed),
 +            "collision_shapes_live": live_shapes.len(),
 +            "scenes_live": live_scenes.len(),

@@ -6023,6 +6023,10 @@
           "kind": "regular"
         },
         {
+          "name": "ShopNameBuyModal.module.css",
+          "kind": "regular"
+        },
+        {
           "name": "ShopSearch.module.css",
           "kind": "regular"
         },

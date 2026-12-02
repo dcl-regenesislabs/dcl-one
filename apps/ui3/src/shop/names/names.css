@@ -47,11 +47,13 @@
 
 .shop-namebuy {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-4);
   color: var(--text);
 }
 .shop-namebuy h2 {
   margin: 0;
+  overflow-wrap: anywhere;
   font-size: var(--fs-20);
 }
 .shop-namebuy p {
@@ -108,28 +110,6 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
-.shop-namebuy__option {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 4px 10px;
-  align-items: start;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  cursor: pointer;
-}
-.shop-namebuy__option:has(input:checked) {
-  border-color: var(--brand);
-  background: var(--fill-2);
-}
-.shop-namebuy__option small {
-  grid-column: 2 / -1;
-  color: var(--ink-6);
-  font-size: var(--fs-12);
-}
-.shop-namebuy__option small[data-tone="warn"] {
-  color: var(--warning);
-}
 .shop-namebuy__reenter {
   display: flex;
   align-items: baseline;
@@ -148,31 +128,6 @@
   color: var(--text);
   font: inherit;
   outline: none;
-}
-.shop-namebuy__packs {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.shop-namebuy__packs label {
-  display: grid;
-  gap: 2px;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  cursor: pointer;
-  font-size: var(--fs-13);
-}
-.shop-namebuy__packs label:has(input:checked) {
-  border-color: var(--brand);
-}
-.shop-namebuy__packs em {
-  color: var(--success);
-  font-size: var(--fs-11);
-  font-style: normal;
 }
 .shop-namebuy__progress {
   display: grid;

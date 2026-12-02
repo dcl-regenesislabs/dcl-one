@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { Hex } from "viem";
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -212,6 +213,18 @@ describe("the NAME buy dialog", () => {
     expect(within(dialog).getByText(/You need/)).toHaveTextContent("You need 400 more Credits to purchase this NAME.");
     expect(within(await within(dialog).findByRole("group", { name: "Buy Credits" })).getByRole("radio", { name: /500 Credits/ })).toBeChecked();
     expect(within(dialog).getByRole("button", { name: "Continue" })).toBeDisabled();
+  });
+
+  it("lets the buyer change the pack with the keyboard and keeps Credits selected", async () => {
+    const user = userEvent.setup();
+    setup({ session: "web3", balanceCents: 0 });
+    const dialog = await open();
+    const packs = within(await within(dialog).findByRole("group", { name: "Buy Credits" }));
+    const recommended = await packs.findByRole("radio", { name: /500 Credits/ });
+    recommended.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(packs.getByRole("radio", { name: /100 Credits/ })).toBeChecked();
+    expect(within(within(dialog).getByRole("group", { name: "Pay with" })).getByRole("radio", { name: /^Credits/ })).toBeChecked();
   });
 
   it("starts a pack checkout for the shortfall and stashes the NAME to resume", async () => {

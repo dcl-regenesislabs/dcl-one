@@ -1,0 +1,118 @@
+.card:is(dialog, [role='dialog']) {
+  box-sizing: border-box;
+  min-width: 0;
+  background: var(--dcl-brand-purple);
+}
+
+.option,
+.packs label {
+  display: grid;
+  gap: var(--dcl-space-4) var(--dcl-space-8);
+  align-content: start;
+  align-items: baseline;
+  padding: var(--dcl-space-12);
+  border: 1px solid var(--dcl-transparencies-white-40);
+  border-radius: var(--dcl-radius-md);
+  background: var(--dcl-bg-surface-brand);
+  cursor: pointer;
+}
+
+.option {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.option small {
+  grid-column: 2 / -1;
+  color: var(--dcl-text-secondary-on-brand);
+  font-size: var(--dcl-font-size-body-xs);
+}
+
+.option:has(:checked),
+.packs label:has(:checked) {
+  border-color: var(--dcl-text-on-action);
+}
+
+.option input,
+.packs input {
+  appearance: none;
+  align-self: start;
+  box-sizing: border-box;
+  width: var(--dcl-space-16);
+  height: var(--dcl-space-16);
+  margin: 2px 0 0;
+  border: 2px solid var(--dcl-text-secondary-on-brand);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.option input:checked,
+.packs input:checked {
+  border-color: var(--dcl-text-on-action);
+  background: radial-gradient(circle, var(--dcl-text-on-action) 0 45%, transparent 50%);
+}
+
+.option input:focus-visible,
+.packs input:focus-visible {
+  outline: none;
+}
+
+.option:has(:focus-visible),
+.packs label:has(:focus-visible) {
+  outline: 2px solid var(--dcl-text-on-action);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .option input,
+  .packs input {
+    appearance: auto;
+  }
+}
+
+.topUp {
+  display: grid;
+  gap: var(--dcl-space-12);
+  min-width: 0;
+  padding: var(--dcl-space-12);
+  border-radius: var(--dcl-radius-md);
+  background: var(--dcl-bg-surface-brand);
+}
+
+.packs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--dcl-space-8);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.packs legend {
+  padding: 0;
+  margin-bottom: var(--dcl-space-8);
+  font-weight: 600;
+}
+
+.packs label {
+  grid-template-columns: auto minmax(0, 1fr);
+  font-size: var(--dcl-font-size-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.packs label > span,
+.packs em {
+  grid-column: 2;
+}
+
+.packs em {
+  color: var(--dcl-feedback-success-subtle);
+  font-size: var(--dcl-font-size-body-xs);
+  font-style: normal;
+}
+
+@media (max-width: 359px) {
+  .packs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

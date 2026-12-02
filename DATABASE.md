@@ -6357,8 +6357,9 @@ whose recorded leg can never mine; they add no index.
 Invariants:
 
 - `recorded_at` is set from the database clock with each record of a leg
-  (`record_buy`, `record_forward`, and the restore of a released buy that
-  mined after all) and cleared by a dead release.
+  (`record_buy`, `record_forward`) and cleared by a dead release. The
+  restore of a released buy that mined after all leaves it unset: that buy
+  has a receipt and no `signed_tx`, so no dead look reads it.
 - A look that finds the recorded leg can never mine sets `dead_seen_at`
   once, from the database clock; a look that finds it alive clears it. A
   look at least ten minutes after the first by the same clock confirms it,
@@ -6366,7 +6367,10 @@ Invariants:
 - A confirmed dead leg is released only if it was recorded
   (`COALESCE(recorded_at, created_at)`) at most seven days earlier: a key
   re-armed long after its first claim still releases its newest
-  transaction. An older one is left for manual reconciliation.
+  transaction. An older one is left for manual reconciliation. A leg
+  recorded before `recorded_at` existed falls back to `created_at`, written
+  from the claiming replica's clock, so only those rows compare a replica
+  time with the database clock; the skew is negligible against seven days.
 - Both releases (the buy back to `error`, the forward back to `bought`) are
   fenced on the leg's hash and on the dead look still being ten minutes old
   by the database clock, so a look that found the leg alive in between

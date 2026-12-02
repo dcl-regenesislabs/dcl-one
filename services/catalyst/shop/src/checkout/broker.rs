@@ -976,7 +976,8 @@ async fn settle_by_released_forward(
 }
 
 /// Records a released buy that mined after all back on its re-armed claim,
-/// fenced like [`record_buy`].
+/// fenced like [`record_buy`]. `recorded_at` stays as the release left it:
+/// the restored buy has a receipt and no bytes, so no dead look reads it.
 async fn restore_mined_buy(
     state: &SharedState,
     key: &str,
@@ -985,7 +986,6 @@ async fn restore_mined_buy(
 ) -> Result<(), ApiError> {
     let restored = sqlx::query(
         "UPDATE shop.broker_purchases SET status = 'sent', tx_hash = $2, signed_tx = NULL, \
-         recorded_at = timezone('UTC', now()), \
          released_tx_hashes = array_remove(released_tx_hashes, $2), \
          updated_at = timezone('UTC', now()) \
          WHERE idempotency_key = $1 AND status = 'pending' AND tx_hash IS NULL AND updated_at = $3",

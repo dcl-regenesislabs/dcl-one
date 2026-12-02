@@ -25,8 +25,9 @@ use crate::evm::signer::{DirectSigner, Rebroadcast, ReceiptOutcome, SignedTx};
 /// two looks minutes apart agreeing are taken as final.
 pub(crate) const DEAD_CONFIRM_SECS: u32 = 600;
 
-/// The oldest claim a dead look may release. Nodes may prune the lookup
-/// index of old transactions, so for an older claim a missing receipt is
+/// The oldest record a dead look may release, counted from when the
+/// transaction was recorded. Nodes may prune the lookup index of old
+/// transactions, so for a transaction recorded earlier a missing receipt is
 /// not evidence: it is logged and left for manual reconciliation.
 pub(crate) const DEAD_RELEASE_MAX_AGE_DAYS: i32 = 7;
 
@@ -261,8 +262,8 @@ pub(crate) enum Recheck {
     /// Two looks agree it can never mine: the row is `error` again, and the
     /// next claim with its key sends anew.
     Released,
-    /// It looks dead, but the claim is older than
-    /// [`DEAD_RELEASE_MAX_AGE_DAYS`]: left for manual reconciliation.
+    /// It looks dead, but it was recorded more than
+    /// [`DEAD_RELEASE_MAX_AGE_DAYS`] ago: left for manual reconciliation.
     TooOld,
     /// The row no longer holds this transaction (another pass or caller
     /// moved it).
@@ -308,7 +309,7 @@ pub(crate) async fn recheck(
     match looked {
         None => Ok(Recheck::Moved),
         Some((_, false)) => {
-            tracing::error!(row_id = id, ledger = ledger.noun(), tx_hash = %tx_hash, "recorded transaction looks dead but its claim is too old to trust a missing receipt; reconcile manually");
+            tracing::error!(row_id = id, ledger = ledger.noun(), tx_hash = %tx_hash, "recorded transaction looks dead but was recorded too long ago to trust a missing receipt; reconcile manually");
             Ok(Recheck::TooOld)
         }
         Some((false, true)) => Ok(Recheck::FirstDeadLook),

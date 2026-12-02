@@ -3282,17 +3282,12 @@ async fn a_refusal_of_a_send_the_node_holds_answers_its_hash() {
     if scratch_pool().await.is_none() {
         return;
     }
-    for fault in [
-        RpcFault::RefuseASendTheNodeTook,
-        RpcFault::AnswerAlreadyKnown,
-    ] {
+    for fault in [RpcFault::RefuseASendTheNodeTook, RpcFault::AnswerAlreadyKnown] {
         let ((status, body), sent, rows, hash) = relay_through(fault).await;
         assert_eq!(sent, 1, "the node holds the transaction");
         assert_eq!(status, 200, "{body}");
         assert_eq!(body["ok"], true, "{body}");
-        let tx_hash = body["txHash"]
-            .as_str()
-            .expect("the answer carries the hash");
+        let tx_hash = body["txHash"].as_str().expect("the answer carries the hash");
         assert_eq!(rows, 1, "the reservation counts against the quota");
         assert_eq!(hash.as_deref(), Some(tx_hash), "the hash is recorded");
     }
@@ -6326,9 +6321,46 @@ async fn an_old_claim_replaces_a_freshly_recorded_dead_forward() {
     clear_items_pass(&pool).await;
 }
 
+/// A leg recorded before `recorded_at` existed falls back to its claim's
+/// `created_at`: with that 30 days ago, a dead look is left for manual
+/// reconciliation and nothing is released.
+#[tokio::test]
+async fn a_leg_recorded_before_the_record_time_ages_from_its_claim() {
+    let Some(pool) = scratch_pool().await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    let (app, key, body, recorded) = recorded_unsent_name_buy(&pool, &chain, "legacyleg").await;
+    sqlx::query(
+        "UPDATE shop.broker_purchases \
+         SET recorded_at = NULL, created_at = timezone('UTC', now()) - interval '30 days' \
+         WHERE idempotency_key = $1",
+    )
+    .bind(&key)
+    .execute(&pool)
+    .await
+    .unwrap();
+    chain
+        .taken_nonces
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    chain
+        .finalized_taken_nonces
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/buy", &key, &body).await;
+    assert_eq!(status, 409, "reconcile manually: {reply}");
+    let row = recorded_purchase(&pool, &key).await;
+    assert_eq!((row.status.as_str(), row.tx_hash), ("sent", Some(recorded)));
+    assert_eq!(dead_seen(&pool, &key).await.1, None, "nothing released");
+    assert!(chain.accepted_hashes().is_empty());
+    delete_key(&pool, "broker_purchases", &key).await;
+}
+
 /// The dead look is timed by the database clock: the first look stores the
 /// database's time, and a later look confirms only once that time is at
-/// least ten minutes old by the same clock.
+/// least ten minutes old by the same clock. Replica clock skew is not
+/// simulated: the replica clock (`crate::evm::now`) has no test override,
+/// and here it shares the host clock with Postgres.
 #[tokio::test]
 async fn a_dead_look_is_confirmed_by_the_database_clock() {
     let Some(pool) = scratch_pool().await else {

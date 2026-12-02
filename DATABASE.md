@@ -126,7 +126,8 @@ rejections with the reason `declaration_limit` or `invalid_cid`.
 Workload: one dedicated session per process that runs fleet jobs (`serve`,
 `index`, and `catalyst pulse` for its generation lease), beside its pool. It
 holds one session advisory lock per job the process runs, keyed
-`(hashtext(namespace), hashtext(name))`, and writes no table. Each standby job
+`(hashtext(namespace), hashtext(name))`. Taking a lease writes one row of
+`ops.job_lease_fence` (below); the Pulse lease writes none. Each standby job
 asks for its lock every `JOB_LEASE_POLL_MS` (15 s, plus up to a quarter of
 jitter); the keeper runs one statement every `JOB_LEASE_KEEPALIVE_MS` (5 s).
 Production rates are unmeasured.
@@ -160,16 +161,49 @@ Invariants:
   deleter repair) is not in that check: it is refused when it is acquired, if
   its key belongs to another name the process already asked for, and the job
   reports the collision and stands by.
-  Two processes that ask for colliding names nobody else in their own process
-  uses are not told apart.
+  Across processes, `ops.job_lease_fence` holds one name per key in a
+  namespace, and the second name to claim is refused.
 - Every process on one database uses the same `JOB_LEASE_NAMESPACE`, the Pulse
   process included; changing it is a coordinated restart, because the old and
   the new name do not exclude each other.
 - A lease stops a job only at its next cancellation point. A process notices a
   lost session within about two keepalives, and the pass it is running may
-  still finish. Durable effects that must not be applied twice carry their own
-  fence (a claim on the lease session, a row lock, or a compare against a value
-  the pass read).
+  still finish. The fence below keeps that pass's transactions from committing.
+
+`ops.job_lease_fence` is the fencing generation of each lease: one row per
+lease name ever taken in a namespace (`namespace`, `name`, the name's lock key
+`name_hash`, `generation`, and the claiming session's `backend_pid` and
+`claimed_at` as diagnostics). Workload: one upsert by primary key per lease
+acquisition (process start, takeover, a retry after a failed pass) and one
+`SELECT ... FOR SHARE` by primary key per fenced transaction; about a hundred
+rows per fleet. Rates are unmeasured. The primary key serves both; the unique
+constraint on (`namespace`, `name_hash`) exists for the key invariant, not for
+a read. The `catalyst-jobs` crate is its only writer.
+
+- An acquisition raises `generation` on the session that holds the lease's
+  lock, in the acquisition itself. A lease whose claim fails (a timeout, a key
+  another name holds) is not taken, and its lock is given back.
+- A transaction that writes under a lease reads its row `FOR SHARE` as its
+  last statement before `COMMIT` and rolls back unless the generation is its
+  acquisition's (`Fence::check`, `JobContext::check_fence`). The next claim
+  waits for that row lock, up to the lease session's lock timeout. So a
+  transaction that passed the check commits before the claim, and one that
+  checks after it is refused: once a claim committed, no transaction of an
+  older pass that makes the check commits.
+- A check made early in a long transaction holds the next acquisition back
+  until the transaction ends or the claim times out and is retried.
+- The fence covers database transactions that make the check. A write outside
+  one (an upstream call, a blob) keeps its own guard, and so does a pass that
+  does not need a second process to go wrong.
+- `shop.chain_cursor.owner_generation` stays the fence of the chain index
+  projections, and `social.pulse_authority_generation` that of Pulse.
+- Rows are never deleted: a generation that restarted at 1 would match a
+  stale pass's. A point-in-time restore takes the table back with the data it
+  fences, and every process claims again when it starts.
+- A binary from before the table takes leases without claiming, and its
+  passes make no check. The process that runs fleet jobs is stopped before a
+  newer one starts, also for a rollback.
+- Not imported: the TS import does not read or write this table.
 
 ## Fleet operator controls and job observations
 

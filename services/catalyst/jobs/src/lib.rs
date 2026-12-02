@@ -23,9 +23,14 @@
 //! notices a lost lease within a few keepalives. Cancellation is cooperative:
 //! a periodic job stops between passes, and the pass already running when
 //! the lease is lost finishes while another process may already have taken
-//! the lease and started its own. Advisory locks carry no fencing token, so a
-//! fleet-wide job whose durable effects must not be applied twice fences them
-//! itself (a row lock, a claim, or a compare against a stamp it read).
+//! the lease and started its own. An advisory lock carries no fencing token,
+//! so each acquisition claims a generation in `ops.job_lease_fence` on the
+//! session that holds the lock ([`Fence`]). A pass checks it in each of its
+//! transactions just before the commit ([`JobContext::check_fence`]): once the
+//! successor's claim committed, no transaction of the older pass that makes
+//! the check commits. Effects outside a database transaction (an upstream
+//! call, a blob) cannot be made atomic with the check and keep their own
+//! guard (a durable claim on the row, a compare against a value read).
 
 mod instrumentation;
 pub use instrumentation::FAMILIES;
@@ -94,6 +99,96 @@ pub struct LeaseControl {
     name: Arc<str>,
     lost: CancellationToken,
     acquisition: u64,
+    fence: Fence,
+}
+
+/// The fencing generation one acquisition of a lease claimed. A transaction
+/// that writes under the lease calls [`Fence::check`] just before its commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fence {
+    namespace: Arc<str>,
+    name: Arc<str>,
+    generation: i64,
+}
+
+/// Why a fenced transaction must not commit.
+#[derive(Debug)]
+pub enum FenceError {
+    /// Another acquisition claimed the lease: this pass is stale.
+    Fenced {
+        name: String,
+        held: i64,
+        current: Option<i64>,
+    },
+    /// The check itself failed; the transaction is not known to be current.
+    Database(sqlx::Error),
+}
+
+impl std::fmt::Display for FenceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Fenced {
+                name,
+                held,
+                current,
+            } => write!(
+                f,
+                "the lease {name:?} was taken again (this pass holds generation {held}, the lease is at {}): the transaction is not committed",
+                current.map_or("none".to_string(), |g| g.to_string())
+            ),
+            Self::Database(err) => write!(f, "checking the lease generation: {err}"),
+        }
+    }
+}
+
+impl std::error::Error for FenceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Fenced { .. } => None,
+            Self::Database(err) => Some(err),
+        }
+    }
+}
+
+impl FenceError {
+    /// Whether the pass is stale, as opposed to a check that failed.
+    pub fn is_fenced(&self) -> bool {
+        matches!(self, Self::Fenced { .. })
+    }
+}
+
+impl Fence {
+    /// The generation this acquisition claimed.
+    pub fn generation(&self) -> i64 {
+        self.generation
+    }
+
+    /// Fails unless this acquisition is still the lease's latest. Call it in
+    /// the transaction that writes, as its last statement before `COMMIT`:
+    /// it holds the fence row `FOR SHARE` until the transaction ends, and the
+    /// next acquisition's claim waits for that lock. So a transaction that
+    /// passed the check commits before the claim, and one that checks after
+    /// the claim is refused. Checked early, a long transaction would hold the
+    /// next acquisition back until it ends (or until that claim times out).
+    pub async fn check(&self, tx: &mut PgConnection) -> Result<(), FenceError> {
+        let current: Option<i64> = sqlx::query_scalar(
+            "SELECT generation FROM ops.job_lease_fence WHERE namespace = $1 AND name = $2 FOR SHARE",
+        )
+        .bind(&*self.namespace)
+        .bind(&*self.name)
+        .fetch_optional(tx)
+        .await
+        .map_err(FenceError::Database)?;
+        if current == Some(self.generation) {
+            Ok(())
+        } else {
+            Err(FenceError::Fenced {
+                name: self.name.to_string(),
+                held: self.generation,
+                current,
+            })
+        }
+    }
 }
 
 static LEASE_ACQUISITIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -105,7 +200,13 @@ impl LeaseControl {
             name: Arc::from(guard.name.as_str()),
             lost: guard.lost.clone(),
             acquisition: guard.acquisition,
+            fence: guard.fence.clone(),
         }
+    }
+
+    /// This acquisition's fencing generation.
+    pub fn fence(&self) -> &Fence {
+        &self.fence
     }
 
     /// Distinct for every time this process took a lease: a body that grants
@@ -138,6 +239,22 @@ impl LeaseControl {
 impl JobContext {
     /// The lease this body runs under, when the job is leased and this
     /// process has leases.
+    /// The fencing generation of the lease this body runs under; `None`
+    /// without leases.
+    pub fn fence(&self) -> Option<&Fence> {
+        self.lease.as_ref().map(LeaseControl::fence)
+    }
+
+    /// [`Fence::check`] for the lease this body runs under, as the last
+    /// statement of a transaction that writes. Without leases (tests, a node
+    /// that never runs a second process) there is nothing to check.
+    pub async fn check_fence(&self, tx: &mut PgConnection) -> Result<(), FenceError> {
+        match self.fence() {
+            Some(fence) => fence.check(tx).await,
+            None => Ok(()),
+        }
+    }
+
     pub fn lease(&self) -> Option<&LeaseControl> {
         self.lease.as_ref()
     }
@@ -916,8 +1033,12 @@ macro_rules! lease_lock_held {
 /// between backends) or a missing lock loses every lease.
 ///
 /// The lock key of a name is `hashtext(name)`, 32 bits. Two names with one
-/// key would hold one lock, so a name whose key another name of this process
-/// already used is refused ([`LeaseNameCollision`]).
+/// key would hold one lock, so a name whose key another name already used, in
+/// this process or in `ops.job_lease_fence`, is refused
+/// ([`LeaseNameCollision`]).
+///
+/// Taking a lease claims its next generation in `ops.job_lease_fence` on this
+/// session ([`Fence`]); a lease whose claim fails is not taken.
 pub struct Leases {
     pool: PgPool,
     settings: LeaseSettings,
@@ -937,6 +1058,8 @@ pub struct Leases {
     keys: Mutex<HashMap<i32, String>>,
     /// Why the leases were last lost, for the jobs that held them.
     last_loss: Mutex<Option<String>>,
+    /// Whether an acquisition claims a generation ([`Leases::unfenced`]).
+    fenced: bool,
 }
 
 /// Two lease names with one lock key (`hashtext`): they would share one
@@ -987,6 +1110,7 @@ struct Holding {
     backend_started_at: Option<String>,
     namespace_hash: i32,
     name_hash: i32,
+    generation: i64,
 }
 
 /// Sampled lease identity for diagnostics. It never authorizes work.
@@ -998,6 +1122,8 @@ pub struct LeaseObservation {
     pub backend_started_at: Option<String>,
     pub namespace_hash: i32,
     pub name_hash: i32,
+    /// The fencing generation this acquisition claimed.
+    pub generation: i64,
 }
 
 /// Whether `err` ended the session. A statement the database refused with
@@ -1020,6 +1146,7 @@ pub struct LeaseGuard {
     name: String,
     lost: CancellationToken,
     acquisition: u64,
+    fence: Fence,
     released: bool,
 }
 
@@ -1027,6 +1154,11 @@ impl LeaseGuard {
     /// Cancelled when the lease connection was lost while this lease was held.
     pub fn lost(&self) -> &CancellationToken {
         &self.lost
+    }
+
+    /// This acquisition's fencing generation.
+    pub fn fence(&self) -> &Fence {
+        &self.fence
     }
 
     /// This acquisition's control, as a leased job body gets it
@@ -1147,6 +1279,17 @@ impl Leases {
             pending_release: Mutex::new(Vec::new()),
             keys: Mutex::new(HashMap::new()),
             last_loss: Mutex::new(None),
+            fenced: true,
+        }
+    }
+
+    /// Leases that claim no generation and write no table: for a holder that
+    /// fences its work with a record of its own (the Pulse generation row).
+    /// Their [`Fence`] is at generation 0, which no check accepts.
+    pub fn unfenced(pool: PgPool, settings: LeaseSettings) -> Self {
+        Self {
+            fenced: false,
+            ..Self::new(pool, settings)
         }
     }
 
@@ -1182,6 +1325,7 @@ impl Leases {
                 backend_started_at: holding.backend_started_at.clone(),
                 namespace_hash: holding.namespace_hash,
                 name_hash: holding.name_hash,
+                generation: holding.generation,
             })
             .collect()
     }
@@ -1303,6 +1447,40 @@ impl Leases {
         }
         match taken {
             Ok((true, backend_pid, backend_started_at, namespace_hash, name_hash)) => {
+                // No lease without a generation: the claim is what fences
+                // the previous holder's transactions.
+                let claimed = if self.fenced {
+                    self.bounded(self.claim(conn, name)).await
+                } else {
+                    Ok(0)
+                };
+                let generation = match claimed {
+                    Ok(generation) => generation,
+                    Err(err) => {
+                        let ended = session_ended(&err)
+                            || self
+                                .bounded(
+                                    sqlx::query(
+                                        "SELECT pg_advisory_unlock(hashtext($1), hashtext($2))",
+                                    )
+                                    .bind(&self.settings.namespace)
+                                    .bind(name)
+                                    .execute(&mut *conn),
+                                )
+                                .await
+                                .is_err();
+                        if ended {
+                            *slot = None;
+                            self.lose_all("the lease connection failed while claiming");
+                        }
+                        return Err(err);
+                    }
+                };
+                let fence = Fence {
+                    namespace: Arc::from(self.settings.namespace.as_str()),
+                    name: Arc::from(name),
+                    generation,
+                };
                 let lost = CancellationToken::new();
                 let acquisition =
                     LEASE_ACQUISITIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -1316,6 +1494,7 @@ impl Leases {
                         backend_started_at,
                         namespace_hash,
                         name_hash,
+                        generation,
                     },
                 );
                 Ok(Some(LeaseGuard {
@@ -1323,6 +1502,7 @@ impl Leases {
                     name: name.to_string(),
                     lost,
                     acquisition,
+                    fence,
                     released: false,
                 }))
             }
@@ -1332,6 +1512,48 @@ impl Leases {
                 self.lose_all("the lease connection failed while acquiring");
                 Err(err)
             }
+        }
+    }
+
+    /// Raises the generation of `name` on the lease session, which holds its
+    /// lock. The statement waits, up to the session's lock timeout, for the
+    /// transactions of the previous holder that already passed their check
+    /// ([`Fence::check`]); once it commits, none of that holder's commits. A
+    /// name whose lock key another name of the namespace claimed is refused
+    /// ([`LeaseNameCollision`]).
+    async fn claim(&self, conn: &mut PgConnection, name: &str) -> sqlx::Result<i64> {
+        let claimed = sqlx::query_scalar(
+            "INSERT INTO ops.job_lease_fence (namespace, name, name_hash, generation, backend_pid) \
+             VALUES ($1, $2, hashtext($2), 1, pg_backend_pid()) \
+             ON CONFLICT (namespace, name) DO UPDATE SET \
+               generation = ops.job_lease_fence.generation + 1, \
+               backend_pid = EXCLUDED.backend_pid, \
+               claimed_at = timezone('UTC', clock_timestamp()) \
+             RETURNING generation",
+        )
+        .bind(&self.settings.namespace)
+        .bind(name)
+        .fetch_one(&mut *conn)
+        .await;
+        match claimed {
+            Err(sqlx::Error::Database(db))
+                if db.constraint() == Some("job_lease_fence_one_name_per_lock_key") =>
+            {
+                let (other, key): (String, i32) = sqlx::query_as(
+                    "SELECT name, name_hash FROM ops.job_lease_fence \
+                     WHERE namespace = $1 AND name_hash = hashtext($2)",
+                )
+                .bind(&self.settings.namespace)
+                .bind(name)
+                .fetch_one(&mut *conn)
+                .await?;
+                Err(sqlx::Error::Configuration(Box::new(LeaseNameCollision {
+                    name: name.to_string(),
+                    other,
+                    key,
+                })))
+            }
+            other => other,
         }
     }
 
@@ -3019,12 +3241,30 @@ mod lease_tests {
             .release()
             .await;
 
-        // The name is refused while another process holds the key too, rather
-        // than reported as that process's lease.
-        let third = Arc::new(Leases::new(pool.clone(), settings));
-        let elsewhere = third.try_acquire(&second).await.unwrap().expect("free");
-        assert!(leases.try_acquire(&second).await.is_err());
-        elsewhere.release().await;
+        // A process that never asked for the first name is refused the
+        // second by the fence table, where the first is claimed.
+        let third = Arc::new(Leases::new(pool.clone(), settings.clone()));
+        let refused = third.try_acquire(&second).await.err().expect("refused");
+        let sqlx::Error::Configuration(source) = &refused else {
+            panic!("{refused:?}");
+        };
+        let collision = source
+            .downcast_ref::<LeaseNameCollision>()
+            .expect("a collision");
+        assert_eq!(
+            (collision.name.as_str(), collision.other.as_str()),
+            (second.as_str(), first.as_str())
+        );
+        assert_eq!(third.held_count(), 0);
+        // The refused claim gave its lock back.
+        let fourth = Arc::new(Leases::new(pool.clone(), settings));
+        fourth
+            .try_acquire(&first)
+            .await
+            .unwrap()
+            .expect("the key is free")
+            .release()
+            .await;
     }
 
     #[tokio::test]
@@ -3110,6 +3350,227 @@ mod lease_tests {
         assert_eq!(leases.backend_pid().await, pid, "the same session");
         guard.release().await;
         other.release().await;
+    }
+
+    /// Ends the lease session of `leases` on the server without telling it:
+    /// the process still believes it holds its leases, as one whose
+    /// connection dropped does until its next keeper pass.
+    async fn end_session_silently(pool: &PgPool, leases: &Leases) {
+        let pid = leases.backend_pid().await.expect("connected");
+        sqlx::query("SELECT pg_terminate_backend($1)")
+            .bind(pid)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    /// Polls until another process's lock on `name` is gone and `leases` takes it.
+    async fn acquire_soon(leases: &Arc<Leases>, name: &str) -> LeaseGuard {
+        for _ in 0..500 {
+            if let Some(guard) = leases.try_acquire(name).await.unwrap() {
+                return guard;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the lease {name} stayed held");
+    }
+
+    /// The first acceptance criterion of the fence: once another process
+    /// claimed the lease, no transaction of the stale pass that makes the
+    /// check commits.
+    #[tokio::test]
+    async fn a_stale_pass_is_refused_once_its_successor_claimed_the_lease() {
+        let Some(pool) = catalyst_db::scratch::pool(8).await else {
+            return;
+        };
+        let settings = settings("fenced");
+        let old = Arc::new(Leases::new(pool.clone(), settings.clone()));
+        let stale = old.try_acquire("job").await.unwrap().expect("free");
+        let mut tx = pool.begin().await.unwrap();
+        stale.fence().check(&mut tx).await.expect("current");
+        tx.commit().await.unwrap();
+
+        end_session_silently(&pool, &old).await;
+        assert!(
+            !stale.lost().is_cancelled(),
+            "the stale holder has not noticed"
+        );
+        let new = Arc::new(Leases::new(pool.clone(), settings.clone()));
+        let current = acquire_soon(&new, "job").await;
+        assert_eq!(current.fence().generation(), stale.fence().generation() + 1);
+
+        let mut tx = pool.begin().await.unwrap();
+        let refused = stale.fence().check(&mut tx).await.unwrap_err();
+        assert!(refused.is_fenced(), "{refused}");
+        let FenceError::Fenced {
+            held, current: at, ..
+        } = &refused
+        else {
+            unreachable!()
+        };
+        assert_eq!((*held, *at), (stale.fence().generation(), Some(held + 1)));
+        tx.rollback().await.unwrap();
+        // The control of the stale acquisition carries the same fence.
+        let mut tx = pool.begin().await.unwrap();
+        assert!(stale.control().fence().check(&mut tx).await.is_err());
+        tx.rollback().await.unwrap();
+
+        let mut tx = pool.begin().await.unwrap();
+        current.fence().check(&mut tx).await.expect("current");
+        tx.commit().await.unwrap();
+        assert_eq!(
+            new.observations()[0].generation,
+            current.fence().generation()
+        );
+        let released = current.fence().clone();
+        current.release().await;
+
+        // A release keeps the generation: the next acquisition raises it.
+        let again = new.try_acquire("job").await.unwrap().expect("free");
+        assert_eq!(again.fence().generation(), released.generation() + 1);
+        let mut tx = pool.begin().await.unwrap();
+        assert!(released.check(&mut tx).await.unwrap_err().is_fenced());
+        tx.rollback().await.unwrap();
+        again.release().await;
+    }
+
+    /// A transaction of the stale pass that already passed its check commits
+    /// before the successor's claim does: the claim waits for it.
+    #[tokio::test]
+    async fn a_claim_waits_for_a_transaction_that_passed_its_check() {
+        let Some(pool) = catalyst_db::scratch::pool(8).await else {
+            return;
+        };
+        let settings = LeaseSettings {
+            keepalive: Duration::from_secs(5),
+            ..settings("waits")
+        };
+        let old = Arc::new(Leases::new(pool.clone(), settings.clone()));
+        let stale = old.try_acquire("job").await.unwrap().expect("free");
+        end_session_silently(&pool, &old).await;
+
+        let mut tx = pool.begin().await.unwrap();
+        stale.fence().check(&mut tx).await.expect("not yet claimed");
+        let new = Arc::new(Leases::new(pool.clone(), settings));
+        let claiming = tokio::spawn({
+            let new = new.clone();
+            async move { acquire_soon(&new, "job").await }
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            !claiming.is_finished(),
+            "the claim waits for the checked transaction"
+        );
+        assert_eq!(new.held_count(), 0, "no lease before its claim");
+        tx.commit().await.unwrap();
+        let current = claiming.await.unwrap();
+        assert_eq!(current.fence().generation(), stale.fence().generation() + 1);
+        current.release().await;
+    }
+
+    /// A claim that cannot be made within the session's lock timeout takes no
+    /// lease and gives the lock back.
+    #[tokio::test]
+    async fn a_lease_whose_claim_times_out_is_not_taken() {
+        let Some(pool) = catalyst_db::scratch::pool(8).await else {
+            return;
+        };
+        let settings = LeaseSettings {
+            keepalive: Duration::from_secs(1),
+            ..settings("timeout")
+        };
+        let old = Arc::new(Leases::new(pool.clone(), settings.clone()));
+        let stale = old.try_acquire("job").await.unwrap().expect("free");
+        let other = old.try_acquire("other").await.unwrap().expect("free");
+        let stale = {
+            let fence = stale.fence().clone();
+            stale.release().await;
+            fence
+        };
+
+        let mut tx = pool.begin().await.unwrap();
+        stale.check(&mut tx).await.expect("not yet claimed");
+        let refused = old
+            .try_acquire("job")
+            .await
+            .err()
+            .expect("the claim times out");
+        let sqlx::Error::Database(database) = &refused else {
+            panic!("{refused:?}");
+        };
+        // The statement and lock timeouts are equal: either ends the wait.
+        assert!(
+            matches!(database.code().as_deref(), Some("55P03" | "57014")),
+            "{database:?}"
+        );
+        assert_eq!(
+            old.held(),
+            vec!["other".to_string()],
+            "the session and its other lease stay"
+        );
+        assert!(!other.lost().is_cancelled());
+        tx.rollback().await.unwrap();
+
+        let new = Arc::new(Leases::new(pool.clone(), settings));
+        let taken = new
+            .try_acquire("job")
+            .await
+            .unwrap()
+            .expect("the lock was given back");
+        assert_eq!(taken.fence().generation(), stale.generation() + 1);
+        taken.release().await;
+        other.release().await;
+    }
+
+    #[tokio::test]
+    async fn a_leased_body_checks_its_fence_and_an_unleased_one_has_none() {
+        let Some(pool) = catalyst_db::scratch::pool(8).await else {
+            return;
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let body = |pool: PgPool, tx: tokio::sync::mpsc::UnboundedSender<(Option<i64>, bool)>| {
+            move |ctx: JobContext| {
+                let (pool, tx) = (pool.clone(), tx.clone());
+                async move {
+                    let mut conn = pool.acquire().await?;
+                    let checked = ctx.check_fence(&mut conn).await.is_ok();
+                    let _ = tx.send((ctx.fence().map(Fence::generation), checked));
+                    ctx.cancel.cancelled().await;
+                    Ok(())
+                }
+            }
+        };
+        let leased = Jobs::with_leases(pool.clone(), settings("body"));
+        leased.spawn_leased("job", body(pool.clone(), tx.clone()));
+        assert_eq!(rx.recv().await, Some((Some(1), true)));
+        leased.shutdown(Duration::from_secs(5)).await;
+
+        let unleased = Jobs::new();
+        unleased.spawn_leased("job", body(pool.clone(), tx));
+        assert_eq!(rx.recv().await, Some((None, true)));
+        unleased.shutdown(Duration::from_secs(5)).await;
+    }
+
+    #[tokio::test]
+    async fn unfenced_leases_claim_nothing_and_their_fence_accepts_nothing() {
+        let Some(pool) = catalyst_db::scratch::pool(6).await else {
+            return;
+        };
+        let settings = settings("unfenced");
+        let leases = Arc::new(Leases::unfenced(pool.clone(), settings.clone()));
+        let held = leases.try_acquire("job").await.unwrap().expect("free");
+        assert_eq!(held.fence().generation(), 0);
+        let rows: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM ops.job_lease_fence WHERE namespace = $1")
+                .bind(&settings.namespace)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, 0);
+        let mut tx = pool.begin().await.unwrap();
+        assert!(held.fence().check(&mut tx).await.unwrap_err().is_fenced());
+        tx.rollback().await.unwrap();
+        held.release().await;
     }
 
     /// A statement that fails inside a control operation's transaction leaves

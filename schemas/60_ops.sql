@@ -43,6 +43,26 @@ CREATE TABLE ops.process_jobs (
 );
 CREATE INDEX process_jobs_sampled_at_idx ON ops.process_jobs (sampled_at);
 
+-- The fencing generation of each fleet job lease (`catalyst-jobs`, `Leases`).
+-- The process that takes a lease raises `generation` on the session holding
+-- the lease's advisory lock; a transaction of a pass run under that lease
+-- reads its row FOR SHARE just before it commits and refuses a generation
+-- other than its own, so no write of a pass commits after its successor's
+-- claim. One row per lease name ever taken in a namespace. `name_hash` is the
+-- name's 32-bit lock key (`hashtext(name)`): two names of a namespace with one
+-- key would share one lock, and the second to claim is refused. `backend_pid`
+-- and `claimed_at` are diagnostics only.
+CREATE TABLE ops.job_lease_fence (
+    namespace text NOT NULL,
+    name text NOT NULL,
+    name_hash integer NOT NULL,
+    generation bigint NOT NULL CHECK (generation > 0),
+    backend_pid integer NOT NULL,
+    claimed_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', clock_timestamp()),
+    PRIMARY KEY (namespace, name),
+    CONSTRAINT job_lease_fence_one_name_per_lock_key UNIQUE (namespace, name_hash)
+);
+
 -- ══════════════════════════════════════════════════════════════════════════
 -- credits
 -- ══════════════════════════════════════════════════════════════════════════

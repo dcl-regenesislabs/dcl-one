@@ -37,7 +37,8 @@ impl HeldPulseGeneration {
             !audience.is_empty() && audience.len() <= 256,
             "invalid Pulse deployment audience"
         );
-        let leases = Arc::new(crate::jobs::Leases::new(pool, settings));
+        // The epoch row below is this lease's fence; it claims no job generation.
+        let leases = Arc::new(crate::jobs::Leases::unfenced(pool, settings));
         let guard = leases
             .try_acquire(&format!("pulse-generation:{audience}"))
             .await?

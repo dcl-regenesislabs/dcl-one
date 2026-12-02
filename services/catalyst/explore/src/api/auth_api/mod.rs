@@ -24,7 +24,7 @@ use crate::api::Shared as AppState;
 use crate::api::internal_error;
 use crate::auth::AuthChain;
 use crate::casts;
-use crate::shared::auth_relays::{self, RelayClaim, RelayState};
+use crate::shared::auth_relays::{self, RelayClaim};
 use crate::shared::client_ip::{
     client_ip, is_internal, is_trusted_proxy, normalize_ip, single_real_ip, source_key,
 };
@@ -122,6 +122,11 @@ pub fn spawn_identity_sweeper(state: &AppState, jobs: &crate::jobs::Jobs) {
                     sweep_expired_identities(&mut conn, now).await?;
                     sweep_identity_tombstones(&mut conn, now).await?;
                     sweep_expired_requests(&mut conn, now).await?;
+                    drop(conn);
+                    // A relayed call whose session stopped past its ceiling ends as unknown, with
+                    // the node's indeterminate outcome for the app.
+                    auth_relays::expire_stale(&state.pool).await?;
+                    let mut conn = state.pool.acquire().await?;
                     if state.settings.magic_deletion.is_some() {
                         accounts::sweep_attempts(&mut conn).await?;
                     }
@@ -945,17 +950,26 @@ async fn found_request(
 
 async fn get_request_v2(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     let now = now_micros();
-    let record = match found_request(&state, &id, now).await {
-        Ok(record) => record,
-        Err(answer) => return *answer,
+    let (record, relay) = match load_request_with_relay(&state, &id, now).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return not_found(&id),
+        Err(err) => return internal_error("auth-api: reading the request", err),
     };
+    let relay = relay.map(RelayView::from);
     if record.status == ChallengeStatus::Fulfilled {
-        return gone_already_fulfilled(&id);
+        // The app has read its outcome; a relayed call's hash learned since stays on the relay.
+        return match relay {
+            Some(relay) => (
+                StatusCode::GONE,
+                Json(json!({
+                    "error": format!("Request with id \"{id}\" has already been fulfilled"),
+                    "relay": relay,
+                })),
+            )
+                .into_response(),
+            None => gone_already_fulfilled(&id),
+        };
     }
-    let relay = match relay_claim(&state, &id, now).await {
-        Ok(claim) => claim.map(RelayView::from),
-        Err(err) => return internal_error("auth-api: reading the request's relayed call", err),
-    };
     let body = RecoverResponse {
         expiration: record.expiration,
         code: record.code,
@@ -1089,8 +1103,6 @@ async fn submit_outcome(
         }
     }
 
-    // What the relayed-call check compares (`relayed_outcome_refusal`).
-    let result = body.result.clone();
     let outcome = OutcomeResponseMessage {
         request_id: id.clone(),
         sender: body.sender,
@@ -1102,15 +1114,19 @@ async fn submit_outcome(
         Ok(outcome) => outcome,
         Err(err) => return internal_error("auth-api: encoding the outcome", err),
     };
-    match store_outcome(&state, &id, outcome, result.as_ref(), now_micros()).await {
-        Ok(Stored::Taken) => {
+    match auth_relays::store_outcome(&state.pool, &id, &outcome).await {
+        Ok(auth_relays::OutcomeStore::Stored) => {
             if let Some(budget) = budget {
                 budget.refund();
             }
             StatusCode::OK.into_response()
         }
-        Ok(Stored::Refused(answer)) => answer,
-        Ok(Stored::Gone) => match found_request(&state, &id, now_micros()).await {
+        Ok(auth_relays::OutcomeStore::Answered(status)) => {
+            already_answered(&id, ChallengeStatus::parse(&status))
+        }
+        Ok(auth_relays::OutcomeStore::OwnedByRelay) => outcome_owned_by_relay(&id),
+        Ok(auth_relays::OutcomeStore::Gone) => match found_request(&state, &id, now_micros()).await
+        {
             Ok(record) => already_answered(&id, record.status),
             Err(answer) => *answer,
         },
@@ -1118,94 +1134,74 @@ async fn submit_outcome(
     }
 }
 
-/// What became of an outcome posted for a request.
-enum Stored {
-    Taken,
-    /// Refused for the request's relayed call (`relayed_outcome_refusal`).
-    Refused(Response),
-    /// No longer pending, or gone.
-    Gone,
+/// The answer to an outcome posted for a request whose relayed call owns its outcome, while no
+/// outcome is stored: the node stores it once the call settles (`shared::auth_relays`). It is not
+/// an answered request (the text never says so, so a page does not count its post as delivered):
+/// the poster may post again, and meets an answered request once the node stored the outcome.
+fn outcome_owned_by_relay(id: &str) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({
+            "error": format!(
+                "Request with id \"{id}\" is answered by its relayed call; this outcome was not stored"
+            ),
+            "code": "outcome_owned_by_relay",
+        })),
+    )
+        .into_response()
 }
 
-/// The request's relayed call, if the transactions relay took one.
-async fn relay_claim(
+/// An unexpired request and its relayed call, if the transactions relay took one, read in one
+/// statement: a request answered or revoked between two reads cannot show a stale claim.
+async fn load_request_with_relay(
     state: &AppState,
     id: &str,
     now: DateTime<Utc>,
-) -> sqlx::Result<Option<RelayClaim>> {
-    let mut conn = state.pool.acquire().await?;
-    auth_relays::read(&mut conn, id, now).await
-}
-
-/// Stores `outcome` for a pending request, under the request row's lock so that it is ordered
-/// with the transactions relay's claim on the request (`shared::auth_relays`): only a pending
-/// request takes an outcome (of two wallets answering at once, the second finds it signed), and
-/// one whose call is being relayed takes only the relay's own answer.
-async fn store_outcome(
-    state: &AppState,
-    id: &str,
-    outcome: String,
-    result: Option<&Value>,
-    now: DateTime<Utc>,
-) -> sqlx::Result<Stored> {
-    let mut tx = state.pool.begin().await?;
-    let status = auth_relays::lock_request(&mut tx, id, now).await?;
-    if status.as_deref() != Some("pending") {
-        return Ok(Stored::Gone);
+) -> sqlx::Result<Option<(ChallengeRecord, Option<RelayClaim>)>> {
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        #[sqlx(flatten)]
+        request: RequestRow,
+        relay_state: Option<String>,
+        relay_tx_hash: Option<String>,
+        relay_call_hash: Option<String>,
+        relay_reviewed_call: Option<String>,
+        relay_in_flight_until: Option<NaiveDateTime>,
     }
-    if let Some(claim) = auth_relays::read(&mut tx, id, now).await?
-        && let Some(refused) = relayed_outcome_refusal(id, &claim, result)
-    {
-        return Ok(Stored::Refused(refused));
-    }
-    let stored = sqlx::query(
-        "UPDATE explore_api.auth_requests SET status = 'signed', outcome = $2::json \
-         WHERE request_id = $1 AND status = 'pending' AND expiration >= $3",
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT r.request_id, r.method, r.params::text AS params, r.sender, r.code, r.challenge, \
+         r.created_at, r.expiration, r.requires_validation, r.status, r.source, \
+         c.state AS relay_state, c.tx_hash AS relay_tx_hash, c.call_hash AS relay_call_hash, \
+         c.reviewed_call AS relay_reviewed_call, c.in_flight_until AS relay_in_flight_until \
+         FROM explore_api.auth_requests r \
+         LEFT JOIN explore_api.auth_request_relays c ON c.request_id = r.request_id \
+         WHERE r.request_id = $1 AND r.expiration >= $2",
     )
     .bind(id)
-    .bind(outcome)
     .bind(naive(now))
-    .execute(&mut *tx)
+    .fetch_optional(&state.pool)
     .await?;
-    tx.commit().await?;
-    Ok(if stored.rows_affected() > 0 {
-        Stored::Taken
-    } else {
-        Stored::Gone
-    })
-}
-
-/// An outcome a request whose call the transactions relay took cannot take, so that the app is
-/// never told something other than what was relayed: none while the call is being sent, only the
-/// sent call's hash once it is sent; any outcome once its fate is unknown. The refusal reads as an
-/// answered request (`already has a response`, 409), with the claim's `code` and hash.
-fn relayed_outcome_refusal(
-    id: &str,
-    claim: &RelayClaim,
-    result: Option<&Value>,
-) -> Option<Response> {
-    let (why, code, tx_hash) = match claim.state {
-        RelayState::Unknown => return None,
-        RelayState::InFlight => ("its relayed call is being sent", "relay_in_flight", None),
-        RelayState::Sent => {
-            let hash = claim.tx_hash.as_deref().unwrap_or_default();
-            if result
-                .and_then(Value::as_str)
-                .is_some_and(|r| !hash.is_empty() && r.eq_ignore_ascii_case(hash))
-            {
-                return None;
+    Ok(row.map(|row| {
+        let relay = match (
+            row.relay_state,
+            row.relay_call_hash,
+            row.relay_reviewed_call,
+            row.relay_in_flight_until,
+        ) {
+            (Some(state), Some(call_hash), Some(reviewed_call), Some(until)) => {
+                Some(RelayClaim::read_at(
+                    &state,
+                    row.relay_tx_hash,
+                    call_hash,
+                    reviewed_call,
+                    until,
+                    now,
+                ))
             }
-            ("its relayed call was sent", "relay_sent", Some(hash))
-        }
-    };
-    let mut body = json!({
-        "error": format!("Request with id \"{id}\" already has a response: {why}"),
-        "code": code,
-    });
-    if let Some(hash) = tx_hash {
-        body["txHash"] = json!(hash);
-    }
-    Some((StatusCode::CONFLICT, Json(body)).into_response())
+            _ => None,
+        };
+        (row.request.into_record(), relay)
+    }))
 }
 
 async fn post_request_validation(
@@ -3480,18 +3476,8 @@ mod tests {
     /// A relay claim to seed: its state, its hash, and how long it stays in flight.
     type ClaimSeed<'a> = (&'a str, Option<&'a str>, Duration);
 
-    /// A case of [`an_outcome_is_held_to_the_requests_relayed_call`]: its name, the claim, the
-    /// outcome posted, the answer's status and, for a refusal, its code.
-    type OutcomeCase<'a> = (
-        &'a str,
-        Option<ClaimSeed<'a>>,
-        &'a Value,
-        StatusCode,
-        Option<&'a str>,
-    );
-
-    /// A pending request for `RELAY_SENDER`, with a relay claim in `claim` (its state, hash and
-    /// how long it stays in flight) when one is given; its id.
+    /// A pending request for `RELAY_SENDER` reviewing a call to `0x01` with data `0x02`, with a
+    /// relay claim seeded as `claim` when one is given; its id.
     async fn relayed_request(state: &AppState, claim: Option<ClaimSeed<'_>>) -> String {
         let id = Uuid::new_v4().to_string();
         let now = now_micros();
@@ -3511,8 +3497,9 @@ mod tests {
         if let Some((claim_state, tx_hash, in_flight_for)) = claim {
             sqlx::query(
                 "INSERT INTO explore_api.auth_request_relays \
-                 (request_id, call_hash, token, state, tx_hash, claimed_at, in_flight_until) \
-                 VALUES ($1, '0x00', 'session', $2, $3, $4, $5)",
+                 (request_id, call_hash, reviewed_call, verified_as, token, state, tx_hash, \
+                  claimed_at, in_flight_until) \
+                 VALUES ($1, '0x00', '0x00', '0:0x00:s', 'session', $2, $3, $4, $5)",
             )
             .bind(&id)
             .bind(claim_state)
@@ -3526,6 +3513,30 @@ mod tests {
         id
     }
 
+    /// Claims `id` for the relayed call `relayed_request` reviews, as the transactions relay
+    /// would, in flight for `ceiling`.
+    async fn claim_relayed(state: &AppState, id: &str, ceiling: Duration) {
+        let claimed = auth_relays::claim(
+            &state.pool,
+            &auth_relays::CallClaim {
+                request_id: id,
+                sender: RELAY_SENDER,
+                call: auth_relays::RelayedCall {
+                    contract: "0x01",
+                    inner: &[2],
+                    chain_id: 137,
+                },
+                call_hash: "0x00",
+                token: "session",
+                verified_as: "0:0x00:s",
+                ceiling,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(claimed, auth_relays::Claim::Taken);
+    }
+
     fn outcome_post(id: &str, body: Value) -> Request {
         json_post(
             &format!("/auth-api/v2/requests/{id}/outcome"),
@@ -3533,173 +3544,276 @@ mod tests {
         )
     }
 
-    /// While the relay is sending a request's call no outcome is taken; once it is sent only its
-    /// hash is; once its fate is unknown any outcome is. A refusal reads as an answered request
-    /// (`already has a response`) for the pages that predate it, with the claim's `code`.
+    fn declined() -> Value {
+        json!({ "sender": RELAY_SENDER, "error": { "code": 4001, "message": "declined" } })
+    }
+
+    fn unconfirmed() -> Value {
+        json!({ "sender": RELAY_SENDER, "error": { "code": 999, "message": auth_relays::UNCONFIRMED_MESSAGE } })
+    }
+
+    /// The app's poll of `id`'s outcome.
+    async fn polled(app: &Router, id: &str) -> (StatusCode, Value) {
+        call(app, get_req(&format!("/auth-api/requests/{id}"))).await
+    }
+
+    /// While the relay is sending a request's call no page's outcome is taken, and the refusal
+    /// is not an answered request (`outcome_owned_by_relay`, without "already has a response"): the page
+    /// may post again. A request with no relayed call takes one as before.
     #[tokio::test]
-    async fn an_outcome_is_held_to_the_requests_relayed_call() {
+    async fn an_outcome_waits_while_the_requests_call_is_relayed() {
         let Some((_db, state)) = replica().await else {
             return;
         };
         let app = app(&state);
-        let hash = format!("0x{:064x}", 0xabc);
-        let declined =
-            json!({ "sender": RELAY_SENDER, "error": { "code": 4001, "message": "declined" } });
-        let sent_hash = json!({ "sender": RELAY_SENDER, "result": hash.to_ascii_uppercase().replacen("0X", "0x", 1) });
-        let other_hash = json!({ "sender": RELAY_SENDER, "result": format!("0x{:064x}", 0xdef) });
-        let open = Duration::minutes(3);
-        let cases: Vec<OutcomeCase<'_>> = vec![
-            ("no claim", None, &declined, StatusCode::OK, None),
-            (
-                "in flight, a decline",
-                Some(("in_flight", None, open)),
-                &declined,
-                StatusCode::CONFLICT,
-                Some("relay_in_flight"),
-            ),
-            (
-                "in flight, a hash",
-                Some(("in_flight", None, open)),
-                &other_hash,
-                StatusCode::CONFLICT,
-                Some("relay_in_flight"),
-            ),
-            (
-                "sent, a decline",
-                Some(("sent", Some(&hash), open)),
-                &declined,
-                StatusCode::CONFLICT,
-                Some("relay_sent"),
-            ),
-            (
-                "sent, another hash",
-                Some(("sent", Some(&hash), open)),
-                &other_hash,
-                StatusCode::CONFLICT,
-                Some("relay_sent"),
-            ),
-            (
-                "sent, its hash in another case",
-                Some(("sent", Some(&hash), open)),
-                &sent_hash,
-                StatusCode::OK,
-                None,
-            ),
-            (
-                "unknown, a decline",
-                Some(("unknown", None, open)),
-                &declined,
-                StatusCode::OK,
-                None,
-            ),
-            (
-                "in flight past its ceiling, a decline",
-                Some(("in_flight", None, Duration::minutes(-1))),
-                &declined,
-                StatusCode::OK,
-                None,
-            ),
-        ];
-        for (case, claim, outcome, status, code) in cases {
-            let id = relayed_request(&state, claim).await;
-            let (got, body) = call(&app, outcome_post(&id, outcome.clone())).await;
-            assert_eq!(got, status, "{case}: {body}");
-            let Some(code) = code else {
-                continue;
-            };
-            assert_eq!(body["code"], code, "{case}: {body}");
+        let plain = relayed_request(&state, None).await;
+        let (status, body) = call(&app, outcome_post(&plain, declined())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+
+        let relayed =
+            relayed_request(&state, Some(("in_flight", None, Duration::minutes(3)))).await;
+        for outcome in [
+            declined(),
+            unconfirmed(),
+            json!({ "sender": RELAY_SENDER, "result": format!("0x{:064x}", 1) }),
+        ] {
+            let (status, body) = call(&app, outcome_post(&relayed, outcome)).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{body}");
+            assert_eq!(body["code"], "outcome_owned_by_relay", "{body}");
             let error = body["error"].as_str().unwrap();
-            assert!(error.contains("already has a response"), "{case}: {error}");
-            if code == "relay_sent" {
-                assert_eq!(body["txHash"], hash.as_str(), "{case}: {body}");
-            }
-            let pending: bool = sqlx::query_scalar(
-                "SELECT status = 'pending' FROM explore_api.auth_requests WHERE request_id = $1",
-            )
-            .bind(&id)
-            .fetch_one(&state.pool)
-            .await
-            .unwrap();
-            assert!(pending, "{case}: nothing stored");
+            assert!(!error.contains("already has a response"), "{error}");
+            assert!(!error.contains("already been fulfilled"), "{error}");
         }
+        let (status, _) = polled(&app, &relayed).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "nothing stored");
     }
 
-    /// A claim and an outcome for one request are ordered by the request row's lock: an outcome
-    /// posted while a relay holds the lock to claim the request waits, and then finds the claim;
-    /// a claim attempted after an outcome is stored finds the request answered.
+    /// The sole page that submitted the call gives up before the relay answers (its post deadline)
+    /// and posts that the outcome is unknown: refused while the call is in flight. Once the relay
+    /// settles the call with its hash, the node stores it, and the app's poll gets it.
     #[tokio::test]
-    async fn a_claim_and_an_outcome_are_ordered_by_the_request_row() {
+    async fn a_late_hash_reaches_the_app_after_its_submitter_gave_up() {
         let Some((_db, state)) = replica().await else {
             return;
         };
         let app = app(&state);
         let id = relayed_request(&state, None).await;
-        let mut claiming = state.pool.begin().await.unwrap();
+        claim_relayed(&state, &id, Duration::minutes(3)).await;
+        let (status, body) = call(&app, outcome_post(&id, unconfirmed())).await;
         assert_eq!(
-            auth_relays::lock_request(&mut claiming, &id, now_micros())
-                .await
-                .unwrap()
-                .as_deref(),
-            Some("pending")
+            (status, body["code"].clone()),
+            (StatusCode::CONFLICT, json!("outcome_owned_by_relay")),
+            "{body}"
         );
-        let posting = tokio::spawn({
-            let (app, id) = (app.clone(), id.clone());
-            async move {
-                call(&app, outcome_post(&id, json!({ "sender": RELAY_SENDER, "error": { "code": 4001, "message": "declined" } }))).await
-            }
-        });
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        assert!(
-            !posting.is_finished(),
-            "the outcome waits on the request row"
-        );
-        sqlx::query(
-            "INSERT INTO explore_api.auth_request_relays \
-             (request_id, call_hash, token, state, claimed_at, in_flight_until) \
-             VALUES ($1, '0x00', 'session', 'in_flight', $2, $3)",
-        )
-        .bind(&id)
-        .bind(naive(now_micros()))
-        .bind(naive(now_micros() + Duration::minutes(3)))
-        .execute(&mut *claiming)
-        .await
-        .unwrap();
-        claiming.commit().await.unwrap();
-        let (status, body) = posting.await.unwrap();
-        assert_eq!(status, StatusCode::CONFLICT, "{body}");
-        assert_eq!(body["code"], "relay_in_flight", "{body}");
+        let (status, _) = polled(&app, &id).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
 
-        // The other order: an answered request is not claimed.
-        let answered = relayed_request(&state, None).await;
-        let (status, body) = call(
-            &app,
-            outcome_post(
-                &answered,
-                json!({ "sender": RELAY_SENDER, "error": { "code": 4001, "message": "declined" } }),
-            ),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        let now = now_micros();
-        let claimed = auth_relays::claim(
+        let hash = format!("0x{:064x}", 0xabc);
+        auth_relays::settle(
             &state.pool,
-            &auth_relays::CallClaim {
-                request_id: &answered,
-                sender: RELAY_SENDER,
-                contract: "0x01",
-                inner: &[2],
-                call_hash: "0x00",
-                token: "session",
-                now,
-                in_flight_until: now + Duration::minutes(3),
-            },
+            &id,
+            "session",
+            auth_relays::Settled::Sent(&hash),
         )
         .await
         .unwrap();
-        assert_eq!(
-            claimed,
-            auth_relays::Claim::Refused(auth_relays::Refusal::Answered)
+        let (status, outcome) = polled(&app, &id).await;
+        assert_eq!(status, StatusCode::OK, "{outcome}");
+        assert_eq!(outcome["result"], hash.as_str(), "{outcome}");
+        assert_eq!(outcome["sender"], RELAY_SENDER, "{outcome}");
+        // The page posting again now meets an answered request.
+        let (status, body) = call(&app, outcome_post(&id, unconfirmed())).await;
+        assert_eq!(status, StatusCode::GONE, "{body}");
+    }
+
+    /// A relayed call whose fate is unknown stores the node's indeterminate outcome; one proven
+    /// not sent stores nothing and lets the request be answered by a page.
+    #[tokio::test]
+    async fn a_settled_call_answers_the_app_and_a_released_one_lets_a_page_answer() {
+        let Some((_db, state)) = replica().await else {
+            return;
+        };
+        let app = app(&state);
+        let unknown = relayed_request(&state, None).await;
+        claim_relayed(&state, &unknown, Duration::minutes(3)).await;
+        auth_relays::settle(
+            &state.pool,
+            &unknown,
+            "session",
+            auth_relays::Settled::Unknown,
+        )
+        .await
+        .unwrap();
+        let (status, outcome) = polled(&app, &unknown).await;
+        assert_eq!(status, StatusCode::OK, "{outcome}");
+        assert_eq!(outcome["error"]["code"], 999, "{outcome}");
+        assert!(outcome.get("result").is_none(), "{outcome}");
+
+        let released = relayed_request(&state, None).await;
+        claim_relayed(&state, &released, Duration::minutes(3)).await;
+        auth_relays::settle(
+            &state.pool,
+            &released,
+            "session",
+            auth_relays::Settled::Released,
+        )
+        .await
+        .unwrap();
+        let (status, body) = call(&app, outcome_post(&released, declined())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (_, outcome) = polled(&app, &released).await;
+        assert_eq!(outcome["error"]["code"], 4001, "{outcome}");
+    }
+
+    /// Past its ceiling a claim in flight ends as unknown (the sweeper, or the next outcome
+    /// posted), with the node's indeterminate outcome: a page's decline is never stored for it.
+    /// A hash the stopped session learns late replaces that outcome while it is undelivered, and
+    /// leaves a delivered one alone: the app is never told a decline, nor two outcomes.
+    #[tokio::test]
+    async fn past_its_ceiling_a_claim_takes_no_decline_and_a_late_hash_never_contradicts() {
+        let Some((_db, state)) = replica().await else {
+            return;
+        };
+        let app = app(&state);
+        let hash = format!("0x{:064x}", 0xdef);
+
+        // Undelivered: the late hash replaces the indeterminate outcome.
+        let undelivered = relayed_request(&state, None).await;
+        claim_relayed(&state, &undelivered, Duration::minutes(-1)).await;
+        assert!(auth_relays::expire_stale(&state.pool).await.unwrap() >= 1);
+        let (status, body) = call(&app, outcome_post(&undelivered, declined())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("already has a response"),
+            "{body}"
         );
+        auth_relays::settle(
+            &state.pool,
+            &undelivered,
+            "session",
+            auth_relays::Settled::Sent(&hash),
+        )
+        .await
+        .unwrap();
+        let (status, outcome) = polled(&app, &undelivered).await;
+        assert_eq!(status, StatusCode::OK, "{outcome}");
+        assert_eq!(outcome["result"], hash.as_str(), "{outcome}");
+
+        // The next outcome posted ends it too; once the app has the indeterminate outcome, the
+        // late hash updates only the claim.
+        let delivered = relayed_request(&state, None).await;
+        claim_relayed(&state, &delivered, Duration::minutes(-1)).await;
+        let (status, body) = call(&app, outcome_post(&delivered, declined())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let (status, outcome) = polled(&app, &delivered).await;
+        assert_eq!(status, StatusCode::OK, "{outcome}");
+        assert_eq!(
+            outcome["error"]["code"], 999,
+            "the node's, not the decline: {outcome}"
+        );
+        auth_relays::settle(
+            &state.pool,
+            &delivered,
+            "session",
+            auth_relays::Settled::Sent(&hash),
+        )
+        .await
+        .unwrap();
+        let (status, _) = polled(&app, &delivered).await;
+        assert_eq!(status, StatusCode::GONE, "delivered once");
+        let (status, shown) =
+            call(&app, get_req(&format!("/auth-api/v2/requests/{delivered}"))).await;
+        assert_eq!(status, StatusCode::GONE, "{shown}");
+        assert_eq!(
+            shown["relay"],
+            json!({ "state": "sent", "txHash": hash }),
+            "{shown}"
+        );
+    }
+
+    /// A claim and an outcome for one request are ordered by the request row's lock, whatever
+    /// the database's default isolation: an outcome posted while a relay holds the lock to claim
+    /// the request waits, and then finds the claim; a claim attempted after an outcome is stored
+    /// finds the request answered. Under a REPEATABLE READ default, an outcome writer that kept
+    /// its first snapshot would miss the claim committed while it waited.
+    #[tokio::test]
+    async fn a_claim_and_an_outcome_are_ordered_by_the_request_row() {
+        let Some((db, _)) = replica().await else {
+            return;
+        };
+        for isolation in ["read committed", "repeatable read"] {
+            let pool = db
+                .pool_with_settings(&[("default_transaction_isolation", isolation)])
+                .await;
+            let state = crate::api::tests_support::state_on_pool(pool.clone()).await;
+            let app = app(&state);
+            let id = relayed_request(&state, None).await;
+            let mut claiming = auth_relays::begin(&pool).await.unwrap();
+            sqlx::query("SELECT 1 FROM explore_api.auth_requests WHERE request_id = $1 FOR UPDATE")
+                .bind(&id)
+                .execute(&mut *claiming)
+                .await
+                .unwrap();
+            let posting = tokio::spawn({
+                let (app, id) = (app.clone(), id.clone());
+                async move { call(&app, outcome_post(&id, declined())).await }
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            assert!(
+                !posting.is_finished(),
+                "{isolation}: the outcome waits on the request row"
+            );
+            sqlx::query(
+                "INSERT INTO explore_api.auth_request_relays \
+                 (request_id, call_hash, reviewed_call, verified_as, token, state, claimed_at, \
+                  in_flight_until) \
+                 VALUES ($1, '0x00', '0x00', '0:0x00:s', 'session', 'in_flight', $2, $3)",
+            )
+            .bind(&id)
+            .bind(naive(now_micros()))
+            .bind(naive(now_micros() + Duration::minutes(3)))
+            .execute(&mut *claiming)
+            .await
+            .unwrap();
+            claiming.commit().await.unwrap();
+            let (status, body) = posting.await.unwrap();
+            assert_eq!(status, StatusCode::CONFLICT, "{isolation}: {body}");
+            assert_eq!(
+                body["code"], "outcome_owned_by_relay",
+                "{isolation}: {body}"
+            );
+
+            // The other order: an answered request is not claimed.
+            let answered = relayed_request(&state, None).await;
+            let (status, body) = call(&app, outcome_post(&answered, declined())).await;
+            assert_eq!(status, StatusCode::OK, "{isolation}: {body}");
+            let claimed = auth_relays::claim(
+                &pool,
+                &auth_relays::CallClaim {
+                    request_id: &answered,
+                    sender: RELAY_SENDER,
+                    call: auth_relays::RelayedCall {
+                        contract: "0x01",
+                        inner: &[2],
+                        chain_id: 137,
+                    },
+                    call_hash: "0x00",
+                    token: "session",
+                    verified_as: "0:0x00:s",
+                    ceiling: Duration::minutes(3),
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                claimed,
+                auth_relays::Claim::Refused(auth_relays::Refusal::Answered),
+                "{isolation}"
+            );
+        }
     }
 
     /// A request's relayed call shows on `GET /v2/requests/{id}` once the relay took one, so a page
@@ -3726,5 +3840,67 @@ mod tests {
         let (status, body) = call(&app, get_req(&format!("/auth-api/v2/requests/{plain}"))).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(body.get("relay").is_none(), "{body}");
+    }
+
+    /// A relayed call settled as unknown stores the node's indeterminate outcome; a hash the
+    /// session learns later replaces it while the app has not read it (`signed`), under the
+    /// request's lock. Once the app read it (`fulfilled`), the hash goes on the relay only, and
+    /// `GET /v2/requests/{id}` shows it with its 410.
+    #[tokio::test]
+    async fn an_unknown_outcome_takes_a_late_hash_until_the_app_reads_it() {
+        let Some((_db, state)) = replica().await else {
+            return;
+        };
+        let app = app(&state);
+        let hash = format!("0x{:064x}", 0x123);
+
+        let unread = relayed_request(&state, None).await;
+        claim_relayed(&state, &unread, Duration::minutes(3)).await;
+        auth_relays::settle(
+            &state.pool,
+            &unread,
+            "session",
+            auth_relays::Settled::Unknown,
+        )
+        .await
+        .unwrap();
+        auth_relays::settle(
+            &state.pool,
+            &unread,
+            "session",
+            auth_relays::Settled::Sent(&hash),
+        )
+        .await
+        .unwrap();
+        let (status, outcome) = polled(&app, &unread).await;
+        assert_eq!(status, StatusCode::OK, "{outcome}");
+        assert_eq!(outcome["result"], hash.as_str(), "{outcome}");
+        assert!(outcome.get("error").is_none(), "{outcome}");
+
+        let read = relayed_request(&state, None).await;
+        claim_relayed(&state, &read, Duration::minutes(3)).await;
+        auth_relays::settle(&state.pool, &read, "session", auth_relays::Settled::Unknown)
+            .await
+            .unwrap();
+        let (status, outcome) = polled(&app, &read).await;
+        assert_eq!(status, StatusCode::OK, "{outcome}");
+        assert_eq!(outcome["error"]["code"], 999, "{outcome}");
+        auth_relays::settle(
+            &state.pool,
+            &read,
+            "session",
+            auth_relays::Settled::Sent(&hash),
+        )
+        .await
+        .unwrap();
+        let (status, _) = polled(&app, &read).await;
+        assert_eq!(status, StatusCode::GONE, "the app read one outcome");
+        let (status, shown) = call(&app, get_req(&format!("/auth-api/v2/requests/{read}"))).await;
+        assert_eq!(status, StatusCode::GONE, "{shown}");
+        assert_eq!(
+            shown["relay"],
+            json!({ "state": "sent", "txHash": hash }),
+            "{shown}"
+        );
     }
 }

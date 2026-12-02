@@ -368,11 +368,12 @@ describe("an unchanged page reading the node's answers for a request another dev
     expect(posted).toHaveLength(1);
   });
 
-  it("reads the auth API's refusal of an outcome while the call is relayed as an answered request", () => {
-    // auth_api::relayed_outcome_refusal: 409 with this `error`, its `code` and, once sent, the hash.
-    for (const why of ["its relayed call is being sent", "its relayed call was sent"]) {
-      expect(isAlreadyAnswered(`Request with id "0b9c" already has a response: ${why}`), why).toBe(true);
-    }
+  it("keeps posting an outcome the auth API refuses while the call is relayed, and stops once the relay answered", () => {
+    // auth_api::outcome_owned_by_relay: 409 with this `error`, while no outcome is stored. The page reads it as
+    // undelivered (its retry stays offered); once the node stored the request's outcome, a post meets an answered request.
+    expect(isAlreadyAnswered(`Request with id "0b9c" is answered by its relayed call; this outcome was not stored`)).toBe(false);
+    expect(isAlreadyAnswered(`Request with id "0b9c" already has a response`)).toBe(true);
+    expect(isAlreadyAnswered(`Request with id "0b9c" has already been fulfilled`)).toBe(true);
   });
 });
 

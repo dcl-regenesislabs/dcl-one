@@ -122,6 +122,12 @@ CREATE TABLE explore_api.auth_request_relays (
         REFERENCES explore_api.auth_requests (request_id) ON DELETE CASCADE,
     -- keccak256 of the signed call: its sender, contract and calldata.
     call_hash text NOT NULL,
+    -- keccak256 of the call the request reviewed (its contract and inner
+    -- call): a later post is answered only for the same call.
+    reviewed_call text NOT NULL,
+    -- What the relay verified the call's signature against (its own
+    -- encoding), to authenticate a later post without the chain's state.
+    verified_as text NOT NULL,
     -- The relay session that took it: only that session settles it.
     token text NOT NULL,
     state text NOT NULL CHECK (state IN ('in_flight', 'sent', 'unknown')),

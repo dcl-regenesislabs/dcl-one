@@ -9,11 +9,13 @@ use serde_json::json;
 use crate::evm::SharedState;
 use crate::evm::errors::ApiError;
 use crate::evm::transaction::{
-    MetaTxSender, ReservationDisposition, TransactionData, TransactionRow, is_paid_call,
-    meta_tx_inner_call, parse_send_transaction_request, reservation_disposition,
+    MetaTxSender, ReservationDisposition, TransactionData, TransactionRow, VerifiedSignature,
+    is_paid_call, meta_tx_inner_call, parse_send_transaction_request, reservation_disposition,
 };
 use crate::evm::upstream::UpstreamForwarder;
-use crate::shared::auth_relays::{self, Claim, Refusal, RelayState, Settled};
+use crate::shared::auth_relays::{
+    self, Claim, Refusal, RelayClaim, RelayState, RelayedCall, Settled,
+};
 
 /// `POST /transactions`. An error answered before anything was sent, or after a send attempt
 /// that proves nothing went out, carries `"not_sent": true`: the only evidence a client takes
@@ -46,8 +48,17 @@ async fn relay(
     use Failure::NotSent;
     let body = body.map_err(|e| NotSent(ApiError::MalformedBody(e.body_text())))?;
     let tx = parse_send_transaction_request(&body).map_err(NotSent)?;
+    let named = named_request(headers).map_err(NotSent)?;
+    // A later post of a request already relayed is answered from its claim before anything reads
+    // the chain's current state: once the first call is mined its nonce is spent, so the same
+    // signed call, or another signature over that nonce, would read as a refused signature.
+    if let Some(request_id) = named.as_deref()
+        && let Some(answer) = recovered(state, request_id, &tx).await.map_err(NotSent)?
+    {
+        return answer;
+    }
 
-    let sender = state
+    let (sender, verified) = state
         .transaction
         .check_data(&state.settings, &state.contracts, &tx)
         .await
@@ -67,10 +78,14 @@ async fn relay(
 
     // The approval request the call answers, when the post names one: claimed before any quota
     // or send, so that of its posts, from any device, at most one is ever sent.
-    let claim = match claim_request(state, headers, &tx, &sender, &session_id).await? {
-        Claimed::Unnamed => None,
-        Claimed::Taken(claim) => Some(claim),
-        Claimed::Answer(response) => return Ok(response),
+    let claim = match named {
+        None => None,
+        Some(request_id) => {
+            match claim_request(state, request_id, &tx, &sender, verified, &session_id).await? {
+                Claimed::Taken(claim) => Some(claim),
+                Claimed::Answer(response) => return Ok(response),
+            }
+        }
     };
     let claim = claim.as_ref();
 
@@ -132,43 +147,108 @@ struct RequestClaim {
 }
 
 enum Claimed {
-    /// The post names no approval request.
-    Unnamed,
     /// The request is this call's to relay.
     Taken(RequestClaim),
     /// Another post's call for the request was sent: its hash, and nothing is sent again.
     Answer(Response),
 }
 
-/// Claims the approval request the post names ([`auth_relays::HEADER`]) for its call.
-///
-/// Another post holding the request answers for this one, and this call is never sent: its hash
-/// once sent (`200`, `deduplicated`, with `same_call` saying whether it was this very call), or
-/// `relay_in_flight` / `relay_unknown` (`409`, without `not_sent`: the request's call may land).
-/// A request that cannot be claimed for this call (none open, another sender, another call,
-/// answered without a relay) is refused with `not_sent`, and nothing is reserved.
-async fn claim_request(
-    state: &SharedState,
-    headers: &HeaderMap,
-    tx: &TransactionData,
-    sender: &MetaTxSender,
-    session_id: &str,
-) -> Result<Claimed, Failure> {
-    use Failure::NotSent;
+/// The approval request a post names ([`auth_relays::HEADER`]), as its canonical id; `None`
+/// when it names none.
+fn named_request(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
     let Some(named) = headers.get(auth_relays::HEADER) else {
-        return Ok(Claimed::Unnamed);
+        return Ok(None);
     };
-    let request_id = named
+    named
         .to_str()
         .ok()
         .and_then(|v| uuid::Uuid::parse_str(v.trim()).ok())
-        .map(|id| id.hyphenated().to_string())
+        .map(|id| Some(id.hyphenated().to_string()))
         .ok_or_else(|| {
-            NotSent(ApiError::InvalidTransaction(format!(
+            ApiError::InvalidTransaction(format!(
                 "Invalid {}: an approval request's id is a UUID.",
                 auth_relays::HEADER
-            )))
-        })?;
+            ))
+        })
+}
+
+/// What a post is answered for a request another post holds: the first call's hash once it is
+/// sent (`200`, `deduplicated`, `same_call` saying whether it was this very signed call), or
+/// `relay_in_flight` / `relay_unknown` (`409`, without `not_sent`: the request's call may land).
+/// Nothing is sent for it.
+fn held_answer(request_id: &str, held: RelayClaim, call_hash: &str) -> Result<Response, Failure> {
+    match (held.state, held.tx_hash) {
+        (RelayState::Sent, Some(hash)) => Ok(Json(json!({
+            "ok": true,
+            "txHash": hash,
+            "deduplicated": true,
+            "same_call": held.call_hash == call_hash,
+        }))
+        .into_response()),
+        (RelayState::InFlight, _) => Err(Failure::MaybeSent(ApiError::RelayInFlight(format!(
+            "The approval request {request_id} is being sent by another post. This call was not \
+             sent."
+        )))),
+        _ => Err(Failure::MaybeSent(ApiError::RelayUnknown(format!(
+            "The approval request {request_id} was relayed by another post whose outcome is \
+             unknown. This call was not sent."
+        )))),
+    }
+}
+
+/// A post of a request that is already claimed, answered from the claim without reading the
+/// chain: when it is signed by the request's sender for the call the request reviewed, its
+/// signature authenticated against what the claim's own call was verified against (the same
+/// nonce and domain). `None` when the request is not claimed, or the post is not authenticated
+/// so: it then goes through every check, as a new call would.
+async fn recovered(
+    state: &SharedState,
+    request_id: &str,
+    tx: &TransactionData,
+) -> Result<Option<Result<Response, Failure>>, ApiError> {
+    let Some(recovery) = auth_relays::recover(&state.pool, request_id).await? else {
+        return Ok(None);
+    };
+    let (contract, calldata) = (&tx.params[0], &tx.params[1]);
+    let Some(inner) = meta_tx_inner_call(calldata) else {
+        return Ok(None);
+    };
+    let Some(sender) = recovery.sender.as_deref() else {
+        return Ok(None);
+    };
+    let authentic = auth_relays::reviewed_call(contract, &inner) == recovery.claim.reviewed_call
+        && VerifiedSignature::decode(&recovery.verified_as)
+            .is_some_and(|verified| verified.authenticates(calldata, sender));
+    if !authentic {
+        return Ok(None);
+    }
+    let call_hash = auth_relays::call_hash(sender, contract, calldata);
+    Ok(Some(held_answer(request_id, recovery.claim, &call_hash)))
+}
+
+/// Claims the approval request `request_id` for the post's call.
+///
+/// Only a call this node verified the signature of itself can claim a request: a node that
+/// leaves the check to an upstream relay refuses, before any write. Another post holding the
+/// request answers for this one ([`held_answer`]). A request that cannot be claimed for this call
+/// (none open, another sender, another call, answered without a relay) is refused with
+/// `not_sent`, and nothing is reserved.
+async fn claim_request(
+    state: &SharedState,
+    request_id: String,
+    tx: &TransactionData,
+    sender: &MetaTxSender,
+    verified: Option<VerifiedSignature>,
+    session_id: &str,
+) -> Result<Claimed, Failure> {
+    use Failure::NotSent;
+    let Some(verified) = verified else {
+        return Err(NotSent(ApiError::RelayerUnavailable(
+            "This node does not verify meta-transaction signatures itself, so it relays no call \
+             for an approval request."
+                .into(),
+        )));
+    };
     let (contract, calldata) = (&tx.params[0], &tx.params[1]);
     let inner = meta_tx_inner_call(calldata).ok_or_else(|| {
         NotSent(ApiError::InvalidTransaction(
@@ -177,20 +257,21 @@ async fn claim_request(
         ))
     })?;
     let call_hash = auth_relays::call_hash(sender.as_str(), contract, calldata);
-    let now = chrono::Utc::now();
-    let ceiling = chrono::TimeDelta::from_std(state.settings.relay_send_ceiling())
-        .unwrap_or(chrono::TimeDelta::MAX);
     let claimed = auth_relays::claim(
         &state.pool,
         &auth_relays::CallClaim {
             request_id: &request_id,
             sender: sender.as_str(),
-            contract,
-            inner: &inner,
+            call: RelayedCall {
+                contract,
+                inner: &inner,
+                chain_id: state.settings.collections_chain_id,
+            },
             call_hash: &call_hash,
             token: session_id,
-            now,
-            in_flight_until: now.checked_add_signed(ceiling).unwrap_or(now),
+            verified_as: &verified.encode(),
+            ceiling: chrono::TimeDelta::from_std(state.settings.relay_send_ceiling())
+                .unwrap_or(chrono::TimeDelta::MAX),
         },
     )
     .await
@@ -200,25 +281,7 @@ async fn claim_request(
             request_id,
             token: session_id.to_string(),
         })),
-        Claim::Held(held) => match (held.state, held.tx_hash) {
-            (RelayState::Sent, Some(hash)) => Ok(Claimed::Answer(
-                Json(json!({
-                    "ok": true,
-                    "txHash": hash,
-                    "deduplicated": true,
-                    "same_call": held.call_hash == call_hash,
-                }))
-                .into_response(),
-            )),
-            (RelayState::InFlight, _) => Err(Failure::MaybeSent(ApiError::RelayInFlight(format!(
-                "The approval request {request_id} is being sent by another post. This call was \
-                 not sent."
-            )))),
-            _ => Err(Failure::MaybeSent(ApiError::RelayUnknown(format!(
-                "The approval request {request_id} was relayed by another post whose outcome is \
-                 unknown. This call was not sent."
-            )))),
-        },
+        Claim::Held(held) => held_answer(&request_id, held, &call_hash).map(Claimed::Answer),
         Claim::Refused(refusal) => Err(NotSent(match refusal {
             Refusal::NoRequest => {
                 ApiError::InvalidTransaction(format!("No approval request {request_id} is open."))
@@ -275,7 +338,17 @@ async fn record_relay_hash(
             "economy: could not record the relayed transaction hash on the quota reservation"
         );
     }
-    settle_claim(state, claim, Settled::Sent(tx_hash)).await;
+    settle_sent(state, claim, Some(tx_hash)).await;
+}
+
+/// Settles the claim as sent with `answer`, the hash a relayer answered, when it is one
+/// (32 bytes, [`auth_relays::tx_hash`]); as unknown otherwise: a malformed or missing hash
+/// names no transaction, though one may have gone out.
+async fn settle_sent(state: &SharedState, claim: Option<&RequestClaim>, answer: Option<&str>) {
+    match answer.and_then(auth_relays::tx_hash) {
+        Some(hash) => settle_claim(state, claim, Settled::Sent(&hash)).await,
+        None => settle_claim(state, claim, Settled::Unknown).await,
+    }
 }
 
 /// A failed send or forward: the slot is released, and the answer says nothing was sent, only
@@ -341,7 +414,6 @@ async fn forward_upstream(
                         "failed to confirm reservation after an upstream broadcast"
                     );
                 }
-                settle_claim(state, claim, Settled::Sent(&hash)).await;
             }
             None => {
                 tracing::warn!(
@@ -349,9 +421,11 @@ async fn forward_upstream(
                     user_address = %sender.as_str(),
                     "upstream 2xx response carries no txHash; the quota slot stays consumed"
                 );
-                settle_claim(state, claim, Settled::Unknown).await;
             }
         }
+        // Sent only on an answer that says so with a hash: a 2xx `ok: false`, or a malformed
+        // or missing hash, leaves the claim unknown.
+        settle_sent(state, claim, forwarded.relayed_hash().as_deref()).await;
     } else if refunds_quota_slot(forwarded.status()) {
         release_quota_slot(state, session_id, sender).await;
         settle_claim(state, claim, Settled::Released).await;

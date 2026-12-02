@@ -118,6 +118,16 @@ impl ForwardedResponse {
             .map(|s| s.to_string())
     }
 
+    /// The hash of a 2xx answer that reports a relayed call: its body is not `ok: false` and
+    /// carries a `txHash`; `None` otherwise. The hash is as answered ([`Self::tx_hash`]).
+    pub fn relayed_hash(&self) -> Option<String> {
+        let body: serde_json::Value = serde_json::from_slice(&self.body).ok()?;
+        if !self.is_success() || body.get("ok") == Some(&serde_json::Value::Bool(false)) {
+            return None;
+        }
+        body.get("txHash")?.as_str().map(str::to_string)
+    }
+
     pub fn into_response(self) -> Response {
         let mut resp = Response::new(Body::from(self.body));
         *resp.status_mut() = StatusCode::from_u16(self.status).unwrap_or(StatusCode::BAD_GATEWAY);

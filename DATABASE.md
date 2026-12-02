@@ -5351,30 +5351,57 @@ identities (100 per network). No production rate is measured.
   the periodic sweep deletes expired rows.
 - `auth_request_relays`: the one relayed call of a request whose call goes
   through the node's transactions relay, keyed by the request (a foreign key,
-  `ON DELETE CASCADE`: it goes with the request, swept or evicted). The relay
-  (Shop) writes it and the auth API reads it, both through
-  `catalyst_shared::auth_relays`, the only code that touches it. A relay post
-  names its request in `X-Auth-Request-Id`; the relay locks the request row
-  (`SELECT ... FOR UPDATE`) and, before any quota reservation or send, inserts
-  the row only for the request's own sender, a pending request and the call it
-  reviewed (`params[0].to`, any case, and `params[0].data`, byte for byte,
-  against the meta-transaction's contract and inner call). Every other post
-  for the request is answered from the row and sends nothing: the first call's
-  hash once it is `sent` (`deduplicated`), or 409 `relay_in_flight` /
-  `relay_unknown`; a request answered without a relay gets 409
-  `request_answered` with `not_sent`. The relay settles the row as it settles
-  the call's quota slot, fenced by its session's `token`: `sent` with the
-  hash, deleted when the error proves nothing went out (the request can be
-  relayed again), `unknown` otherwise (an indeterminate send, a 5xx or 504
-  from the upstream, a 2xx without a hash), which is never released. A row
-  still `in_flight` past `in_flight_until` (the claim time plus the relay's
-  send ceiling, from its OZ and upstream settings) reads as `unknown`. The
-  auth API stores an outcome under the same row lock, so a claim and an
-  answer for one request are ordered: while a row is `in_flight` it takes no
-  outcome, once `sent` only `result` equal to the hash, once `unknown` any
-  (409, `already has a response`, otherwise). `GET /v2/requests/{id}` shows
-  the row as `relay`. One row per relayed request, a few hundred bytes; at
-  most one insert, one or two updates and a read per relayed post.
+  `ON DELETE CASCADE`: it goes with the request, swept or evicted). Only
+  `catalyst_shared::auth_relays` touches it, and it is one state machine on
+  the request row: the claim, its settlement, a page's outcome and the end of
+  a stale claim each run in a READ COMMITTED transaction (set first, whatever
+  the database's default), lock the request row (`FOR UPDATE`), then read the
+  request and its claim, read the clock and check expiry. The relay (Shop)
+  claims and settles; the auth API stores outcomes, shows the claim and ends
+  stale ones in its 30-second sweep.
+  - **Claim.** A post names its request in `X-Auth-Request-Id`. The relay
+    first answers it from an existing claim, without reading the chain, when
+    it is signed by the request's sender for the reviewed call and its
+    signature verifies against what the claim's call was verified against
+    (`verified_as`: the nonce and domain, so the same signed call, or another
+    signature over that nonce, is answered once the first is mined). Any
+    other post goes through every check, then claims the request before any
+    quota reservation or send, only on a node that verified the signature
+    itself (a node that leaves it to an upstream refuses a named post before
+    writing), for the request's sender, a pending request and a transaction
+    the page could relay: `eth_sendTransaction` of one transaction to the
+    meta-transaction's contract (any case), with its inner call as `data`
+    (byte for byte), no value and no chain but the relay's. The row keeps
+    that reviewed call (`reviewed_call`), so a held claim answers only the
+    same call. Other posts send nothing: the first call's hash once `sent`
+    (`deduplicated`, `same_call`), or 409 `relay_in_flight` /
+    `relay_unknown`; a request answered without a relay gets 409
+    `request_answered` with `not_sent`.
+  - **Settlement.** The relay settles the row as it settles the call's quota
+    slot, fenced by its session's `token`: `sent` only with a 32-byte hash
+    from an answer that reports success (an upstream 2xx not `ok: false`),
+    stored lowercased; deleted when the error proves nothing went out (the
+    request can be relayed again); `unknown` otherwise, never released.
+  - **Outcome.** A claimed request's outcome is the node's: settling `sent`
+    stores `{requestId, sender, result: <hash>}`, settling `unknown` stores
+    the page's indeterminate error (code 999). While no outcome is stored, a
+    page's outcome is refused with 409 `outcome_owned_by_relay`, which no
+    page reads as an answered request; once the node stored one, a page's
+    post meets an answered request ("already has a response", 410).
+  - **Ceiling.** A claim still `in_flight` past `in_flight_until` (the claim
+    time plus the relay's send ceiling, from its OZ and upstream settings)
+    ends as `unknown`, in the auth API's 30-second sweep or in the next claim
+    or outcome for the request, and the node stores the indeterminate
+    outcome for a pending request: the app gets an answer within the ceiling
+    instead of waiting for the request to expire. The timer only ever writes
+    the indeterminate outcome, never a decline or a hash, so it never
+    contradicts what was relayed. A late `sent` from the session that took
+    the claim (it was still sending) replaces that outcome while the app has
+    not read it (`signed`, under the request's lock); once the app read it
+    (`fulfilled`), the hash goes on the row only, and the 410 of
+    `GET /v2/requests/{id}` shows it as `relay`.
+  - `GET /v2/requests/{id}` shows the row as `relay`, read with the request
+    in one statement. One row per relayed request, a few hundred bytes.
 - `auth_identities`: one row per parked identity, keyed by its UUID, holding
   the identity document with its ephemeral private key for at most an hour.
   The key is stored in clear, as the upstream auth server keeps it in Redis:

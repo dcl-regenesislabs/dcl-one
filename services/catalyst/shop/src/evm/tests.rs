@@ -96,10 +96,19 @@ type RawTxs = Arc<Mutex<Vec<Vec<u8>>>>;
 /// `eth_sendRawTransaction` that records the raw bytes and answers their hash
 /// with a confirmed empty receipt.
 async fn spawn_fake_chain() -> (String, RawTxs) {
+    spawn_fake_chain_with_nonce(Arc::new(std::sync::atomic::AtomicU64::new(0))).await
+}
+
+/// [`spawn_fake_chain`], whose `getNonce` answers `nonce` as it stands: a test advances it as
+/// the chain would once a meta-transaction is mined.
+async fn spawn_fake_chain_with_nonce(nonce: Arc<std::sync::atomic::AtomicU64>) -> (String, RawTxs) {
     let raws: RawTxs = Arc::new(Mutex::new(Vec::new()));
     let seen = raws.clone();
     async fn handle(
-        axum::extract::State(seen): axum::extract::State<RawTxs>,
+        axum::extract::State((seen, nonce)): axum::extract::State<(
+            RawTxs,
+            Arc<std::sync::atomic::AtomicU64>,
+        )>,
         Json(req): Json<Value>,
     ) -> Json<Value> {
         let id = req.get("id").cloned().unwrap_or(json!(1));
@@ -170,7 +179,8 @@ async fn spawn_fake_chain() -> (String, RawTxs) {
                 let bytes = hex::decode(data.trim_start_matches("0x")).unwrap_or_default();
                 let selector = bytes.get(0..4).map(<[u8]>::to_vec).unwrap_or_default();
                 if selector == <chain_abi::getNonceCall as SolCall>::SELECTOR {
-                    return Json(ok(json!(format!("0x{}", "0".repeat(64)))));
+                    let nonce = nonce.load(std::sync::atomic::Ordering::SeqCst);
+                    return Json(ok(json!(format!("0x{nonce:064x}"))));
                 }
                 if selector == <chain_abi::balanceOfCall as SolCall>::SELECTOR {
                     let owner = bytes
@@ -258,7 +268,7 @@ async fn spawn_fake_chain() -> (String, RawTxs) {
     }
     let app = axum::Router::new()
         .route("/", post(handle))
-        .with_state(seen);
+        .with_state((seen, nonce));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind fake chain");
@@ -317,9 +327,18 @@ fn sign_meta_tx_for(
     key: &PrivateKeySigner,
     function_signature: &[u8],
 ) -> ([u8; 32], [u8; 32], u8) {
+    sign_meta_tx_at(user, key, function_signature, U256::ZERO)
+}
+
+fn sign_meta_tx_at(
+    user: Address,
+    key: &PrivateKeySigner,
+    function_signature: &[u8],
+    nonce: U256,
+) -> ([u8; 32], [u8; 32], u8) {
     let digest = meta_tx_digest(
         TEST_DOMAIN_SEPARATOR,
-        U256::ZERO,
+        nonce,
         user,
         function_signature,
         MetaTxStruct::FunctionSignature,
@@ -354,9 +373,35 @@ fn signed_split_calldata(key: &PrivateKeySigner, function_signature: &[u8]) -> S
     signed_split_calldata_as(key.address(), key, function_signature)
 }
 
-fn signed_combined_calldata(key: &PrivateKeySigner, function_signature: &[u8]) -> String {
+/// [`signed_split_calldata`] over `nonce`.
+fn signed_split_calldata_at(
+    key: &PrivateKeySigner,
+    function_signature: &[u8],
+    nonce: U256,
+) -> String {
     let user = key.address();
-    let (r, s, v) = sign_meta_tx_for(user, key, function_signature);
+    let (r, s, v) = sign_meta_tx_at(user, key, function_signature, nonce);
+    let call = executeMetaTransactionCall {
+        userAddress: user,
+        functionSignature: Bytes::copy_from_slice(function_signature),
+        sigR: FixedBytes::<32>::from_slice(&r),
+        sigS: FixedBytes::<32>::from_slice(&s),
+        sigV: v,
+    };
+    format!("0x{}", hex::encode(call.abi_encode()))
+}
+
+fn signed_combined_calldata(key: &PrivateKeySigner, function_signature: &[u8]) -> String {
+    signed_combined_calldata_at(key, function_signature, U256::ZERO)
+}
+
+fn signed_combined_calldata_at(
+    key: &PrivateKeySigner,
+    function_signature: &[u8],
+    nonce: U256,
+) -> String {
+    let user = key.address();
+    let (r, s, v) = sign_meta_tx_at(user, key, function_signature, nonce);
     let mut signature = Vec::with_capacity(65);
     signature.extend_from_slice(&r);
     signature.extend_from_slice(&s);
@@ -1407,6 +1452,11 @@ async fn oz_app(pool: &PgPool) -> axum::Router {
 /// The relay over the OZ relayer at `relayer_url` and the fake chain.
 async fn oz_app_over(pool: &PgPool, relayer_url: String) -> axum::Router {
     let (chain_url, _) = spawn_fake_chain().await;
+    oz_app_over_chain(pool, relayer_url, chain_url)
+}
+
+/// The relay over the OZ relayer at `relayer_url` and the chain at `chain_url`.
+fn oz_app_over_chain(pool: &PgPool, relayer_url: String, chain_url: String) -> axum::Router {
     let settings = Settings {
         oz_relayer_url: Some(relayer_url),
         oz_relayer_id: Some("relayer-under-test".into()),
@@ -7833,6 +7883,18 @@ async fn two_devices_posting_one_request_reach_the_relayer_once() {
         1,
         "one submission in all"
     );
+    let outcome: Option<String> = sqlx::query_scalar(
+        "SELECT outcome->>'result' FROM explore_api.auth_requests WHERE request_id = $1",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        outcome.as_deref(),
+        Some(hash.as_str()),
+        "the node told the app the hash"
+    );
     assert_eq!(row_count(&pool, &user).await, 1, "one quota slot");
     assert_eq!(
         relay_claim_row(&pool, &id).await,
@@ -8143,12 +8205,15 @@ async fn a_stale_claim_in_flight_reads_as_unknown() {
     let claimed = now() - chrono::TimeDelta::minutes(4);
     sqlx::query(
         "INSERT INTO explore_api.auth_request_relays \
-         (request_id, call_hash, token, state, claimed_at, in_flight_until) \
-         VALUES ($1, '0x00', 'gone', 'in_flight', $2, $3)",
+         (request_id, call_hash, reviewed_call, verified_as, token, state, claimed_at, \
+          in_flight_until) \
+         VALUES ($1, '0x00', $4, $5, 'gone', 'in_flight', $2, $3)",
     )
     .bind(&id)
     .bind(claimed)
     .bind(claimed + chrono::TimeDelta::minutes(3))
+    .bind(crate::shared::auth_relays::reviewed_call(COLLECTION, FS))
+    .bind(format!("0:{TEST_DOMAIN_SEPARATOR:#x}:s"))
     .execute(&pool)
     .await
     .unwrap();
@@ -8166,10 +8231,11 @@ async fn a_stale_claim_in_flight_reads_as_unknown() {
     cleanup_user(&pool, &user).await;
 }
 
-/// Through an upstream relayer the claim follows the forward: a 2xx hash sends it, a 4xx
-/// (which never broadcast) releases it, and a 5xx keeps it as unknown.
+/// A node that leaves signature checks to an upstream relay (no chain) cannot authenticate a
+/// post's sender, so it claims no request: the named post is refused before anything is written.
+/// The legacy, unnamed forward is unchanged.
 #[tokio::test]
-async fn an_upstream_forward_settles_the_claim_as_it_settles_the_slot() {
+async fn a_node_that_cannot_verify_signatures_claims_no_request() {
     let _mirror_rows = crate::market::tests::support::MIRROR_STATE_LOCK
         .lock()
         .await;
@@ -8177,14 +8243,82 @@ async fn an_upstream_forward_settles_the_claim_as_it_settles_the_slot() {
         return;
     };
     seed_collection(&pool, COLLECTION).await;
+    let seen: Seen = Arc::new(Mutex::new(None));
+    let body = r#"{"ok":true,"txHash":"0x00000000000000000000000000000000000000000000000000000000000000aa"}"#;
+    let mock = spawn_mock_upstream(
+        MockBehaviour {
+            status: 200,
+            body,
+            stall: None,
+        },
+        seen.clone(),
+    )
+    .await;
+    let app = upstream_app(&pool, &mock, Duration::from_secs(5));
+    let buyer = unique_address();
+    let id = seed_auth_request(
+        &pool,
+        &buyer,
+        COLLECTION,
+        FS,
+        "pending",
+        chrono::TimeDelta::minutes(5),
+    )
+    .await;
+    let (code, text) = send(
+        &app,
+        "POST",
+        "/v1/transactions",
+        Some(tx_body(&buyer, COLLECTION, &split_sig_calldata(&buyer))),
+        &[
+            ("authorization", "Bearer loki-local-secret"),
+            (crate::shared::auth_relays::HEADER, &id),
+        ],
+    )
+    .await;
+    let body: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(code, 503, "{text}");
+    assert_eq!(body["not_sent"], true, "{text}");
+    assert_eq!(relay_claim_row(&pool, &id).await, None);
+    assert_eq!(row_count(&pool, &buyer).await, 0);
+    assert!(seen.lock().unwrap().is_none(), "nothing forwarded");
+    let (code, text) = post_with_auth(
+        &app,
+        &tx_body(&buyer, COLLECTION, &split_sig_calldata(&buyer)),
+    )
+    .await;
+    assert_eq!(code, 200, "the unnamed forward as before: {text}");
+    cleanup_user(&pool, &buyer).await;
+}
+
+/// Through an upstream relayer (with a chain, so this node verified the signature) the claim
+/// follows the forward: sent only on a 2xx that reports a 32-byte hash, released on a 4xx (which
+/// never broadcast), unknown otherwise (a 2xx `ok: false` or a malformed hash, a 5xx).
+#[tokio::test]
+async fn an_upstream_forward_settles_the_claim_only_on_a_reported_hash() {
+    let _mirror_rows = crate::market::tests::support::MIRROR_STATE_LOCK
+        .lock()
+        .await;
+    let Some(pool) = scratch_pool().await else {
+        return;
+    };
+    seed_collection(&pool, COLLECTION).await;
+    let hash = "0x00000000000000000000000000000000000000000000000000000000000000aa";
     for (status, body, expected) in [
         (
             200,
-            r#"{"ok":true,"txHash":"0x00000000000000000000000000000000000000000000000000000000000000aa"}"#,
-            Some((
-                "sent",
-                Some("0x00000000000000000000000000000000000000000000000000000000000000aa"),
-            )),
+            r#"{"ok":true,"txHash":"0x00000000000000000000000000000000000000000000000000000000000000AA"}"#,
+            Some(("sent", Some(hash))),
+        ),
+        (
+            200,
+            r#"{"ok":false,"txHash":"0x00000000000000000000000000000000000000000000000000000000000000aa"}"#,
+            Some(("unknown", None)),
+        ),
+        (
+            200,
+            r#"{"ok":true,"txHash":"0xfeed"}"#,
+            Some(("unknown", None)),
         ),
         (
             400,
@@ -8207,11 +8341,21 @@ async fn an_upstream_forward_settles_the_claim_as_it_settles_the_slot() {
             seen,
         )
         .await;
-        let app = upstream_app(&pool, &mock, Duration::from_secs(5));
-        let buyer = unique_address();
+        let (chain, _) = spawn_fake_chain().await;
+        let app = router(state(
+            pool.clone(),
+            Settings {
+                transactions_upstream_url: Some(mock),
+                transactions_upstream_timeout: Duration::from_secs(5),
+                polygon_rpc_url: Some(chain),
+                ..Settings::for_tests()
+            },
+        ));
+        let key = PrivateKeySigner::random();
+        let user = format!("{:#x}", key.address());
         let id = seed_auth_request(
             &pool,
-            &buyer,
+            &user,
             COLLECTION,
             FS,
             "pending",
@@ -8222,22 +8366,240 @@ async fn an_upstream_forward_settles_the_claim_as_it_settles_the_slot() {
             &app,
             "POST",
             "/v1/transactions",
-            Some(tx_body(&buyer, COLLECTION, &split_sig_calldata(&buyer))),
+            Some(tx_body(&user, COLLECTION, &signed_split_calldata(&key, FS))),
             &[
                 ("authorization", "Bearer loki-local-secret"),
                 (crate::shared::auth_relays::HEADER, &id),
             ],
         )
         .await;
-        assert_eq!(code, status, "{text}");
+        assert_eq!(code, status, "{body}: {text}");
         let expected = expected.map(|(state, hash)| (state.to_string(), hash.map(str::to_string)));
         assert_eq!(
             relay_claim_row(&pool, &id).await,
             expected,
-            "upstream {status}"
+            "upstream {status} {body}"
         );
-        cleanup_user(&pool, &buyer).await;
+        cleanup_user(&pool, &user).await;
     }
+}
+
+/// A relayer that answers a submission with a hash that is not 32 bytes names no transaction:
+/// the claim is left unknown, never sent with it.
+#[tokio::test]
+async fn a_malformed_relayer_hash_leaves_the_claim_unknown() {
+    let _mirror_rows = crate::market::tests::support::MIRROR_STATE_LOCK
+        .lock()
+        .await;
+    let Some(pool) = scratch_pool().await else {
+        return;
+    };
+    seed_collection(&pool, COLLECTION).await;
+    let (url, _) = spawn_oz_scripted(
+        vec![json!({ "success": true, "data": { "id": "oz-tx", "hash": "0xfeed", "status": "submitted" } })],
+        json!({ "success": true, "data": { "id": "oz-tx", "hash": "0xfeed", "status": "submitted" } }),
+    )
+    .await;
+    let app = oz_app_over(&pool, url).await;
+    let key = PrivateKeySigner::random();
+    let user = format!("{:#x}", key.address());
+    let id = seed_auth_request(
+        &pool,
+        &user,
+        COLLECTION,
+        FS,
+        "pending",
+        chrono::TimeDelta::minutes(5),
+    )
+    .await;
+    let (_, body) = post_for_request(
+        &app,
+        &user,
+        COLLECTION,
+        &signed_split_calldata(&key, FS),
+        &id,
+    )
+    .await;
+    assert_eq!(
+        relay_claim_row(&pool, &id).await,
+        Some(("unknown".into(), None)),
+        "{body}"
+    );
+    cleanup_user(&pool, &user).await;
+}
+
+/// Once the first call is mined its nonce is spent, so the same signed call posted again, or
+/// another device's signature over that nonce, would fail the chain's checks and read as never
+/// sent. Both are answered the first call's hash from the claim, before any check of the chain's
+/// state; a fresh signature over the next nonce passes the checks and is answered the same. A
+/// post by another account, or for another call, is not answered from the claim. One submission.
+#[tokio::test]
+async fn a_post_after_the_first_call_is_mined_is_answered_from_the_claim() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let _mirror_rows = crate::market::tests::support::MIRROR_STATE_LOCK
+        .lock()
+        .await;
+    let Some(pool) = scratch_pool().await else {
+        return;
+    };
+    seed_collection(&pool, COLLECTION).await;
+    let nonce = Arc::new(AtomicU64::new(0));
+    let (chain, _) = spawn_fake_chain_with_nonce(nonce.clone()).await;
+    let (relayer, submissions) = spawn_oz_scripted(
+        vec![json!({ "success": true, "data": { "id": "oz-sent", "hash": format!("0x{:064x}", 0xd0), "status": "submitted" } })],
+        json!({ "success": true, "data": { "id": "oz-sent", "hash": format!("0x{:064x}", 0xd0), "status": "submitted" } }),
+    )
+    .await;
+    let app = oz_app_over_chain(&pool, relayer, chain);
+    let key = PrivateKeySigner::random();
+    let user = format!("{:#x}", key.address());
+    let id = seed_auth_request(
+        &pool,
+        &user,
+        COLLECTION,
+        FS,
+        "pending",
+        chrono::TimeDelta::minutes(5),
+    )
+    .await;
+    let first = signed_split_calldata(&key, FS);
+    let (code, body) = post_for_request(&app, &user, COLLECTION, &first, &id).await;
+    assert_eq!(code, 200, "{body}");
+    let hash = body["txHash"].as_str().unwrap().to_string();
+    // Mined: the account's nonce moves on.
+    nonce.store(1, Ordering::SeqCst);
+
+    for (case, calldata, same_call) in [
+        ("the same signed call", first.clone(), true),
+        (
+            "another signature over the spent nonce",
+            signed_combined_calldata(&key, FS),
+            false,
+        ),
+        (
+            "a fresh signature over the next nonce",
+            signed_split_calldata_at(&key, FS, U256::from(1)),
+            false,
+        ),
+    ] {
+        let (code, body) = post_for_request(&app, &user, COLLECTION, &calldata, &id).await;
+        assert_eq!(code, 200, "{case}: {body}");
+        assert_eq!(body["txHash"], hash.as_str(), "{case}: {body}");
+        assert_eq!(body["deduplicated"], true, "{case}: {body}");
+        assert_eq!(body["same_call"], same_call, "{case}: {body}");
+    }
+
+    let other = PrivateKeySigner::random();
+    let other_user = format!("{:#x}", other.address());
+    let (code, body) = post_for_request(
+        &app,
+        &other_user,
+        COLLECTION,
+        &signed_split_calldata_at(&other, FS, U256::from(1)),
+        &id,
+    )
+    .await;
+    assert_eq!(code, 403, "another account: {body}");
+    assert!(body.get("txHash").is_none(), "{body}");
+    let other_inner: Vec<u8> = [FS, &[0x00, 0x01]].concat();
+    let (code, body) = post_for_request(
+        &app,
+        &user,
+        COLLECTION,
+        &signed_split_calldata_at(&key, &other_inner, U256::from(1)),
+        &id,
+    )
+    .await;
+    assert_eq!(code, 400, "another call: {body}");
+    assert_eq!(body["code"], "invalid_transaction", "{body}");
+    assert!(body.get("txHash").is_none(), "{body}");
+    assert_eq!(submissions.load(Ordering::SeqCst), 1);
+    cleanup_user(&pool, &user).await;
+}
+
+/// A request is claimed only for a transaction its page could relay: an `eth_sendTransaction`
+/// of one transaction, carrying no value and naming no chain but the relay's. Each refusal says
+/// nothing was sent and takes no claim.
+#[tokio::test]
+async fn a_request_is_claimed_only_for_a_relayable_transaction() {
+    let _mirror_rows = crate::market::tests::support::MIRROR_STATE_LOCK
+        .lock()
+        .await;
+    let Some(pool) = scratch_pool().await else {
+        return;
+    };
+    seed_collection(&pool, COLLECTION).await;
+    let app = oz_app(&pool).await;
+    let key = PrivateKeySigner::random();
+    let user = format!("{:#x}", key.address());
+    let data = format!("0x{}", hex::encode(FS));
+    let chain = Settings::for_tests().collections_chain_id;
+    for (case, method, params, claims) in [
+        (
+            "on the relay chain, no value",
+            "eth_sendTransaction",
+            json!([{ "to": COLLECTION, "data": data, "value": "0x0", "chainId": format!("0x{chain:x}") }]),
+            true,
+        ),
+        (
+            "another method",
+            "eth_signTypedData_v4",
+            json!([{ "to": COLLECTION, "data": data }]),
+            false,
+        ),
+        (
+            "a value",
+            "eth_sendTransaction",
+            json!([{ "to": COLLECTION, "data": data, "value": "0x1" }]),
+            false,
+        ),
+        (
+            "another chain",
+            "eth_sendTransaction",
+            json!([{ "to": COLLECTION, "data": data, "chainId": format!("0x{:x}", chain + 1) }]),
+            false,
+        ),
+        (
+            "two transactions",
+            "eth_sendTransaction",
+            json!([{ "to": COLLECTION, "data": data }, { "to": COLLECTION, "data": data }]),
+            false,
+        ),
+    ] {
+        let id = Uuid::new_v4().to_string();
+        let now = now();
+        sqlx::query(
+            "INSERT INTO explore_api.auth_requests (request_id, method, params, sender, code, \
+             challenge, created_at, expiration, requires_validation, status) \
+             VALUES ($1, $2, $3::json, $4, 1, 'c', $5, $6, false, 'pending')",
+        )
+        .bind(&id)
+        .bind(method)
+        .bind(params.to_string())
+        .bind(&user)
+        .bind(now)
+        .bind(now + chrono::TimeDelta::minutes(5))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (code, body) = post_for_request(
+            &app,
+            &user,
+            COLLECTION,
+            &signed_split_calldata(&key, FS),
+            &id,
+        )
+        .await;
+        if claims {
+            assert_eq!(code, 200, "{case}: {body}");
+            assert!(relay_claim_row(&pool, &id).await.is_some(), "{case}");
+        } else {
+            assert_eq!(code, 400, "{case}: {body}");
+            assert_eq!(body["not_sent"], true, "{case}: {body}");
+            assert_eq!(relay_claim_row(&pool, &id).await, None, "{case}");
+        }
+    }
+    cleanup_user(&pool, &user).await;
 }
 
 /// The ceiling past which a claim in flight reads as unknown covers the longest send: the OZ

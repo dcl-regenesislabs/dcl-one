@@ -437,6 +437,22 @@ impl ScratchDb {
             .unwrap()
     }
 
+    /// Another pool on the same database whose sessions start with `settings` (run-time
+    /// parameters, such as a default isolation level).
+    pub(crate) async fn pool_with_settings(&self, settings: &[(&str, &str)]) -> PgPool {
+        let url = std::env::var("CATALYST_TEST_DATABASE_URL").unwrap();
+        let base: PgConnectOptions = url.parse().unwrap();
+        PgPoolOptions::new()
+            .max_connections(6)
+            .connect_with(
+                base.database(&self.name)
+                    .options([("TimeZone", "UTC")])
+                    .options(settings.iter().copied()),
+            )
+            .await
+            .unwrap()
+    }
+
     pub(crate) async fn teardown(self) {
         self.pool.close().await;
         let _ = sqlx::query(sqlx::AssertSqlSafe(format!(

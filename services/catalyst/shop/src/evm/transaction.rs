@@ -251,9 +251,10 @@ pub enum ReservationDisposition {
 /// Whether a failed send leaves the buyer's quota slot consumed. Only an error that proves
 /// nothing went out releases it, and only those are answered with `"not_sent": true`, the
 /// evidence a client takes to sign again: `RelayReverted` (gas estimation reverted),
-/// `RelayerRefused` (the relayer signed nothing), `RelayerFailed`, `HighCongestion`,
-/// `RelayerUnavailable`, and validation. Indeterminate sends and terminal failures with a
-/// hash keep the slot and omit `not_sent`.
+/// `RelayerRefused` (the relayer signed nothing), `RelayerFailed` (a failure before the send, or
+/// a send the node refused while holding neither the transaction nor a receipt for it, as
+/// `signer::send_failure` reads it), `HighCongestion`, `RelayerUnavailable`, and validation.
+/// Indeterminate sends and terminal failures with a hash keep the slot and omit `not_sent`.
 ///
 /// The evidence is about this request, not about the signed meta-transaction. If the same signed
 /// body reached the relay twice and the first copy landed, the second fails before any send (the

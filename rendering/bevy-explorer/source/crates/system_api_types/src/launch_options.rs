@@ -115,6 +115,18 @@ impl LaunchOptions {
             .unwrap_or(crate::web_params::DEFAULT_PORTABLES);
         running.filter(|p| p != reloaded)
     }
+
+    /// The flag of a startup scene set this run was given, if any: a server runs no startup
+    /// scenes, so the headless `--server-mode` refuses a run that names one.
+    pub fn startup_scenes_flag(&self) -> Option<&'static str> {
+        if self.portables.is_some() {
+            Some("--portables")
+        } else if self.bundled_portables.is_some() {
+            Some("--bundled-portables")
+        } else {
+            None
+        }
+    }
 }
 
 /// The options only a rendering client (native, web) has a use for.
@@ -385,6 +397,27 @@ mod tests {
         assert_eq!(
             bare.url_portables(Some("a.dcl.eth".to_owned())),
             Some("a.dcl.eth".to_owned())
+        );
+    }
+
+    /// Headless flattens these options, so a server is handed both startup scene flags; each
+    /// one names itself for the refusal.
+    #[test]
+    fn both_startup_scene_flags_name_themselves() {
+        let flag = |args: &[&str]| {
+            Cli::try_parse_from(args)
+                .unwrap()
+                .launch
+                .startup_scenes_flag()
+        };
+        assert_eq!(flag(&["x"]), None);
+        assert_eq!(
+            flag(&["x", "--portables", "a.dcl.eth"]),
+            Some("--portables")
+        );
+        assert_eq!(
+            flag(&["x", "--bundled-portables", "a.dcl.eth"]),
+            Some("--bundled-portables")
         );
     }
 

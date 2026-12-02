@@ -1116,7 +1116,7 @@ impl bevy::asset::AssetLoader for TestGltfLoader {
     }
 }
 
-fn gltf_with_scene(default_scene: Option<Handle<Scene>>) -> Gltf {
+pub(crate) fn gltf_with_scene(default_scene: Option<Handle<Scene>>) -> Gltf {
     Gltf {
         scenes: default_scene.iter().cloned().collect(),
         named_scenes: default(),
@@ -1139,7 +1139,7 @@ pub(crate) fn app_with_avatar_scenes() -> App {
     avatar_scenes_app(App::new())
 }
 
-fn avatar_scenes_app(app: App) -> App {
+pub(crate) fn avatar_scenes_app(app: App) -> App {
     let mut app = emote_downloads_app(app);
     app.add_plugins((TransformPlugin, ScenePlugin))
         .register_type::<Name>()

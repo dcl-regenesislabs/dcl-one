@@ -85,6 +85,8 @@ pub mod point_at_ik;
 pub mod point_at_marker;
 mod processing_timing;
 #[cfg(feature = "explorer")]
+mod prop_warmup;
+#[cfg(feature = "explorer")]
 mod reaction;
 pub mod spring_bones;
 mod two_bone_ik;
@@ -230,6 +232,7 @@ impl Plugin for AvatarPlugin {
         app.add_plugins(AvatarRenderPlugin);
         app.add_plugins(NpcMovementPlugin);
         app.add_plugins(AttachPlugin);
+        app.add_plugins(prop_warmup::PropWarmupPlugin);
         app.add_plugins(AvatarColliderPlugin);
         app.add_plugins(AvatarTexturePlugin);
         app.add_plugins(DynamicNametagPlugin);

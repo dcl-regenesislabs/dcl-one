@@ -139,9 +139,41 @@ export async function authorizeUsdCreditGroup(
   /** The buyer's confirmation these credits are for: read right before the node is asked; ended, nothing is reserved. */
   review: ReviewToken,
   session?: SignedSession,
+  /**
+   * The purchase the request names (see CreditBatchRequest), sent at the top level of the body beside `items`, and the
+   * caller's last check once it is signed (`beforeSend`: a throw keeps it from being sent). An id that isn't a UUID is
+   * refused before anything is signed.
+   */
+  named?: NamedAuthorization,
 ): Promise<CreditBatchAuthorization> {
   assertReviewLive(review);
-  return client.authorizations.authorizeGroup({ items: lines, source }, session ? { metadata: session } : undefined);
+  if (named) assertOperationId(named.operationId);
+  const beforeSend = named ? lastCheck(named, review) : undefined;
+  return client.authorizations.authorizeGroup(
+    { items: lines, source, ...(named ? { operationId: named.operationId } : {}) },
+    session || beforeSend ? { ...(session ? { metadata: session } : {}), ...(beforeSend ? { beforeSend } : {}) } : undefined,
+  );
+}
+
+/**
+ * A named authorization's check once it is signed, right before it is sent: the caller's own, then the confirmation it is
+ * for, still live (else it is never sent, whoever called the helper).
+ */
+function lastCheck(named: NamedAuthorization, review: ReviewToken): () => void {
+  return () => {
+    named.beforeSend?.();
+    assertReviewLive(review);
+  };
+}
+
+/** A credit authorization that names its purchase: the id, and the caller's last check before it is sent. */
+export type NamedAuthorization = { operationId: string; beforeSend?: () => void };
+
+const OPERATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A purchase's id as the node takes one (a UUID), or a throw before anything is signed or sent. */
+function assertOperationId(id: unknown): asserts id is string {
+  if (typeof id !== "string" || !OPERATION_ID.test(id)) throw new Error("A credit authorization's operationId must be a UUID.");
 }
 
 /**
@@ -159,13 +191,17 @@ export async function authorizeUsdCredit(
     creditsCents?: number;
     session?: SignedSession;
     source?: "website" | "client";
+    /** The purchase the request names, and the caller's last check before it is sent (authorizeUsdCreditGroup's `named`). */
+    named?: NamedAuthorization;
   } = {},
   client: ShopClient,
   /** The buyer's confirmation this credit is for: read right before the node is asked; ended, nothing is reserved. */
   review: ReviewToken,
 ): Promise<CreditAuthorization> {
   assertReviewLive(review);
-  const signed = opts.session ? { metadata: opts.session } : undefined;
+  if (opts.named) assertOperationId(opts.named.operationId);
+  const beforeSend = opts.named ? lastCheck(opts.named, review) : undefined;
+  const signed = opts.session || beforeSend ? { ...(opts.session ? { metadata: opts.session } : {}), ...(beforeSend ? { beforeSend } : {}) } : undefined;
   return client.authorizations.authorize({
     usdPriceCents,
     ...(opts.tradeId ? { tradeId: opts.tradeId } : {}),
@@ -173,6 +209,7 @@ export async function authorizeUsdCredit(
     ...(opts.registeredName ? { name: opts.registeredName } : {}),
     ...(opts.creditsCents !== undefined ? { creditsCents: opts.creditsCents } : {}),
     source: opts.source ?? "website",
+    ...(opts.named ? { operationId: opts.named.operationId } : {}),
   }, signed);
 }
 

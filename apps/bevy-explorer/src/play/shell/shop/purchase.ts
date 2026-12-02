@@ -627,6 +627,8 @@ type PartOutcome =
   | { kind: 'failed'; message: string; part: string; retry: 'cancelled' | 'failed' | null; topUp?: number; switchTo?: number }
 
 const NOT_BOUGHT = "This purchase didn't go through. Nothing was bought."
+/** A credit asked for whose answer was never read (GroupResult `authUnknown`): nothing went, and the Credits may be held a while. */
+const AUTH_UNKNOWN = "We couldn't confirm whether Credits were reserved for this purchase. Nothing was sent or bought; if Credits were reserved, they come back on their own."
 /** How a checkout says one of its transactions ended. */
 const NEVER_WENT = 'one of its transactions never went out.'
 const PART_FAILED = 'one of its transactions didn’t go through.'
@@ -2402,6 +2404,10 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       }
       case 'skipped':
         return refused("This purchase couldn't run. Nothing was charged.", 'the rest of it couldn’t run.', 'cancelled')
+      case 'authUnknown':
+        // Only a group run with an operationId ends so, and none of these is yet. Nothing was signed or sent for it, and a
+        // credit may have been reserved: the rest doesn't start, and nothing claims the Credits were or weren't held.
+        return refused(AUTH_UNKNOWN, 'whether Credits were reserved for one of its transactions couldn’t be confirmed, so the rest wasn’t sent.', null)
     }
   }
 

@@ -40,7 +40,7 @@ import { ASSET_TYPE, type ListingCoupon } from "./encoding";
 import { reviewCart, resolveLine, liveResolvers, partitionReservations, couponForTrade, classifyTrade, classifyStoreMint, isLineBuyable, tradeManaPrice, type ResolvedLine, type SettlementResolvers } from "./cart";
 import { catalogTransport } from "../../discovery/fixtures";
 import { createShopClient } from "@shop/api/shop";
-import { ACCOUNT_READ_MS, AFTER_PENDING, resumeCheckout, runGroup, runGroups, splitPriceOf, watchGroup, type CheckoutDeps } from "./executor";
+import { ACCOUNT_READ_MS, AFTER_PENDING, NAMED_ONE_AT_A_TIME, resumeCheckout, runGroup, runGroups, splitPriceOf, watchGroup, type CheckoutDeps } from "./executor";
 import { computePaymentOptions, distributeCreditsAcrossUnits, findOption, hasPayableOption } from "./payment-options";
 import type { RailContext } from "./rail";
 import { createSpendGuard } from "@shop/checkout/purchase/spend-guard";
@@ -659,6 +659,276 @@ async function pairHarness(opts: { confirm?: "success" | "none" } = {}) {
 }
 
 const authorizations = (shop: ReturnType<typeof createFakeShop>) => shop.log.filter((r) => r.name === "authorizeCreditBatch").length;
+
+describe("a credits group whose authorization names its purchase (operationId)", () => {
+  const OP = "0b5c2f4e-8a1d-4c3b-9e7f-1a2b3c4d5e6f";
+  const SALT = `0x${"a1".repeat(32)}`;
+  type Dispatched = { attempt: 1 | 2; body: unknown; posted: number };
+  const ok = ({ body }: { body: unknown }) => batchAuthorization((body as { items: { usdPriceCents: number }[] }).items);
+  const lost = () => {
+    throw new Error("the connection dropped");
+  };
+  const answer = (status: number, body: unknown) => () => ({ status, body });
+  /** A refusal in the node's own envelope, as its credits routes answer one. */
+  const refusedBy = (status: number, error: string, extra: Record<string, unknown> = {}) => answer(status, { ok: false, error, message: error, ...extra });
+  const PRICE_CHANGED = refusedBy(409, "Price changed", { lines: [{ index: 0, quotedCents: 120, requestedCents: 100 }] });
+  const aborted = () => {
+    const e = new Error("The operation was aborted.");
+    e.name = "AbortError";
+    throw e;
+  };
+  /** A harness whose batch route answers each post in turn, and a record of what the caller was handed before each. */
+  async function named(answers: ((r: { body: unknown }) => unknown)[], extra: Partial<CheckoutDeps> = {}) {
+    let n = 0;
+    const h = await harness({ handlers: { authorizeCreditBatch: (r) => answers[Math.min(n++, answers.length - 1)]!(r) } });
+    const dispatched: Dispatched[] = [];
+    const posts = () => h.shop.log.filter((r) => r.name === "authorizeCreditBatch");
+    const deps: CheckoutDeps = {
+      ...h.deps,
+      operationId: OP,
+      onAuthorizeDispatch: ({ attempt, body }) => {
+        dispatched.push({ attempt, body, posted: posts().length });
+      },
+      ...extra,
+    };
+    return { h, deps, dispatched, posts };
+  }
+
+  it("hands the exact request to the caller before it is posted, and posts that body with the id at its top level", async () => {
+    const { h, deps, dispatched, posts } = await named([ok]);
+    const result = await runGroup(deps, h.group, h.resolved);
+    expect(result).toMatchObject({ status: "confirmed" });
+    const body = { items: [{ usdPriceCents: 100, tradeId: "trade-creator-1", contractAddress: BOOK.collection, itemId: "7" }], source: "website", operationId: OP };
+    expect(dispatched).toEqual([{ attempt: 1, body, posted: 0 }]);
+    expect(posts().map((r) => r.body)).toEqual([body]);
+  });
+
+  it("posts nothing when the caller couldn't keep the request", async () => {
+    const { h, deps, posts } = await named([ok], { onAuthorizeDispatch: () => false });
+    const result = await runGroup(deps, h.group, h.resolved);
+    expect(result).toMatchObject({ status: "failed", failure: { kind: "refused" } });
+    expect(posts()).toHaveLength(0);
+    expect(h.relay.posts).toHaveLength(0);
+  });
+
+  it("posts the same request once more when no answer was read, and goes on with the credit the node keys by the id", async () => {
+    for (const first of [lost, answer(503, { error: "unavailable" }), answer(200, { nothing: true })]) {
+      const { h, deps, dispatched, posts } = await named([first, ok]);
+      const result = await runGroup(deps, h.group, h.resolved);
+      expect(result).toMatchObject({ status: "confirmed" });
+      expect(dispatched.map((d) => [d.attempt, d.posted])).toEqual([
+        [1, 0],
+        [2, 1],
+      ]);
+      expect(posts().map((r) => r.body)).toEqual([posts()[0]!.body, posts()[0]!.body]);
+      expect(h.relay.posts).toHaveLength(1);
+    }
+  });
+
+  it("ends authUnknown when the retry is unanswered too, with nothing signed, sent or released", async () => {
+    const { h, deps, posts } = await named([lost, answer(502, null)]);
+    const result = await runGroup(deps, h.group, h.resolved);
+    expect(result).toEqual({ status: "authUnknown", operationId: OP });
+    expect(posts()).toHaveLength(2);
+    expect(h.relay.posts).toHaveLength(0);
+    expect(h.wallet.sent).toHaveLength(0);
+    expect(h.shop.log.some((r) => r.name === "cancelCreditAuthorizations")).toBe(false);
+  });
+
+  it("stays authUnknown when the retry is refused: the refusal speaks of the retry, and the first post may have reserved", async () => {
+    for (const refusal of [PRICE_CHANGED, refusedBy(402, "Insufficient credits", { balanceCents: 0, requiredCents: 100 }), refusedBy(400, "credits_mana_split_off")]) {
+      const { h, deps, posts } = await named([lost, refusal]);
+      const result = await runGroup(deps, h.group, h.resolved);
+      expect(result).toEqual({ status: "authUnknown", operationId: OP });
+      expect(posts()).toHaveLength(2);
+      expect(h.relay.posts).toHaveLength(0);
+    }
+  });
+
+  it("doesn't retry once the buyer's confirmation ended while the first post was out, and leaves it unknown", async () => {
+    const review = reviewAttempt();
+    const { h, deps, posts } = await named([
+      () => {
+        // The confirmation ends while the node holds the first post, whose answer is then lost.
+        review.revoke();
+        return lost();
+      },
+      ok,
+    ]);
+    const result = await runGroup({ ...deps, ctx: { ...deps.ctx, review } }, h.group, h.resolved);
+    expect(result).toEqual({ status: "authUnknown", operationId: OP });
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("tells the node's refusals of a first post apart, and never retries one", async () => {
+    const cases: [ReturnType<typeof answer>, string, RegExp][] = [
+      [PRICE_CHANGED, "priceChanged", /price changed/i],
+      [refusedBy(409, "This purchase was already authorized for other items.", { code: "operation_reused" }), "operationReused", /already started/i],
+      [refusedBy(409, "Too many purchases in progress.", { balanceCents: 500 }), "tooManyLive", /too many purchases/i],
+    ];
+    for (const [refusal, kind, message] of cases) {
+      const { h, deps, posts } = await named([refusal, ok]);
+      const result = await runGroup(deps, h.group, h.resolved);
+      expect(result).toMatchObject({ status: "failed", refusal: kind, failure: { kind: "refused", message: expect.stringMatching(message) } });
+      expect(posts()).toHaveLength(1);
+    }
+  });
+
+  it("hands the credit to the caller before anything is signed, and releases it when the caller couldn't keep it", async () => {
+    const seen: { id: string; posts: number }[] = [];
+    const kept = await named([ok]);
+    await runGroup({ ...kept.deps, onAuthorized: ({ id }) => void seen.push({ id, posts: kept.h.relay.posts.length }) }, kept.h.group, kept.h.resolved);
+    expect(seen).toEqual([{ id: SALT, posts: 0 }]);
+    const unkept = await named([ok], { onAuthorized: () => false });
+    const result = await runGroup(unkept.deps, unkept.h.group, unkept.h.resolved);
+    expect(result).toMatchObject({ status: "failed", released: [SALT] });
+    expect(unkept.h.relay.posts).toHaveLength(0);
+    expect(unkept.h.shop.log.find((r) => r.name === "cancelCreditAuthorizations")?.body).toEqual({ salts: [SALT] });
+  });
+
+  it("takes an abort, or an answer that isn't the node's, as no answer: the same request goes again", async () => {
+    for (const first of [aborted, answer(409, "<html>conflict</html>"), answer(400, { error: "no envelope" })]) {
+      const { h, deps, posts } = await named([first, ok]);
+      const result = await runGroup(deps, h.group, h.resolved);
+      expect(result).toMatchObject({ status: "confirmed" });
+      expect(posts()).toHaveLength(2);
+    }
+    const twice = await named([aborted, aborted]);
+    expect(await runGroup(twice.deps, twice.h.group, twice.h.resolved)).toEqual({ status: "authUnknown", operationId: OP });
+    expect(twice.h.relay.posts).toHaveLength(0);
+  });
+
+  it("reads a credit that isn't as the node issues it as no answer, never handing it to the caller", async () => {
+    const issued = batchAuthorization([{ usdPriceCents: 100 }]);
+    for (const bad of [{ ...issued, credit: { ...issued.credit, expiresAt: null } }, { ...issued, credit: { ...issued.credit, expiresAt: "1900000000" } }, { ...issued, credit: { ...issued.credit, id: "0x1234" } }]) {
+      const seen: string[] = [];
+      const { h, deps, posts } = await named([() => bad, () => bad], { onAuthorized: ({ id }) => void seen.push(id) });
+      expect(await runGroup(deps, h.group, h.resolved)).toEqual({ status: "authUnknown", operationId: OP });
+      expect(posts()).toHaveLength(2);
+      expect(seen).toEqual([]);
+    }
+  });
+
+  it("bounds each post through its answer: two stalls end authUnknown, and a late first answer is never used", async () => {
+    const never = () => new Promise<never>(() => {});
+    const stalled = await named([never, never], { authorizeTimeoutMs: 5 });
+    expect(await runGroup(stalled.deps, stalled.h.group, stalled.h.resolved)).toEqual({ status: "authUnknown", operationId: OP });
+    expect(stalled.posts()).toHaveLength(2);
+    expect(stalled.h.relay.posts).toHaveLength(0);
+    const slow = (r: { body: unknown }) => new Promise((resolve) => setTimeout(() => resolve(ok(r)), 30));
+    const late = await named([slow, ok], { authorizeTimeoutMs: 5 });
+    expect(await runGroup(late.deps, late.h.group, late.h.resolved)).toMatchObject({ status: "confirmed" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(late.h.relay.posts).toHaveLength(1);
+  });
+
+  it("takes a checkpoint that throws as one that didn't keep it, at that very step", async () => {
+    const retry = await named([lost, ok], {
+      onAuthorizeDispatch: ({ attempt }) => {
+        if (attempt === 2) throw new Error("storage gone");
+      },
+    });
+    expect(await runGroup(retry.deps, retry.h.group, retry.h.resolved)).toEqual({ status: "authUnknown", operationId: OP });
+    expect(retry.posts()).toHaveLength(1);
+    const issued = await named([ok], {
+      onAuthorized: () => {
+        throw new Error("storage gone");
+      },
+    });
+    expect(await runGroup(issued.deps, issued.h.group, issued.h.resolved)).toMatchObject({ status: "failed", released: [SALT] });
+    expect(issued.h.relay.posts).toHaveLength(0);
+  });
+
+  it("runs no group of a batch or a resume under a named authorization, dispatching nothing", async () => {
+    const { h, deps, dispatched, posts } = await named([lost, lost, ok]);
+    const results = await runGroups(deps, [h.group, h.group], h.resolved);
+    expect(Object.values(results)).toEqual([{ status: "skipped", reason: NAMED_ONE_AT_A_TIME }]);
+    const resumed = await resumeCheckout(deps, h.store.getSnapshot().checkout!, [h.group], h.resolved);
+    expect(Object.values(resumed)).toEqual([{ status: "skipped", reason: NAMED_ONE_AT_A_TIME }]);
+    expect(dispatched).toEqual([]);
+    expect(posts()).toHaveLength(0);
+    expect(h.relay.posts).toHaveLength(0);
+  });
+
+  it("starts nothing for an empty or malformed id, or a dispatch hook without an id, rather than run unnamed", async () => {
+    for (const extra of [{ operationId: "" }, { operationId: "not-a-uuid" }, { operationId: undefined }] as Partial<CheckoutDeps>[]) {
+      const { h, deps, posts } = await named([ok], { onAuthorizeDispatch: () => false, ...extra });
+      const result = await runGroup(deps, h.group, h.resolved);
+      expect(result).toMatchObject({ status: "failed", failure: { kind: "refused" } });
+      expect(posts()).toHaveLength(0);
+      expect(h.relay.posts).toHaveLength(0);
+    }
+  });
+
+  it("never sends an attempt given up while it was being signed, even once the signature comes, the confirmation ended or not", async () => {
+    for (const revoke of [true, false]) {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const review = reviewAttempt();
+      const { h, deps, posts } = await named([ok], { authorizeTimeoutMs: 5, onAuthorizeDispatch: ({ attempt }) => attempt === 1 });
+      const signer = { address: BOOK.buyer, sign: async () => (await gate, { "x-identity-auth-chain-0": "fake" }) };
+      const client = createShopClient({ base: "https://node.test", mode: "canonical", transport: h.shop.transport, signer });
+      const result = await runGroup({ ...deps, ctx: { ...deps.ctx, client, review } }, h.group, h.resolved);
+      expect(result).toEqual({ status: "authUnknown", operationId: OP });
+      if (revoke) review.revoke();
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(posts()).toHaveLength(0);
+      expect(h.relay.posts).toHaveLength(0);
+    }
+  });
+
+  it("takes a remote 401 or a 408 as no answer, whatever they say, and the client's own missing sign-in as nothing sent", async () => {
+    for (const first of [answer(401, { error: "signInRequired" }), refusedBy(408, "Request Timeout")]) {
+      const { h, deps, posts } = await named([first, ok]);
+      expect(await runGroup(deps, h.group, h.resolved)).toMatchObject({ status: "confirmed" });
+      expect(posts()).toHaveLength(2);
+    }
+    const { h, deps, posts } = await named([ok]);
+    const unsigned = createShopClient({ base: "https://node.test", mode: "canonical", transport: h.shop.transport, signer: null });
+    const result = await runGroup({ ...deps, ctx: { ...deps.ctx, client: unsigned } }, h.group, h.resolved);
+    expect(result).toMatchObject({ status: "failed" });
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("stops on a first signing failure as nothing sent, and keeps a retry's signing failure unknown", async () => {
+    const expired = () => {
+      throw new Error("The sign-in has expired. Sign in again to continue.");
+    };
+    const first = await named([ok]);
+    let signs = 0;
+    const failing = createShopClient({
+      base: "https://node.test",
+      mode: "canonical",
+      transport: first.h.shop.transport,
+      signer: { address: BOOK.buyer, sign: async () => (signs++, expired()) },
+    });
+    const stopped = await runGroup({ ...first.deps, ctx: { ...first.deps.ctx, client: failing } }, first.h.group, first.h.resolved);
+    expect(stopped).toMatchObject({ status: "failed" });
+    expect(signs).toBe(1);
+    expect(first.posts()).toHaveLength(0);
+    // The first post went and its answer was lost; signing the retry fails: the first may still have reserved.
+    const retry = await named([lost, ok]);
+    let calls = 0;
+    const second = createShopClient({
+      base: "https://node.test",
+      mode: "canonical",
+      transport: retry.h.shop.transport,
+      signer: { address: BOOK.buyer, sign: async () => (++calls === 2 ? expired() : { "x-identity-auth-chain-0": "fake" }) },
+    });
+    const unknown = await runGroup({ ...retry.deps, ctx: { ...retry.deps.ctx, client: second } }, retry.h.group, retry.h.resolved);
+    expect(unknown).toEqual({ status: "authUnknown", operationId: OP });
+    expect(retry.posts()).toHaveLength(1);
+  });
+
+  it("without an operationId, an unanswered post fails as it always did, posted once and never retried", async () => {
+    const h = await harness({ handlers: { authorizeCreditBatch: answer(503, { error: "unavailable" }) } });
+    const result = await runGroup(h.deps, h.group, h.resolved);
+    expect(result).toMatchObject({ status: "failed" });
+    expect(h.shop.log.filter((r) => r.name === "authorizeCreditBatch")).toHaveLength(1);
+    expect(h.shop.log.find((r) => r.name === "authorizeCreditBatch")!.body).not.toHaveProperty("operationId");
+  });
+});
 
 describe("a checkout's groups, while one of them is in flight", () => {
   it("holds the next group while the first is handed off but not mined: no second credit, no second signature", async () => {

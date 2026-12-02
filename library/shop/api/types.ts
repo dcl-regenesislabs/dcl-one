@@ -29,7 +29,15 @@ export type CreditAuthorization = {
   oracleRate: string;
 };
 
-export type CreditBatchRequest = { items: CreditLineRequest[]; source?: "website" | "client" };
+/**
+ * One credit for a settlement group. `operationId` (a UUID the caller keeps before posting) names the purchase: the node
+ * then keys the authorization by the signer and that id, so the same request posted again replays the same credit, and the
+ * same id with other lines is refused (`operation_reused`). Absent, the node keys it by the signed request as before.
+ */
+export type CreditBatchRequest = { items: CreditLineRequest[]; source?: "website" | "client"; operationId?: string };
+
+/** One line's credit (the line itself is the body), and the purchase it names, as on a batch (`CreditBatchRequest`). */
+export type CreditAuthorizeRequest = CreditLineRequest & { operationId?: string };
 
 export type CreditBatchLine = {
   usdCents: number;

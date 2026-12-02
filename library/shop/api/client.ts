@@ -33,7 +33,25 @@ export type RequestInput = {
   signal?: AbortSignal;
   metadata?: Record<string, unknown>;
   headers?: Record<string, string>;
+  /**
+   * Run once the request is signed, right before it is handed to the transport: a throw stops it there, and nothing is sent.
+   * For a caller whose request may have stopped being wanted while it was signed.
+   */
+  beforeSend?: () => void;
 };
+
+/** Errors raised before anything was handed to the transport: this client's own, or its signer's (raisedBeforeTransport). */
+const local = new WeakSet<object>();
+function raisedLocally<E>(e: E): E | Error {
+  const error = e != null && typeof e === "object" ? e : new Error(String(e));
+  local.add(error);
+  return error;
+}
+
+/** Whether `e` is an error this client raised itself before anything was handed to the transport: nothing was sent. */
+export function raisedBeforeTransport(e: unknown): boolean {
+  return e != null && typeof e === "object" && local.has(e);
+}
 
 export type ShopApiOptions = {
   /** Where the API is, as the host resolved it; one trailing slash is dropped. */
@@ -91,12 +109,8 @@ export function createShopApi(opts: ShopApiOptions): ShopApi {
     path(endpoint, params) {
       if (mode === "legacy") {
         if (!endpoint.legacy) {
-          throw new ShopApiError(
-            `${endpoint.method} ${SHOP_API_PREFIX}${endpoint.path} has no local legacy alias`,
-            0,
-            endpoint.path,
-            null,
-            "noLegacyAlias",
+          throw raisedLocally(
+            new ShopApiError(`${endpoint.method} ${SHOP_API_PREFIX}${endpoint.path} has no local legacy alias`, 0, endpoint.path, null, "noLegacyAlias"),
           );
         }
         return fill(endpoint.legacy, params);
@@ -111,12 +125,23 @@ export function createShopApi(opts: ShopApiOptions): ShopApi {
       const headers: Record<string, string> = { accept: "application/json", ...(input.headers ?? {}) };
       const hasBody = input.body !== undefined && input.body !== null;
       if (hasBody) headers["content-type"] = "application/json";
-      const signer = endpoint.auth === "public" ? null : await resolveSigner();
+      let signer: Awaited<ReturnType<typeof resolveSigner>> = null;
+      try {
+        signer = endpoint.auth === "public" ? null : await resolveSigner();
+      } catch (e) {
+        throw raisedLocally(e);
+      }
       if (endpoint.auth === "signed" && !signer) {
-        throw new ShopApiError("Sign in to continue.", 401, url, null, "signInRequired");
+        throw raisedLocally(new ShopApiError("Sign in to continue.", 401, url, null, "signInRequired"));
       }
       const signPath = new URL(url, "http://shop.invalid").pathname;
-      if (signer) Object.assign(headers, await signer.sign(endpoint.method, signPath, input.metadata ?? {}));
+      try {
+        if (signer) Object.assign(headers, await signer.sign(endpoint.method, signPath, input.metadata ?? {}));
+        // The caller's last word, signed and not yet sent: a throw keeps it from going.
+        input.beforeSend?.();
+      } catch (e) {
+        throw raisedLocally(e);
+      }
       const req: TransportRequest = {
         url,
         method: endpoint.method,
@@ -158,6 +183,17 @@ export function creditsDisabled(e: unknown): boolean {
   return isShopApiError(e) && e.status === 404 && e.code === "USD credits are not enabled";
 }
 
+/** The node refused a credit because a line's quote changed since it was read (409 "Price changed", naming the lines). */
+export function creditPriceChanged(e: unknown): boolean {
+  return isShopApiError(e) && e.status === 409 && Array.isArray((e.body as { lines?: unknown } | null)?.lines);
+}
+
+/** The node refused a credit because its `operationId` was already authorized for other lines (409 `operation_reused`). */
+export function creditOperationReused(e: unknown): boolean {
+  return isShopApiError(e) && e.status === 409 && (e.body as { code?: unknown } | null)?.code === "operation_reused";
+}
+
+/** The node refused a credit because the buyer has too many purchases in progress: a 409 that is neither of the above. */
 export function tooManyLiveCredits(e: unknown): boolean {
-  return isShopApiError(e) && e.status === 409;
+  return isShopApiError(e) && e.status === 409 && !creditPriceChanged(e) && !creditOperationReused(e);
 }

@@ -4,8 +4,9 @@
 //!
 //! - [`DeriveScope::All`] (`PLACES_DERIVE_FROM_CONTENT` without
 //!   `PLACES_MIRROR_UPSTREAM`, the old production mode): every active scene
-//!   becomes a place row, `raw.source = "content"`, keyed by the UUIDv5 of
-//!   its base parcel so a scene keeps one id across redeployments.
+//!   becomes a place row, `raw.source = "content"`. A place takes its id
+//!   from the deployment that creates it and keeps it while each
+//!   redeployment is the same place ([`assign_ids`]).
 //! - [`DeriveScope::Local`] (every other node): only the scenes this node
 //!   accepted itself (`content.local_entities`, not tombstoned), so a local
 //!   deploy appears among the places whether or not the upstream catalogue
@@ -37,7 +38,7 @@
 //! notices in the transaction that writes them
 //! ([`super::ingestion_notices`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -98,6 +99,13 @@ fn scene_json(metadata: &Value) -> &Value {
     metadata.get("v").unwrap_or(metadata)
 }
 
+/// A scene's base parcel: the one it declares, else its first pointer. `None`
+/// for metadata that is not a scene.
+fn scene_base(metadata: &Value, pointers: &[String]) -> Option<String> {
+    let scene = scene_json(metadata).get("scene")?;
+    non_empty(scene.get("base").and_then(Value::as_str)).or_else(|| pointers.first().cloned())
+}
+
 fn non_empty(s: Option<&str>) -> Option<String> {
     s.map(str::trim)
         .filter(|s| !s.is_empty())
@@ -145,8 +153,7 @@ pub fn derive(
 ) -> Option<DerivedPlace> {
     let m = scene_json(metadata);
     let scene = m.get("scene")?;
-    let base = non_empty(scene.get("base").and_then(Value::as_str))
-        .or_else(|| pointers.first().cloned())?;
+    let base = scene_base(metadata, pointers)?;
     let display = m.get("display");
     let title = non_empty(display.and_then(|d| d.get("title")).and_then(Value::as_str));
     let description = non_empty(
@@ -178,6 +185,7 @@ pub fn derive(
     let creator_address = non_empty(Some(deployer_address)).map(|s| s.to_lowercase());
     let owner = creator_address.clone();
     let categories = creator_categories(&tags);
+    // A placeholder: the pass gives the row its place id (`assign_ids`).
     let id = super::parcel_place_id(&base);
     let at = deployed_at.map(|d| DateTime::<Utc>::from_naive_utc_and_offset(d, Utc));
     let mut raw = json!({
@@ -703,6 +711,164 @@ fn apply_scene_file(place: &mut DerivedPlace, scene: &Value, metadata: &Value) {
     );
 }
 
+/// The longest chain of replaced scenes a pass follows back for one place.
+/// A chain this long is cut at its last element, which then seeds the id.
+const MAX_LINEAGE: usize = 64;
+
+/// The content-derived rows already bound to these entities (`raw.entity_id`).
+const ROWS_BY_ENTITY: &str = "SELECT raw->>'entity_id', id FROM explore.place \
+     WHERE raw->>'source' = 'content' AND raw->>'entity_id' = ANY($1)";
+
+/// The content-derived rows written before a row named its entity, which were
+/// keyed by their base parcel: `$1` the parcel ids to look for.
+const ROWS_WITHOUT_ENTITY: &str = "SELECT id FROM explore.place \
+     WHERE id = ANY($1) AND raw->>'source' = 'content' AND NOT raw ? 'entity_id'";
+
+/// The scenes each of these deployments replaced: content records the
+/// replacing deployment on every scene it overwrote.
+const REPLACED_SCENES: &str = "SELECT d.deleter_deployment AS successor, d.id, d.entity_id, \
+            d.entity_pointers, (d.entity_metadata::jsonb) AS meta \
+     FROM content.deployments d \
+     WHERE d.entity_type = 'scene' AND d.deleter_deployment = ANY($1) \
+     ORDER BY d.entity_timestamp DESC, d.id DESC";
+
+/// A scene deployment as the identity rule sees it.
+#[derive(Clone)]
+struct Scene {
+    deployment: i32,
+    entity: String,
+    base: String,
+    pointers: Vec<String>,
+}
+
+fn same_footprint(a: &[String], b: &[String]) -> bool {
+    let (a, b): (HashSet<&str>, HashSet<&str>) = (
+        a.iter().map(String::as_str).collect(),
+        b.iter().map(String::as_str).collect(),
+    );
+    a == b
+}
+
+/// Places' rule for "the same place" (`decentraland/places`,
+/// `CheckScenes/utils.ts` `findSamePlace`): of the scenes a deployment
+/// replaced, the one on its base parcel, else the one with its exact footprint.
+fn same_place<'a>(scene: &Scene, replaced: &'a [Scene]) -> Option<&'a Scene> {
+    replaced
+        .iter()
+        .find(|old| old.base == scene.base)
+        .or_else(|| {
+            replaced
+                .iter()
+                .find(|old| same_footprint(&old.pointers, &scene.pointers))
+        })
+}
+
+/// The place id of each scene of a page, in order.
+///
+/// A scene keeps the id of the row already bound to its entity. A scene new to
+/// the catalogue takes the id of the place it continues: it is followed back
+/// through the scenes it replaced while each step is the same place
+/// ([`same_place`]), and inherits the first row found on the way. A chain that
+/// ends with no row is a new place, whose id is derived from the deployment
+/// that started it ([`super::deployment_place_id`]), as Places derives it.
+/// `claimed` holds the ids this pass has given out: a second claimant of one
+/// gets the id of its own deployment instead of taking over the row.
+async fn assign_ids(
+    pool: &PgPool,
+    scenes: &[Scene],
+    claimed: &mut HashSet<String>,
+) -> Result<Vec<String>> {
+    let mut ids: Vec<Option<String>> = vec![None; scenes.len()];
+    let mut at: Vec<Scene> = scenes.to_vec();
+    for depth in 0..=MAX_LINEAGE {
+        let open: Vec<usize> = (0..scenes.len()).filter(|&i| ids[i].is_none()).collect();
+        if open.is_empty() {
+            break;
+        }
+        let bound: HashMap<String, String> = sqlx::query_as::<_, (String, String)>(ROWS_BY_ENTITY)
+            .bind(
+                open.iter()
+                    .map(|&i| at[i].entity.clone())
+                    .collect::<Vec<_>>(),
+            )
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .collect();
+        let by_parcel: HashSet<String> = sqlx::query_scalar::<_, String>(ROWS_WITHOUT_ENTITY)
+            .bind(
+                open.iter()
+                    .map(|&i| super::parcel_place_id(&at[i].base))
+                    .collect::<Vec<_>>(),
+            )
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .collect();
+        for &i in &open {
+            let parcel_id = super::parcel_place_id(&at[i].base);
+            if let Some(id) = bound.get(&at[i].entity) {
+                ids[i] = Some(id.clone());
+            } else if by_parcel.contains(&parcel_id) {
+                ids[i] = Some(parcel_id);
+            }
+        }
+        let open: Vec<usize> = open.into_iter().filter(|&i| ids[i].is_none()).collect();
+        if open.is_empty() {
+            break;
+        }
+        let mut replaced: HashMap<i32, Vec<Scene>> = HashMap::new();
+        for row in sqlx::query(REPLACED_SCENES)
+            .bind(open.iter().map(|&i| at[i].deployment).collect::<Vec<_>>())
+            .fetch_all(pool)
+            .await?
+        {
+            let pointers: Vec<String> = row.try_get("entity_pointers").unwrap_or_default();
+            let meta: Value = row.try_get("meta").unwrap_or(Value::Null);
+            let Some(base) = scene_base(&meta, &pointers) else {
+                continue;
+            };
+            replaced
+                .entry(row.try_get("successor")?)
+                .or_default()
+                .push(Scene {
+                    deployment: row.try_get("id")?,
+                    entity: row.try_get("entity_id")?,
+                    base,
+                    pointers,
+                });
+        }
+        for i in open {
+            let earlier = replaced
+                .get(&at[i].deployment)
+                .and_then(|olds| same_place(&at[i], olds));
+            match earlier {
+                Some(old) if depth < MAX_LINEAGE => at[i] = old.clone(),
+                Some(_) => {
+                    tracing::warn!(entity = %scenes[i].entity, "place lineage cut at its length bound");
+                    ids[i] = Some(super::deployment_place_id(&at[i].entity).to_string());
+                }
+                None => ids[i] = Some(super::deployment_place_id(&at[i].entity).to_string()),
+            }
+        }
+    }
+    Ok(ids
+        .into_iter()
+        .zip(scenes)
+        .map(|(id, scene)| {
+            let own = || super::deployment_place_id(&scene.entity).to_string();
+            let id = id.unwrap_or_else(own);
+            if claimed.insert(id.clone()) {
+                id
+            } else {
+                let id = own();
+                claimed.insert(id.clone());
+                id
+            }
+        })
+        .collect())
+}
+
 async fn run_once_with_storage(
     pool: &PgPool,
     scope: DeriveScope,
@@ -716,6 +882,7 @@ async fn run_once_with_storage(
     let mut pass = notices.map(|cfg| PassNotices::new(cfg, started));
     let mut last_id = BEFORE_FIRST_SCENE;
     let mut derived = 0usize;
+    let mut claimed: HashSet<String> = HashSet::new();
     loop {
         let rows = sqlx::query(SELECT_SCENES)
             .bind(PAGE)
@@ -725,6 +892,7 @@ async fn run_once_with_storage(
             .await?;
         let fetched = crate::casts::len_i64(rows.len());
         let mut candidates = Vec::with_capacity(rows.len());
+        let mut scenes = Vec::with_capacity(rows.len());
         for row in &rows {
             last_id = row.try_get("id")?;
             let deployer: String = row.try_get("deployer_address").unwrap_or_default();
@@ -742,6 +910,12 @@ async fn run_once_with_storage(
                 content_public_url,
                 local,
             ) {
+                scenes.push(Scene {
+                    deployment: last_id,
+                    entity: row.try_get("entity_id")?,
+                    base: place.base_position.clone(),
+                    pointers: pointers.clone(),
+                });
                 candidates.push((
                     place,
                     row.try_get::<String, _>("entity_id")?,
@@ -759,6 +933,13 @@ async fn run_once_with_storage(
                     deployed_at,
                 });
             }
+        }
+        for ((place, ..), id) in candidates
+            .iter_mut()
+            .zip(assign_ids(pool, &scenes, &mut claimed).await?)
+        {
+            place.raw["id"] = json!(id);
+            place.id = id;
         }
         // One primary-key lookup per bounded page. Immutable scene blobs are re-read only
         // when their deployment or hash changes; a failed read is retried next pass.
@@ -1424,6 +1605,11 @@ mod tests {
         );
     }
 
+    /// The id of the place deployment `entity` created.
+    fn born(entity: &str) -> String {
+        super::super::deployment_place_id(entity).to_string()
+    }
+
     async fn scene(
         pool: &PgPool,
         entity_id: &str,
@@ -1489,8 +1675,16 @@ mod tests {
                 .derived,
             2
         );
-        sqlx::query("UPDATE content.deployments SET entity_id = 'first-redeploy' WHERE id = $1")
+        let redeployed = scene(&pool, "first-redeploy", "1,1", &["1,1"], None).await;
+        sqlx::query("UPDATE content.deployments SET deleter_deployment = $2 WHERE id = $1")
             .bind(first)
+            .bind(redeployed)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE content.content_files SET deployment = $2 WHERE deployment = $1")
+            .bind(first)
+            .bind(redeployed)
             .execute(&pool)
             .await
             .unwrap();
@@ -1582,7 +1776,6 @@ mod tests {
             .await
             .unwrap();
         }
-        let place = |base: &str| super::super::parcel_place_id(base);
         let row = |id: String| {
             let pool = pool.clone();
             async move {
@@ -1607,15 +1800,15 @@ mod tests {
             }
         );
         assert_eq!(
-            row(place(&local_base)).await,
+            row(born(&local_id)).await,
             Some(("content".into(), "local".into()))
         );
         assert_eq!(
-            row(place(&gone_base)).await,
+            row(born(&gone_id)).await,
             Some(("content".into(), "local".into()))
         );
         assert_eq!(
-            row(place(&synced_base)).await,
+            row(born(&synced_id)).await,
             None,
             "a synced scene is the mirror's or nobody's in the local scope"
         );
@@ -1640,7 +1833,7 @@ mod tests {
         // the places mirror's retire keeps the local rows, and so does its
         // sweep however stale the row is (a stalled derive job)
         super::super::mirror::retire_derived(&pool).await.unwrap();
-        assert!(row(place(&local_base)).await.is_some());
+        assert!(row(born(&local_id)).await.is_some());
         assert_eq!(
             row(legacy.clone()).await,
             Some(("content".into(), "local".into())),
@@ -1649,7 +1842,7 @@ mod tests {
         sqlx::query(
             "UPDATE explore.place SET fetched_at = fetched_at - interval '1 day' WHERE id = $1",
         )
-        .bind(place(&local_base))
+        .bind(born(&local_id))
         .execute(&pool)
         .await
         .unwrap();
@@ -1668,7 +1861,7 @@ mod tests {
             .unwrap(),
             super::super::mirror::SweepOutcome::Swept(0)
         );
-        assert!(row(place(&local_base)).await.is_some());
+        assert!(row(born(&local_id)).await.is_some());
         assert_eq!(
             row(legacy.clone()).await,
             Some(("content".into(), "local".into())),
@@ -1680,25 +1873,25 @@ mod tests {
         run_once(&pool, DeriveScope::Local, "https://node.example/content")
             .await
             .unwrap();
-        assert_eq!(row(place(&gone_base)).await, None);
-        assert!(row(place(&local_base)).await.is_some());
+        assert_eq!(row(born(&gone_id)).await, None);
+        assert!(row(born(&local_id)).await.is_some());
 
         // the whole-catalogue scope derives the synced scene too
         run_once(&pool, DeriveScope::All, "https://node.example/content")
             .await
             .unwrap();
         assert_eq!(
-            row(place(&synced_base)).await,
+            row(born(&synced_id)).await,
             Some(("content".into(), "upstream".into()))
         );
 
         // a mirrored row at a derived id is the mirror's
-        sqlx::query("UPDATE explore.place SET raw = raw || '{\"source\": \"mirror\"}'::jsonb, title = 'upstream', origin = 'upstream' WHERE id = $1").bind(place(&local_base)).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE explore.place SET raw = raw || '{\"source\": \"mirror\"}'::jsonb, title = 'upstream', origin = 'upstream' WHERE id = $1").bind(born(&local_id)).execute(&pool).await.unwrap();
         run_once(&pool, DeriveScope::Local, "https://node.example/content")
             .await
             .unwrap();
         let title: String = sqlx::query_scalar("SELECT title FROM explore.place WHERE id = $1")
-            .bind(place(&local_base))
+            .bind(born(&local_id))
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -2008,6 +2201,107 @@ mod tests {
             .unwrap();
     }
 
+    /// The Genesis rows, as (id, base parcel, entity), by base parcel.
+    async fn places(pool: &PgPool) -> Vec<(String, String, String)> {
+        sqlx::query_as(
+            "SELECT id, base_position, raw->>'entity_id' FROM explore.place \
+             WHERE raw->>'source' = 'content' ORDER BY base_position",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// A place takes its id from the deployment that creates it and keeps it
+    /// while each redeployment is the same place: the same base parcel, or the
+    /// same footprint under a moved base. Anything else is a new place.
+    #[tokio::test]
+    async fn a_place_keeps_its_id_while_redeployments_are_the_same_place() {
+        let Some(db) =
+            crate::db::scratch::OwnedDatabase::new("lineage", crate::db::scratch::Schema::Full, 2)
+                .await
+        else {
+            return;
+        };
+        let pool = db.pool.clone();
+        let row = |id: &str, base: &str, entity: &str| (id.to_string(), base.into(), entity.into());
+
+        let first = scene(&pool, "bafyone", "1,1", &["1,1", "1,2"], None).await;
+        pass(&pool, None).await;
+        assert_eq!(
+            places(&pool).await,
+            [row(&born("bafyone"), "1,1", "bafyone")]
+        );
+
+        // The same base under another footprint.
+        let second = scene(&pool, "bafytwo", "1,1", &["1,1"], None).await;
+        supersede(&pool, first, Some(second)).await;
+        pass(&pool, None).await;
+        assert_eq!(
+            places(&pool).await,
+            [row(&born("bafyone"), "1,1", "bafytwo")]
+        );
+
+        // A moved base over the same footprint, twice between two passes: the
+        // pass follows both replacements back to the row.
+        let third = scene(&pool, "bafythree", "1,1", &["1,1", "1,2"], None).await;
+        supersede(&pool, second, Some(third)).await;
+        let fourth = scene(&pool, "bafyfour", "1,2", &["1,1", "1,2"], None).await;
+        supersede(&pool, third, Some(fourth)).await;
+        pass(&pool, None).await;
+        assert_eq!(
+            places(&pool).await,
+            [row(&born("bafyone"), "1,2", "bafyfour")]
+        );
+
+        // Another base and another footprint: a new place, and the old row goes.
+        let fifth = scene(&pool, "bafyfive", "1,1", &["1,1", "1,2", "1,3"], None).await;
+        supersede(&pool, fourth, Some(fifth)).await;
+        pass(&pool, None).await;
+        assert_eq!(
+            places(&pool).await,
+            [row(&born("bafyfive"), "1,1", "bafyfive")]
+        );
+        db.drop().await;
+    }
+
+    /// A row keyed by its base parcel, written before rows named their entity,
+    /// keeps that id, and so does the place through its next redeployment.
+    #[tokio::test]
+    async fn a_row_keyed_by_its_base_parcel_keeps_that_id() {
+        let Some(db) =
+            crate::db::scratch::OwnedDatabase::new("parcelid", crate::db::scratch::Schema::Full, 2)
+                .await
+        else {
+            return;
+        };
+        let pool = db.pool.clone();
+        let parcel_id = super::super::parcel_place_id("2,2");
+        let first = scene(&pool, "bafyearly", "2,2", &["2,2"], None).await;
+        pass(&pool, None).await;
+        sqlx::query("UPDATE explore.place SET id = $1, raw = raw - 'entity_id' || jsonb_build_object('id', $1) WHERE id = $2")
+            .bind(&parcel_id)
+            .bind(born("bafyearly"))
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        pass(&pool, None).await;
+        assert_eq!(
+            places(&pool).await,
+            [(parcel_id.clone(), "2,2".into(), "bafyearly".into())]
+        );
+
+        let second = scene(&pool, "bafylater", "2,2", &["2,2", "2,3"], None).await;
+        supersede(&pool, first, Some(second)).await;
+        pass(&pool, None).await;
+        assert_eq!(
+            places(&pool).await,
+            [(parcel_id, "2,2".into(), "bafylater".into())]
+        );
+        db.drop().await;
+    }
+
     #[tokio::test]
     async fn without_the_webhook_a_pass_queues_nothing_and_still_stamps_the_entity() {
         let Some(db) = crate::db::scratch::OwnedDatabase::new(
@@ -2028,7 +2322,7 @@ mod tests {
         assert!(queued(&pool).await.is_empty());
         let entity: String =
             sqlx::query_scalar("SELECT raw->>'entity_id' FROM explore.place WHERE id = $1")
-                .bind(super::super::parcel_place_id("1,1"))
+                .bind(born("bafyfirst"))
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -2052,8 +2346,9 @@ mod tests {
         // A row an older binary derived (no `entity_id`) and a mirrored row.
         let old = scene(&pool, "bafyold", "5,5", &["5,5"], None).await;
         pass(&pool, None).await;
-        sqlx::query("UPDATE explore.place SET raw = raw - 'entity_id' WHERE id = $1")
+        sqlx::query("UPDATE explore.place SET id = $1, raw = raw - 'entity_id' || jsonb_build_object('id', $1) WHERE id = $2")
             .bind(place("5,5"))
+            .bind(born("bafyold"))
             .execute(&pool)
             .await
             .unwrap();
@@ -2066,7 +2361,7 @@ mod tests {
         pass(&pool, Some(&cfg)).await;
         assert_eq!(
             queued(&pool).await,
-            vec![("new".into(), place("1,1"))],
+            vec![("new".into(), born("bafya"))],
             "the new scene notifies; the pre-upgrade row takes its entity silently"
         );
         pass(&pool, Some(&cfg)).await;
@@ -2082,7 +2377,7 @@ mod tests {
         pass(&pool, Some(&cfg)).await;
         assert_eq!(
             queued(&pool).await[1..],
-            [("updated".to_string(), place("1,1"))],
+            [("updated".to_string(), born("bafya"))],
             "a redeployment notifies once"
         );
 
@@ -2093,7 +2388,7 @@ mod tests {
         assert_eq!(
             queued(&pool).await[2..],
             [
-                ("new".to_string(), place("6,6")),
+                ("new".to_string(), born("bafyb")),
                 ("overwritten".to_string(), place("5,5")),
             ]
         );
@@ -2260,10 +2555,7 @@ mod tests {
         assert_eq!(
             errors,
             vec![
-                (
-                    super::super::parcel_place_id("7,7"),
-                    "invalid:bafyinvalid".to_string()
-                ),
+                (born("bafyinvalid"), "invalid:bafyinvalid".to_string()),
                 (
                     "bafyrejected".to_string(),
                     "rejected:bafyrejected".to_string()
@@ -2312,10 +2604,12 @@ mod tests {
             .await
             .unwrap();
         }
-        let place = super::super::parcel_place_id;
         assert_eq!(
             queued(&pool).await,
-            vec![("new".into(), place("3,3")), ("error".into(), place("4,4"))]
+            vec![
+                ("new".into(), born("bafyfine")),
+                ("error".into(), born("bafybroken"))
+            ]
         );
         tokio::fs::remove_dir_all(root).await.unwrap();
         db.drop().await;

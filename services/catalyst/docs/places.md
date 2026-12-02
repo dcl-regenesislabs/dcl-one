@@ -1,4 +1,4 @@
-# Places and worlds: like rates, moderation and ingestion notices, browser origins
+# Places and worlds: like rates, moderation and ingestion notices, place ids, browser origins
 
 The places routes answer the old places service (`decentraland/places@e660fbc2`) for the Explorer and its website; `tests/fixtures/explore_parity/README.md` describes the fixtures that pin them. This page covers what a node operator configures or runs for them.
 
@@ -18,6 +18,12 @@ Each row becomes a fact marked as imported in its `source` column, with its voti
 ## Moderation notices
 
 A disable or a rating upgrade posts a Slack-compatible notice to `PLACES_MODERATION_WEBHOOK`; the events notices post to `SLACK_WEBHOOK` ([events](events.md)). Both are captured in the writing transaction as rows of one outbox, `explore.moderation_hooks` (`channel` is `events`, `places` or `places_ingestion`), and posted by the `moderation-hook` job every minute: six attempts with exponential backoff, rows kept thirty days, nothing posted before the node's first capture. Both need `OPS_WRITES_ENABLED`. While the database has the table `explore.event_moderation_hooks`, every pass of the job first moves its pending rows into the outbox ([events](events.md)).
+
+## Place ids
+
+A place takes its id from the deployment that creates it and keeps it while each redeployment is the same place ([decision](../../../docs/adr/2026-12-02-place-ids-from-the-creating-deployment.md)). A Genesis redeployment is the same place when it replaces a scene on its base parcel, or one with its exact footprint under a moved base; a world scene when its footprint overlaps exactly one active scene of its world. A new Genesis place is the UUIDv5 (URL namespace) of its entity id, a new world scene place that of `<lowercase world name>:<entity id>`. The old places service derives the same ids, so the two agree on a place created after both run this rule.
+
+Ids that exist are kept: a mirrored or imported place keeps the id the old places service gave it, and a row this node keyed by its base parcel keeps that id until a different place replaces it. A link under a base-parcel id resolves to the place standing on that parcel. A node derives an id only for a place it sees created, so a place that exists in the old service keeps its id here only through the mirror or an import. A derived scene does not take over a mirrored or imported row: a node that derives beside the mirror still lists its own scenes next to the mirrored ones when their ids differ, and turning the mirror off needs that adoption step first.
 
 ## Ingestion notices
 

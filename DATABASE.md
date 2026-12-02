@@ -7378,6 +7378,40 @@ builds it from its own indexes.
   only) or a trades source never builds a grid, and its map routes answer
   the envelope.
 
+## Genesis place ids
+
+The `places-derive` job gives each derived Genesis row its id
+(`explore::places::derive::assign_ids`,
+[decision](docs/adr/2026-12-02-place-ids-from-the-creating-deployment.md)).
+Workload: one page of up to 1000 scenes per statement, every pass. In steady
+state every scene of a page is already bound to a row, so a page costs two
+reads of `explore.place`: the rows whose `raw.entity_id` is one of the page's
+entities, and the rows without that key under one of the page's base-parcel
+ids. Neither has an index: both are filters over the catalogue (tens of
+thousands of rows), once per page. Only a scene new to the catalogue goes
+further: one read of `content.deployments` per step for the scenes it replaced
+(`deleter_deployment = ANY(...)`, on `deployments_full_snapshots_ix`), then the
+two catalogue reads for those, at most 64 steps.
+
+Invariants:
+
+- A scene bound to a row (`raw.entity_id`) keeps that row's id.
+- A scene new to the catalogue is followed back through the scenes it
+  replaced while each step is the same place (the replaced scene on its base
+  parcel, else the one with its exact footprint). It takes the id of the first
+  row found on the way: a row bound to that scene, or a row without
+  `raw.entity_id` under the base-parcel id of that scene. Such a row was written
+  before rows named their entity and keeps its id.
+- A chain that ends with no row is a new place: UUIDv5 (URL namespace) of the
+  entity id of the deployment at the end of the chain.
+- A pass gives an id to one scene only; a second claimant gets the id of its
+  own deployment.
+- The row a place leaves behind (a scene replaced by a different place) is
+  removed by the pass's prune, as before. A mirrored row is never overwritten:
+  a derived scene whose id a mirrored row holds writes nothing.
+- The chain is read from `content.deployments`, so a node that does not hold a
+  place's replaced deployments derives the id of the oldest one it holds.
+
 ## Place ingestion notices
 
 The `places-derive` job (`explore::places::derive`) rewrites every derived

@@ -117,4 +117,14 @@ describe('performance issue report offer in the session', () => {
     act(() => h.driver.emit(issue))
     expect(report()).toBeNull()
   })
+
+  it('takes the offer down when the account signs out', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    render(<ToastHost />)
+    act(() => h.driver.emit(issue))
+    expect(report()).not.toBeNull()
+    act(() => h.session().logout())
+    expect(report()).toBeNull()
+  })
 })

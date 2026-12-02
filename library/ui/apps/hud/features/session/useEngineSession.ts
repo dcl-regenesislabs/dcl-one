@@ -26,7 +26,7 @@ import { provideHudLogin, provideHudLogout, type HudLoginReply, type HudLoginReq
 import { checkRealm, realmCheckMessage } from '@explorer-core/lib/realmCheck'
 import { entryRealm } from '@hud-host'
 import { color3ToHex, hexToColor3 } from '@explorer-core/lib/color'
-import { closeTopPopup, hasOpenPopup, showToast, subscribePopups, topPopupOrder } from '../../design'
+import { closeTopPopup, dismissToast, hasOpenPopup, showToast, subscribePopups, topPopupOrder } from '../../design'
 import { closeDebugPanel, isDebugPanelOpen, requestDebugPanel } from '../debug/useDebugPanel'
 import { emitFriendEvent } from '@explorer-core/features/friends/friendEvents'
 import { toastFriendOnline, toastFriendResult } from '../friends/friendToasts'
@@ -34,7 +34,7 @@ import { clearNotificationToasts, queueNotificationToasts } from '../notificatio
 import { clearRewardPopups, queueRewardPopups } from '../rewards/RewardPopup'
 import { portableKey, toastPortableChanges } from '../portables/portableToasts'
 import { showTextureOptimization } from '../preview/textureOptimizationToast'
-import { offerPerformanceIssueReport } from '../performance/performanceIssueToast'
+import { offerPerformanceIssueReport, PERFORMANCE_ISSUE_TOAST_KEY } from '../performance/performanceIssueToast'
 import { bootMode, IN_WORLD_SHOP, unattendedRun } from '@hud-host'
 import { openBugReport } from '../../lib/openBugReport'
 import { notificationTimeMs } from '@explorer-core/lib/notificationTime'
@@ -4783,6 +4783,8 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     setNotifications([])
     clearNotificationToasts()
     clearRewardPopups()
+    // the offer reports the session that is ending
+    dismissToast(PERFORMANCE_ISSUE_TOAST_KEY)
     // the engine sends its state again after an account change
     setVoiceChatState(null)
     // the live streams are per account (`isMember`)

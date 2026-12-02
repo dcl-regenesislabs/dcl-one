@@ -92,8 +92,8 @@ pub struct SessionSignals {
     pub realm_connected: bool,
     /// The primary user's `OutOfWorld`; `None` without a primary user.
     pub out_of_world: Option<bool>,
-    /// `ViewportInactive` while the web viewport is inactive, else `WindowUnfocused` while the
-    /// client window lacks focus; `None` otherwise.
+    /// `ViewportInactive` while the web viewport is inactive or went inactive since the last frame,
+    /// else `WindowUnfocused` while the client window lacks focus; `None` otherwise.
     pub focus_paused: Option<SamplingPausedReason>,
 }
 
@@ -117,8 +117,8 @@ pub(crate) fn collect_frame_inputs_system(
     scene_loop: Option<Res<SceneLoopTiming>>,
 ) {
     #[cfg(target_arch = "wasm32")]
-    let viewport_paused =
-        (!crate::web::viewport_active()).then_some(SamplingPausedReason::ViewportInactive);
+    let viewport_paused = (!crate::web::viewport_active_since_last_frame())
+        .then_some(SamplingPausedReason::ViewportInactive);
     #[cfg(not(target_arch = "wasm32"))]
     let viewport_paused = None;
     let focus_paused = viewport_paused.or_else(|| {

@@ -45,12 +45,17 @@ static CONSOLE_BRIDGE_SENDER: OnceCell<tokio::sync::mpsc::UnboundedSender<System
 /// (realm, position, …) swapped in.
 static LAUNCH_OPTIONS: OnceCell<EngineRunOptions> = OnceCell::new();
 static VIEWPORT_ACTIVE: AtomicBool = AtomicBool::new(true);
+/// Set whenever the viewport goes inactive; taken by [`viewport_active_since_last_frame`].
+static VIEWPORT_WENT_INACTIVE: AtomicBool = AtomicBool::new(false);
 /// The `perfStream` page param and whether `perfCsv` was set, before `engine_run`.
 static PERF_STREAM: OnceCell<(String, bool)> = OnceCell::new();
 
 #[wasm_bindgen]
 pub fn engine_set_viewport_active(active: bool) {
     VIEWPORT_ACTIVE.store(active, Ordering::Relaxed);
+    if !active {
+        VIEWPORT_WENT_INACTIVE.store(true, Ordering::Relaxed);
+    }
 }
 
 static PAGE_HAS_FOCUS: AtomicBool = AtomicBool::new(true);
@@ -835,9 +840,12 @@ pub(crate) fn page_has_focus() -> bool {
     PAGE_HAS_FOCUS.load(Ordering::Relaxed)
 }
 
-/// The value `engine_set_viewport_active` last stored.
-pub(crate) fn viewport_active() -> bool {
-    VIEWPORT_ACTIVE.load(Ordering::Relaxed)
+/// Whether the viewport is active and stayed active since the last call. A hidden tab stops the
+/// animation frames that release the next frame, so the tab can be shown again before any frame
+/// sees it inactive: that frame's delta spans the hidden time and must not be sampled.
+pub(crate) fn viewport_active_since_last_frame() -> bool {
+    let went_inactive = VIEWPORT_WENT_INACTIVE.swap(false, Ordering::Relaxed);
+    VIEWPORT_ACTIVE.load(Ordering::Relaxed) && !went_inactive
 }
 
 /// Takes the HUD cost windows the page stored since the last take, summed; `None` when none

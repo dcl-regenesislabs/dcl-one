@@ -162,6 +162,7 @@ describe('FlowMapPage', () => {
         { ...SECTIONS[0]!, machines: ['Gate', 'Session'] },
         { ...SECTIONS[1]!, machines: ['Gate'] }
       ])
+      // The back link and both section links precede the first source chip.
       for (let i = 0; i < 4; i += 1) await user.tab()
     })
 
@@ -181,6 +182,8 @@ describe('FlowMapPage', () => {
       await user.hover(otherChip)
       expect(screen.getByRole('tooltip')).toHaveTextContent('library/Gate.tsx')
       expect(otherChip.parentElement).toHaveAccessibleDescription('library/Gate.tsx')
+      const firstChip = within(screen.getByRole('region', { name: 'Entry' })).getByText('Gate')
+      expect(firstChip.parentElement).not.toHaveAttribute('aria-describedby')
     })
   })
 

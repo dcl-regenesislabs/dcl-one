@@ -457,7 +457,7 @@
 }
 
 .key {
-  font: 500 var(--dcl-font-size-body-xs) / 1 var(--fm-mono);
+  font: 500 var(--dcl-font-size-body-xs) / 1.3 var(--fm-mono);
   color: var(--fm-click-ink);
   background: color-mix(in srgb, var(--dcl-brand-ruby) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--dcl-brand-ruby) 42%, transparent);

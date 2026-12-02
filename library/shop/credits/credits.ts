@@ -141,7 +141,7 @@ export async function authorizeUsdCreditGroup(
   session?: SignedSession,
 ): Promise<CreditBatchAuthorization> {
   assertReviewLive(review);
-  return client.authorizations.authorizeGroup({ items: lines, source }, session ? { metadata: session } : undefined);
+  return client.authorizations.authorizeGroup({ items: lines, source }, { ...(session ? { metadata: session } : {}), review });
 }
 
 /**
@@ -165,7 +165,7 @@ export async function authorizeUsdCredit(
   review: ReviewToken,
 ): Promise<CreditAuthorization> {
   assertReviewLive(review);
-  const signed = opts.session ? { metadata: opts.session } : undefined;
+  const signed = { ...(opts.session ? { metadata: opts.session } : {}), review };
   return client.authorizations.authorize({
     usdPriceCents,
     ...(opts.tradeId ? { tradeId: opts.tradeId } : {}),

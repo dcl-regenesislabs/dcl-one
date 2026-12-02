@@ -3,6 +3,7 @@
 // the client is configured must leave every one of these as it is.
 import { describe, expect, it } from "vitest";
 import { createShopApi, isShopApiError } from "./client";
+import { ReviewEndedError, reviewAttempt } from "../model/review";
 import { ENDPOINTS } from "./endpoints";
 import type { ShopSigner, ShopTransport, TransportRequest } from "./signer";
 
@@ -89,6 +90,36 @@ describe("the client's wire contract", () => {
     expect(b.log.map((r) => [r.url, r.headers["x-test-signed"] ?? null])).toEqual([
       ["https://two.test/marketplace-api/v3/catalog/suggested", "0x2 GET /marketplace-api/v3/catalog/suggested"],
     ]);
+  });
+
+  it("a write whose review ends while it is signed never reaches the transport; a live one goes through", async () => {
+    // The signer holds its signature until released, as a wallet does.
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let signing = () => {};
+    const started = new Promise<void>((r) => (signing = r));
+    const signer: ShopSigner = { address: "0x1", sign: async () => (signing(), await held, { "x-test-signed": "0x1" }) };
+    const rec = recorder();
+    const api = createShopApi({ base: "https://node.test", mode: "canonical", signer, transport: rec.transport });
+    const review = reviewAttempt();
+    const order = api.request(ENDPOINTS.createPackOrder, { body: { packId: "p" }, review });
+    // The review ends once the signer is signing, then the signature arrives.
+    await started;
+    review.revoke();
+    release();
+    await expect(order).rejects.toBeInstanceOf(ReviewEndedError);
+    expect(rec.log).toHaveLength(0);
+    // Ended before it is signed: not even signed.
+    const unsigned = signerAs("0x1");
+    const ended = reviewAttempt();
+    ended.revoke();
+    const before = createShopApi({ base: "https://node.test", mode: "canonical", signer: unsigned, transport: rec.transport });
+    await expect(before.request(ENDPOINTS.authorizeCredit, { body: {}, review: ended })).rejects.toBeInstanceOf(ReviewEndedError);
+    expect(unsigned.calls).toHaveLength(0);
+    expect(rec.log).toHaveLength(0);
+    // A live review: signed and sent.
+    await before.request(ENDPOINTS.authorizeCredit, { body: {}, review: reviewAttempt() });
+    expect(rec.log).toHaveLength(1);
   });
 
   it("hands the transport the caller's own signal", async () => {

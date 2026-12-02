@@ -66,7 +66,7 @@ export function PrimaryListForm({ item, chainId = settlementChainId(), onClose, 
             expiresAtMs: now() + SIX_MONTHS_MS,
           });
           progress("Publishing your item…");
-          const created = await postListingWithRetry(trade);
+          const created = await postListingWithRetry(trade, { review });
           await qc.invalidateQueries({ queryKey: ["store-sale-state"] });
           await qc.invalidateQueries({ queryKey: ["collection-sale-state"] });
           return created.id;

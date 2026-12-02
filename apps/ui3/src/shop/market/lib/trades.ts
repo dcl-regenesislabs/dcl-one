@@ -406,8 +406,9 @@ export async function fetchTrade(tradeId: string): Promise<Trade> {
   }
 }
 
-export async function postTrade(trade: TradeCreation): Promise<Trade> {
-  const created = unwrap<Trade>(await shopClient().market.createTrade(trade));
+/** `review`, when given, is read after the request is signed and right before it is sent (the Shop client). */
+export async function postTrade(trade: TradeCreation, opts: { review?: ReviewToken } = {}): Promise<Trade> {
+  const created = unwrap<Trade>(await shopClient().market.createTrade(trade, "dcl:marketplace", opts.review ? { review: opts.review } : undefined));
   if (!created?.id) throw new Error("The Shop returned a listing without an id");
   return created;
 }

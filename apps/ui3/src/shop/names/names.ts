@@ -368,7 +368,7 @@ export async function registerNameWithUsdCredits(input: RegisterWithCreditsInput
   try {
     const route = await fetchNameCreditRoute(input.name, { chainId, provider: input.route ?? "across", client });
     assertReviewLive(input.review);
-    const authorized: CreditAuthorization = await client.authorizations.authorize({ usdPriceCents: input.creditsCents, name: input.name, source: "website" });
+    const authorized: CreditAuthorization = await client.authorizations.authorize({ usdPriceCents: input.creditsCents, name: input.name, source: "website" }, { review: input.review });
     salt = authorized.credit.id;
     if (!payingWithMana && BigInt(authorized.maxCreditedValue) < NAME_PRICE_WEI) throw new Error("Credit under-sized for the name price");
     if (payingWithMana) {

@@ -336,7 +336,8 @@ export async function upsertRental(input: UpsertRentalInput): Promise<RentalList
     target: ZERO_ADDRESS,
   };
   const client = input.client ?? shopClient();
-  return unwrap<RentalListing>(await client.rentals.create<unknown>(creation));
+  // Read again after the request is signed, right before it is sent (the Shop client).
+  return unwrap<RentalListing>(await client.rentals.create<unknown>(creation, { review: input.review }));
 }
 
 export type RentalTxStage = ApprovalStage | "awaiting-confirmation" | "confirming" | "indexing";

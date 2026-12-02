@@ -57,7 +57,7 @@ export async function placeBid(opts: {
     fingerprint: opts.fingerprint,
   });
   opts.onPhase?.("publishing");
-  return postTrade(trade);
+  return postTrade(trade, { review: opts.review });
 }
 
 /**

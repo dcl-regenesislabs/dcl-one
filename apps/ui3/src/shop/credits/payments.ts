@@ -127,7 +127,7 @@ export type PackOrderSource = "website" | "client";
 export async function createPackCheckout(packId: string, review: ReviewToken, client: ShopClient = shopClient(), source: PackOrderSource = "website"): Promise<CheckoutSession> {
   if (!packId) throw new Error("Unknown pack");
   assertReviewLive(review);
-  const session = isMockPayments() ? { orderId: `${MOCK_ORDER_PREFIX}${packId}_${Date.now()}`, mock: true } : await createPackCheckoutReal(packId, client, source);
+  const session = isMockPayments() ? { orderId: `${MOCK_ORDER_PREFIX}${packId}_${Date.now()}`, mock: true } : await createPackCheckoutReal(packId, client, source, review);
   assertReviewLive(review);
   return session;
 }

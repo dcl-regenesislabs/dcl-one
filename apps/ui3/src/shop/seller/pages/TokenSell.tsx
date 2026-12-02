@@ -116,7 +116,7 @@ export function SellForm({ token, now = Date.now }: { token: TokenRecord; now?: 
         expiresAtMs,
       });
       go("publish");
-      const created = await postListingWithRetry(trade);
+      const created = await postListingWithRetry(trade, { review });
       patchManageCaches(qc, { address: account ?? undefined, contractAddress: token.contractAddress, tokenId: token.tokenId }, { kind: "listed", price: { kind: "mana", wei: amount }, tradeId: created.id });
       await qc.invalidateQueries({ queryKey: ["token", token.contractAddress, token.tokenId] });
       return created.id;

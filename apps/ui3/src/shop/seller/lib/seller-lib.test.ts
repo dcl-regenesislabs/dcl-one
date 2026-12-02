@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { reviewAttempt } from "@shop/model/review";
+import { ReviewEndedError, reviewAttempt } from "@shop/model/review";
 import { join } from "node:path";
 
 import { QueryClient, type InfiniteData } from "@tanstack/react-query";
@@ -266,13 +266,36 @@ describe("listing import is restricted to eligible primary inventory", () => {
   it("postListingWithRetry retries only the conflict and stops when aborted", async () => {
     const conflict = Object.assign(new Error("already an open order"), {});
     const post = vi.fn().mockRejectedValueOnce(conflict).mockResolvedValue({ id: "t" });
-    expect(await postListingWithRetry({} as never, { post, sleep: async () => {} })).toEqual({ id: "t" });
+    expect(await postListingWithRetry({} as never, { review: reviewAttempt(), post, sleep: async () => {} })).toEqual({ id: "t" });
     const other = vi.fn().mockRejectedValue(new Error("bad signature"));
-    await expect(postListingWithRetry({} as never, { post: other, sleep: async () => {} })).rejects.toThrow(/bad signature/);
+    await expect(postListingWithRetry({} as never, { review: reviewAttempt(), post: other, sleep: async () => {} })).rejects.toThrow(/bad signature/);
     expect(other).toHaveBeenCalledTimes(1);
     const controller = new AbortController();
     controller.abort();
-    await expect(postListingWithRetry({} as never, { post, signal: controller.signal })).rejects.toBeDefined();
+    await expect(postListingWithRetry({} as never, { review: reviewAttempt(), post, signal: controller.signal })).rejects.toBeDefined();
+  });
+
+  it("postListingWithRetry reads the review before every POST: one that ends during the wait publishes nothing more", async () => {
+    // Refused with a 409, then the review ends during the backoff: the retry never posts.
+    const during = reviewAttempt();
+    const post = vi.fn().mockRejectedValueOnce(new Error("already an open order")).mockResolvedValue({ id: "late" });
+    const waits = vi.fn(async () => during.revoke());
+    await expect(postListingWithRetry({} as never, { review: during, post, sleep: waits })).rejects.toBeInstanceOf(ReviewEndedError);
+    expect(waits).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(1);
+    // Ended before the first POST: nothing is posted.
+    const before = reviewAttempt();
+    before.revoke();
+    const never = vi.fn();
+    await expect(postListingWithRetry({} as never, { review: before, post: never })).rejects.toBeInstanceOf(ReviewEndedError);
+    expect(never).not.toHaveBeenCalled();
+    // Accepted, then the review ends: the listing exists, and is returned to be tracked.
+    const after = reviewAttempt();
+    const accepted = vi.fn(async () => {
+      after.revoke();
+      return { id: "kept" };
+    });
+    expect(await postListingWithRetry({} as never, { review: after, post: accepted as never })).toEqual({ id: "kept" });
   });
 
   it("counts two prompts per item plus one per collection without the needed right; null when a read fails", async () => {

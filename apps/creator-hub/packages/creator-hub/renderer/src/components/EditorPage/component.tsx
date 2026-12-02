@@ -32,6 +32,7 @@ import { useConnectionStatus } from '/@/hooks/useConnectionStatus';
 import { useBevyBuildForwarding } from '/@/hooks/useBevyBuildForwarding';
 import { useBevyRealmRestart } from '/@/hooks/useBevyRealmRestart';
 import { useProjectAssetWatch } from '/@/hooks/useProjectAssetWatch';
+import { useSceneSaveStatus } from '/@/hooks/useSceneSaveStatus';
 import { useSceneMcpDiscovery } from '/@/hooks/useSceneMcpDiscovery';
 import { useSceneOpBridge } from '/@/hooks/useSceneOpBridge';
 import { useDebugLogForwarding } from '/@/hooks/useDebugLogForwarding';
@@ -67,6 +68,7 @@ import { DetachedPlaceholder } from '../AiChatPanel/DetachedPlaceholder';
 import { OptimizeModal } from '../OptimizeModal';
 import type { SplitButtonHandle } from '../SplitButton';
 import { DeployModal } from './DeployModal';
+import { SaveStatus } from './SaveStatus';
 import { PreviewOptions, PublishOptions } from './MenuOptions';
 import { getPublishButtonText, getPublishOptions } from './utils';
 import { buildInspectorUrl } from './inspectorUrl';
@@ -323,6 +325,7 @@ export function EditorPage() {
     },
   });
   useProjectAssetWatch(iframeRef, project?.path);
+  const { status: saveStatus, markEdited: markSceneEdited } = useSceneSaveStatus(project?.path);
   useSceneMcpDiscovery(project?.path);
 
   const handleIframeRef = useCallback(
@@ -335,6 +338,7 @@ export function EditorPage() {
         }
         const rpc = initRpc(iframe, project, {
           writeFile: updateScene,
+          onSceneEdited: markSceneEdited,
           onReady: ({ scene }) => {
             void scene.setFeatureFlags(featureFlags).catch(console.error);
             setInspectorReadyNonce(nonce => nonce + 1);
@@ -343,7 +347,7 @@ export function EditorPage() {
         iframeRef.current = rpc;
       }
     },
-    [project, updateScene, featureFlags],
+    [project, updateScene, featureFlags, markSceneEdited],
   );
 
   const handleRefresh = useCallback(async () => {
@@ -890,6 +894,7 @@ export function EditorPage() {
                 <ArrowBackIosIcon />
               </div>
               <div className="title">{project.title}</div>
+              <SaveStatus status={saveStatus} />
               <Tooltip
                 label={t('editor.header.actions.refresh')}
                 side="bottom"

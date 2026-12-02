@@ -21,6 +21,16 @@ const UI3_ALIAS = {
   'react-dom': path.dirname(require.resolve('react-dom/package.json')),
 };
 
+// This React 18 host takes only the icon set from the `@dcl/one-ui` entry (Tooltip comes by its
+// own path). Extend the host types (tsconfig paths, tsconfig.ui3.json) with any new export.
+const ONE_UI_ICONS = path.resolve(__dirname, '../../../../library/ui/foundations/icons/index.ts');
+const ONE_UI_ENTRY = {
+  name: 'one-ui-entry',
+  setup(build) {
+    build.onResolve({ filter: /^@dcl\/one-ui$/ }, () => ({ path: ONE_UI_ICONS }));
+  },
+};
+
 async function main() {
   // A one-shot build runs the type checker beside the bundles: it reads the sources only.
   const typeChecker = WATCH_MODE ? undefined : runTypeChecker();
@@ -32,6 +42,7 @@ async function main() {
     platform: 'browser',
     outfile: 'public/bundle.js',
     alias: UI3_ALIAS,
+    plugins: [ONE_UI_ENTRY],
     sourcemap: 'linked',
     minify: PRODUCTION,
     loader: {

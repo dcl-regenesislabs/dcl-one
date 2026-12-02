@@ -60,6 +60,10 @@
     "realm_restarted": "The scene stopped unexpectedly and was reloaded. Changes from the last few seconds may not have been saved.",
     "realm_restart_failed": "Restarting the scene failed. Trying again.",
     "header": {
+      "save_status": {
+        "saving": "Saving...",
+        "saved": "All changes saved"
+      },
       "actions": {
         "code": "Code",
         "optimize": "Optimize",

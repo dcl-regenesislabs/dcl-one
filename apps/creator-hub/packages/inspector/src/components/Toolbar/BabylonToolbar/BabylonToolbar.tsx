@@ -1,0 +1,136 @@
+import { useCallback } from 'react';
+import { BiUndo, BiRedo, BiSave, BiBadgeCheck } from 'react-icons/bi';
+import { FaPencilAlt } from 'react-icons/fa';
+import { AiOutlineInfoCircle as InfoIcon } from 'react-icons/ai';
+import { cx } from '../../../lib/utils/cx';
+
+import { withSdk } from '../../../hoc/withSdk';
+import {
+  save,
+  undo,
+  redo,
+  selectCanRedo,
+  selectCanUndo,
+  selectSceneInfo,
+} from '../../../redux/data-layer';
+import { selectCanSave, selectInspectorPreferences } from '../../../redux/app';
+import { useInspectorUIState } from '../../../hooks/sdk/useInspectorUIState';
+import { useAppSelector, useAppDispatch } from '../../../redux/hooks';
+import { analytics, Event, type HistorySource } from '../../../lib/logic/analytics';
+import {
+  REDO,
+  REDO_2,
+  REDO_ALT,
+  REDO_ALT_2,
+  SAVE,
+  SAVE_ALT,
+  UNDO,
+  UNDO_ALT,
+  useHotkey,
+} from '../../../hooks/useHotkey';
+import { Gizmos } from '../Gizmos';
+import { Preferences } from '../Preferences';
+import { ToolbarButton } from '../ToolbarButton';
+
+import '../Toolbar.css';
+
+/**
+ * The viewport toolbar under Babylon: the production toolbar, with the Preferences
+ * panel (autosave, invert rotation) and a Save button while autosave is off.
+ */
+const BabylonToolbar = withSdk(({ sdk }) => {
+  const canSave = useAppSelector(selectCanSave);
+  const preferences = useAppSelector(selectInspectorPreferences);
+  const isAutosaveEnabled = preferences?.autosaveEnabled ?? true;
+  const canUndo = useAppSelector(selectCanUndo);
+  const canRedo = useAppSelector(selectCanRedo);
+  const sceneInfoContent = useAppSelector(selectSceneInfo).content;
+  const dispatch = useAppDispatch();
+  const [uiState, updateUIState] = useInspectorUIState();
+
+  const showSceneInfoButton = !!sceneInfoContent;
+  const isSceneInfoPanelOpen = !!uiState?.sceneInfoPanelVisible;
+
+  const handleSaveClick = useCallback(() => dispatch(save()), []);
+  const undoFrom = useCallback(
+    (source: HistorySource) => {
+      if (canUndo) analytics.track(Event.UNDO, { source });
+      dispatch(undo());
+    },
+    [canUndo, dispatch],
+  );
+  const redoFrom = useCallback(
+    (source: HistorySource) => {
+      if (canRedo) analytics.track(Event.REDO, { source });
+      dispatch(redo());
+    },
+    [canRedo, dispatch],
+  );
+  const handleUndoClick = useCallback(() => undoFrom('toolbar'), [undoFrom]);
+  const handleRedoClick = useCallback(() => redoFrom('toolbar'), [redoFrom]);
+  const handleUndoShortcut = useCallback(() => undoFrom('shortcut'), [undoFrom]);
+  const handleRedoShortcut = useCallback(() => redoFrom('shortcut'), [redoFrom]);
+  const handleToggleSceneInfo = useCallback(() => {
+    updateUIState({ sceneInfoPanelVisible: !isSceneInfoPanelOpen });
+  }, [isSceneInfoPanelOpen, updateUIState]);
+  useHotkey([SAVE, SAVE_ALT], handleSaveClick);
+  useHotkey([UNDO, UNDO_ALT], handleUndoShortcut);
+  useHotkey([REDO, REDO_2, REDO_ALT, REDO_ALT_2], handleRedoShortcut);
+
+  const handleEditScene = useCallback(async () => {
+    sdk.operations.updateSelectedEntity(sdk.engine.RootEntity, false);
+    await sdk.operations.dispatch();
+  }, [sdk]);
+
+  return (
+    <div className="Toolbar">
+      {!isAutosaveEnabled && (
+        <ToolbarButton
+          className="save"
+          onClick={canSave ? handleSaveClick : undefined}
+          title={canSave ? 'Save changes' : 'All changes saved'}
+        >
+          {canSave ? <BiSave /> : <BiBadgeCheck />}
+        </ToolbarButton>
+      )}
+      <ToolbarButton
+        className="undo"
+        title="Undo"
+        disabled={!canUndo}
+        onClick={canUndo ? handleUndoClick : undefined}
+      >
+        <BiUndo />
+      </ToolbarButton>
+      <ToolbarButton
+        className="redo"
+        title="Redo"
+        disabled={!canRedo}
+        onClick={canRedo ? handleRedoClick : undefined}
+      >
+        <BiRedo />
+      </ToolbarButton>
+      <Gizmos />
+      <Preferences />
+      <div className="RightContent">
+        <ToolbarButton
+          className="edit-scene"
+          onClick={handleEditScene}
+          title="Edit Scene"
+        >
+          <FaPencilAlt />
+        </ToolbarButton>
+        {showSceneInfoButton && (
+          <ToolbarButton
+            className={cx('scene-info', { active: isSceneInfoPanelOpen })}
+            onClick={handleToggleSceneInfo}
+            title="Scene Info"
+          >
+            <InfoIcon />
+          </ToolbarButton>
+        )}
+      </div>
+    </div>
+  );
+});
+
+export default BabylonToolbar;

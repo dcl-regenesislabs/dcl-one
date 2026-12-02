@@ -29,6 +29,7 @@ export interface Callbacks {
   // push into a fresh inspector belongs here, not at the iframe's load event: the server
   // boots asynchronously after load, and a push sent before it exists times out and is lost.
   onReady?: (rpcInfo: RPCInfo) => void;
+  onSceneEdited?: () => void;
 }
 
 /**
@@ -85,6 +86,7 @@ export function initRpc(iframe: HTMLIFrameElement, project: Project, cbs: Partia
       notifyActiveSceneReady(sceneClient);
       cbs.onReady?.(params);
     },
+    onSceneEdited: () => cbs.onSceneEdited?.(),
   });
   const storage = new StorageRPC(transport, cbs, params);
   setActiveSceneClient(sceneClient);

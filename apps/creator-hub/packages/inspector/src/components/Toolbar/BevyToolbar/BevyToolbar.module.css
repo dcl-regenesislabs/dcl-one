@@ -1,0 +1,38 @@
+/* The Bevy viewport toolbar (Figma "Toolbar", 3D). It keeps the `Toolbar` class the
+   session recorder names, so its rules here outrank Toolbar.css. */
+.root.root {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 36px;
+  padding: 0 4px 0 10px;
+  background-color: var(--base-20);
+  border-bottom: 1px solid var(--palette-neutral-onyx);
+}
+
+/* Equal halves around the run controls put them at the bar's centre; a half that
+   needs more room than that pushes them aside instead of overlapping. */
+.left,
+.right {
+  flex: 1 1 0;
+  min-width: max-content;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.right {
+  justify-content: flex-end;
+  /* Cancels the bar's 10 / 4 inset asymmetry so the run controls sit centred. */
+  padding-left: 6px;
+}
+
+/* Right side: a White 10 rule before the ⋮. */
+.divider {
+  flex: none;
+  width: 1px;
+  height: 24px;
+  background-color: var(--palette-whiteTransparent-subtle);
+}

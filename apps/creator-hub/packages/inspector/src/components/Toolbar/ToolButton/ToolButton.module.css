@@ -1,0 +1,75 @@
+/* The hover hint, on the menu surface. */
+.tip {
+  --tooltip-bg: var(--palette-neutral-onyxDark1);
+  --tooltip-text: var(--palette-neutral-softWhite);
+  --tooltip-weight: 400;
+  --tooltip-radius: 8px;
+  --tooltip-pad: 6px 10px;
+  --tooltip-shadow: 0 4px 16px rgb(0 0 0 / 50%);
+  border: 1px solid rgb(255 255 255 / 10%);
+}
+
+.button {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background-color: var(--base-20);
+  color: var(--palette-neutral-gray4);
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  background-color: var(--base-19);
+}
+
+.button[aria-pressed="true"] {
+  background-color: var(--palette-system-blueDark2);
+  color: var(--palette-neutral-softWhite);
+}
+
+.button[aria-pressed="true"]:hover:not(:disabled) {
+  background-color: var(--palette-system-blueDark3);
+}
+
+.button:disabled {
+  color: var(--palette-neutral-onyx);
+  cursor: default;
+}
+
+.button[aria-pressed="true"]:disabled {
+  color: rgb(255 255 255 / 40%);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.button > svg {
+  flex: none;
+}
+
+/* Joined cells in an Onix frame, 1px apart. */
+.group {
+  display: flex;
+  gap: 1px;
+  border: 1px solid var(--palette-neutral-onyx);
+  border-radius: 6px;
+  background-color: var(--palette-neutral-onyx);
+  overflow: hidden;
+}
+
+.frame {
+  display: flex;
+  border: 1px solid var(--palette-neutral-onyxDark1);
+  border-radius: 6px;
+  overflow: hidden;
+}

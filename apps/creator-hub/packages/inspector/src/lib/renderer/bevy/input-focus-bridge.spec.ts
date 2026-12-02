@@ -175,6 +175,46 @@ describe('createInputFocusBridge', () => {
     expect(hostWindow.document!.body.dispatched).toHaveLength(0);
   });
 
+  it('should forward Shift+C, the camera toggle', () => {
+    engineWindow.emit('keydown', keyEvent('C', { code: 'KeyC', shiftKey: true }));
+    expect(hostWindow.document!.body.dispatched).toHaveLength(1);
+    expect(hostWindow.document!.body.dispatched[0].shiftKey).toBe(true);
+    expect(hostWindow.document!.body.dispatched[0].keyCode).toBe('C'.charCodeAt(0));
+  });
+
+  it('should NOT forward a bare C (ordinary scene input)', () => {
+    engineWindow.emit('keydown', keyEvent('c', { code: 'KeyC' }));
+    expect(hostWindow.document!.body.dispatched).toHaveLength(0);
+  });
+
+  describe('when editing is off (Interact)', () => {
+    let interactHost: ReturnType<typeof fakeWindow>;
+    let interactEngine: ReturnType<typeof fakeWindow>;
+    let disconnectInteract: () => void;
+
+    beforeEach(() => {
+      interactEngine = fakeWindow();
+      interactHost = fakeWindow(true);
+      disconnectInteract = createInputFocusBridge({
+        engineWindow: interactEngine as unknown as Window,
+        hostWindow: interactHost as unknown as Window,
+        isEditingEnabled: () => false,
+      });
+    });
+
+    afterEach(() => disconnectInteract());
+
+    it('should still forward Shift+C so the camera can change while the scene runs', () => {
+      interactEngine.emit('keydown', keyEvent('C', { code: 'KeyC', shiftKey: true }));
+      expect(interactHost.document!.body.dispatched).toHaveLength(1);
+    });
+
+    it('should not forward a bare editor shortcut', () => {
+      interactEngine.emit('keydown', keyEvent('f'));
+      expect(interactHost.document!.body.dispatched).toHaveLength(0);
+    });
+  });
+
   it('should refocus the iframe on viewport pointer-down', () => {
     engineWindow.emit('pointerdown', {});
     expect(iframe.focused).toBe(1);

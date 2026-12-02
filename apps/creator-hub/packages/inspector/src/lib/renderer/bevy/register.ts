@@ -37,6 +37,7 @@ import type { HoverHint } from './hover-hint-bridge';
 import { createHoverHintBridge } from './hover-hint-bridge';
 import { createPreviewBridge } from './preview-bridge';
 import { createSceneRunBridge } from './scene-run-bridge';
+import { createSceneRunPoster } from './scene-run-poster';
 import { createSelectionBridge } from './selection-bridge';
 import { createSpawnAreasBridge } from './spawn-areas-bridge';
 import { createSpawnGizmoBridge } from './spawn-gizmo-bridge';
@@ -567,23 +568,16 @@ export function registerBevyRenderer(): void {
         if (isEdit) buildReload.noteScriptEdit();
       });
 
-      bevy.setSceneRunPoster(running => {
-        // A Script edit landed in the bundle while the scene was frozen (see
-        // build-reload-bridge): Play must run THAT bundle, not resume the instance
-        // built before the edit. reset() reloads and lands frozen; the re-requested
-        // Play is deferred by its #resetting guard and applied on reset-complete.
-        if (running && buildReload.takeDeferredReload()) {
-          console.info('[bevy] reloading the scene before Play (Script edited while paused)');
-          void bevy.sceneRun.reset();
-          bevy.sceneRun.setRunning(true);
-          return;
-        }
-        sceneRunBridge.setRunning(running);
-        // #1382: freezing stops the SDK7 tick but not the engine's GLTF animation
-        // playback — so also pause/resume Animator clips with the run state, and
-        // show editor Placeholders only while frozen.
-        forwardBridge?.setSceneFrozen(!running);
-      });
+      bevy.setSceneRunPoster(
+        createSceneRunPoster({
+          iframe: engine.iframe,
+          takeDeferredReload: () => buildReload.takeDeferredReload(),
+          reset: () => void bevy.sceneRun.reset(),
+          requestRunning: running => bevy.sceneRun.setRunning(running),
+          postRunning: running => sceneRunBridge.setRunning(running),
+          setSceneFrozen: frozen => forwardBridge?.setSceneFrozen(frozen),
+        }),
+      );
 
       // Wire the engine-window bindings for the initial boot. Re-run on reboot.
       rewireEngineBindings(engine.engineWindow);

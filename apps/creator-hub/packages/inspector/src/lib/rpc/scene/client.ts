@@ -19,6 +19,7 @@ enum Method {
   SET_CONSOLE_WINDOW_OPEN = 'set_console_window_open',
   NOTIFY_SCENE_METADATA = 'notify_scene_metadata',
   NOTIFY_READY = 'notify_ready',
+  NOTIFY_SCENE_EDITED = 'notify_scene_edited',
   RECORD_EVENTS = 'record_events',
 }
 
@@ -38,6 +39,7 @@ type Params = {
   [Method.SET_CONSOLE_WINDOW_OPEN]: { open: boolean };
   [Method.NOTIFY_SCENE_METADATA]: SceneMetadataNotice;
   [Method.NOTIFY_READY]: Record<string, never>;
+  [Method.NOTIFY_SCENE_EDITED]: Record<string, never>;
   [Method.RECORD_EVENTS]: { events: RecordedEvent[] };
 };
 
@@ -68,6 +70,7 @@ type Result = {
   [Method.SET_CONSOLE_WINDOW_OPEN]: void;
   [Method.NOTIFY_SCENE_METADATA]: void;
   [Method.NOTIFY_READY]: void;
+  [Method.NOTIFY_SCENE_EDITED]: void;
   [Method.RECORD_EVENTS]: void;
 };
 
@@ -139,6 +142,12 @@ export class SceneClient extends RPC<Method, Params, Result> {
   // selected tabs) applied again.
   notifyReady = () => {
     return this.request('notify_ready', {});
+  };
+
+  // Tell the host the user changed the scene, so its title bar shows "Saving..." until the
+  // data layer's write lands on disk.
+  notifySceneEdited = () => {
+    return this.request('notify_scene_edited', {});
   };
 
   // Open the AI assistant panel in the host and seed its composer with `text` (without

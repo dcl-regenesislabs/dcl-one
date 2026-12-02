@@ -12,7 +12,7 @@ pub(in crate::gatekeeper) const MAX_PAYLOAD_BYTES: usize = 512 * 1024;
 // PostgreSQL JSON text uses at most three digits plus comma/space per byte.
 // The remaining 64 bytes cover both array envelopes, boolean and the seven
 // possible empty checkpoint payloads. All other payloads exist at intake.
-const DEFERRED_EFFECT_BYTES: i64 = crate::protocol::bus::room_events::MAX_BYTES as i64 * 5 + 64;
+const DEFERRED_EFFECT_BYTES: usize = crate::protocol::bus::room_events::MAX_BYTES * 5 + 64;
 pub(in crate::gatekeeper) const PROCESS_DEADLINE: std::time::Duration =
     std::time::Duration::from_secs(40);
 
@@ -343,7 +343,7 @@ pub(in crate::gatekeeper) async fn admit(
         // extra row proves the snapshot cannot fit without fetching the rest.
         let limit = MAX_PAYLOAD_BYTES / 36 + 1;
         let versions:Vec<(Uuid,i64)>=sqlx::query_as("SELECT id,streaming_state_version FROM social.scene_stream_access WHERE ingress_id=$1 AND active ORDER BY id LIMIT $2")
-            .bind(ingress).bind(limit as i64).fetch_all(&mut *tx).await?;
+            .bind(ingress).bind(crate::casts::len_i64(limit)).fetch_all(&mut *tx).await?;
         if versions.len() == limit {
             return Err(ApiError::http(503, "Ingress snapshot too large"));
         }
@@ -362,7 +362,9 @@ pub(in crate::gatekeeper) async fn admit(
     // or voice mutation. A full fleet budget refuses only this new admission.
     let initial:i64=sqlx::query_scalar("SELECT octet_length(payload::text)::bigint+COALESCE(octet_length(session::text),0)::bigint+COALESCE((SELECT sum(octet_length(payload::text)) FROM social.livekit_webhook_effects WHERE event_id=$1),0)::bigint FROM social.livekit_webhook_events WHERE event_id=$1")
         .bind(&event.id).fetch_one(&mut *tx).await?;
-    let reserved = initial + DEFERRED_EFFECT_BYTES;
+    let reserved = initial
+        + i64::try_from(DEFERRED_EFFECT_BYTES)
+            .map_err(|_| ApiError::internal("Webhook reservation exceeds database range"))?;
     let accepted=sqlx::query("UPDATE social.livekit_webhook_budget SET events=events+1,payload_bytes=payload_bytes+$1 WHERE singleton AND events<$2 AND payload_bytes+$1<=$3")
         .bind(reserved).bind(EVENT_CAPACITY).bind(PAYLOAD_CAPACITY).execute(&mut *tx).await?.rows_affected();
     if accepted == 0 {
@@ -630,7 +632,10 @@ mod tests {
         pause: bool,
     ) -> (String, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
         let mut participant = raw["participant"].clone();
-        participant["state"] = serde_json::json!("ACTIVE");
+        participant
+            .as_object_mut()
+            .unwrap()
+            .insert("state".into(), serde_json::json!("ACTIVE"));
         let entered = Arc::new(tokio::sync::Notify::new());
         let resume = Arc::new(tokio::sync::Notify::new());
         let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1010,7 +1015,7 @@ mod tests {
         }
         let used:i64=sqlx::query_scalar("SELECT sum(octet_length(payload::text))::bigint FROM social.livekit_webhook_effects WHERE event_id=$1").bind(&e.id).fetch_one(&mut *tx).await.unwrap();
         assert!(
-            used <= DEFERRED_EFFECT_BYTES,
+            used <= i64::try_from(DEFERRED_EFFECT_BYTES).unwrap(),
             "{used} > {DEFERRED_EFFECT_BYTES}"
         );
         tx.commit().await.unwrap();
@@ -1215,7 +1220,12 @@ mod tests {
         let at = chrono::Utc::now().timestamp_millis();
         let join_a = event("join-a", &room, "PA_a", true, at, 0);
         let mut raw_b = raw_event("join-b", &room, "PA_b", true, at + 1, 0);
-        raw_b["participant"]["identity"] = serde_json::json!(b);
+        raw_b
+            .get_mut("participant")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("identity".into(), serde_json::json!(b));
         let join_b = ValidatedEvent::parse(&raw_b).unwrap();
         admit(&first, &join_a, crate::casts::unix_secs() + 300)
             .await
@@ -1315,7 +1325,11 @@ mod tests {
             .unwrap();
         let receipt = claim(&pool, &joined.id).await.unwrap().unwrap();
         let mut raw = raw_event("other-reconnect", &old, "PA_b", true, at + 2, 0);
-        raw["participant"]["identity"] = serde_json::json!(b);
+        raw.get_mut("participant")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("identity".into(), serde_json::json!(b));
         let reconnected = ValidatedEvent::parse(&raw).unwrap();
         admit(&other, &reconnected, crate::casts::unix_secs() + 300)
             .await
@@ -1648,8 +1662,14 @@ mod tests {
             .unwrap();
         let receipt = claim(&pool, &leave.id).await.unwrap().unwrap();
         let mut raw = raw_event("member-join", &room, "PA_member", true, at + 2, 0);
-        raw["participant"]["identity"] =
-            serde_json::json!("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        raw.get_mut("participant")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert(
+                "identity".into(),
+                serde_json::json!("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+            );
         admit(
             &second,
             &ValidatedEvent::parse(&raw).unwrap(),
@@ -1684,8 +1704,16 @@ mod tests {
             let at = 1_700_000_000;
             let mut old = raw_event("old", &room, "PA_zzzzzzzzzzzz", true, at, 0);
             let mut new = raw_event("new", &room, "PA_aaaaaaaaaaaa", true, at, 0);
-            old["participant"]["joinedAtMs"] = serde_json::json!("1700000000999");
-            new["participant"]["joinedAtMs"] = serde_json::json!("1700000000001");
+            old.get_mut("participant")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("joinedAtMs".into(), serde_json::json!("1700000000999"));
+            new.get_mut("participant")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("joinedAtMs".into(), serde_json::json!("1700000000001"));
             let mut first = state(pool.clone());
             observes(&mut first, &new).await;
             let first = Arc::new(first);
@@ -1765,12 +1793,32 @@ mod tests {
             let b = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
             sqlx::query("INSERT INTO social.community_voice_chat_users(community_id,address,is_moderator,status) VALUES($1,$2,true,'not_connected')").bind(id).bind(b).execute(&pool).await.unwrap();
             let mut old = raw_event("old-room-join", &room, "PA_old", true, 1_700_000_000, 0);
-            old["room"]["sid"] = serde_json::json!("RM_old");
-            old["room"]["creationTimeMs"] = serde_json::json!("1700000000999");
+            old.get_mut("room")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("sid".into(), serde_json::json!("RM_old"));
+            old.get_mut("room")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("creationTimeMs".into(), serde_json::json!("1700000000999"));
             let mut new = raw_event("new-room-join", &room, "PA_new", true, 1_700_000_000, 0);
-            new["room"]["sid"] = serde_json::json!("RM_new");
-            new["room"]["creationTimeMs"] = serde_json::json!("1700000000001");
-            new["participant"]["identity"] = serde_json::json!(b);
+            new.get_mut("room")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("sid".into(), serde_json::json!("RM_new"));
+            new.get_mut("room")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("creationTimeMs".into(), serde_json::json!("1700000000001"));
+            new.get_mut("participant")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("identity".into(), serde_json::json!(b));
             let mut s = state(pool.clone());
             observes(&mut s, &new).await;
             let s = Arc::new(s);
@@ -1779,7 +1827,9 @@ mod tests {
             } else {
                 [new.clone(), old.clone()]
             } {
-                let expected = if !older_first && raw["id"] == "old-room-join" {
+                let expected = if !older_first
+                    && raw.get("id").and_then(Value::as_str) == Some("old-room-join")
+                {
                     axum::http::StatusCode::SERVICE_UNAVAILABLE
                 } else {
                     axum::http::StatusCode::OK
@@ -1787,9 +1837,17 @@ mod tests {
                 assert_eq!(post(s.clone(), &raw).await, expected);
             }
             let mut left = old;
-            left["id"] = serde_json::json!("old-room-left");
-            left["event"] = serde_json::json!("participant_left");
-            left["participant"]["disconnectReason"] = serde_json::json!(5);
+            left.as_object_mut()
+                .unwrap()
+                .insert("id".into(), serde_json::json!("old-room-left"));
+            left.as_object_mut()
+                .unwrap()
+                .insert("event".into(), serde_json::json!("participant_left"));
+            left.get_mut("participant")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("disconnectReason".into(), serde_json::json!(5));
             assert_eq!(post(s, &left).await, axum::http::StatusCode::OK);
             assert_eq!(
                 sqlx::query_scalar::<_, String>(
@@ -1822,7 +1880,12 @@ mod tests {
         .unwrap();
         let mut candidate = raw_event("candidate", &room, "PA_candidate", true, at, 0);
         if interruption == "room-finish" {
-            candidate["room"]["sid"] = serde_json::json!("RM_candidate");
+            candidate
+                .get_mut("room")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("sid".into(), serde_json::json!("RM_candidate"));
         }
         let (url, entered, resume) = observed_provider(&candidate, true).await;
         let mut worker = state(pool.clone());
@@ -2063,7 +2126,12 @@ mod tests {
         .await
         .unwrap();
         let mut legacy = raw_event("legacy", &room, "PA_legacy", true, at, 0);
-        legacy["room"].as_object_mut().unwrap().remove("sid");
+        legacy
+            .get_mut("room")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("sid");
         observes(&mut s, &legacy).await;
         assert_eq!(
             admit(&s, &ValidatedEvent::parse(&legacy).unwrap(), deadline)

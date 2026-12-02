@@ -5,7 +5,7 @@
 // otherwise a browser wallet signs, when one is present.
 
 import type { AuthIdentity } from "@web-core/auth/identity";
-import type { ShellShopWallet } from "@ui/play/shell/shop/purchase";
+import type { ShellShopWallet } from "@play/shell/shop/purchase";
 import type { WalletKind } from "@dcl/one-ui/apps/shop/session";
 
 import { signInKindFor, type SignInKind } from "./signin-kind";

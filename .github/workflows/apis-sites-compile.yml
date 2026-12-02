@@ -31,6 +31,7 @@ jobs:
               tooling/patched-sources.py \
               'library/**/Cargo.toml' apps/dcl-scene-cli/Cargo.toml \
               apps/sites/package.json apps/sites/pnpm-lock.yaml apps/sites/pnpm-workspace.yaml \
+              apps/bevy-explorer/src/play/package.json apps/bevy-explorer/src/play/pnpm-lock.yaml \
               'tooling/image-*' .github/workflows/apis-sites-images.yml \
               .github/workflows/apis-sites-compile.yml; then
             matrix='[{"arch":"amd64","runner":"ubuntu-26.04"}]'

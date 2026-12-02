@@ -16982,10 +16982,14 @@ CREATE INDEX broker_purchases_unsettled_idx
 -- never mine release the row to `error`, keeping its hash in
 -- `released_tx_hashes`, unless the transaction was recorded (`recorded_at`)
 -- more than seven days ago; the same statement puts a usage grant marked
--- `released` by this release back to `active`. A released reclaim is
--- re-armed and sent again by the reconciler until it holds three released
--- hashes. A row recorded before these columns has no `signed_tx` and is
--- settled from its receipt alone.
+-- `released` by this release back to `active`. The reconciler re-arms a
+-- released reclaim and sends it again while it holds fewer than three
+-- released hashes, was claimed at most seven days ago and, for an admin
+-- grant reclaim, its grant is `revoked`; `retry_released_count` keeps how many
+-- it held at the reconciler's last re-arm, and a row back in `error` with that
+-- many (its retry failed before the record) is not retried again. A row
+-- recorded before these columns has no `signed_tx` and is settled from its
+-- receipt alone.
 CREATE TABLE shop.escrow_actions (
     id bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     action text NOT NULL,
@@ -17003,6 +17007,7 @@ CREATE TABLE shop.escrow_actions (
     dead_seen_at timestamp without time zone,
     released_tx_hashes text[],
     recorded_at timestamp without time zone,
+    retry_released_count integer,
     CONSTRAINT escrow_actions_action_known CHECK (action IN ('reclaim', 'release')),
     CONSTRAINT escrow_actions_status_known CHECK (status IN ('pending', 'sent', 'confirmed', 'reverted', 'error'))
 );

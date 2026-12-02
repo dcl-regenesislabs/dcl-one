@@ -203,10 +203,14 @@ async fn broadcast_action(
 
             if !claim.claimed {
                 match claim.status() {
-                    "sent" => {
+                    // A confirmed action replays too: an admin grant reclaim
+                    // whose send timed out after its record, and which the
+                    // reconciler then re-sent and settled, finishes its
+                    // revoke and refund on the operator's retry.
+                    "sent" | "confirmed" => {
                         let tx_hash = claim.tx_hash.ok_or_else(|| {
                             ApiError::Internal(format!(
-                                "escrow action for idempotencyKey {key:?} is 'sent' but has no recorded txHash"
+                                "escrow action for idempotencyKey {key:?} is sent or confirmed but has no recorded txHash"
                             ))
                         })?;
                         tracing::info!(idempotency_key = %key, tx_hash = %tx_hash, action = action.as_str(), "escrow action idempotent replay \u{2192} returning recorded txHash");

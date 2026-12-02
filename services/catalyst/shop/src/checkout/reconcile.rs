@@ -5,7 +5,8 @@
 //! actions and NAME transfers recorded with their signed bytes are re-sent
 //! from them first, and released once they provably can never mine
 //! (`super::recorded`). An escrow reclaim released that way is sent again
-//! by the same job, up to [`MAX_DEAD_RECLAIM_RETRIES`] times.
+//! by the same job, while it has fewer than
+//! [`MAX_RELEASED_RECLAIM_TXS`] released transactions.
 
 use std::sync::Arc;
 
@@ -158,26 +159,54 @@ pub async fn reconcile_name_transfers_once(
 
 /// Sends again the escrow reclaims released as dead, then settles the due
 /// `sent` escrow actions. The retry runs first, so a reclaim released by
-/// this pass's sweep is retried by the next one.
+/// this pass's sweep is retried by the next one. A failure of the retry is
+/// logged and never stops the sweep.
 pub async fn reconcile_escrow_actions_once(
     state: &State,
     signer: &DirectSigner,
     pass_clock: NaiveDateTime,
 ) -> Result<u64, sqlx::Error> {
-    let retried = retry_dead_reclaims(state, signer, pass_clock).await?;
+    let retried = retry_dead_reclaims(state, signer, pass_clock).await;
     Ok(retried + reconcile_recorded_once(state, signer, Ledger::EscrowActions, pass_clock).await?)
 }
 
-/// How many transactions of one escrow reclaim may be released as dead
-/// before the reconciler stops sending it again and leaves it to an
-/// operator (`DATABASE.md`, "Recorded escrow actions and NAME transfers").
-pub(crate) const MAX_DEAD_RECLAIM_RETRIES: i32 = 3;
+/// The most transactions one escrow reclaim may have released as dead (its
+/// `released_tx_hashes`, counted over the row's whole life: the first send,
+/// every reconciler retry and every admin re-arm) for the reconciler to
+/// still send it again. With 3, the reconciler sends a reclaim at most twice
+/// after its first send was released; from then on it is an operator's
+/// (`DATABASE.md`, "Recorded escrow actions and NAME transfers").
+pub(crate) const MAX_RELEASED_RECLAIM_TXS: i32 = 3;
 
 /// The predicate of `shop.escrow_actions_dead_reclaim_idx`: reclaims whose
 /// last transaction was released as dead. A reclaim that failed before its
 /// record is also `error`, but has no released hash; its caller retries it.
 const DEAD_RECLAIM: &str =
     "action = 'reclaim' AND status = 'error' AND cardinality(released_tx_hashes) > 0";
+
+/// The reclaims released as dead that the reconciler sends again, besides
+/// [`DEAD_RECLAIM`] (`$1` the cap, `$2` the age bound in days):
+/// - fewer than [`MAX_RELEASED_RECLAIM_TXS`] released transactions;
+/// - not back in `error` with the same released transactions as when the
+///   reconciler last re-armed it (`retry_released_count`): that retry failed
+///   before its record (for instance, its estimate reverted because the item
+///   left escrow by another path), and is not tried again;
+/// - claimed at most [`recorded::DEAD_RELEASE_MAX_AGE_DAYS`] ago by the
+///   database clock (`created_at`; a released row has no `recorded_at`), so
+///   an old reclaim is never sent long after it was asked for;
+/// - an admin grant reclaim (key `admin:reclaim:{escrow_ref}`) only once its
+///   grant (the newest `shop.usage_grants` row with that `escrow_ref`) is
+///   `revoked`. The admin reclaim revokes the grant and refunds the line
+///   only after its send returns; a send that timed out after its record
+///   left the grant `active`, and the operator's retry of that call, which
+///   also revokes and refunds, sends it.
+const RETRYABLE_RECLAIM: &str = "cardinality(released_tx_hashes) < $1 \
+     AND retry_released_count IS DISTINCT FROM cardinality(released_tx_hashes) \
+     AND created_at >= timezone('UTC', now()) - make_interval(days => $2) \
+     AND (idempotency_key IS NULL OR NOT starts_with(idempotency_key, 'admin:reclaim:') \
+          OR (SELECT g.status FROM shop.usage_grants g \
+              WHERE g.escrow_ref = substring(idempotency_key FROM 15) \
+              ORDER BY g.id DESC LIMIT 1) = 'revoked')";
 
 /// A reclaim released as dead, as one pass read it.
 #[derive(Debug, sqlx::FromRow)]
@@ -186,68 +215,42 @@ pub(crate) struct DeadReclaim {
     collection: Option<String>,
     token_id: Option<String>,
     escrow_address: Option<String>,
-    pub(crate) released: i32,
     pub(crate) updated_at: NaiveDateTime,
 }
 
 /// Sends again each escrow reclaim the reconciler released as dead
-/// (`recorded::recheck`), up to [`MAX_DEAD_RECLAIM_RETRIES`] released
-/// transactions per row. A released reclaim's item is still in escrow, and
-/// nothing else sends it again: the admin reclaim does only when an operator
-/// calls it, and a reclaim sent without a key has no caller to retry it.
+/// (`recorded::recheck`) that [`RETRYABLE_RECLAIM`] admits. A released
+/// reclaim's item is still in escrow, and nothing else sends it again: the
+/// admin reclaim does only when an operator calls it, and a reclaim sent
+/// without a key has no caller to retry it.
 ///
 /// The row is re-armed as its own claim ([`rearm_dead_reclaim`]) and sent by
 /// [`recorded::send_recorded`], which first restores a released transaction
 /// that mined after all. Nothing is re-armed while the operator has paused
-/// broadcasting, and a row that names another escrow than the configured one
-/// or whose columns do not parse is logged and left alone.
+/// broadcasting (read before each row), and a row that names another escrow
+/// than the configured one or whose columns do not parse is logged and left
+/// alone. Errors are logged; the count of reclaims sent is returned.
 async fn retry_dead_reclaims(
     state: &State,
     signer: &DirectSigner,
     pass_clock: NaiveDateTime,
-) -> Result<u64, sqlx::Error> {
-    let chain = crate::types::chain_id_column(signer.chain_id())?;
-    report_exhausted_reclaims(&state.pool, chain).await?;
+) -> u64 {
     let Some(escrow) = state.settings.landiler_escrow_address.as_deref() else {
-        return Ok(0);
+        return 0;
     };
     let Ok(escrow) = super::calls::parse_address("LANDILER_ESCROW_ADDRESS", escrow) else {
         tracing::error!(
             "reconcile: LANDILER_ESCROW_ADDRESS is not a valid address; reclaims released as dead are not sent again"
         );
-        return Ok(0);
+        return 0;
     };
-    let rows: Vec<DeadReclaim> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT id, collection, token_id, escrow_address, \
-                cardinality(released_tx_hashes) AS released, updated_at \
-         FROM shop.escrow_actions \
-         WHERE {DEAD_RECLAIM} AND cardinality(released_tx_hashes) < $1 \
-           AND chain_id = $2 AND updated_at < $3 \
-         ORDER BY id LIMIT $4"
-    )))
-    .bind(MAX_DEAD_RECLAIM_RETRIES)
-    .bind(chain)
-    .bind(due_before(pass_clock))
-    .bind(DUE_BATCH)
-    .fetch_all(&state.pool)
-    .await?;
-    if rows.is_empty() {
-        return Ok(0);
-    }
-    match state.relayer_control.read().await {
-        Ok(control) if control.enabled => {}
-        Ok(_) => {
-            tracing::warn!(
-                reclaims = rows.len(),
-                "reconcile: broadcasting is paused; reclaims released as dead wait"
-            );
-            return Ok(0);
-        }
+    let rows = match dead_reclaims(state, signer, pass_clock).await {
+        Ok(rows) => rows,
         Err(e) => {
-            tracing::warn!(error = %e, "reconcile: relayer toggle unreadable; reclaims released as dead wait");
-            return Ok(0);
+            tracing::warn!(error = %e, "reconcile: reading the reclaims released as dead failed; will retry next tick");
+            return 0;
         }
-    }
+    };
 
     let mut retried = 0u64;
     for row in rows {
@@ -258,11 +261,27 @@ async fn retry_dead_reclaims(
                 continue;
             }
         };
+        match state.relayer_control.read().await {
+            Ok(control) if control.enabled => {}
+            Ok(_) => {
+                tracing::warn!("reconcile: broadcasting is paused; reclaims released as dead wait");
+                break;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "reconcile: relayer toggle unreadable; reclaims released as dead wait");
+                break;
+            }
+        }
         // Every check that can refuse is above: once re-armed, the row is
         // left only through `send_recorded`, which records the transaction
         // or marks the row `error` again.
-        let Some(claimed_at) = rearm_dead_reclaim(&state.pool, &row).await? else {
-            continue;
+        let claimed_at = match rearm_dead_reclaim(&state.pool, &row).await {
+            Ok(Some(claimed_at)) => claimed_at,
+            Ok(None) => continue,
+            Err(e) => {
+                tracing::warn!(row_id = row.id, error = %e, "reconcile: re-arming a reclaim released as dead failed; will retry next tick");
+                continue;
+            }
         };
         match recorded::send_recorded(
             &state.pool,
@@ -276,14 +295,54 @@ async fn retry_dead_reclaims(
         {
             Ok(tx_hash) => {
                 retried += 1;
-                tracing::warn!(row_id = row.id, tx_hash = %tx_hash, released = row.released, "reconcile: reclaim released as dead sent again");
+                tracing::warn!(row_id = row.id, tx_hash = %tx_hash, "reconcile: reclaim released as dead sent again");
             }
-            Err(e) => {
-                tracing::warn!(row_id = row.id, error = %e, "reconcile: reclaim released as dead not sent again; will retry next tick");
-            }
+            Err(e) => report_failed_retry(&state.pool, row.id, &e).await,
         }
     }
-    Ok(retried)
+    retried
+}
+
+/// The due reclaims released as dead on the signer's chain, oldest first.
+async fn dead_reclaims(
+    state: &State,
+    signer: &DirectSigner,
+    pass_clock: NaiveDateTime,
+) -> Result<Vec<DeadReclaim>, sqlx::Error> {
+    let chain: i64 = crate::types::chain_id_column(signer.chain_id())?;
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT id, collection, token_id, escrow_address, updated_at \
+         FROM shop.escrow_actions \
+         WHERE {DEAD_RECLAIM} AND {RETRYABLE_RECLAIM} \
+           AND chain_id = $3 AND updated_at < $4 \
+         ORDER BY id LIMIT $5"
+    )))
+    .bind(MAX_RELEASED_RECLAIM_TXS)
+    .bind(recorded::DEAD_RELEASE_MAX_AGE_DAYS)
+    .bind(chain)
+    .bind(due_before(pass_clock))
+    .bind(DUE_BATCH)
+    .fetch_all(&state.pool)
+    .await
+}
+
+/// Logs a retry that did not send. A retry that failed before its record
+/// left the row `error` with the released transactions it was re-armed
+/// with, so [`RETRYABLE_RECLAIM`] no longer admits it: logged once, as an
+/// error, for an operator.
+async fn report_failed_retry(pool: &sqlx::PgPool, id: i64, error: &crate::evm::errors::ApiError) {
+    let stopped: Result<Option<bool>, sqlx::Error> = sqlx::query_scalar(
+        "SELECT status = 'error' AND retry_released_count = cardinality(released_tx_hashes) \
+         FROM shop.escrow_actions WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await;
+    if let Ok(Some(true)) = stopped {
+        tracing::error!(row_id = id, error = %error, "reconcile: reclaim released as dead failed again before its record; it is not sent again automatically (DATABASE.md, reclaims left in escrow)");
+    } else {
+        tracing::warn!(row_id = id, error = %error, "reconcile: reclaim released as dead not sent by this pass; a recorded transaction is re-sent by the sweep");
+    }
 }
 
 /// The reclaim call the row describes, if it still names the configured
@@ -313,47 +372,31 @@ fn reclaim_call(
 
 /// Re-arms a reclaim released as dead for this pass to send, as a claim of
 /// its key does: `error` to `pending`, with a new claim time that fences the
-/// record and the failure mark of [`recorded::send_recorded`]. Fenced on the
-/// row as this pass read it (still `error`, nothing recorded, the same
-/// released hashes and `updated_at`), so of two overlapping passes, or a
-/// pass and the admin reclaim re-arming the same key (fenced on `error`
-/// too), exactly one re-arms it; the others change nothing. The claim time
-/// is the database's, returned by the same statement.
+/// record and the failure mark of [`recorded::send_recorded`], and
+/// `retry_released_count` set to its released transactions. Fenced on the
+/// row still being `error` with nothing recorded and the `updated_at` this
+/// pass read. Every write to the columns [`RETRYABLE_RECLAIM`] reads changes
+/// `updated_at` too (a release appends a hash, a re-arm sets the count, a
+/// restore removes a hash; the grant's `revoked` is final and `created_at`
+/// never changes), so the row is still the one this pass admitted. Of two
+/// overlapping passes, or a pass and the admin reclaim re-arming the same
+/// key (fenced on `error` too), exactly one re-arms it; the others change
+/// nothing. The claim time is the database's, returned by the statement.
 pub(crate) async fn rearm_dead_reclaim(
     pool: &sqlx::PgPool,
     row: &DeadReclaim,
 ) -> Result<Option<NaiveDateTime>, sqlx::Error> {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "UPDATE shop.escrow_actions SET status = 'pending', updated_at = timezone('UTC', now()) \
-         WHERE id = $1 AND {DEAD_RECLAIM} AND tx_hash IS NULL \
-           AND cardinality(released_tx_hashes) = $2 AND updated_at = $3 \
-         RETURNING updated_at"
-    )))
+    sqlx::query_scalar(
+        "UPDATE shop.escrow_actions SET status = 'pending', \
+           retry_released_count = cardinality(released_tx_hashes), \
+           updated_at = timezone('UTC', now()) \
+         WHERE id = $1 AND status = 'error' AND tx_hash IS NULL AND updated_at = $2 \
+         RETURNING updated_at",
+    )
     .bind(row.id)
-    .bind(row.released)
     .bind(row.updated_at)
     .fetch_optional(pool)
     .await
-}
-
-/// Logs, on every pass, the reclaims that reached
-/// [`MAX_DEAD_RECLAIM_RETRIES`] released transactions: their items stay in
-/// escrow until an operator resumes them.
-async fn report_exhausted_reclaims(pool: &sqlx::PgPool, chain: i64) -> Result<(), sqlx::Error> {
-    let ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT id FROM shop.escrow_actions \
-         WHERE {DEAD_RECLAIM} AND cardinality(released_tx_hashes) >= $1 AND chain_id = $2 \
-         ORDER BY id LIMIT $3"
-    )))
-    .bind(MAX_DEAD_RECLAIM_RETRIES)
-    .bind(chain)
-    .bind(DUE_BATCH)
-    .fetch_all(pool)
-    .await?;
-    if !ids.is_empty() {
-        tracing::error!(row_ids = ?ids, max = MAX_DEAD_RECLAIM_RETRIES, "reconcile: escrow reclaims released as dead too often are no longer sent again; resume them manually (DATABASE.md, recorded escrow actions)");
-    }
-    Ok(())
 }
 
 /// Settles the due `sent` rows of a one-leg ledger. A row recorded with its

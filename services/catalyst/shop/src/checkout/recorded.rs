@@ -17,6 +17,7 @@ use chrono::NaiveDateTime;
 use sqlx::PgPool;
 
 use super::calls::BrokerCall;
+use super::reconcile::MAX_RELEASED_RECLAIM_TXS;
 use crate::evm::errors::ApiError;
 use crate::evm::signer::{DirectSigner, Rebroadcast, ReceiptOutcome, SignedTx};
 
@@ -353,17 +354,18 @@ async fn clear_dead_look(
 /// `admin:release:{escrow_ref}`) mark the grant `released` then. The same
 /// statement puts that grant back to `active`, so the worker releases the
 /// item again under the same key. A reclaim's grant is left as it is: the
-/// item is still in escrow, and the reconciler re-arms the released reclaim
-/// and sends it again (`super::reconcile`, up to
-/// `MAX_DEAD_RECLAIM_RETRIES` released transactions), as the admin reclaim
-/// does when called again with the same key.
+/// item is still in escrow, and the reconciler sends the reclaim again
+/// (`super::reconcile`, which says when), as the admin reclaim does when
+/// called again with the same key. A reclaim released with
+/// [`MAX_RELEASED_RECLAIM_TXS`] transactions is not sent again
+/// automatically; that release is logged once, for an operator.
 async fn release_dead(
     pool: &PgPool,
     ledger: Ledger,
     id: i64,
     tx_hash: &str,
 ) -> Result<bool, ApiError> {
-    let released: Option<(Option<String>, Option<String>)> = match ledger {
+    let released: Option<(Option<String>, Option<String>, Option<i32>)> = match ledger {
         Ledger::EscrowActions => {
             sqlx::query_as(
                 "WITH released AS (\
@@ -372,7 +374,8 @@ async fn release_dead(
                  dead_seen_at = NULL, recorded_at = NULL, updated_at = timezone('UTC', now()) \
                WHERE id = $1 AND status = 'sent' AND tx_hash = $2 AND signed_tx IS NOT NULL \
                  AND dead_seen_at <= timezone('UTC', now()) - make_interval(secs => $3) \
-               RETURNING action, idempotency_key, collection, token_id\
+               RETURNING action, idempotency_key, collection, token_id, \
+                 cardinality(released_tx_hashes) AS released\
              ), regranted AS (\
                UPDATE shop.usage_grants g SET status = 'active' \
                FROM released r \
@@ -382,7 +385,7 @@ async fn release_dead(
                       OR r.idempotency_key = 'admin:release:' || g.escrow_ref) \
                RETURNING g.id\
              ) \
-             SELECT r.action, (SELECT string_agg(id::text, ',') FROM regranted) \
+             SELECT r.action, (SELECT string_agg(id::text, ',') FROM regranted), r.released \
              FROM released r",
             )
             .bind(id)
@@ -397,7 +400,7 @@ async fn release_dead(
                dead_seen_at = NULL, recorded_at = NULL, updated_at = timezone('UTC', now()) \
              WHERE id = $1 AND status = 'sent' AND tx_hash = $2 AND signed_tx IS NOT NULL \
                AND dead_seen_at <= timezone('UTC', now()) - make_interval(secs => $3) \
-             RETURNING NULL::text, NULL::text",
+             RETURNING NULL::text, NULL::text, NULL::int",
         )
         .bind(id)
         .bind(tx_hash)
@@ -405,7 +408,7 @@ async fn release_dead(
         .fetch_optional(pool)
         .await?,
     };
-    let Some((action, regranted)) = released else {
+    let Some((action, regranted, released)) = released else {
         return Ok(false);
     };
     tracing::error!(
@@ -416,5 +419,14 @@ async fn release_dead(
         regranted_usage_grants = regranted.as_deref().unwrap_or(""),
         "recorded transaction can never mine; row released to 'error' for its key to send again"
     );
+    if action.as_deref() == Some("reclaim")
+        && released.is_some_and(|released| released >= MAX_RELEASED_RECLAIM_TXS)
+    {
+        tracing::error!(
+            row_id = id,
+            released,
+            "escrow reclaim released as dead too many times; it is not sent again automatically (DATABASE.md, reclaims left in escrow)"
+        );
+    }
     Ok(true)
 }

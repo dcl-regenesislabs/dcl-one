@@ -23,7 +23,7 @@ use common::util::JoinRelativeExt;
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::sync::mpsc::unbounded_channel;
 
-use crate::{AssetForProcessing, ProcessingAssetType, ProcessorRequest};
+use crate::{AssetForProcessing, ProcessingAssetType, ProcessorRequest, ProcessorResponse};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -91,7 +91,53 @@ fn toggle_debug_processing(
 #[derive(Resource)]
 struct Channels {
     req_sx: UnboundedSender<ProcessorRequest>,
-    resp_rx: UnboundedReceiver<Result<AssetForProcessing, ()>>,
+    resp_rx: UnboundedReceiver<ProcessorResponse>,
+}
+
+/// The cache entries the processor is working on or has written. Two asset paths can name one
+/// content hash (a scene shipping the same file under two names), and both read and write the
+/// one cache entry, so only the first of them goes to the processor: a second run would read the
+/// first one's output in place of the original bytes and fail. The others wait for it, then take
+/// the same follow-up as if they had been processed themselves.
+#[derive(Default)]
+struct SharedEntries {
+    /// entries being processed, each with the requests waiting on it
+    in_flight: HashMap<String, Vec<AssetForProcessing>>,
+    /// entries holding processed bytes
+    written: HashSet<String>,
+}
+
+#[derive(Debug)]
+enum Admission {
+    /// send it to the processor
+    Process(AssetForProcessing),
+    /// its entry is being processed; it is settled with that request
+    Wait,
+    /// its entry holds processed bytes already: follow up now
+    Written(AssetForProcessing),
+}
+
+impl SharedEntries {
+    fn admit(&mut self, req: AssetForProcessing) -> Admission {
+        if self.written.contains(&req.cache_path) {
+            return Admission::Written(req);
+        }
+        if let Some(waiting) = self.in_flight.get_mut(&req.cache_path) {
+            waiting.push(req);
+            return Admission::Wait;
+        }
+        self.in_flight.insert(req.cache_path.clone(), Vec::new());
+        Admission::Process(req)
+    }
+
+    /// Ends the processing of `cache_path` and returns the requests that waited on it. A failed
+    /// entry is not marked written, so a later request for it is processed again.
+    fn settle(&mut self, cache_path: &str, written: bool) -> Vec<AssetForProcessing> {
+        if written {
+            self.written.insert(cache_path.to_owned());
+        }
+        self.in_flight.remove(cache_path).unwrap_or_default()
+    }
 }
 
 #[derive(Resource, Debug, Default)]
@@ -354,6 +400,43 @@ fn check_assets(
     }
 }
 
+/// Puts the processed bytes in `req.cache_path` to use for `req.base_path`.
+fn follow_up(
+    req: AssetForProcessing,
+    asset_server: &AssetServer,
+    processing_gltfs: &mut HashMap<Handle<Gltf>, AssetId<Gltf>>,
+) {
+    match req.ty {
+        ProcessingAssetType::Gltf => {
+            if let Some(h) = asset_server.get_handle::<Gltf>(&req.base_path) {
+                // on wasm the cache path is the source url (the processed bytes
+                // overwrite the web cache entry for that url), so wrap
+                // it in a url-form IpfsPath to make it loadable
+                #[cfg(target_arch = "wasm32")]
+                let cache_path = {
+                    let ext = req
+                        .base_path
+                        .path()
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("glb");
+                    std::path::PathBuf::from(&IpfsPath::new_from_url(&req.cache_path, ext))
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let cache_path = req.cache_path;
+                processing_gltfs.insert(asset_server.load(cache_path), h.id());
+            }
+        }
+        // the original never loaded, so a plain reload picks up the
+        // repaired cache bytes (no need for the image-swap below)
+        ProcessingAssetType::UnloadableGltf => asset_server.reload(req.base_path),
+        ProcessingAssetType::Image => asset_server.reload(req.base_path),
+        // the loaded image already is the transcode that was just cached; a request that
+        // shared the entry still holds its own stashed transcode, now unneeded
+        ProcessingAssetType::Ktx2Cache => drop_ktx2_result(req.ty, &req.base_path),
+    }
+}
+
 fn pipe_events(
     mut channels: ResMut<Channels>,
     mut events: EventReader<AssetForProcessing>,
@@ -365,13 +448,24 @@ fn pipe_events(
     std_mats: Res<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut processing_gltfs: Local<HashMap<Handle<Gltf>, AssetId<Gltf>>>,
+    mut shared: Local<SharedEntries>,
     mut last_good: Local<u32>,
     mut max_bad: Local<u32>,
     tick: Res<FrameCount>,
 ) {
     for event in events.read() {
         stats.started += 1;
-        let _ = channels.req_sx.send(ProcessorRequest::Asset(event.clone()));
+        match shared.admit(event.clone()) {
+            Admission::Process(req) => {
+                let _ = channels.req_sx.send(ProcessorRequest::Asset(req));
+            }
+            Admission::Wait => (),
+            Admission::Written(req) => {
+                stats.started -= 1;
+                stats.processed += 1;
+                follow_up(req, &asset_server, &mut processing_gltfs);
+            }
+        }
     }
 
     if stats.started == 0 {
@@ -380,46 +474,19 @@ fn pipe_events(
 
     while let Ok(res) = channels.resp_rx.try_recv() {
         *last_good = tick.0;
-        match res {
-            Ok(req) => {
+        let (req, written) = match res {
+            Ok(req) => (req, true),
+            Err(req) => (req, false),
+        };
+        let waiting = shared.settle(&req.cache_path, written);
+        for req in std::iter::once(req).chain(waiting) {
+            stats.started -= 1;
+            if written {
                 stats.processed += 1;
-                stats.started -= 1;
-
-                match req.ty {
-                    ProcessingAssetType::Gltf => {
-                        if let Some(h) = asset_server.get_handle::<Gltf>(&req.base_path) {
-                            // on wasm the cache path is the source url (the processed bytes
-                            // overwrite the web cache entry for that url), so wrap
-                            // it in a url-form IpfsPath to make it loadable
-                            #[cfg(target_arch = "wasm32")]
-                            let cache_path = {
-                                let ext = req
-                                    .base_path
-                                    .path()
-                                    .extension()
-                                    .and_then(|e| e.to_str())
-                                    .unwrap_or("glb");
-                                std::path::PathBuf::from(&IpfsPath::new_from_url(
-                                    &req.cache_path,
-                                    ext,
-                                ))
-                            };
-                            #[cfg(not(target_arch = "wasm32"))]
-                            let cache_path = req.cache_path;
-                            processing_gltfs.insert(asset_server.load(cache_path), h.id());
-                        }
-                    }
-                    // the original never loaded, so a plain reload picks up the
-                    // repaired cache bytes (no need for the image-swap below)
-                    ProcessingAssetType::UnloadableGltf => asset_server.reload(req.base_path),
-                    ProcessingAssetType::Image => asset_server.reload(req.base_path),
-                    // the loaded image already is the transcode that was just cached
-                    ProcessingAssetType::Ktx2Cache => (),
-                };
-            }
-            Err(_) => {
-                stats.started -= 1;
+                follow_up(req, &asset_server, &mut processing_gltfs);
+            } else {
                 stats.failed += 1;
+                drop_ktx2_result(req.ty, &req.base_path);
             }
         }
     }
@@ -589,5 +656,64 @@ async fn download_satellite_tile(client: &reqwest::Client, url: &str) -> Result<
             Some(None) => return Ok(body),
             None => return Err("satellite tile download stalled".to_owned()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(cache_path: &str, base_path: &'static str) -> AssetForProcessing {
+        AssetForProcessing {
+            cache_path: cache_path.to_owned(),
+            base_path: AssetPath::parse(base_path).into_owned(),
+            ty: ProcessingAssetType::Image,
+        }
+    }
+
+    fn base_paths(reqs: &[AssetForProcessing]) -> Vec<String> {
+        reqs.iter().map(|req| req.base_path.to_string()).collect()
+    }
+
+    #[test]
+    fn paths_sharing_an_entry_are_processed_once_and_all_followed_up() {
+        let mut shared = SharedEntries::default();
+        assert!(matches!(
+            shared.admit(request("hash", "a.png")),
+            Admission::Process(_)
+        ));
+        assert!(matches!(
+            shared.admit(request("hash", "a.png.png")),
+            Admission::Wait
+        ));
+        // a different entry is independent
+        assert!(matches!(
+            shared.admit(request("other", "b.png")),
+            Admission::Process(_)
+        ));
+
+        let waiting = shared.settle("hash", true);
+        assert_eq!(base_paths(&waiting), ["a.png.png"]);
+
+        // the entry holds processed bytes now: a later name is followed up, never reprocessed
+        match shared.admit(request("hash", "c.png")) {
+            Admission::Written(req) => assert_eq!(req.base_path.to_string(), "c.png"),
+            other => panic!("expected Written, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_failed_entry_settles_its_waiters_and_is_processed_again() {
+        let mut shared = SharedEntries::default();
+        shared.admit(request("hash", "a.png"));
+        shared.admit(request("hash", "a.png.png"));
+
+        let waiting = shared.settle("hash", false);
+        assert_eq!(base_paths(&waiting), ["a.png.png"]);
+
+        assert!(matches!(
+            shared.admit(request("hash", "a.png")),
+            Admission::Process(_)
+        ));
     }
 }

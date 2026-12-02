@@ -19,7 +19,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use bevy::{asset::AssetPath, prelude::*};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum ProcessingAssetType {
     Gltf,
     // a gltf that failed to load on an extension the loader lacks (draco geometry,
@@ -32,12 +32,16 @@ pub enum ProcessingAssetType {
     Ktx2Cache,
 }
 
-#[derive(Event, Clone)]
+#[derive(Event, Clone, Debug)]
 pub struct AssetForProcessing {
     pub cache_path: String,
     pub base_path: AssetPath<'static>,
     pub ty: ProcessingAssetType,
 }
+
+/// What the image processor thread answers for each asset: the request back, written to its
+/// cache entry (`Ok`) or not (`Err`).
+pub(crate) type ProcessorResponse = Result<AssetForProcessing, AssetForProcessing>;
 
 /// What the image processor thread takes from the engine.
 pub(crate) enum ProcessorRequest {
@@ -58,11 +62,11 @@ static CHANNELS: OnceLock<
         Mutex<(
             Option<(
                 UnboundedSender<ProcessorRequest>,
-                UnboundedReceiver<Result<AssetForProcessing, ()>>,
+                UnboundedReceiver<ProcessorResponse>,
             )>,
             Option<(
                 UnboundedReceiver<ProcessorRequest>,
-                UnboundedSender<Result<AssetForProcessing, ()>>,
+                UnboundedSender<ProcessorResponse>,
             )>,
         )>,
     >,

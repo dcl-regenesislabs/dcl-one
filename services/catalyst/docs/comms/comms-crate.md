@@ -231,7 +231,9 @@ reconnects, including clients behind a shared NAT. Record the active socket coun
 handshake success and latency, upgrade 429 and 503 responses, and pending-handshake evictions.
 
 **Deployment.**
-- One primary is a release gate. Every API replica sets `FLEET_JOBS_ENABLED=false` (default true). Only the primary serves WebSockets; every serve supplies read-only statistics, about and realms from its retained complete snapshot. Stop the primary before its successor starts.
+- One primary is a release gate. Every API replica sets `FLEET_JOBS_ENABLED=false` (default true). Only the primary serves the Archipelago connector WebSockets. Every serve supplies read-only statistics, about and realms from its retained complete snapshot. Stop the primary before its successor starts.
+- An API replica with `COMMS_CLEANUP_STANDBY=true` contends for four leases: `comms-livekit-ban-removal`, `comms-streaming-cleanup`, `comms-place-maintenance` (the durable place-removal feed), and `comms-voice-expiration`. Every eligible process uses `JOB_LEASES_ENABLED=true`, the same database and `JOB_LEASE_NAMESPACE`, a direct or session-pooled PostgreSQL connection, the same `NATS_URL` and `ARCHIPELAGO_CONTROL_V4_AUDIENCE`, and credentials for the same LiveKit API. These jobs can run on any eligible instance while the connector is healthy. Each process continues to sweep its own sockets.
+- Before enabling a cleanup standby, deploy a primary with the separate `comms-room-maintenance` job. This keeps World access reconciliation and room metadata refresh running on the primary when the standby holds the place-removal lease. Disable cleanup standbys before rolling back to a primary that bundles the three tasks. The lease poll defaults to 15 seconds plus jitter. An interrupted ban-removal claim can last 60 seconds and a stream cleanup claim five minutes. Unknown island removal dispatches retain their admission barrier. Voice expiry can discover surviving SQL rows. A process lost after deleting those rows can leave a LiveKit room without a pending teardown.
 - The gateway's subdomain-prefix mapping sends `archipelago-ea-stats.<domain>` to `/archipelago-ea-stats/*` and `archipelago-ea-ws-connector.<domain>` to `/archipelago-ea-ws-connector/*`. Route both connector hosts and WebSockets to the primary. Additional host aliases require explicit proxy mappings. The complete standalone mounts sit outside shared path normalization and CORS; root content `/status` remains unchanged. Existing `/ws` and `/archipelago-ea-stats/ws` entrypoints remain, with `/archipelago-ea-ws-connector/ws` available at the connector mount. No public Pulse listener is added. Shared-root `/stats/*` aliases, including `/stats/health`, remain available at the root and are excluded from the standalone Stats mount. Optional WebSocket subprotocol names are echoed in offered order; they never select authentication or enable extended control fields.
 - Key separation: only the gatekeeper holds the LiveKit secret (the message router asks it for a token); the dormant relay implementation requires a room-authority answer and has no production activation; `multiplayer-hosting` will hold the authoritative key; engines run as a separate user with a scrubbed environment.
 - Configured legacy ownership uses `ARCHIPELAGO_CONTROL_V4_AUDIENCE`. Pulse accepts that audience or `PULSE_V4_AUDIENCE` for its shared NATS control-position bridge; conflicting values fail startup. Neither setting enables public V4 authentication.
@@ -641,7 +643,9 @@ fences/generations/floors, immutable per-RPC cleanup attempts and logical Pulse 
 receipts. The key spans all Pulse sources and configured/unconfigured ownership in the
 shared database. The unresolved dispatch marker commits before RPC; remote calls start only after that
 SQL transaction ends. Short transactions lock wallet before assignment/intent rows;
-there is no NATS or SFU await while SQL locks are held. Only primary dispatches cleanup.
+there is no NATS or SFU await while SQL locks are held. The primary's island subscriber
+dispatches Pulse takeover cleanup. The holder of the `comms-livekit-ban-removal` lease
+processes queued moderation removals, including those enqueued by a socket ban sweep.
 Every island removal, including connector and moderation enforcement, uses this same
 wallet safety with real operation/intent provenance; enforcement never fabricates a Pulse
 operation or completion. Lift/delete/claim expiry and room closure do not delete hazards.
@@ -669,9 +673,11 @@ fresh Pulse authority. Configured final SQL authorization checks owner session/e
 policy and current database-clock freshness after potentially blocking owner acquisition;
 refresh includes the presented device. Queued output then checks current local owner/permit.
 An old candidate never adopts a newer stamp or fence. All serves connect their existing
-NATS link for nondestructive verification and signed refresh; replicas start no destructive
-subscriber/job. Database or authority failure denies. These finite snapshots do not make
-remote cleanup or physical network output atomic with later ownership/policy changes.
+NATS link for nondestructive verification and signed refresh. Only the connector primary
+runs the island subscriber. A cleanup standby can resume known-settled moderation work
+under its removal lease. Unknown dispatches keep admission closed. Database or authority
+failure denies. These finite snapshots do not make remote cleanup or physical network
+output atomic with later ownership/policy changes.
 
 Lost hints and lost confirmed acknowledgments can recover while Pulse retains its ledger;
 positively confirmed fenced recovery and replica refresh use the same durable safety.

@@ -184,10 +184,15 @@ pub struct NodeConfig {
     /// it false: a process with it true also serves comms' /ws, /ws/v4 and the
     /// socket-reading connector routes and runs the island subscriber, which
     /// mints every cluster change. False, the process runs only the
-    /// per-process jobs (projection reloads, cache sweeps, its own buffers)
-    /// and mounts none of those routes.
+    /// per-process jobs and explicitly enabled Comms cleanup leases.
     #[arg(long, env = "FLEET_JOBS_ENABLED", default_value_t = true, action = clap::ArgAction::Set)]
     pub fleet_jobs_enabled: bool,
+
+    /// Allow this serve to take the durable Comms cleanup leases even when
+    /// FLEET_JOBS_ENABLED=false. Use the primary's PostgreSQL database,
+    /// lease namespace, NATS broker and LiveKit deployment on each eligible instance.
+    #[arg(long, env = "COMMS_CLEANUP_STANDBY", default_value_t = false, action = clap::ArgAction::Set)]
+    pub comms_cleanup_standby: bool,
 
     /// Hold a Postgres session advisory lock per fleet-wide job, so several
     /// processes on one database run each of them in one process at a time

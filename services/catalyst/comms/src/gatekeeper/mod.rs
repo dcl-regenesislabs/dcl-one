@@ -164,6 +164,14 @@ pub struct RawSettings {
     pub realm_name: Option<String>,
 }
 
+/// Leases an API replica configured for durable cleanup can acquire.
+pub const CLEANUP_JOBS: &[&str] = &[
+    "comms-livekit-ban-removal",
+    "comms-streaming-cleanup",
+    "comms-place-maintenance",
+    "comms-voice-expiration",
+];
+
 impl RawSettings {
     /// The old binary's defaults for everything but the credentials.
     pub fn defaults() -> Self {
@@ -868,7 +876,7 @@ impl CommsState {
     /// the rows.
     pub fn spawn_jobs(self: &Arc<Self>, jobs: &Jobs) {
         // Every serve dials the existing link for read-only island validation.
-        // Fleet-disabled replicas still start no destructive subscriber/job.
+        // Connector ownership is assigned separately from cleanup leases.
         self.bus.connect();
         streaming::spawn_jobs(self, jobs);
         removal::spawn_jobs(self, jobs);
@@ -877,9 +885,24 @@ impl CommsState {
             "comms-place-maintenance",
             PeriodicCfg::every(Duration::from_secs(60))
                 .with_error_backoff(Duration::from_secs(600)),
+            move |ctx| {
+                let state = state.clone();
+                async move {
+                    tokio::select! {
+                        _ = ctx.cancel.cancelled() => Ok(()),
+                        result = moderation::maintenance::drain_removed_places(&state) => result,
+                    }
+                }
+            },
+        );
+        let state = self.clone();
+        jobs.spawn_periodic_leased(
+            "comms-room-maintenance",
+            PeriodicCfg::every(Duration::from_secs(60))
+                .with_error_backoff(Duration::from_secs(600)),
             move |_ctx| {
                 let state = state.clone();
-                async move { moderation::maintenance::run_once(&state).await }
+                async move { moderation::maintenance::maintain_rooms(&state).await }
             },
         );
         let pool = self.pool.clone();

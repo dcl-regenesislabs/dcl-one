@@ -13,8 +13,9 @@
 //! a Postgres session advisory lock named after it ([`Leases`]), stands by
 //! polling for the lock while another process holds it, and is cancelled and
 //! sent back to standby when the lease connection is lost. A process built
-//! with [`Jobs::with_fleet_jobs`] false stands every fleet-wide job down (an
-//! API replica); one built with [`Jobs::new`] and no leases (tests, a node
+//! with [`Jobs::with_fleet_jobs`] false stands fleet-wide jobs down unless
+//! [`Jobs::with_standby_jobs`] explicitly enables their leases. One built
+//! with [`Jobs::new`] and no leases (tests, a node
 //! that never runs a second process) runs them unconditionally.
 //!
 //! The lease keeps a fleet-wide job to one runner at a time only up to its
@@ -47,7 +48,7 @@ pub enum JobState {
     Running,
     /// A fleet-wide job waiting for its lease: another process holds it.
     Standby,
-    /// A fleet-wide job in a process that runs no fleet jobs.
+    /// A fleet-wide job this process is ineligible to run.
     StoodDown,
     Finished,
     Failed,
@@ -190,6 +191,7 @@ pub struct Jobs {
     jobs: Mutex<Vec<Job>>,
     leases: Option<Arc<Leases>>,
     fleet_jobs: bool,
+    standby_jobs: &'static [&'static str],
     first_pass_now: bool,
 }
 
@@ -207,6 +209,7 @@ impl Jobs {
             jobs: Mutex::new(Vec::new()),
             leases: None,
             fleet_jobs: true,
+            standby_jobs: &[],
             first_pass_now: false,
         }
     }
@@ -221,6 +224,7 @@ impl Jobs {
             jobs: Mutex::new(Vec::new()),
             leases: Some(leases.clone()),
             fleet_jobs: true,
+            standby_jobs: &[],
             first_pass_now: false,
         };
         let keepalive = leases.settings.keepalive;
@@ -236,10 +240,17 @@ impl Jobs {
         jobs
     }
 
-    /// `false`: every fleet-wide job stands down in this process (an API
-    /// replica). Per-process jobs are unaffected.
+    /// Disable general fleet work on an API replica. Explicit standby leases
+    /// and per-process jobs have their own eligibility.
     pub fn with_fleet_jobs(mut self, enabled: bool) -> Self {
         self.fleet_jobs = enabled;
+        self
+    }
+
+    /// A fleet-disabled replica can compete for these named jobs when using
+    /// real leases. The single-process, unleased fallback never applies here.
+    pub fn with_standby_jobs(mut self, names: &'static [&'static str]) -> Self {
+        self.standby_jobs = names;
         self
     }
 
@@ -393,11 +404,12 @@ impl Jobs {
     fn spawn_leased_boxed(&self, name: String, mut body: JobBody) -> CancellationToken {
         let lease_name = name.clone();
         let leases = self.leases.clone();
-        let fleet_jobs = self.fleet_jobs;
+        let eligible =
+            self.fleet_jobs || (leases.is_some() && self.standby_jobs.contains(&name.as_str()));
         self.spawn(name, move |ctx| async move {
-            if !fleet_jobs {
+            if !eligible {
                 ctx.set_state(Some(JobState::StoodDown));
-                ctx.progress("stood down: this process runs no fleet jobs");
+                ctx.progress("stood down: this process does not run this fleet job");
                 ctx.cancel.cancelled().await;
                 return Ok(());
             }

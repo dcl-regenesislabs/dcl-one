@@ -178,6 +178,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     config.resolve_secret_files()?;
     config.content.eth_rpc_url()?;
     let sync_settings = SyncSettings::from_config(&config)?;
+    let comms_settings = comms_settings(&config)?;
     let pool = db::connect_pool(
         &config.node.database_url,
         &db::PoolSettings {
@@ -234,14 +235,21 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     .context("building the HTTP client")?;
 
     // Fleet-wide jobs run in one process at a time through leases in the
-    // database; an API replica (FLEET_JOBS_ENABLED=false) stands them down.
+    // database. An API replica can opt into the durable Comms cleanup leases.
     if !config.node.job_leases_enabled {
         tracing::info!("JOB_LEASES_ENABLED=false: fleet jobs run unconditionally in this process");
     }
     if !config.node.fleet_jobs_enabled {
-        tracing::info!("FLEET_JOBS_ENABLED=false: fleet jobs stand down in this process");
+        tracing::info!(
+            comms_cleanup_standby = config.node.comms_cleanup_standby,
+            "general fleet jobs stand down on this API replica"
+        );
     }
-    let jobs = Arc::new(crate::settings::jobs_from_config(&config, &pool));
+    let mut jobs = crate::settings::jobs_from_config(&config, &pool);
+    if config.node.comms_cleanup_standby {
+        jobs = jobs.with_standby_jobs(comms::gatekeeper::CLEANUP_JOBS);
+    }
+    let jobs = Arc::new(jobs);
     // Every process mirrors the sync leader's state from the database into its
     // own SyncStatus; the leader (the process holding the `sync` lease) writes it.
     content::sync::status_mirror::spawn_mirror(&jobs, pool.clone(), sync_status.clone());
@@ -535,7 +543,6 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     let about_comms =
         about_comms.map(|settings| Arc::new(content::about_comms::AboutCommsState::new(settings)));
 
-    let comms_settings = comms_settings(&config)?;
     let mut worlds_settings = worlds::Settings::from_config(&config)
         .with_global_scenes_urn(config.worlds_content.global_scenes_urn.as_deref());
     worlds_settings.realm_name_strip_ens = config.worlds_content.worlds_realm_name_strip_ens;

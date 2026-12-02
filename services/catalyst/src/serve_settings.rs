@@ -111,7 +111,7 @@ pub(super) fn credits_settings(config: &Config) -> anyhow::Result<shop::credits:
 
 pub(super) fn comms_settings(config: &Config) -> anyhow::Result<comms::gatekeeper::Settings> {
     let non_empty = Config::non_empty;
-    comms::gatekeeper::Settings::resolve(comms::gatekeeper::RawSettings {
+    let settings = comms::gatekeeper::Settings::resolve(comms::gatekeeper::RawSettings {
         livekit_host: config.social.livekit_host.clone(),
         livekit_api_host: non_empty(&config.social.livekit_api_host),
         livekit_ws_url: non_empty(&config.social.livekit_ws_url),
@@ -137,7 +137,24 @@ pub(super) fn comms_settings(config: &Config) -> anyhow::Result<comms::gatekeepe
         allow_local_preview: config.social.allow_local_preview,
         realm_name: non_empty(&config.node.realm_name),
     })
-    .context("LIVEKIT_* / COMMS_* configuration")
+    .context("LIVEKIT_* / COMMS_* configuration")?;
+    if config.node.comms_cleanup_standby {
+        anyhow::ensure!(
+            config.node.job_leases_enabled,
+            "COMMS_CLEANUP_STANDBY requires JOB_LEASES_ENABLED=true"
+        );
+        anyhow::ensure!(
+            non_empty(&config.worlds.nats_url).is_some(),
+            "COMMS_CLEANUP_STANDBY requires NATS_URL"
+        );
+        let api = reqwest::Url::parse(&settings.livekit.api_url);
+        anyhow::ensure!(
+            settings.livekit.configured
+                && api.is_ok_and(|url| url.has_host() && matches!(url.scheme(), "http" | "https")),
+            "COMMS_CLEANUP_STANDBY requires configured LiveKit credentials and an HTTP(S) API host"
+        );
+    }
+    Ok(settings)
 }
 
 /// The referral settings `social_states` passes on, including the backend
@@ -200,6 +217,38 @@ pub(super) fn referral_settings(config: &Config) -> communities::referral::Setti
 mod tests {
     use super::comms_settings;
     use crate::config::Config;
+
+    #[test]
+    fn cleanup_standby_requires_leases_livekit_and_nats() {
+        let host = "http://localhost";
+        let broker = "nats://localhost";
+        let key = "standby-test-key";
+        for (leases, api_key, host, broker, expected) in [
+            ("false", key, host, broker, Some("JOB_LEASES_ENABLED")),
+            ("true", "", host, broker, Some("LiveKit")),
+            ("true", key, "", broker, Some("LiveKit")),
+            ("true", key, host, "   ", Some("NATS_URL")),
+            ("true", key, host, broker, None),
+        ] {
+            let config = Config::parse_env_for_tests([
+                ("DATABASE_URL", "postgres:///catalyst"),
+                ("FLEET_JOBS_ENABLED", "false"),
+                ("COMMS_CLEANUP_STANDBY", "true"),
+                ("NATS_URL", broker),
+                ("JOB_LEASES_ENABLED", leases),
+                ("LIVEKIT_ALLOW_DEV_CREDS", "true"),
+                ("LIVEKIT_API_KEY", api_key),
+                ("LIVEKIT_API_SECRET", "standby-test-secret"),
+                ("LIVEKIT_HOST", host),
+            ])
+            .unwrap();
+            let settings = comms_settings(&config);
+            match expected {
+                Some(key) => assert!(format!("{:#}", settings.unwrap_err()).contains(key)),
+                None => assert!(settings.is_ok()),
+            }
+        }
+    }
 
     #[test]
     fn dev_only_lease_entries_count_only_on_a_test_network() {

@@ -2310,7 +2310,7 @@ async fn remove_island(
 }
 
 async fn resume_island_quarantines(state: &CommsState) -> Result<()> {
-    // This primary-only Jobs callback preserves positively settled cleanup
+    // This leased Jobs callback preserves positively settled cleanup
     // after intent lift/delete. It never selects unknown dispatched work.
     let due:Vec<(Uuid,String,String,String,String)>=sqlx::query_as("SELECT dispatch_id,room_name,participant_identity,enforcement_cause,state FROM social.island_cleanup_dispatches WHERE purpose='island_enforcement' AND settled_at IS NOT NULL AND ((state='quarantine' AND quarantine_until<=timezone('UTC',clock_timestamp())) OR state='settled_late') ORDER BY settled_at,dispatch_id LIMIT 16")
         .fetch_all(&state.pool).await?;

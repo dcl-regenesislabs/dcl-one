@@ -436,16 +436,20 @@ async fn refresh(state: &CommsState) -> Result<(), ApiError> {
     Ok(())
 }
 
-pub async fn run_once(state: &SharedState) -> anyhow::Result<()> {
-    if let Err(error) = crate::gatekeeper::revocation::sweep(state).await {
-        tracing::warn!(%error, "world access revocation sweep retained for retry");
-    }
+pub async fn drain_removed_places(state: &SharedState) -> anyhow::Result<()> {
     let feed = RemovedPlaces::new(state.pool.clone());
     for event in feed.pending().await? {
         if let Err(error) = cleanup(state, &feed, &event).await {
             tracing::warn!(event_id = %event.event_id, place_id = %event.place_id, error = %error.message, "place cleanup retained for retry");
             feed.retry(event.event_id).await?;
         }
+    }
+    Ok(())
+}
+
+pub async fn maintain_rooms(state: &SharedState) -> anyhow::Result<()> {
+    if let Err(error) = crate::gatekeeper::revocation::sweep(state).await {
+        tracing::warn!(%error, "world access revocation sweep retained for retry");
     }
     refresh(state)
         .await
@@ -734,7 +738,9 @@ mod tests {
         state.livekit.api_url = format!("http://{}", listener.local_addr().unwrap());
         state.livekit.configured = true;
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        run_once(&Arc::new(state)).await.unwrap();
+        let state = Arc::new(state);
+        maintain_rooms(&state).await.unwrap();
+        drain_removed_places(&state).await.unwrap();
         server.abort();
         assert_eq!(
             calls.load(Ordering::SeqCst),

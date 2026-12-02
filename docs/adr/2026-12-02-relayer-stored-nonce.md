@@ -26,7 +26,8 @@ nothing detects the gap. A recorded send is found dead only when the
 `shop.relayer_nonces` keeps one row per chain and lowercase relayer address:
 `last_nonce`, the highest nonce a send was attempted with; `max_pending`, the
 highest `pending` count read for the wallet; and `pending_rose_at`, the database
-clock (`clock_timestamp()`) when that count last rose. The row is read and
+clock (`clock_timestamp()`) when that count last rose or a send was last signed
+at it. The row is read and
 written only in the nonce lock's transaction, so its writes commit when the lock
 is released. A session that ends early loses them with the lock.
 
@@ -47,10 +48,14 @@ not advance when the send definitely did not go out: an error before the send,
 a lock session that ended before the send, or a node refusal of a transaction it
 does not hold (answered as not sent). A recorded send advances it once its
 recorded bytes were sent, because a resume re-sends those bytes at that nonce.
-`rebroadcast` allocates no nonce and writes nothing. A gap fill also sets
-`pending_rose_at` to the database clock, so a wallet fills at most one gap per
-window. A send right after a fill that reads a lagging count takes
-`last_nonce + 1`, not the filled nonce again.
+`rebroadcast` allocates no nonce and writes nothing.
+
+A send signed at the `pending` count also sets `pending_rose_at` to the database
+clock. This includes a gap fill. The window then always runs from the last
+such send. A lagging count read right after one is taken as lag, not as a gap,
+even when the count had stopped rising long before. It also means a wallet
+fills at most one gap per window. A send at `last_nonce + 1` leaves the window
+running, so a gap behind a busy wallet is still filled.
 
 A signer without a pool (unit tests) takes no lock and stores nothing. It signs
 at the `pending` count, as before.

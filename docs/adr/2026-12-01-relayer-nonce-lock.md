@@ -56,7 +56,8 @@ transaction holds that nonce, and finality decides the recorded one.
 
 Processes that share a key and a chain take distinct nonces as long as the
 node's `pending` count includes a transaction once `eth_sendRawTransaction` has
-accepted it. That has always been required inside one process. Signers that
+accepted it (the [stored nonce](2026-12-02-relayer-stored-nonce.md) relaxes
+this to a bounded lag). That has always been required inside one process. Signers that
 read `pending` from different RPC endpoints are serialized but can still
 disagree, so a CREDITS_TRIAL_MODE deployment still refuses one key for both the
 revoker and the relay.

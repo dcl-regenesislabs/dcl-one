@@ -257,6 +257,30 @@ async fn a_definite_refusal_does_not_advance_the_stored_nonce() {
     assert_eq!(last_nonce(&pool_a, &a).await, Some(1));
 }
 
+/// The window runs from the last send signed at the `pending` count, not from the last rise
+/// alone: a refused send already raised the count it read, so a send at that count long after
+/// sees no rise. A lagging backend read right after that send still takes the next nonce.
+#[tokio::test]
+async fn a_send_at_the_pending_count_restarts_the_window() {
+    let Some((pool_a, pool_b)) = two_pools().await else {
+        return;
+    };
+    let (url, node) = spawn_node().await;
+    let key = hex::encode(PrivateKeySigner::random().to_bytes());
+    let a = signer(&url, &key, Some(pool_a.clone()));
+    let b = signer(&url, &key, Some(pool_b));
+
+    a.send_direct_call(TO, Bytes::new()).await.unwrap();
+    node.refuse.store(true, SeqCst);
+    a.send_direct_call(TO, Bytes::new()).await.unwrap_err();
+    node.refuse.store(false, SeqCst);
+    age_past_the_window(&pool_a, &a).await;
+    b.send_direct_call(TO, Bytes::new()).await.unwrap();
+    *node.stale.lock().unwrap() = Some(1);
+    a.send_direct_call(TO, Bytes::new()).await.unwrap();
+    assert_eq!(node.signed(), vec![0, 1, 1, 2], "nonce 1 sent once");
+}
+
 /// A signer without a pool stores nothing and signs at the `pending` count, stale or not.
 #[tokio::test]
 async fn a_signer_without_a_pool_reads_the_pending_count_alone() {

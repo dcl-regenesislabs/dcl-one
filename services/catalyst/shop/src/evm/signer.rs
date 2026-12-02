@@ -725,8 +725,8 @@ impl DirectSigner {
     ///
     /// - no lock (a signer without a pool) or no row yet: `pending`;
     /// - `pending` above the stored `last_nonce`: `pending`;
-    /// - otherwise, while the `pending` count rose (or a gap was filled)
-    ///   within [`NONCE_GAP_SECS`] of the database clock, the node is taken as
+    /// - otherwise, while the `pending` count rose, or a send was signed at
+    ///   it, within [`NONCE_GAP_SECS`] of the database clock, the node is taken as
     ///   lagging behind a send it has not seen yet: `last_nonce + 1`;
     /// - otherwise `pending`: no count rose for the whole window, so the
     ///   stored nonce is taken as a send that reached no node, and its gap is
@@ -741,7 +741,6 @@ impl DirectSigner {
         let at_pending = Allocation {
             nonce: pending,
             pending,
-            fills_gap: false,
         };
         let Some(tx) = lock.as_mut() else {
             return Ok(at_pending);
@@ -783,7 +782,6 @@ impl DirectSigner {
             return Ok(Allocation {
                 nonce: last.saturating_add(1),
                 pending,
-                fills_gap: false,
             });
         }
         tracing::warn!(
@@ -795,19 +793,19 @@ impl DirectSigner {
             "the pending count has not reached the stored relayer nonce within the window; \
              signing at the pending count to fill the gap a lost send left"
         );
-        Ok(Allocation {
-            nonce: pending,
-            pending,
-            fills_gap: true,
-        })
+        Ok(at_pending)
     }
 
     /// Stores `allocation` as sent, in the nonce lock's transaction: called
     /// once `eth_sendRawTransaction` was attempted, unless the node
     /// definitely did not take the transaction. `last_nonce` never goes
-    /// back, and a gap fill restarts the window, so a wallet fills at most
-    /// one gap per window. A failure changes no answer: the transaction is
-    /// already out, and the row stays as it was.
+    /// back. A send signed at the `pending` count (a gap fill included)
+    /// restarts the window, so the window always runs from the last such
+    /// send: a lagging count read right after it cannot be taken as a gap,
+    /// and a wallet fills at most one gap per window. A send at
+    /// `last_nonce + 1` leaves the window running, so a gap behind a busy
+    /// wallet is still filled. A failure changes no answer: the transaction
+    /// is already out, and the row stays as it was.
     async fn advance_nonce(
         &self,
         lock: &mut Option<Transaction<'static, Postgres>>,
@@ -838,7 +836,7 @@ impl DirectSigner {
         .bind(&address)
         .bind(nonce)
         .bind(pending)
-        .bind(allocation.fills_gap)
+        .bind(allocation.nonce == allocation.pending)
         .execute(&mut **tx)
         .await;
         if let Err(e) = stored {
@@ -1006,8 +1004,6 @@ pub(super) const NONCE_GAP_SECS: u32 = 120;
 struct Allocation {
     nonce: u64,
     pending: u64,
-    /// Signed at the `pending` count, below the stored last nonce: a gap fill.
-    fills_gap: bool,
 }
 
 /// The advisory lock key text of a wallet's nonces on a chain, hashed by

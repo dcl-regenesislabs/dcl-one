@@ -1043,6 +1043,19 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
         .bind(v1_block).bind(ALICE).bind(DAVE).execute(&db.pool).await.unwrap();
     sqlx::query("UPDATE shop.mirror_state SET last_complete_pass_at=NULL WHERE network='ethereum' AND mirror='collections'")
         .execute(&db.pool).await.unwrap();
+    for network in ["", "&network=ETHEREUM"] {
+        let path = format!("/v1/sales?category=wearable&first=0{network}");
+        let (code, page) = get_json(&app, &path).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{page}");
+        assert_eq!(page["source"], "collections-mirror");
+    }
+    for path in [
+        "/v1/sales?category=emote&network=ETHEREUM&first=0",
+        "/v1/sales?category=wearable&network=MATIC&first=0",
+    ] {
+        let (code, page) = get_json(&app, path).await;
+        assert_eq!(code, StatusCode::OK, "{page}");
+    }
     let (code, incomplete) = get_json(&app, &format!("/v1/sales/summary?seller={CARL}")).await;
     assert_eq!(code, StatusCode::OK, "{incomplete}");
     assert_eq!(incomplete["data"]["royalties"]["royaltiesWei"], Value::Null);
@@ -1253,6 +1266,12 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
         .unwrap();
     // With the catalogue published, a missing Issue still leaves attribution
     // unresolved for an item creator who does not own the collection.
+    let v1_wearables =
+        format!("/v1/sales?network=ETHEREUM&contractAddress={CARL}&tokenId=42&category=wearable");
+    let (code, wearable) = get_json(&app, &v1_wearables).await;
+    assert_eq!(code, StatusCode::OK, "{wearable}");
+    assert_eq!(wearable["total"], 1);
+    assert_eq!(wearable["data"][0]["tokenId"], "42");
     let move_issue = "UPDATE shop.nft_event SET block_number=$1
         WHERE network='ethereum' AND kind='issue_v1' AND contract_address=$2";
     sqlx::query(move_issue)
@@ -1261,6 +1280,9 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
         .execute(&db.pool)
         .await
         .unwrap();
+    let (code, no_issue) = get_json(&app, &v1_wearables).await;
+    assert_eq!(code, StatusCode::OK, "{no_issue}");
+    assert_eq!(no_issue, json!({"data": [], "total": 0}));
     let (code, incomplete) = get_json(&app, &format!("/v1/sales/summary?seller={CARL}")).await;
     assert_eq!(code, StatusCode::OK, "{incomplete}");
     assert_eq!(incomplete["data"]["royalties"]["royaltiesWei"], Value::Null);
@@ -1533,6 +1555,91 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
             .iter()
             .all(|event| event.event_type != "sale_seller")
     );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sales_category_pages_count_only_classified_rows() {
+    use sale_fold::test_support::{Sale, insert, publish};
+
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let mut settings = index_settings(100, 10);
+    settings.sales_enabled = true;
+    let app = market_router(state_over(
+        db.pool.clone(),
+        "http://127.0.0.1",
+        settings,
+        false,
+    ));
+    let net = ChainNet::Matic;
+    publish(&db.pool, net, 100).await;
+    for id in 1..=3 {
+        insert(
+            &db.pool,
+            &Sale {
+                net,
+                block: 100,
+                log: id,
+                ordinal: 0,
+                time: i64::from(id),
+                execution: "order",
+                kind: "order",
+                contract: DAVE.into(),
+                item_id: Some(id.to_string()),
+                token_id: Some(id.to_string()),
+                price: "10".into(),
+                currency: None,
+                buyer: ALICE.into(),
+                seller: Some(BOB.into()),
+            },
+        )
+        .await;
+    }
+    seed_item(
+        &db.pool,
+        "matic",
+        DAVE,
+        1,
+        "hat",
+        "Hat",
+        "wearable_v2",
+        "hat",
+    )
+    .await;
+    seed_item(
+        &db.pool, "matic", DAVE, 2, "dance", "Dance", "emote_v1", "dance",
+    )
+    .await;
+
+    let base = format!("/v1/sales?network=MATIC&contractAddress={DAVE}&first=1");
+    for (filter, total, item) in [
+        ("&category=wearable", 1, "1"),
+        ("&category=emote", 1, "2"),
+        ("", 3, "3"),
+    ] {
+        let (code, page) = get_json(&app, &format!("{base}{filter}")).await;
+        assert_eq!(code, StatusCode::OK, "{page}");
+        assert_eq!(page["total"], total);
+        assert_eq!(page["data"][0]["itemId"], item);
+    }
+    let (code, count) = get_json(&app, "/v1/sales?network=MATIC&category=emote&first=0").await;
+    assert_eq!(code, StatusCode::OK, "{count}");
+    assert_eq!(count, json!({"data": [], "total": 1}));
+    let path = format!("{base}&category=emote&skip=1");
+    let (code, empty) = get_json(&app, &path).await;
+    assert_eq!(code, StatusCode::OK, "{empty}");
+    assert_eq!(empty, json!({"data": [], "total": 1}));
+
+    seed_item(
+        &db.pool, "matic", DAVE, 3, "wave", "Wave", "emote_v1", "dance",
+    )
+    .await;
+    let (code, page) = get_json(&app, &path).await;
+    assert_eq!(code, StatusCode::OK, "{page}");
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["data"][0]["itemId"], "2");
     db.drop().await;
 }
 

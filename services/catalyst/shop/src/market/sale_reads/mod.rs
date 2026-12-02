@@ -19,7 +19,7 @@ macro_rules! sales_query {
     };
     ($nets:expr, summary; $($path:literal),+) => {
         sales_query!(@query $nets, concat!(", requested_wallet AS (SELECT $7::text AS address)",
-            include_str!("wallet_assets.sql"),include_str!("summary_assets.sql")); $($path),+)
+            include_str!("wallet_assets.sql"),include_str!("v1_resale_items.sql"),include_str!("summary_assets.sql")); $($path),+)
     };
     ($nets:expr, scope $file:literal; $($path:literal),+) => {
         sales_query!(@query $nets, include_str!($file); $($path),+)
@@ -528,6 +528,15 @@ pub(super) async fn list(
         .any(|c| matches!(c.as_str(), "wearable" | "emote"))
     {
         require_metadata(&mut snap, nets, "items", Source::ItemsMirror).await?;
+        if nets.contains(&ChainNet::Ethereum) && f.categories.iter().any(|c| c == "wearable") {
+            require_metadata(
+                &mut snap,
+                &[ChainNet::Ethereum],
+                "collections",
+                Source::CollectionsMirror,
+            )
+            .await?;
+        }
     }
     sale_page(&mut snap, nets, f, first, skip, false).await
 }
@@ -638,11 +647,11 @@ async fn sale_page(
         && f.categories.is_empty()
         && f.sort_by != Some(SaleSortBy::MostExpensive);
     let query = if f.seller.is_some() {
-        sales_query!(nets, wallet "$9"; "list.sql")
+        sales_query!(nets, wallet "$9"; "v1_resale_items.sql", "list.sql")
     } else if recent_lane {
-        sales_query!(@query nets, include_str!("recent_assets.sql"); "list.sql")
+        sales_query!(@query nets, include_str!("recent_assets.sql"); "v1_resale_items.sql", "list.sql")
     } else {
-        sales_query!(nets, "list.sql")
+        sales_query!(nets, "v1_resale_items.sql", "list.sql")
     };
     // A generic plan cannot distinguish a token lookup from a wide page
     // when the predicates are optional. Keep the index paths parameter-aware.
@@ -677,7 +686,7 @@ async fn sale_page(
     if incomplete {
         return Err(unavailable(
             Source::SalesIndex,
-            "the requested sales are missing asset or seller evidence",
+            "the requested sales are missing seller evidence",
         ));
     }
     ensure_fresh(snap.expires_at)?;

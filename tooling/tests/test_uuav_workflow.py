@@ -24,7 +24,7 @@ class UuavWorkflowTest(unittest.TestCase):
     def test_the_nix_job_restores_the_store_snapshot_and_saves_it_from_main_only(self):
         nix = jobs()['nix']
         self.assertRegex(nix, r'os: \[ubuntu-26\.04, macos-26\]')
-        install, snapshot = [i for i, s in enumerate(steps(nix)) if s.startswith(('uses: cachix/install-nix-action@', 'uses: nix-community/cache-nix-action@'))]
+        install, snapshot = [i for i, s in enumerate(steps(nix)) if s.startswith(('uses: ./.github/actions/install-nix\n', 'uses: nix-community/cache-nix-action@'))]
         self.assertEqual(snapshot, install + 1)
         snapshot = steps(nix)[snapshot]
         key = 'nix-store-${{ runner.os }}-${{ runner.arch }}-uuav-'
@@ -54,7 +54,7 @@ class UuavWorkflowTest(unittest.TestCase):
         policy = (ROOT / 'tooling/repo-actions-policy.sh').read_text()
         allowed = re.findall(r"patterns_allowed\[\]=([^']+)'", policy)
         patterns = [re.escape(p).replace(r'\*', '.*') for p in allowed]
-        for action in re.findall(r'uses: (\S+)', WORKFLOW.read_text()):
+        for action in re.findall(r'uses: (?!\./)(\S+)', WORKFLOW.read_text()):
             self.assertTrue(action.startswith('actions/') or any(re.fullmatch(p, action) for p in patterns), action)
             self.assertRegex(action, r'@[0-9a-f]{40}$')
 

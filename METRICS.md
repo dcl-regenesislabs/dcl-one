@@ -1,6 +1,16 @@
 # Measured query workloads
 
+## Marketplace account inventory by wallet
+
+A request names up to 50 wallets and one or both networks. Inventory includes former transfer holders and recipients of v1 Issues and NAME registrations through each network's published block. The unfiltered inventory also enumerates accounts with no economic totals.
+
+On PostgreSQL 17.6 with 128 MiB of shared buffers and 16 MiB of session work memory, a single-client replay used 5,493,872 transfer events plus 10,000 Issue and NAME receipts for 1,000 recipients. Three successive plans for one absent Polygon wallet took 7.19–10.07 s (median 9.29 s) and read 175,872–175,925 shared blocks when the query enumerated both parties across the network. Probing the requested addresses took 0.53–2.19 ms (median 0.95 ms), with 13 shared reads on the first run and zero on the two repeats. Shared reads may hit the OS cache. Comparison of both queries returned identical totals, availability flags and ordered page payloads for a miss, a holder, a mixed-network offset page, a past-end page and an unfiltered page with 3,570,840 total accounts.
+
+The partial receipt index occupied 872 KiB for 10,000 receipts. A separate single insert of 10,000 synthetic events (90% transfers, 5% Issues, 5% NAME registrations) into two initially empty copies with the normal event indexes wrote 8,263,191 WAL bytes without the extra index and 8,434,443 bytes with it. These are local single-writer measurements.
+
 ## Marketplace sales indexing
+
+The first-purchase repair was measured on PostgreSQL 17.6 with 400,000 synthetic Polygon sales over 365 UTC days, including 80,000 trade bids. One buyer made 240,000 purchases and held 59,400 of the 219,400 distinct first-purchase relationships. On the full set of bid days, the per-relationship public-seller lookup exceeded a 15-second statement timeout. Grouping the raw-seller and payment-beneficiary candidates before resolving their sellers took 4.451 seconds for the same repair, and 0.828 seconds for one day. These are `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` execution times for the first-purchase statement alone. The fixture used the existing indexes and rolled each repair back to the same starting data.
 
 A PostgreSQL 17.6 fixture held 200,000 Polygon event rows, with one accepted bid per 1,000 blocks and a mint in each other block. After `ANALYZE`, the fold's ordered lookup for 96 accepted bids between blocks 20,001 and 150,000 scanned 200,000 rows and read 2,273 local buffers in 9.763 ms. The 16 KiB partial index on accepted bids returned those 96 rows in 0.204 ms with 97 local buffer reads.
 

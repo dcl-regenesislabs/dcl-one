@@ -10,7 +10,7 @@
 // here (auth-credits-review.ts).
 import { hashTypedData, toFunctionSelector, type AbiFunction } from "viem";
 
-import { ContractName, getContract, MARKETPLACES } from "@/data/lib/creators/chain/contracts";
+import { ContractName, getContract, MARKETPLACES, replacedCreditsManager } from "@/data/lib/creators/chain/contracts";
 
 import { CREDITS_MANAGER_ABI, MARKETPLACE_ACCEPT_ABI, STORE_BUY_ABI } from "./auth-credits-abis";
 import { AMOY, decodeCanonicalCall, manaContract, POLYGON, type DecodedCall } from "./auth-relay-contracts";
@@ -134,7 +134,8 @@ const USE_CREDITS_SELECTOR = toFunctionSelector(CREDITS_MANAGER_ABI[0] as AbiFun
  * it is aimed at none (any other typed data keeps the generic review), the `useCredits` call when it is exactly the
  * MetaTransaction the CreditsManager on `chainId` hashes, for `signer`, and that call is a purchase the Explorer sends
  * (recognizeCreditsPurchase). Anything else aimed at a CreditsManager is refused with {@link RefusedDecentralandCall}
- * rather than signed: the manager of another chain, or another chain's salt; another function; any deviation from what
+ * rather than signed: the manager of another chain, the manager this build replaced, or another chain's salt; another
+ * function; any deviation from what
  * decentraland-transactions builds (nothing but the four EIP-712 members, the two structs declared exactly, the
  * manager's own domain, the message's three fields with `from` the signer, hashed by viem the same as a payload rebuilt
  * from those fields alone, calldata that reads canonically); or a `useCredits` that isn't the single plain purchase
@@ -160,7 +161,9 @@ export function checkCreditsMetaTransaction(
   // The Credits contract is known by its domain's address, whatever the request says it signs: anything else signed for
   // it is refused below, never left to the generic review.
   const target = toAddress(typedData.domain.verifyingContract);
-  const managers = [POLYGON, AMOY].map((id) => creditsManager(id)?.address).filter(Boolean);
+  const managers = [POLYGON, AMOY]
+    .flatMap((id) => [creditsManager(id)?.address, replacedCreditsManager(id)])
+    .filter(Boolean);
   if (!target || !managers.includes(target)) return null;
   if (typedData.primaryType !== "MetaTransaction") {
     throw new RefusedDecentralandCall(
@@ -171,6 +174,12 @@ export function checkCreditsMetaTransaction(
 
   const malformed = (reason: string) =>
     new RefusedDecentralandCall("malformed_signature", `The "${method}" request parameters are malformed: ${reason}`);
+  if (replacedCreditsManager(chainId) === target) {
+    throw new RefusedDecentralandCall(
+      "unrelayed_call",
+      `The "${method}" request is for a Decentraland Credits contract this site does not purchase through`,
+    );
+  }
   const manager = creditsManager(chainId);
   const salt = `0x${chainId.toString(16).padStart(64, "0")}`;
   const domainSalt = typeof typedData.domain.salt === "string" ? typedData.domain.salt.toLowerCase() : null;

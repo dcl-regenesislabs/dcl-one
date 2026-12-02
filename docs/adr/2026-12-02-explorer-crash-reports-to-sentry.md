@@ -12,8 +12,9 @@ out loses it. The web Explorer reported only the trapped worker's error message.
 ## Decision
 
 - The desktop Explorer reports crashes to Sentry through the Rust SDK (`sentry`), from
-  `analytics::crash_sentry`. The project is a build-time value, `BEVY_SENTRY_DSN`; a build without
-  it starts nothing.
+  `analytics::crash_sentry`, behind the `crash-reports` cargo feature: the desktop client's default
+  features include it, the headless server's do not. The project is a build-time value,
+  `BEVY_SENTRY_DSN`; a build without it starts nothing.
 - Reports require the terms accepted before the run starts, read from the saved config. A run that
   starts without accepted terms reports nothing, including crashes after the user accepts them.
 - A panic is captured in the app process with its stack, its text scrubbed. At most 10 panics a run
@@ -34,10 +35,13 @@ out loses it. The web Explorer reported only the trapped worker's error message.
 - Sentry keeps a scope per thread, so the app keeps the session (wallet, realm, parcel, session id,
   environment, GPU, feature flags, changed settings) and the last 100 log lines at info and above in
   process-wide state, and puts them on each event in `before_send`. The session comes from the
-  analytics crash snapshot (`analytics::crash`), which the crash marker also reads. One background
-  thread sends the reporter process its breadcrumbs from a bounded queue, dropping those that do not
-  fit, and the session as it stands whenever it changed; a logging thread never waits on it.
-- Reports attach the whole lines in the last megabyte of the session log. The benchmark log's
+  analytics crash snapshot (`analytics::crash`), which the crash marker also reads. The log lines
+  come from one ring of raw lines (`analytics::crash::RecentLogLayer`) that the web watchdog's report
+  reads too; a line is scrubbed only when a report is built from it. With minidumps on, one
+  background thread sends the reporter process the new lines and the session's changes every
+  250 ms; a logging thread never waits on it.
+- Reports attach the whole lines in the session log's tail: the last megabyte from the reporter
+  process, the last 256 KB from a panicking thread. The benchmark log's
   scrubber (`perf_output::scrub`) runs over every line, breadcrumb, event message and exception
   value. It removes the credentials it knows: comms access tokens, auth chain signatures, identity
   keys, fields named as tokens, secrets or passwords, URL user info, credential query values,
@@ -51,7 +55,8 @@ out loses it. The web Explorer reported only the trapped worker's error message.
   does not fail the build.
 - The Segment `Explorer Error` stays. The crash marker (`analytics::crash_marker`) holds the crashed
   session's common fields, rewritten off the frame when they change, and the next run sends the
-  report at startup under those fields. On the web, the crash watchdog's report carries the newest
+  report at startup under those fields, with the crashed log's newest whole lines that fit the
+  item, scrubbed the same way. On the web, the crash watchdog's report carries the newest
   log lines that keep the item under Segment's 32 KB limit.
 - `/debug_crash panic|native` crashes the client on purpose to check a report, in a preview run
   only.
@@ -60,9 +65,10 @@ out loses it. The web Explorer reported only the trapped worker's error message.
 
 - With minidumps on, the reporter process doubles the process count of a desktop run.
 - On Linux, linking `crash-handler` interposes `pthread_create` so that every thread gets a 16 KB
-  alternate signal stack. This applies to every binary that links `analytics`.
-- Every log line at info and above is scrubbed and kept as a breadcrumb while Sentry runs. That
-  cost is not yet measured.
+  alternate signal stack. This applies to every binary built with `crash-reports`, the CEF helper
+  included, as it shares the client's package.
+- Every log line at info and above is copied into the ring while Sentry runs, and on the web in
+  every run. That cost is not yet measured.
 - The web Explorer has no Sentry reports: its crash reports remain Segment events.
 - Native crash capture relies on the reporter's signal and exception handlers, installed before V8 and
   CEF start. A later handler that does not chain to them hides those crashes.

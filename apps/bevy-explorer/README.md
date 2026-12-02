@@ -89,8 +89,8 @@ so a QA build pointed at `decentraland.org` is `dev`. Setting the variable build
 the key ships with the next web build on `main` and the next desktop `workflow_dispatch`. It is part
 of the compiled engine's cache key, so that build recompiles the WASM.
 
-Crash reports: a desktop build names its Sentry project with `BEVY_SENTRY_DSN` (a repository
-variable; unset, the build sends no crash reports) and reports only for a user who accepted the
+Crash reports: a desktop build with the `crash-reports` feature (a default one) names its Sentry
+project with `BEVY_SENTRY_DSN` (a repository variable; unset, the build sends no crash reports) and reports only for a user who accepted the
 terms before the run started. A panic goes out from the app with its stack. A native crash goes out
 as a minidump only from a build with `BEVY_SENTRY_MINIDUMPS=1`, under the conditions in
 [the decision record](../../docs/adr/2026-12-02-explorer-crash-reports-to-sentry.md). Reports carry

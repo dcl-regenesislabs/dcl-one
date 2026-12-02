@@ -24,8 +24,13 @@ wallet = { workspace = true }
 system_bridge = { workspace = true }
 perf_output = { workspace = true }
 
+[features]
+# desktop crash reports to Sentry (src/crash_sentry.rs): only the desktop client enables it, so the
+# headless server links neither the SDK nor its minidump reporter
+crash-reports = ["dep:sentry"]
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-sentry = { workspace = true }
+sentry = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }

@@ -86,9 +86,6 @@ use system_api_types::launch_options::{
     ClientOptions, LaunchOptions,
 };
 use system_bridge::{settings::NewCameraEvent, NativeUi, SystemBridgePlugin};
-#[cfg(not(target_arch = "wasm32"))]
-#[cfg(not(target_arch = "wasm32"))]
-use system_ui::crash_report::CrashReportPlugin;
 use system_ui::SystemUiPlugin;
 use texture_camera::TextureCameraPlugin;
 use tween::TweenPlugin;
@@ -792,11 +789,11 @@ impl DecentralandApp {
             app.add_plugins(AvatarPlugin);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(crashed) = decentraland_app_config.crash_file {
-            if let Ok(file) = std::path::Path::canonicalize(&crashed) {
-                app.add_plugins(CrashReportPlugin { file });
-            }
-        }
+        app.add_plugins(analytics::crash_marker::CrashMarkerPlugin {
+            crashed_log: decentraland_app_config
+                .crash_file
+                .and_then(|crashed| std::path::Path::canonicalize(&crashed).ok()),
+        });
 
         app.add_plugins(automation::AutomationPlugin);
         #[cfg(not(target_arch = "wasm32"))]

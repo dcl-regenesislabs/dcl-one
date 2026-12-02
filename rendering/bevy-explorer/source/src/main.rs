@@ -58,7 +58,8 @@ fn main() {
     log_panics::init();
     // first of what only the app does: in the crash reporter process, this binary run again, it
     // never returns
-    let _crash_reporting = analytics::crash_sentry::init(
+    #[cfg(feature = "crash-reports")]
+    let crash_reporting = analytics::crash_sentry::init(
         webgpu_build::version(),
         Path::new(SESSION_LOG.get().unwrap()),
         || serialized_app_config().terms_accepted(),
@@ -83,10 +84,7 @@ fn main() {
                 .with_writer(non_blocking)
                 .with_ansi(false)
                 .and_then(PerfLogLayer::new(&BENCHMARK_LOG))
-                .and_then(
-                    analytics::crash_sentry::active()
-                        .then_some(analytics::crash_sentry::BreadcrumbLayer),
-                );
+                .and_then(crash_log_layer());
             #[cfg(feature = "performance-profiler")]
             let layer =
                 layer.and_then(webgpu_build::perf::profiled_scopes::profiled_scopes_layer());
@@ -122,6 +120,9 @@ fn main() {
     // Graceful exits don't need to have the log sent to the analytics server
     // so we remove the touch file, after any stamp of it still being written
     analytics::crash_marker::close_session_marker();
+    // flushed before an exit with a code skips its drop
+    #[cfg(feature = "crash-reports")]
+    drop(crash_reporting);
 
     // after the touch file is gone: an early exit would leave it behind and the next run would
     // report the usage error as a crash
@@ -369,6 +370,15 @@ fn decentraland_log_file() {
     SESSION_LOG
         .set(session_log.to_string_lossy().into_owned())
         .unwrap();
+}
+
+/// The last log lines for Sentry's reports, while it runs.
+fn crash_log_layer() -> Option<analytics::crash::RecentLogLayer> {
+    #[cfg(feature = "crash-reports")]
+    let active = analytics::crash_sentry::active();
+    #[cfg(not(feature = "crash-reports"))]
+    let active = false;
+    active.then_some(analytics::crash::RecentLogLayer)
 }
 
 /// This run's crash marker: created with the log, removed on a graceful exit.

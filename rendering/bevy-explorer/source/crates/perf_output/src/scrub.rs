@@ -3,12 +3,13 @@
 //! whoever reads the artifact. [`credentials`] replaces the value of every credential the engine's
 //! strings are known to carry, in a message or a category, before the layer writes it:
 //!
-//! - an `access_token` query parameter, the room credential of a comms adapter string
-//!   (`livekit:wss://host/room?access_token=<token>`);
-//! - a string field named `access_token`, `accessToken`, `privateKey`, `private_key` or
-//!   `signature`, as JSON prints it (`"privateKey":"…"`), as `Debug` prints it inside another
-//!   string (`\"privateKey\":\"…\"`) or a struct (`signature: "…"`), or as an event field
-//!   (`signature="…"`): an auth chain's signatures and an identity's ephemeral key;
+//! - the bare value after `=` of a credential name, such as an `access_token` query parameter,
+//!   the room credential of a comms adapter string (`livekit:wss://host/room?access_token=<token>`);
+//! - a string field whose name ends in `access_token`, `accessToken`, `privateKey`,
+//!   `private_key`, `signature`, `token`, `secret`, `password` or `jwt`, as JSON prints it
+//!   (`"privateKey":"…"`), as `Debug` prints it inside another string (`\"privateKey\":\"…\"`)
+//!   or a struct (`signature: "…"`), or as an event field (`signature="…"`): an auth chain's
+//!   signatures and an identity's ephemeral key;
 //! - a base64 blob that decodes to text naming a private key, which is how an `AuthIdentity`
 //!   travels in the `/login_identity` command's arguments;
 //! - in a URL, its user info (`user:pass@`), the value of a query parameter named as a key, token,
@@ -43,10 +44,6 @@ const FIELDS: [&str; 9] = [
     "password",
     "jwt",
 ];
-
-/// The names that, unlike the others, also carry their value bare in a URL's query:
-/// `access_token=<value>`, which ends at the next character [`ends_bare_value`] accepts.
-const QUERY_FIELDS: [&str; 2] = ["access_token", "accesstoken"];
 
 /// The query parameters of a URL whose value is a credential, in lower case.
 const URL_QUERY_FIELDS: [&str; 15] = [
@@ -254,7 +251,14 @@ fn redact_fields(text: &str) -> Option<String> {
     while let Some((at, name)) = next_name(&lowered, from) {
         let name_end = at + name.len();
         from = name_end;
-        let Some((start, end)) = value_span(text, name, at, name_end) else {
+        // a credential name ends the key it is in (`refresh_token`, `authToken`), never sits
+        // inside one (`tokens`)
+        if lowered[name_end..].starts_with(is_key_char) {
+            continue;
+        }
+        let key_start = lowered[..at].trim_end_matches(is_key_char).len();
+        let key = &lowered[key_start..name_end];
+        let Some((start, end)) = value_span(text, key, key_start, name_end) else {
             continue;
         };
         if start == end {
@@ -272,6 +276,11 @@ fn redact_fields(text: &str) -> Option<String> {
     })
 }
 
+/// A character of a key a credential name can end: `refresh_token`, `X-Amz-Signature`.
+fn is_key_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
+}
+
 /// The first of [`FIELDS`] at or after `from`.
 fn next_name(lowered: &str, from: usize) -> Option<(usize, &'static str)> {
     FIELDS
@@ -280,9 +289,8 @@ fn next_name(lowered: &str, from: usize) -> Option<(usize, &'static str)> {
         .min_by_key(|(at, _)| *at)
 }
 
-/// The byte range of the value that follows the name found at `at..name_end`, if one does: an
-/// optional closing quote of the name, `:` or `=`, then a quoted string, or for the query names
-/// after `=` a bare value.
+/// The byte range of the value that follows the key found at `at..name_end`, if one does: an
+/// optional closing quote of the key, `:` or `=`, then a quoted string, or after `=` a bare value.
 fn value_span(text: &str, name: &str, at: usize, name_end: usize) -> Option<(usize, usize)> {
     let quote = quote_before(&text[..at]);
     let mut rest = &text[name_end..];
@@ -307,7 +315,7 @@ fn value_span(text: &str, name: &str, at: usize, name_end: usize) -> Option<(usi
         };
         return Some((start, end));
     }
-    if separator == '=' && QUERY_FIELDS.contains(&name) {
+    if separator == '=' && is_credential_name(name) {
         let end = rest
             .find(ends_bare_value)
             .map_or(text.len(), |end| value_start + end);
@@ -468,6 +476,10 @@ mod tests {
             scrubbed(r#"{"secret":"world-pass","refresh_token":"r1"}"#),
             r#"{"secret":"REDACTED","refresh_token":"REDACTED"}"#
         );
+        assert_eq!(
+            scrubbed(r#"{"authToken":"a","tokens":3} refresh_token=b, id_token: c"#),
+            r#"{"authToken":"REDACTED","tokens":3} refresh_token=REDACTED, id_token: c"#
+        );
         assert!(is_credential_name("client_secret"));
         assert!(is_credential_name("id_token"));
         assert!(!is_credential_name("realm"));
@@ -590,7 +602,7 @@ mod tests {
             scrubbed(r#"ready signature="0xsecret" tries=2"#),
             r#"ready signature="REDACTED" tries=2"#
         );
-        // a quoted value after `=` for the query names reads as a string
+        // a quoted value after `=` reads as a string
         assert_eq!(
             scrubbed(r#"access_token="quoted secret" next"#),
             r#"access_token="REDACTED" next"#

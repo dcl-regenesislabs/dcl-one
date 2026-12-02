@@ -1,6 +1,6 @@
 //! A crash report the host can post once the engine no longer can: the engine keeps what an
-//! Explorer Error batch needs in a static snapshot, with the last log lines (`RecentLogLayer`),
-//! and [`crash_batch`] builds the request from them. On the web the page thread holds a wasm
+//! Explorer Error batch needs in a static snapshot, with the last log lines ([`RecentLogLayer`]),
+//! and [`crash_batch`] builds the request from them, scrubbing the lines as it does. On the web the page thread holds a wasm
 //! instance on the shared memory, so `src/web.rs` exposes it to boot.js's crash watchdog there.
 //! The trapped engine worker may hold any lock, and a blocking wait traps on the page thread, so
 //! both are only ever `try_lock`ed.
@@ -15,7 +15,7 @@ use std::{
 };
 
 use bevy::log::{
-    tracing::{Event, Subscriber},
+    tracing::{Event, Level, Subscriber},
     tracing_subscriber::{layer::Context, Layer},
 };
 use perf_output::{layer::event_text, scrub::credentials};
@@ -110,54 +110,125 @@ pub fn refresh_crash_snapshot(
     GENERATION.fetch_add(1, Ordering::Release);
 }
 
-/// The most log text kept for a crash report; [`crash_batch`] sends the newest lines that fit.
-const RECENT_LOG_BYTES: usize = 24 * 1024;
+/// The most log text kept for crash reports; [`crash_batch`] sends the newest lines that fit.
+const RECENT_LOG_BYTES: usize = 64 * 1024;
 
-/// The longest line kept, so that one line cannot push out all the others.
-const MAX_LINE_BYTES: usize = RECENT_LOG_BYTES / 8;
+/// The longest message or field kept, so that one line cannot push out all the others.
+const MAX_LINE_BYTES: usize = 8 * 1024;
 
-/// The last log lines, at most [`RECENT_LOG_BYTES`] of them, and their total length.
-static RECENT_LOG: Mutex<(VecDeque<String>, usize)> = Mutex::new((VecDeque::new(), 0));
+/// A log line at info and above, as it was logged: nothing is formatted or scrubbed until a report
+/// is built from it.
+#[derive(Clone)]
+pub(crate) struct LoggedLine {
+    /// counts the lines of the run, so a reader can take only the new ones
+    pub seq: u64,
+    pub level: Level,
+    pub category: String,
+    pub message: String,
+    pub fields: Vec<(&'static str, String)>,
+    pub at: chrono::DateTime<Utc>,
+}
 
-/// Keeps the last log lines for a crash report, credentials removed; the web build installs it
-/// (`src/web.rs`). A line logged while another thread holds them is dropped rather than waited
-/// for.
+impl LoggedLine {
+    fn len(&self) -> usize {
+        self.category.len()
+            + self.message.len()
+            + self
+                .fields
+                .iter()
+                .map(|(name, value)| name.len() + value.len())
+                .sum::<usize>()
+    }
+
+    /// The line as the log prints it, credentials not yet removed.
+    fn text(&self) -> String {
+        let mut line = format!(
+            "{} {} {}: {}",
+            self.at.format("%H:%M:%S%.3f"),
+            self.level,
+            self.category,
+            self.message
+        );
+        for (name, value) in &self.fields {
+            line.push_str(&format!(" {name}={value}"));
+        }
+        line
+    }
+}
+
+/// The last log lines, at most [`RECENT_LOG_BYTES`] of them.
+struct Ring {
+    lines: VecDeque<LoggedLine>,
+    bytes: usize,
+    next_seq: u64,
+}
+
+static RECENT_LOG: Mutex<Ring> = Mutex::new(Ring {
+    lines: VecDeque::new(),
+    bytes: 0,
+    next_seq: 0,
+});
+
+/// Keeps the last log lines at info and above for crash reports: the web build's watchdog report
+/// and, on desktop, the breadcrumbs of Sentry's. A line logged while another thread holds them is
+/// dropped rather than waited for.
 pub struct RecentLogLayer;
 
 impl<S: Subscriber> Layer<S> for RecentLogLayer {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+        let level = *event.metadata().level();
+        if level > Level::INFO {
+            return;
+        }
         let text = event_text(event);
-        let line = format!(
-            "{} {}: {}",
-            event.metadata().level(),
-            text.category,
-            text.line()
-        );
-        let mut line = credentials(&line).into_owned();
-        truncate(&mut line, MAX_LINE_BYTES);
-        if let Some(mut kept) = RECENT_LOG.try_lock_ignore_poison() {
-            keep_line(&mut kept, line);
+        let mut message = text.message;
+        truncate(&mut message, MAX_LINE_BYTES);
+        let fields = text
+            .fields
+            .into_iter()
+            .map(|(name, mut value)| {
+                truncate(&mut value, MAX_LINE_BYTES);
+                (name, value)
+            })
+            .collect();
+        let line = LoggedLine {
+            seq: 0,
+            level,
+            category: text.category,
+            message,
+            fields,
+            at: Utc::now(),
+        };
+        if let Some(mut ring) = RECENT_LOG.try_lock_ignore_poison() {
+            keep_line(&mut ring, line);
         }
     }
 }
 
-fn keep_line((lines, bytes): &mut (VecDeque<String>, usize), line: String) {
-    *bytes += line.len() + 1;
-    lines.push_back(line);
-    while *bytes > RECENT_LOG_BYTES {
-        let Some(oldest) = lines.pop_front() else {
+fn keep_line(ring: &mut Ring, mut line: LoggedLine) {
+    line.seq = ring.next_seq;
+    ring.next_seq += 1;
+    ring.bytes += line.len();
+    ring.lines.push_back(line);
+    while ring.bytes > RECENT_LOG_BYTES {
+        let Some(oldest) = ring.lines.pop_front() else {
             break;
         };
-        *bytes -= oldest.len() + 1;
+        ring.bytes -= oldest.len();
     }
 }
 
-/// The kept log lines, oldest first; none while a thread holds them.
-fn recent_log() -> Vec<String> {
-    RECENT_LOG
-        .try_lock_ignore_poison()
-        .map(|kept| kept.0.iter().cloned().collect())
-        .unwrap_or_default()
+/// The kept lines after line `after` (all of them for `None`), oldest first; none while a thread
+/// holds them.
+pub(crate) fn recent_lines(after: Option<u64>) -> Vec<LoggedLine> {
+    let Some(ring) = RECENT_LOG.try_lock_ignore_poison() else {
+        return Vec::new();
+    };
+    ring.lines
+        .iter()
+        .filter(|line| after.is_none_or(|after| line.seq > after))
+        .cloned()
+        .collect()
 }
 
 /// The Segment request for an Explorer Error, `(url, body)`, with the common fields as the engine
@@ -173,7 +244,10 @@ pub fn crash_batch(message: &str, source: &str) -> Option<(String, String)> {
     // escaped text fits there; an item over the limit is refused whole
     let bare = crash_item(snapshot, &message)?;
     let mut room = SEGMENT_EVENT_SIZE_LIMIT_BYTES.saturating_sub(bare.len() + escaped_len("\n\n"));
-    let lines = recent_log();
+    let lines: Vec<String> = recent_lines(None)
+        .iter()
+        .map(|line| credentials(&line.text()).into_owned())
+        .collect();
     let mut first = lines.len();
     while first > 0 {
         let cost = escaped_len(&lines[first - 1]) + escaped_len("\n");
@@ -211,7 +285,7 @@ fn truncate(text: &mut String, max: usize) {
 }
 
 /// The length of `text` inside a JSON string.
-fn escaped_len(text: &str) -> usize {
+pub(crate) fn escaped_len(text: &str) -> usize {
     serde_json::to_string(text).map_or(text.len(), |json| json.len() - 2)
 }
 
@@ -322,13 +396,13 @@ mod tests {
         assert_eq!(properties["session_id"], "s");
 
         // the newest lines that fit, though escaping makes their JSON longer than their text
-        let quoted = format!("ERROR wgpu: \"{}\"\n", "\\\"".repeat(2000));
+        let quoted = format!("\"{}\"", "\\\"".repeat(2000));
         {
-            let mut kept = RECENT_LOG.lock_ignore_poison();
+            let mut ring = RECENT_LOG.lock_ignore_poison();
             for _ in 0..4 {
-                keep_line(&mut kept, quoted.clone());
+                keep_line(&mut ring, logged(&quoted));
             }
-            keep_line(&mut kept, "ERROR wgpu: lost".into());
+            keep_line(&mut ring, logged("lost"));
         }
         let (_, body) = crash_batch("panicked at x", "panic").unwrap();
         let body: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -346,19 +420,51 @@ mod tests {
         assert!(item.to_string().len() <= SEGMENT_EVENT_SIZE_LIMIT_BYTES);
         let message = item["properties"]["error_message"].as_str().unwrap();
         assert!(message.ends_with("ERROR wgpu: lost\n"));
+
+        // scrubbed as the report is built
+        keep_line(
+            &mut RECENT_LOG.lock_ignore_poison(),
+            logged(r#"login {"privateKey":"0xkey"}"#),
+        );
+        let (_, body) = crash_batch("panicked at x", "panic").unwrap();
+        assert!(!body.contains("0xkey"));
     }
 
-    // The kept lines stay under the budget, dropping the oldest first.
+    fn logged(message: &str) -> LoggedLine {
+        LoggedLine {
+            seq: 0,
+            level: Level::ERROR,
+            category: "wgpu".to_owned(),
+            message: message.to_owned(),
+            fields: Vec::new(),
+            at: Utc::now(),
+        }
+    }
+
+    // The kept lines stay under the budget, dropping the oldest first, and a reader can take only
+    // the lines after one it has.
     #[test]
     fn recent_log_keeps_the_newest_lines_within_its_budget() {
-        let mut kept = (VecDeque::new(), 0);
+        let mut ring = Ring {
+            lines: VecDeque::new(),
+            bytes: 0,
+            next_seq: 0,
+        };
         let line = "x".repeat(RECENT_LOG_BYTES / 3);
         for n in 0..5 {
-            keep_line(&mut kept, format!("{n}{line}"));
+            keep_line(&mut ring, logged(&format!("{n}{line}")));
         }
-        assert!(kept.1 <= RECENT_LOG_BYTES);
-        assert_eq!(kept.1, kept.0.iter().map(|l| l.len() + 1).sum::<usize>());
-        let first: Vec<char> = kept.0.iter().filter_map(|l| l.chars().next()).collect();
+        assert!(ring.bytes <= RECENT_LOG_BYTES);
+        assert_eq!(
+            ring.bytes,
+            ring.lines.iter().map(LoggedLine::len).sum::<usize>()
+        );
+        let first: Vec<char> = ring
+            .lines
+            .iter()
+            .filter_map(|l| l.message.chars().next())
+            .collect();
         assert_eq!(first, ['3', '4']);
+        assert_eq!(ring.lines.back().map(|l| l.seq), Some(4));
     }
 }

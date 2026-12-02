@@ -103,7 +103,7 @@ failed, 2 usage or manifest error.";
         let cli = Cli::parse();
         let root_path = repository_root_path()
             .context("cannot find the repository root; run it from inside the checkout")?;
-        let manifest = Manifest::load(&root_path)?;
+        let manifest = HostDependenciesManifest::load(&root_path)?;
         match cli.command {
             Subcommand::Check { selection } => check(&root_path, &manifest, &selection),
             Subcommand::Install { tools } => install(&root_path, &manifest, &tools),
@@ -113,14 +113,14 @@ failed, 2 usage or manifest error.";
     // ---------------------------------------------------------------------------------------------
     // The manifest
 
-    struct Manifest {
+    struct HostDependenciesManifest {
         areas: Vec<(String, String)>,
         host_dependencies: Vec<HostDependency>,
     }
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct ManifestFile {
+    struct HostDependenciesManifestFile {
         // Tables, not maps, so the areas and tools keep the file's order.
         areas: toml::Table,
         tools: toml::Table,
@@ -171,14 +171,14 @@ failed, 2 usage or manifest error.";
         Major,
     }
 
-    impl Manifest {
-        fn load(root_path: &Path) -> Result<Manifest> {
+    impl HostDependenciesManifest {
+        fn load(root_path: &Path) -> Result<HostDependenciesManifest> {
             let text = fs::read_to_string(root_path.join(MANIFEST)).context(MANIFEST)?;
-            Manifest::parse(&text).context(MANIFEST)
+            HostDependenciesManifest::parse(&text).context(MANIFEST)
         }
 
-        fn parse(text: &str) -> Result<Manifest> {
-            let file: ManifestFile = toml::from_str(text)?;
+        fn parse(text: &str) -> Result<HostDependenciesManifest> {
+            let file: HostDependenciesManifestFile = toml::from_str(text)?;
             let areas = file
                 .areas
                 .into_iter()
@@ -198,7 +198,7 @@ failed, 2 usage or manifest error.";
                     Ok(host_dependency)
                 })
                 .collect::<Result<_>>()?;
-            Ok(Manifest {
+            Ok(HostDependenciesManifest {
                 areas,
                 host_dependencies,
             })
@@ -373,7 +373,11 @@ failed, 2 usage or manifest error.";
     // ---------------------------------------------------------------------------------------------
     // Commands
 
-    fn check(root_path: &Path, manifest: &Manifest, selection: &[String]) -> Result<ExitCode> {
+    fn check(
+        root_path: &Path,
+        manifest: &HostDependenciesManifest,
+        selection: &[String],
+    ) -> Result<ExitCode> {
         if let Some(name) = selection.iter().find(|name| {
             !manifest.is_area(name)
                 && !manifest
@@ -432,7 +436,7 @@ failed, 2 usage or manifest error.";
     /// The tools `names` selects, in manifest order; `all` selects every host_dependency. No names selects
     /// none and prints the names to choose from.
     fn selected_host_dependencies<'a>(
-        manifest: &'a Manifest,
+        manifest: &'a HostDependenciesManifest,
         names: &[String],
     ) -> Result<Vec<&'a HostDependency>> {
         if names.is_empty() {
@@ -464,7 +468,11 @@ failed, 2 usage or manifest error.";
             .collect())
     }
 
-    fn install(root_path: &Path, manifest: &Manifest, names: &[String]) -> Result<ExitCode> {
+    fn install(
+        root_path: &Path,
+        manifest: &HostDependenciesManifest,
+        names: &[String],
+    ) -> Result<ExitCode> {
         add_cargo_bin_to_path();
         let mut failed = false;
         for host_dependency in selected_host_dependencies(manifest, names)? {
@@ -974,7 +982,7 @@ failed, 2 usage or manifest error.";
         #[test]
         fn parses_the_manifest() {
             let text = "[areas]\ncore = \"every area\"\nweb = \"the web\"\n\n[tools.b]\nareas = [\"core\"]\nversion = \"1.2\"\nmatch = \"major\"\n\n[tools.a]\nareas = [\"web\"]\nversion = \"any\"\n";
-            let manifest = Manifest::parse(text).unwrap();
+            let manifest = HostDependenciesManifest::parse(text).unwrap();
             let areas: Vec<&str> = manifest.areas.iter().map(|(a, _)| a.as_str()).collect();
             let tools: Vec<&str> = manifest
                 .host_dependencies
@@ -985,11 +993,13 @@ failed, 2 usage or manifest error.";
             assert!(matches!(manifest.host_dependencies[0].rule(), Rule::Major));
             assert!(matches!(manifest.host_dependencies[1].rule(), Rule::Any));
             let entry = "[areas]\n[tools.x]\nareas = []\nversion = \"1\"\n";
-            assert!(Manifest::parse(&format!("{entry}instal = \"x\"\n")).is_err());
-            assert!(Manifest::parse(&format!("{entry}match = \"newest\"\n")).is_err());
-            assert!(Manifest::parse(&format!("{entry}version = \"2\"\n")).is_err());
-            assert!(Manifest::parse(&format!("{entry}[copies]\n")).is_err());
-            let error = Manifest::parse(&format!("{entry}instal = \"x\"\n"))
+            assert!(HostDependenciesManifest::parse(&format!("{entry}instal = \"x\"\n")).is_err());
+            assert!(
+                HostDependenciesManifest::parse(&format!("{entry}match = \"newest\"\n")).is_err()
+            );
+            assert!(HostDependenciesManifest::parse(&format!("{entry}version = \"2\"\n")).is_err());
+            assert!(HostDependenciesManifest::parse(&format!("{entry}[copies]\n")).is_err());
+            let error = HostDependenciesManifest::parse(&format!("{entry}instal = \"x\"\n"))
                 .err()
                 .unwrap();
             assert!(format!("{error:#}").starts_with("[tools.x]: unknown field `instal`"));
@@ -998,7 +1008,7 @@ failed, 2 usage or manifest error.";
         #[test]
         fn selects_tools_in_manifest_order() {
             let text = "[areas]\n[tools.a]\nareas = []\nversion = \"any\"\n[tools.b]\nareas = []\nversion = \"any\"\n";
-            let manifest = Manifest::parse(text).unwrap();
+            let manifest = HostDependenciesManifest::parse(text).unwrap();
             let names = |selection: &[&str]| -> Vec<String> {
                 let selection: Vec<String> =
                     selection.iter().map(|name| name.to_string()).collect();
@@ -1068,7 +1078,7 @@ failed, 2 usage or manifest error.";
         #[test]
         fn the_manifest_loads() {
             let root_path = repository_root_path().expect("run the tests inside the checkout");
-            let manifest = Manifest::load(&root_path).unwrap();
+            let manifest = HostDependenciesManifest::load(&root_path).unwrap();
             assert!(manifest
                 .host_dependencies
                 .iter()

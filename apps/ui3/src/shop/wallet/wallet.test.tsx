@@ -77,9 +77,13 @@ describe("the network, read and changed only on request", () => {
     const offAccounts = subscribeWallet(provider, { onAccountsChanged });
     provider.emit("disconnect", { code: 1011, message: "Disconnected" });
     expect(onDisconnect).toHaveBeenCalledTimes(1);
+    expect(onDisconnect).toHaveBeenLastCalledWith(1011);
+    provider.emit("disconnect");
+    expect(onDisconnect).toHaveBeenLastCalledWith(null);
+    expect(onDisconnect).toHaveBeenCalledTimes(2);
     off();
     provider.emit("disconnect", { code: 1011, message: "Disconnected" });
-    expect(onDisconnect).toHaveBeenCalledTimes(1);
+    expect(onDisconnect).toHaveBeenCalledTimes(2);
     offAccounts();
     expect(onAccountsChanged).not.toHaveBeenCalled();
   });

@@ -3,13 +3,17 @@
 //! windowless, the default) or the godot-explorer client's `--avatar-renderer`
 //! mode on a throwaway X display. Both take the same `avatars.json` payload.
 //!
-//! Exit contract of `avatar_render`: 0 with both pictures written; non-zero with
-//! none written (1) means the avatar could not be drawn complete (a body, wearable
-//! model, wearable fetch or texture failed to load), and the node serves no
-//! picture of it. `queue` remembers that outcome for a few minutes, so an avatar
-//! that stays broken is not rendered again on every request. A timeout, a spawn
-//! failure or a missing binary are the node's own trouble and are not remembered.
-//! Pictures written by a non-zero exit are still served.
+//! Exit contract of `avatar_render`: 0 with both pictures written; 3
+//! ([`INCOMPLETE_AVATAR_EXIT`]) with none written means the avatar could not be
+//! drawn complete (a body, wearable model, wearable fetch or texture failed to
+//! load), and the node serves no picture of it. `queue` remembers that outcome,
+//! and only that one, for a few minutes, so an avatar that stays broken is not
+//! rendered again on every request. Every other failure is answered as a failed
+//! render and not remembered: any other exit code (1 for avatars that never
+//! finish loading, a failed save or a missing standing clip; 2 for bad arguments;
+//! a panic or a signal), a timeout, a spawn failure, a missing binary, and every
+//! failure of the godot backend, which has no such code. Pictures written by a
+//! non-zero exit are still served.
 //! Nothing here runs unless `PROFILE_IMAGES_RENDER_ENABLED=true` names a binary.
 
 use std::path::{Path, PathBuf};
@@ -20,6 +24,28 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 
 use super::cache::ImageKind;
+
+/// `avatar_render`'s exit code for an avatar that could not be drawn complete.
+pub const INCOMPLETE_AVATAR_EXIT: i32 = 3;
+
+/// Whether a renderer's exit says the avatar cannot be drawn complete: only the engine's
+/// `avatar_render` has that code.
+fn is_incomplete_avatar(backend: RenderBackend, code: Option<i32>) -> bool {
+    backend == RenderBackend::Bevy && code == Some(INCOMPLETE_AVATAR_EXIT)
+}
+
+impl RenderError {
+    /// A failure the avatar causes and a repeat would meet again.
+    pub fn is_incomplete_avatar(&self) -> bool {
+        matches!(
+            self,
+            Self::NonZero {
+                incomplete_avatar: true,
+                ..
+            }
+        )
+    }
+}
 
 pub const BODY_W: u32 = 256;
 pub const BODY_H: u32 = 512;
@@ -74,7 +100,12 @@ pub enum RenderError {
     #[error("avatar render timed out after {0:?}")]
     Timeout(Duration),
     #[error("avatar renderer exited with status {status}: {tail}")]
-    NonZero { status: String, tail: String },
+    NonZero {
+        status: String,
+        tail: String,
+        /// The renderer said the avatar cannot be drawn complete ([`INCOMPLETE_AVATAR_EXIT`]).
+        incomplete_avatar: bool,
+    },
     #[error("render produced no {kind} png (the renderer ran but output missing)")]
     OutputMissing { kind: &'static str },
     #[error("io error: {0}")]
@@ -197,6 +228,7 @@ impl AvatarRenderer {
             return Err(RenderError::NonZero {
                 status: output.status.to_string(),
                 tail,
+                incomplete_avatar: is_incomplete_avatar(self.cfg.backend, output.status.code()),
             });
         }
         body_ok?;
@@ -261,7 +293,7 @@ fn tail_of(stderr: &[u8], stdout: &[u8]) -> String {
 
 #[cfg(test)]
 mod peer_base_tests {
-    use super::peer_base_of;
+    use super::*;
 
     #[test]
     fn the_content_endpoint_is_reduced_to_its_catalyst_root() {
@@ -299,5 +331,29 @@ mod peer_base_tests {
             peer_base_of("https://host.example/catalyst/content"),
             "https://host.example/catalyst"
         );
+    }
+
+    #[test]
+    fn only_the_bevy_renderers_incomplete_avatar_exit_is_remembered() {
+        use RenderBackend::{Bevy, Godot};
+        assert!(is_incomplete_avatar(Bevy, Some(INCOMPLETE_AVATAR_EXIT)));
+        // arguments, never finishing, a failed save, a panic, a signal (no code)
+        for code in [Some(1), Some(2), Some(101), Some(137), None] {
+            assert!(!is_incomplete_avatar(Bevy, code), "{code:?}");
+        }
+        assert!(!is_incomplete_avatar(Godot, Some(INCOMPLETE_AVATAR_EXIT)));
+    }
+
+    #[test]
+    fn an_error_is_an_incomplete_avatar_only_when_the_exit_said_so() {
+        let non_zero = |incomplete_avatar| RenderError::NonZero {
+            status: String::new(),
+            tail: String::new(),
+            incomplete_avatar,
+        };
+        assert!(non_zero(true).is_incomplete_avatar());
+        assert!(!non_zero(false).is_incomplete_avatar());
+        assert!(!RenderError::Timeout(Duration::from_secs(1)).is_incomplete_avatar());
+        assert!(!RenderError::Spawn(String::new()).is_incomplete_avatar());
     }
 }

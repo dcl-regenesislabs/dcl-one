@@ -209,10 +209,9 @@ impl RenderQueue {
                     _ => RenderOutcome::Failed("rendered png unreadable".into()),
                 }
             }
-            Err(e @ RenderError::NonZero { .. }) => {
-                // the renderer ran and declined: the avatar cannot be drawn complete, and
-                // would not be on the next poll either, each one a cold render through
-                // the limiter
+            Err(e) if e.is_incomplete_avatar() => {
+                // the renderer said the avatar cannot be drawn complete, and it would not be
+                // on the next poll either, each one a cold render through the limiter
                 tracing::error!(entity = %entity, error = %e, "avatar render failed; not rendered again for a while");
                 self.inner.undrawable.record(entity);
                 RenderOutcome::Failed(e.to_string())

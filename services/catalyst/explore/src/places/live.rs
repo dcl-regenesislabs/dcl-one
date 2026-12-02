@@ -2,7 +2,7 @@
 //! `most_active` and fill `user_count`, and the wallets `with_connected_users`
 //! lists. The old service asked two services of its fleet over HTTP; here
 //! both are in the process. Headcounts are the presence collector's latest
-//! snapshot (`presence.scene_occupancy` by pointer, its realms summed,
+//! snapshot (`presence.hot_scene_snapshots` by base parcel,
 //! `presence.world_membership`
 //! by world name, `live_users` when known), read once per 30 s. Connected
 //! wallets come from the comms module's LiveKit rooms through
@@ -145,26 +145,33 @@ impl Live {
 }
 
 async fn read_counts(pool: &PgPool) -> Result<LiveUserCounts, sqlx::Error> {
-    let snapshot: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM presence.snapshots)")
-        .fetch_one(pool)
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
         .await?;
-    if !snapshot {
-        return Ok(LiveUserCounts::default());
-    }
-    let places: Vec<(String, i32)> = sqlx::query_as(
-        "SELECT pointer, sum(count)::int4 FROM presence.scene_occupancy \
-         WHERE snapshot_id = (SELECT id FROM presence.snapshots ORDER BY taken_at DESC, id DESC LIMIT 1) AND pointer <> '' \
-         GROUP BY pointer",
+    let snapshot_id: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM presence.snapshots ORDER BY taken_at DESC, id DESC LIMIT 1",
     )
-    .fetch_all(pool)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let places: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT base_x::text || ',' || base_y::text, max(users_count) \
+         FROM presence.hot_scene_snapshots \
+         WHERE snapshot_id = $1 AND base_x IS NOT NULL AND base_y IS NOT NULL AND users_count > 0 \
+         GROUP BY base_x, base_y",
+    )
+    .bind(snapshot_id)
+    .fetch_all(&mut *tx)
     .await?;
     let worlds: Vec<(String, i32)> = sqlx::query_as(
         "SELECT world_name, COALESCE(live_users, count) FROM presence.world_membership \
-         WHERE snapshot_id = (SELECT id FROM presence.snapshots ORDER BY taken_at DESC, id DESC LIMIT 1) AND world_name <> ''",
+         WHERE snapshot_id = $1 AND world_name <> ''",
     )
-    .fetch_all(pool)
+    .bind(snapshot_id)
+    .fetch_all(&mut *tx)
     .await?;
-    Ok(LiveUserCounts::new(places, worlds, true))
+    tx.commit().await?;
+    Ok(LiveUserCounts::new(places, worlds, snapshot_id.is_some()))
 }
 
 /// `most_active` orders by the live headcounts (the old
@@ -279,6 +286,50 @@ mod tests {
             user_count: count,
             ..PlaceRow::default()
         }
+    }
+
+    #[tokio::test]
+    async fn genesis_counts_use_the_latest_hot_scene_population() {
+        use crate::db::scratch::{OwnedDatabase, Schema};
+
+        let Some(db) = OwnedDatabase::new("places_hot_counts", Schema::Blank, 1).await else {
+            return;
+        };
+        sqlx::raw_sql(include_str!(concat!(
+            env!("DCL_ONE_ROOT"),
+            "/schemas/34_presence.sql"
+        )))
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        assert!(!read_counts(&db.pool).await.unwrap().snapshot);
+
+        sqlx::raw_sql(
+            "INSERT INTO presence.snapshots (taken_at) VALUES ('2026-01-01'), ('2026-01-02');
+             INSERT INTO presence.hot_scene_snapshots (snapshot_id, scene_id, base_x, base_y, users_count)
+             VALUES (1, 'old', 8, 9, 7), (2, 'current', -3, -2, 2), (2, 'no-base', NULL, -2, 4),
+                    (2, 'unknown', 1, 2, NULL), (2, 'empty', 2, 3, 0), (2, 'same-base', -3, -2, 1);
+             INSERT INTO presence.scene_occupancy (snapshot_id, taken_at, pointer, addresses, count)
+             VALUES (2, '2026-01-02', '-3,-2', '[]', 0);
+             INSERT INTO presence.world_membership (snapshot_id, taken_at, world_name, addresses, count, live_users)
+             VALUES (2, '2026-01-02', 'world.dcl.eth', '[]', 0, 3);",
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        let counts = read_counts(&db.pool).await.unwrap();
+        assert!(counts.snapshot);
+        assert_eq!(counts.places, [("-3,-2".into(), 2)]);
+        assert_eq!(counts.worlds, [("world.dcl.eth".into(), 3)]);
+
+        sqlx::query("INSERT INTO presence.snapshots (taken_at) VALUES ('2026-01-03')")
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        let quiet = read_counts(&db.pool).await.unwrap();
+        assert!(quiet.snapshot);
+        assert!(quiet.places.is_empty() && quiet.worlds.is_empty());
+        db.drop().await;
     }
 
     #[test]

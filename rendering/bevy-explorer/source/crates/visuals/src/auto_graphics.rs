@@ -552,6 +552,10 @@ fn auto_adjust_graphics(
                 announced: top,
                 settled: None,
             });
+            // the frames where the player's graphics come back are not a measurement
+            if let Some(running) = state.running.as_mut() {
+                running.controller.pause(time.elapsed_secs_f64());
+            }
         }
     }
     let now = time.elapsed_secs_f64();

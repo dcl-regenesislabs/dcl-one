@@ -7198,6 +7198,10 @@
           "kind": "directory"
         },
         {
+          "name": "primitives.css",
+          "kind": "regular"
+        },
+        {
           "name": "profile",
           "kind": "directory"
         },
@@ -7220,6 +7224,10 @@
         {
           "name": "status",
           "kind": "directory"
+        },
+        {
+          "name": "surface-tokens.css",
+          "kind": "regular"
         },
         {
           "name": "useBrokenImage.ts",
@@ -11168,6 +11176,10 @@
           "kind": "regular"
         },
         {
+          "name": "docs.test.ts",
+          "kind": "regular"
+        },
+        {
           "name": "docs.ts",
           "kind": "regular"
         },
@@ -11360,7 +11372,7 @@
   "controls": [
     {
       "path": "library/shop/tsconfig.json",
-      "sha256": "3b1c02f83a3c2a36241951e90a58ed61985dd5e5e2e3cf2b4085f71e19443b38"
+      "sha256": "60f682754d7a131ecdaa5e91323b699e5335c4826b533c5ec4061b00e85675ff"
     },
     {
       "path": "library/ui/foundations/typography/font-source.json",
@@ -11376,7 +11388,7 @@
     },
     {
       "path": "library/web-core/tsconfig.json",
-      "sha256": "029577b9485ca3994c5fd0221d12513234d42c3c31719dc7d398b7deeb41307d"
+      "sha256": "17d16cafc1011234e498ddb138e1e8e597440ee2e4e324fa969d5ee6a397cbdc"
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/boot.js",
@@ -12547,7 +12559,7 @@
     },
     {
       "path": "library/explorer-core/hostContract.ts",
-      "sha256": "6f2a6bbb813d9e524c25d31d26c3d4d4d4b54b2807f0d93b7eb165b858b419c6"
+      "sha256": "c7d57ee252547b5db8094ffdcfd9d2f563c9538f9b1345e7192441c7f5c6e624"
     },
     {
       "path": "library/explorer-core/lib/analytics.ts",
@@ -12891,7 +12903,7 @@
     },
     {
       "path": "library/shop/discovery/lib/rarity.ts",
-      "sha256": "731b638ac4feddb5b42807388c191bb7e0bc3311f215d5ee179943d9bbdc49f0"
+      "sha256": "8306f06464fe3802798fe4ba25c7e359044a9ebbe30401454cfa87c19a8eb976"
     },
     {
       "path": "library/shop/discovery/lib/sale.ts",
@@ -15455,7 +15467,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/map/useMapGridAge.ts",
-      "sha256": "582d9bea1e355bdfc094fd7fa40483c3c7748e7ce8f6a3e89f36163ae53371fe"
+      "sha256": "d2f27681e36135da58f96c1fbe3ed594e231482e64c601091c4a0ead89d6c24e"
     },
     {
       "path": "library/ui/apps/hud/features/map/useMapLayerData.ts",
@@ -15731,7 +15743,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/session/useEngineSession.ts",
-      "sha256": "359ffcc3b8f42c2b3d757c9e1d4f5b6d058e0eef35ab336b10872ba00fcfb7d7"
+      "sha256": "3bcd0fbf542f2973f857e59fe59d311ad6065686ee8256c6a17a58d08b735140"
     },
     {
       "path": "library/ui/apps/hud/features/settings/KeyBindingsTab.module.css",
@@ -15759,7 +15771,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/settings/askBeforeLeaving.ts",
-      "sha256": "17b1d9a8faa6390db9698efd5d7fd2d992a231a5af3e0b64708e703ac216eaf0"
+      "sha256": "ed0fde56a99b5e45578d2f3e5c994e42f1945802bbede3c35aac6ea6b4114d74"
     },
     {
       "path": "library/ui/apps/hud/features/shop/ShopPage.module.css",
@@ -16011,7 +16023,7 @@
     },
     {
       "path": "library/ui/apps/hud/styles/page.css",
-      "sha256": "6523103501d22d23cb46c7a779d0266992d75159c1a98201dc7dba0933d19cf7"
+      "sha256": "b15a364387f835368c616299d92f68b07f8ee084d7e56d1731367f209166ed68"
     },
     {
       "path": "library/ui/apps/hud/styles/tokens.css",
@@ -16379,7 +16391,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/inWorldConversion.test.tsx",
-      "sha256": "30d6508eb307569092de1fdf3ad9246d5e14a21caae7c836a80f2825668a74f4"
+      "sha256": "77c4db33e8f206cee62626ece2e5a22c906d0a481d99d543ffedfcedba01f5fc"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/itemPurchase.test.tsx",
@@ -18287,7 +18299,7 @@
     },
     {
       "path": "library/ui/apps/sites/flow-map/ExFlowMapPage.tsx",
-      "sha256": "ec1d3237805be24ae936822750ee01a078c0a4d2f8f6805c92349673d3289756"
+      "sha256": "9775aa3eb3b651523609711f56727ee87f59b010cbd6aa098aa0a73aacb85679"
     },
     {
       "path": "library/ui/apps/sites/flow-map/FlowMapPage.module.css",
@@ -19123,7 +19135,7 @@
     },
     {
       "path": "library/ui/components/ModalCard/ModalCard.tsx",
-      "sha256": "f8691f28743b60fb918cb4d89608b941afb967164661001efa16867ca2c69fa5"
+      "sha256": "564aa8e42409c454fe4c5239f4bdc2aa1ed6dce645898a886b269ef675d70aaa"
     },
     {
       "path": "library/ui/components/NavBar/NavBar.module.css",
@@ -19579,7 +19591,7 @@
     },
     {
       "path": "library/web-core/flow-map/explorer.ts",
-      "sha256": "59b41cb2e5cea0aeaca9726e340326d65a7eb933fd5c8deeca4093ad333df23a"
+      "sha256": "0645d7169d0524df49a8fcaca003c39b232f129592c0e53aa85f0d4990e31803"
     },
     {
       "path": "library/web-core/flow-map/index.ts",

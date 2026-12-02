@@ -17,8 +17,8 @@ Normative standards for tests of UI code in every current and future app under `
 ## Tooling
 
 - **Decision:** tests run on Vitest, and components are tested with Testing Library in jsdom. Do not add Jest, Enzyme or `redux-saga-test-plan`.
-- `apps/ui3/vitest.config.ts`, `apps/bevy-explorer/src/play/vitest.config.ts` and `rendering/bevy-explorer/source/react-web/vitest.config.ts` set jsdom for the whole package they configure. `apps/sites` runs Vitest in node by default and opts into jsdom per test file with the `@vitest-environment jsdom` comment.
-- Current: `apps/ui3` configures its runner in `apps/ui3/vitest.config.ts` (setup `src/test/setup.ts`); the Sites `/play` host in `apps/bevy-explorer/src/play/vitest.config.ts` (setup `test/setup.ts`, with its `play` and `play-shared` projects); `react-web` has its own config and setup. `apps/sites` merges its own config over the Vite config (`apps/sites/vitest.config.ts`). End-to-end route tests for Sites run through `apps/sites/vitest.e2e.config.ts` (`pnpm test:e2e`).
+- `apps/bevy-explorer/src/play/vitest.config.ts` and `rendering/bevy-explorer/source/react-web/vitest.config.ts` set jsdom for the whole package they configure. `apps/sites` runs Vitest in node by default and opts into jsdom per test file with the `@vitest-environment jsdom` comment.
+- Current: the Sites `/play` host configures its runner in `apps/bevy-explorer/src/play/vitest.config.ts` (setup `test/setup.ts`, with its `play` and `play-shared` projects, and the `shop-core` and `web-core` projects that run `library/shop`'s and `library/web-core`'s tests); `react-web` has its own config and setup. `apps/sites` merges its own config over the Vite config (`apps/sites/vitest.config.ts`). End-to-end route tests for Sites run through `apps/sites/vitest.e2e.config.ts` (`pnpm test:e2e`).
 - Mock with `vi.fn`, `vi.spyOn` and `vi.stubGlobal`, and restore in `afterEach`.
 
 ## Layout and naming
@@ -36,15 +36,15 @@ Normative standards for tests of UI code in every current and future app under `
 
 ## Query hooks
 
-- **Decision:** test a hook with `renderHook` and a wrapper that provides a `QueryClientProvider`. Create the client with `new QueryClient({ defaultOptions: { queries: { retry: false } } })` so a failing request fails the test at once instead of retrying. Current example: `apps/ui3/src/data/hooks/useCommunityProfiles.test.tsx`.
+- **Decision:** test a hook with `renderHook` and a wrapper that provides a `QueryClientProvider`. Create the client with `new QueryClient({ defaultOptions: { queries: { retry: false } } })` so a failing request fails the test at once instead of retrying. Current example: `apps/sites/src/features/events/useEventReminders.test.tsx`.
 - Wait on the observable result (`waitFor`, `findBy*`), not on timers.
 - Test the key factory and the fetcher as plain functions: every input that changes the response changes the key (see [Query keys and options](web-app-standards.md#query-keys-and-options)).
 - For a mutation, assert the request, the resulting cache invalidation (the queries that refetch) and the error state. For an optimistic update, assert the rollback on error.
 
 ## Network doubles
 
-- Stub `fetch` with `vi.spyOn(globalThis, "fetch")` or `vi.stubGlobal("fetch", ...)` when a test needs one or two responses. Build a small domain harness when many tests share the same endpoints (current example: the Shop API fixtures in `apps/ui3/src/shop/api/fixtures.ts`).
-- MSW is allowed and not required. Current use is limited to `apps/ui3/src/shop/api/client.test.ts` and its fixtures. No decision yet on making it the default.
+- Stub `fetch` with `vi.spyOn(globalThis, "fetch")` or `vi.stubGlobal("fetch", ...)` when a test needs one or two responses. Build a small domain harness when many tests share the same endpoints (current example: the Shop API fixtures in `apps/bevy-explorer/src/play/shop/api/fixtures.ts`, which answer as a transport or as a `fetch`).
+- MSW is allowed and not required. No package uses it today. No decision yet on making it the default.
 - A unit or UI test never reaches the real network. Testnet journeys (`tooling/shop-trade-journey`) are local only: the journey itself does not run in CI (CI runs only its settings test), it uses test-only wallets that hold nothing on mainnet, whose keys come from the environment (the environment wins) or from a KEY=value file outside the repository, and it refuses to run unless the stack profile is the testnet.
 - The creators browser suite (`tooling/creators-e2e`) is local only too: it drives the Sites dev server in a headless Chromium with the wallet, chain and services faked, so it never reaches the network, and it is not part of CI.
 

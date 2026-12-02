@@ -45,7 +45,7 @@ mod doctor {
     use std::path::{Path, PathBuf};
     use std::process::{Command, ExitCode, Stdio};
 
-    const MANIFEST: &str = "tooling/versions.toml";
+    const MANIFEST_PATH: &str = "tooling/versions.toml";
 
     /// Check and install the tools this repository builds and tests with, at the versions
     /// tooling/versions.toml pins.
@@ -173,8 +173,8 @@ failed, 2 usage or manifest error.";
 
     impl HostDependenciesManifest {
         fn load(root_path: &Path) -> Result<HostDependenciesManifest> {
-            let text = fs::read_to_string(root_path.join(MANIFEST)).context(MANIFEST)?;
-            HostDependenciesManifest::parse(&text).context(MANIFEST)
+            let text = fs::read_to_string(root_path.join(MANIFEST_PATH)).context(MANIFEST_PATH)?;
+            HostDependenciesManifest::parse(&text).context(MANIFEST_PATH)
         }
 
         fn parse(text: &str) -> Result<HostDependenciesManifest> {
@@ -877,7 +877,7 @@ failed, 2 usage or manifest error.";
     /// The repository root: DCL_ONE_ROOT, else the parent of this script's folder, else the nearest
     /// ancestor of the working directory that holds the manifest.
     fn repository_root_path() -> Option<PathBuf> {
-        let is_root = |dir: &Path| dir.join(MANIFEST).is_file();
+        let is_root = |dir: &Path| dir.join(MANIFEST_PATH).is_file();
         if let Some(root_path) = env::var_os("DCL_ONE_ROOT")
             .map(PathBuf::from)
             .filter(|dir| is_root(dir))

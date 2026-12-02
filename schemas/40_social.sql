@@ -1342,7 +1342,7 @@ CREATE INDEX profile_image_jobs_closed_idx ON social.profile_image_jobs (status,
 -- The reuse probe: the newest drawn entities with the same avatar. In the
 -- order the probe reads, so it stops at the first few that still hold their
 -- drawn pictures however many profiles wear a common avatar.
-CREATE INDEX profile_image_jobs_avatar_hash_idx ON social.profile_image_jobs (avatar_hash, updated_at DESC)
+CREATE INDEX profile_image_jobs_avatar_hash_updated_idx ON social.profile_image_jobs (avatar_hash, updated_at DESC)
     WHERE status IN ('done', 'reused');
 
 -- Whether a worker serves this database: `catalyst profile-images` stamps

@@ -123,3 +123,37 @@ event bus and no separate service for social events.
 - This is a second process of the `catalyst` binary, as `index` and `pulse` are, with one
   table and one consumer, as the content forwarding outbox has. It adds no event bus and no
   service API, so the native social events decision stands.
+
+## Measured throughput
+
+Measured on 2026-12-02 with the hand-run benchmark `profile_images::worker::bench`: the worker with a
+release build of `avatar_render`, drawing the 32 newest profiles of the public catalyst. Every phase has
+a database and a blob store of its own, and all share one engine data directory.
+
+On a laptop with a GPU (NVIDIA RTX 5080 Laptop GPU, 16 cores and 32 threads, Windows), no compiler
+running:
+
+| One profile, from its deployment row to its stored pictures | Seconds |
+| --- | --- |
+| Empty engine data (every wearable downloaded) | 4.2 |
+| Kept engine data | 1.6 |
+
+| Ceiling | Runs drawing the backlog | 32 profiles drained in | Avatars per second | Against one run |
+| --- | --- | --- | --- | --- |
+| 1 | 1 | 30.6 s | 1.05 | 1× |
+| 2 | 1 (the other slot is the readers') | 29.4 s | 1.09 | 1.0× |
+| 3 | 2 | 15.8 s | 2.02 | 1.9× |
+| 5 | 4 | 12.0 s | 2.68 | 2.6× |
+| 9 | 8 | 11.4 s | 2.80 | 2.7× |
+
+- A run of eight avatars takes 7.5 s alone and 11.3 s beside three others, so this host gains little
+  past four renderer processes: 2.7 avatars a second, about 230,000 profiles a day. The default ceiling
+  stops at four for that reason.
+- Keeping the engine's data between runs takes a single profile from 4.2 s to 1.6 s.
+- With a stand-in renderer that answers at once, the worker and the stores close 200 jobs in 1.2 s
+  (166 a second): the renderer is the limit, not the queue.
+- In a backlog the median profile has its pictures 8 to 16 s after the worker starts on it.
+
+The workflow *Profile images / Benchmark* runs the same benchmark on a Linux runner without a GPU, under
+software Vulkan, when a pull request gets the label `profile-images-benchmark`; its report is the run's
+summary.

@@ -1522,7 +1522,7 @@ The worker's statements:
   `deleter_deployment`, the first avatar of `entity_metadata`) with the keys of the entity's
   `content.content_files`, and per entity a read of its stored pictures, rows and blobs;
 - the reuse probe: the newest drawn jobs with the same `avatar_hash`, read in order from
-  `profile_image_jobs_avatar_hash_idx` (`(avatar_hash, updated_at DESC)`, drawn jobs only),
+  `profile_image_jobs_avatar_hash_updated_idx` (`(avatar_hash, updated_at DESC)`, drawn jobs only),
   each checked for its two `social.profile_images` rows still being `render` ones; it stops at
   the first four that pass, however many profiles wear the avatar;
 - store and close: both `social.profile_images` rows and the job's status in one transaction,

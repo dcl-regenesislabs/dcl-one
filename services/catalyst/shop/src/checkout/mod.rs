@@ -4,7 +4,9 @@
 //! with treasury MANA and forwards to the escrow), the escrow reclaim and
 //! release (`escrow`), NAME custody (`names`: the registrar mint and the
 //! transfer out of custody), the pure calldata builders (`calls`), the
-//! idempotency claims of the three ledgers (`claims`), the signed off-chain
+//! idempotency claims of the three ledgers (`claims`), the recorded sends
+//! and dead-transaction release of the escrow and NAME transfer ledgers
+//! (`recorded`), the signed off-chain
 //! trade decoding (`trade`) and the receipt reconciler (`reconcile`). The
 //! meta-transaction relay, the signers, the chain readers and the contract
 //! registry stay in `src/evm`, the shared service this module drives
@@ -32,6 +34,7 @@ pub mod claims;
 pub mod escrow;
 pub mod names;
 pub mod reconcile;
+pub(crate) mod recorded;
 pub mod trade;
 
 use std::sync::Arc;

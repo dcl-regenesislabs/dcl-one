@@ -421,7 +421,6 @@ const mockSettings: Setting[] = [
   choice('HDR', 'graphics', ON_OFF, 1),
   choice('Bloom', 'graphics', ON_OFF, 1),
   choice('Avatar Outline', 'graphics', ON_OFF, 1),
-  level('Scene Distance', 'graphics', 100, 100, 20),
   level('Landscape Distance', 'graphics', 7000, 7000, 1000, 0.5),
   choice('Sun Shadows', 'graphics', ON_OFF, 1),
   choice('Sun Lens Flare', 'graphics', ON_OFF, 1),
@@ -1110,6 +1109,12 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     if (new URLSearchParams(location.search).get('worldpw') === '1') {
       setTimeout(() => reply({ kind: 'worldPasswordRequest', world: 'secret-garden.dcl.eth' }), 3000)
     }
+    // ?mockshop=names (or =overview) → a scene asks to open the Shop on that section, as openExplorerUi
+    // with EU_SHOP_NAMES or EU_SHOP does: the Shop opens on it where the host has the in-world Shop.
+    const shopAsk = new URLSearchParams(location.search).get('mockshop')
+    if (shopAsk === 'names' || shopAsk === 'overview') {
+      setTimeout(() => reply({ kind: 'shopRequest', id: 1, section: shopAsk }), 3000)
+    }
     // ?textures=1 → a scene preview's texture import: progress, then the Reload offer (the toast).
     if (new URLSearchParams(location.search).get('textures') === '1') {
       const total = 6
@@ -1534,7 +1539,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       return
     }
     // no engine to apply the decision in, and no editor in mock mode
-    if (msg.kind === 'itemPurchaseState' || msg.kind === 'permissionResolve' || msg.kind === 'permissionRule' || msg.kind === 'resetPermissions' || msg.kind === 'editorScene') return
+    if (msg.kind === 'itemPurchaseState' || msg.kind === 'shopRequestRefused' || msg.kind === 'permissionResolve' || msg.kind === 'permissionRule' || msg.kind === 'resetPermissions' || msg.kind === 'editorScene') return
     if (msg.kind === 'getPermissionRules') {
       reply({
         kind: 'permissionRules',

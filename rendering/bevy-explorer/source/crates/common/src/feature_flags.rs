@@ -45,10 +45,13 @@ use crate::{
 /// feature behind it, for checking the read end to end. `alfa-official-wallets` carries the wallets
 /// whose names show the official badge (the avatar crate's nametags). `bevy-variants-endpoint`
 /// routes the Bevy variants (`ipfs::bevy_variants::flagged_base`).
+/// `alfa-global-portable-experiences` lists the global portable experiences that run at startup,
+/// the quests' among them (`restricted_actions::flagged_portables`).
 pub const FLAGS: &[&str] = &[
     "bevy-test",
     "alfa-official-wallets",
     "bevy-variants-endpoint",
+    "alfa-global-portable-experiences",
 ];
 
 /// The application's prefix on every key of the file.

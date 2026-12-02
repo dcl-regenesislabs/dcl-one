@@ -1405,6 +1405,164 @@ async fn a_flush_leaves_out_an_entity_whose_file_left_the_store() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
+/// An entity file unlinked between sync's download and its flush (another process's eviction)
+/// is stored again by the flush, under the shared store lock, from the bytes the entity was
+/// validated from; the entity commits and is not sent to the retry worker.
+#[tokio::test]
+async fn a_flush_stores_again_an_entity_file_that_left_the_store() {
+    let Some(pool) = test_pool(3).await else {
+        return;
+    };
+    let (storage, tmp) = temp_storage("store-again").await;
+    let (id, _, raw) = stored_profile(&storage, &format!("{}-again", unique())).await;
+    let deployer = LiveSyncDeployer::new(
+        pool.clone(),
+        storage.clone(),
+        1,
+        SyncValidation::AuthChainOnly,
+    );
+    deployer
+        .deploy_entity(
+            raw.as_bytes(),
+            &id,
+            &signed_chain(&id).await,
+            DeploymentContext::Synced,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    storage.delete_strict(&id).await.unwrap();
+    deployer.flush().await.unwrap();
+
+    assert!(is_entity_deployed(&pool, &id, 0).await.unwrap());
+    assert_eq!(
+        storage.retrieve(&id).await.unwrap().as_deref(),
+        Some(raw.as_bytes())
+    );
+    let failed: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM content.failed_deployments WHERE entity_id = $1")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(failed, 0);
+
+    delete_entity_rows(&pool, &[&id]).await;
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+/// An entity whose removed file cannot be stored again is left out and recorded for the retry
+/// worker; the rest of the batch commits.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_flush_leaves_out_an_entity_whose_file_cannot_be_stored_again() {
+    let Some(pool) = test_pool(3).await else {
+        return;
+    };
+    let (storage, tmp) = temp_storage("store-fails").await;
+    let prefix = unique();
+    let (lost_id, _, lost_raw) = stored_profile(&storage, &format!("{prefix}-lost")).await;
+    let (kept_id, _, kept_raw) = stored_profile(&storage, &format!("{prefix}-kept")).await;
+    let deployer = LiveSyncDeployer::new(
+        pool.clone(),
+        storage.clone(),
+        1,
+        SyncValidation::AuthChainOnly,
+    );
+    for (id, raw) in [(&lost_id, &lost_raw), (&kept_id, &kept_raw)] {
+        deployer
+            .deploy_entity(
+                raw.as_bytes(),
+                id,
+                &signed_chain(id).await,
+                DeploymentContext::Synced,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    // The file is gone and its shard is read-only, so no store can put it back.
+    use std::os::unix::fs::PermissionsExt;
+    let shard = storage.root().join(crate::storage::hex_prefix(&lost_id));
+    storage.delete_strict(&lost_id).await.unwrap();
+    std::fs::set_permissions(&shard, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(shard.join("probe"), b"").is_ok() {
+        eprintln!("skipping: permissions do not bind when running as root");
+        return;
+    }
+    deployer.flush().await.unwrap();
+    std::fs::set_permissions(&shard, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(!is_entity_deployed(&pool, &lost_id, 0).await.unwrap());
+    let reason: String = sqlx::query_scalar(
+        "SELECT error_description FROM content.failed_deployments WHERE entity_id = $1",
+    )
+    .bind(&lost_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(reason.contains(&lost_id), "{reason}");
+    assert!(is_entity_deployed(&pool, &kept_id, 0).await.unwrap());
+
+    delete_entity_rows(&pool, &[&kept_id]).await;
+    sqlx::query("DELETE FROM content.failed_deployments WHERE entity_id = $1")
+        .bind(&lost_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+/// A withheld (denylisted) entity whose file left the store is not stored again: the flush
+/// leaves it out and records it for the retry worker, as for any missing file.
+#[tokio::test]
+async fn a_flush_does_not_store_again_a_withheld_entity_file() {
+    let Some(pool) = test_pool(3).await else {
+        return;
+    };
+    let (storage, tmp) = temp_storage("store-withheld").await;
+    let (id, _, raw) = stored_profile(&storage, &format!("{}-withheld", unique())).await;
+    let deployer = LiveSyncDeployer::new(
+        pool.clone(),
+        storage.clone(),
+        1,
+        SyncValidation::AuthChainOnly,
+    );
+    deployer
+        .deploy_entity(
+            raw.as_bytes(),
+            &id,
+            &signed_chain(&id).await,
+            DeploymentContext::Synced,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    storage.denylist().add(&id);
+    storage.delete_strict(&id).await.unwrap();
+    deployer.flush().await.unwrap();
+
+    assert!(!is_entity_deployed(&pool, &id, 0).await.unwrap());
+    assert!(!storage.exist(&id).await.unwrap(), "not stored again");
+    let failed: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM content.failed_deployments WHERE entity_id = $1")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(failed, 1);
+
+    sqlx::query("DELETE FROM content.failed_deployments WHERE entity_id = $1")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
 /// A flush waits while an unlink batch holds the store lock's exclusive side, and commits once
 /// it is released.
 #[tokio::test]

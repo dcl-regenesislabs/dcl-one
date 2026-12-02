@@ -20,7 +20,11 @@ const BROWSERS = [
 ];
 
 type PageOptions = {
-  /** Resolve ui3's aliases (@shop and the like), as its vitest config does. */
+  /** The folder Vite serves the entry from: ui3 unless another package (the /play web host) runs the test. */
+  root?: string;
+  /** The Vitest config whose aliases `aliases` applies: ui3's unless `root` names another package. */
+  config?: string;
+  /** Resolve the aliases of `config` (@shop and the like), as that Vitest config does. */
   aliases?: boolean;
   /** One copy of these packages, also for code under library/, which has no node_modules. */
   dedupe?: string[];
@@ -29,10 +33,19 @@ type PageOptions = {
 };
 
 /**
- * The page of `entry` (a path under ui3, such as `/src/test/browser/dialogOverlay.tsx`) in a 1024x768 browser
- * window. Give `open` to beforeAll and `close` to afterAll.
+ * The page of `entry` (a path under `root`, such as `/src/test/browser/dialogOverlay.tsx` in ui3) in a 1024x768
+ * browser window. Give `open` to beforeAll and `close` to afterAll.
  */
-export function browserPage(entry: string, { aliases = false, dedupe = [], prebundle = [] }: PageOptions = {}) {
+export function browserPage(
+  entry: string,
+  {
+    root = fileURLToPath(new URL("../../..", import.meta.url)),
+    config = fileURLToPath(new URL("../../../vitest.config.ts", import.meta.url)),
+    aliases = false,
+    dedupe = [],
+    prebundle = [],
+  }: PageOptions = {},
+) {
   let cacheDir: string | undefined;
   let server: ViteDevServer | undefined;
   let session: Awaited<ReturnType<typeof openSession>> | undefined;
@@ -65,14 +78,14 @@ export function browserPage(entry: string, { aliases = false, dedupe = [], prebu
     },
     async open() {
       const ui3 = aliases
-        ? await loadConfigFromFile({ command: "serve", mode: "development" }, fileURLToPath(new URL("../../../vitest.config.ts", import.meta.url)))
+        ? await loadConfigFromFile({ command: "serve", mode: "development" }, config)
         : null;
       // Each fixture starts a Vite server and can prebundle a different dependency set.
       cacheDir = await mkdtemp(join(tmpdir(), "ui3-browser-vite-"));
       server = await createServer({
         cacheDir,
         configFile: false,
-        root: fileURLToPath(new URL("../../..", import.meta.url)),
+        root,
         appType: "custom",
         logLevel: "error",
         resolve: { alias: ui3?.config.resolve?.alias, dedupe: ["react", "react-dom", ...dedupe] },

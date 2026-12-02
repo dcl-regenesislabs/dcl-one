@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
+import { resetIapModeCache } from "@dcl/one-ui/apps/shop/iap";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 afterEach(cleanup);
@@ -21,6 +22,7 @@ vi.mock("@/features/shop/credits/hooks", () => ({ useBalance: balance }));
 vi.mock("@dcl/one-ui/apps/shop/wallet-account", () => ({ useShopWallet: () => ({ account: "account" }) }));
 
 describe("ShopCreditsChip", () => {
+  beforeEach(resetIapModeCache);
   beforeEach(() => { balance.mockReset(); });
   afterEach(() => window.history.replaceState({}, "", "/"));
 
@@ -38,6 +40,19 @@ describe("ShopCreditsChip", () => {
       render(<MemoryRouter><ShopCreditsChip /></MemoryRouter>);
       expect(screen.getByRole("link", { name: "12 shop credits" })).toHaveAttribute("href", "/shop/credits");
     });
+  });
+
+  it("keeps credit purchases unavailable after navigating away from the mobile entry URL", () => {
+    balance.mockReturnValue({ data: { credits: 12 } });
+    window.history.replaceState({}, "", "/shop?view=mobile-iap");
+    const entry = render(<MemoryRouter><ShopCreditsChip /></MemoryRouter>);
+    expect(screen.getByLabelText("12 shop credits")).toBeVisible();
+    entry.unmount();
+
+    window.history.pushState({}, "", "/shop/items");
+    render(<MemoryRouter><ShopCreditsChip /></MemoryRouter>);
+    expect(screen.getByLabelText("12 shop credits")).toBeVisible();
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   describe("when a zero balance is loaded in the in-app purchase view", () => {

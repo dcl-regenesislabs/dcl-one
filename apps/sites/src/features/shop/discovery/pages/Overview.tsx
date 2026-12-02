@@ -22,7 +22,8 @@ import TopCreators from "../components/TopCreators";
 import { indexUnavailable } from "@shop/discovery/freshness";
 import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { listingTypeFor } from "@shop/market/access-rule";
-import { isIapMode, useShopFlags } from "@dcl/one-ui/apps/shop/flags";
+import { isIapMode } from "@dcl/one-ui/apps/shop/iap";
+import { useShopFlags } from "@dcl/one-ui/apps/shop/flags";
 import { useListingsFreshness, useSeo } from "../catalogue-document";
 import { t } from "@shop/discovery/intl";
 

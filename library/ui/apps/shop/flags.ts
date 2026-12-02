@@ -49,11 +49,3 @@ export function useShopFlags(): ShopFlags {
 export function useCreditsManaSplit(): boolean {
   return useRemoteFlag(REMOTE_FLAG.creditsManaSplit);
 }
-
-export function isIapMode(): boolean {
-  try {
-    return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view") === "mobile-iap";
-  } catch {
-    return false;
-  }
-}

@@ -6744,6 +6744,14 @@
           "kind": "regular"
         },
         {
+          "name": "iap.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "iap.ts",
+          "kind": "regular"
+        },
+        {
           "name": "index.ts",
           "kind": "regular"
         },

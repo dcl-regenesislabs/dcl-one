@@ -9,6 +9,7 @@ const IAP_VIEW = "mobile-iap";
 let cached: boolean | undefined;
 
 export function isIapMode(): boolean {
+  if (typeof window === "undefined") return false;
   if (cached !== undefined) return cached;
   try {
     cached = new URLSearchParams(window.location.search).get(VIEW_PARAM) === IAP_VIEW;

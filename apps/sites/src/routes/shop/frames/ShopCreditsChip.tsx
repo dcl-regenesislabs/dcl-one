@@ -12,7 +12,7 @@ import HeldCredits from "@/features/shop/credits/components/HeldCredits";
 import { useBalance } from "@/features/shop/credits/hooks";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
-import { isIapMode } from "@dcl/one-ui/apps/shop/flags";
+import { isIapMode } from "@dcl/one-ui/apps/shop/iap";
 
 
 function Chip() {

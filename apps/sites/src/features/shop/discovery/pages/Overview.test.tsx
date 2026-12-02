@@ -5,6 +5,7 @@ import "../../test-setup";
 // as catching up rather than as "no drops".
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { resetIapModeCache } from "@dcl/one-ui/apps/shop/iap";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ReactNode } from "react";
@@ -18,6 +19,7 @@ import { shopReadsAfter } from "@/data/lib/shop/reads";
 import Overview from "./Overview";
 import { prefetchOverviewRails } from "./overviewRails";
 
+beforeEach(resetIapModeCache);
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
   invalidateShopQueries();

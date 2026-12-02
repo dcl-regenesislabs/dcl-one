@@ -11,7 +11,7 @@ use bevy::{
     ecs::{
         query::Has,
         schedule::{ExecutorKind, ScheduleLabel},
-        system::SystemParam,
+        system::{ScheduleSystem, SystemParam},
     },
     math::{FloatOrd, Vec3A, Vec3Swizzles},
     platform::collections::{HashMap, HashSet},
@@ -291,6 +291,17 @@ impl Default for SceneLoopSchedule {
         Self {
             schedule: Schedule::new(SceneLoopLabel),
         }
+    }
+}
+
+impl SceneLoopSchedule {
+    /// Adds systems to every pass of the scene loop; give each one a `SceneLoopSets` set.
+    pub fn add_systems<M>(
+        &mut self,
+        systems: impl IntoScheduleConfigs<ScheduleSystem, M>,
+    ) -> &mut Self {
+        self.schedule.add_systems(systems);
+        self
     }
 }
 

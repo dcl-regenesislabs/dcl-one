@@ -13,6 +13,11 @@ mod gait;
 pub mod global_crdt;
 #[cfg(feature = "livekit")]
 pub mod livekit;
+/// Publishes the messages queued on the LiveKit rooms; without LiveKit there is none to publish.
+#[cfg(feature = "livekit")]
+pub use livekit::room::process_network_message as publish_outgoing_messages;
+#[cfg(not(feature = "livekit"))]
+pub fn publish_outgoing_messages() {}
 pub mod moderation;
 mod movement_animation;
 pub mod nearby_mutes;

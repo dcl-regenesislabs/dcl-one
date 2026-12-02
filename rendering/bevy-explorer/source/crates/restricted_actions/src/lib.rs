@@ -87,16 +87,12 @@ pub struct RestrictedActionsPlugin;
 
 impl Plugin for RestrictedActionsPlugin {
     fn build(&self, app: &mut App) {
-        // Publish the scenes' outgoing messages inside the scene loop, as soon as a scene hands
-        // them over. As an Update system this only ran after the loop's frame-deadline sleep.
+        // In the pass that received them, not after the loop: natively the loop ends in the
+        // sleep to the frame deadline.
         app.world_mut()
             .resource_mut::<scene_runner::SceneLoopSchedule>()
-            .schedule
             .add_systems(
-                (
-                    send_scene_messages,
-                    comms::livekit::room::process_network_message,
-                )
+                (send_scene_messages, comms::publish_outgoing_messages)
                     .chain()
                     .in_set(common::sets::SceneLoopSets::Lifecycle),
             );

@@ -65,8 +65,8 @@ impl Plugin for LivekitRoomPlugin {
                 verify_room_tasks,
             )
                 .chain()
-                // Room events first, so this frame's transport update sees what they delivered.
-                .before(crate::global_crdt::process_transport_updates),
+                // Ahead of `Input`'s transport update, so it sees what the room events delivered.
+                .in_set(common::sets::SceneSets::Init),
         );
         app.add_systems(Last, close_rooms_on_app_exit.run_if(on_event::<AppExit>));
     }

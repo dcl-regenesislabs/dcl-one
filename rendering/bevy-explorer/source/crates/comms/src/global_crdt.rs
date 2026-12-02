@@ -118,7 +118,7 @@ impl Plugin for GlobalCrdtPlugin {
             )
                 .chain()
                 // What arrived reaches the scenes this frame, not the next.
-                .before(common::sets::SceneSets::RunLoop),
+                .in_set(common::sets::SceneSets::Input),
         );
         app.init_resource::<PlayerLanguage>();
         // a server has no local player, so no language to report

@@ -1,6 +1,6 @@
 # ADR: Relayer nonces are allocated under a PostgreSQL advisory lock
 
-Status: Accepted
+Status: Accepted; amended by [The relayer stores its last nonce](2026-12-02-relayer-stored-nonce.md)
 
 ## Context
 
@@ -68,7 +68,7 @@ its `record` step. Every `send_direct_call_recorded` caller's `record` step runs
 under the lock and writes its claim row through the pool. It must not wait on
 another send of the same signer, so the lock adds no lock cycle.
 
-No nonce is stored. A load-balanced RPC endpoint whose backends lag one another
-can still return a stale `pending` count. A stored last nonce, used as
-`max(pending, last + 1)`, would remove that dependency and is left for a later
-change.
+A load-balanced RPC endpoint whose backends lag one another can return a stale
+`pending` count. The [stored nonce](2026-12-02-relayer-stored-nonce.md) keeps
+the last nonce sent under this lock and narrows that case. It does not close
+it.

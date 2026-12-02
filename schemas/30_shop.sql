@@ -37,6 +37,25 @@ CREATE TABLE shop.relayer_control (
 );
 INSERT INTO shop.relayer_control (singleton) VALUES (true);
 
+-- The last nonce a Shop direct signer attempted to send per chain and relayer
+-- wallet, read and written only inside that wallet's nonce-lock transaction
+-- (`pg_advisory_xact_lock`, `shop/src/evm/signer.rs`), so a write commits
+-- when the lock is released. `max_pending` is the highest `pending`
+-- transaction count read for the wallet and `pending_rose_at` the database
+-- clock when it last rose (or when a gap was last filled): a `pending` count
+-- at or below `last_nonce` is taken as a lagging node while that is recent.
+-- One row per wallet and chain, one primary-key upsert per send.
+CREATE TABLE shop.relayer_nonces (
+    chain_id bigint NOT NULL,
+    address varchar(42) NOT NULL,
+    last_nonce bigint NOT NULL CHECK (last_nonce >= 0),
+    max_pending bigint NOT NULL CHECK (max_pending >= 0),
+    pending_rose_at timestamp without time zone NOT NULL,
+    updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    PRIMARY KEY (chain_id, address),
+    CONSTRAINT relayer_nonces_address_lowercase CHECK (address = lower(address))
+);
+
 CREATE TYPE shop.trade_type AS ENUM ('bid', 'public_nft_order', 'public_item_order');
 CREATE TYPE shop.asset_direction_type AS ENUM ('sent', 'received');
 

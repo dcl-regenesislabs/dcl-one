@@ -2247,29 +2247,52 @@ the NAMEs signer and the credits revoker) allocates a nonce under
 `pg_advisory_xact_lock(hashtextextended('relayer-nonce:<chain id>:<lowercase
 address>', 0))`. The lock is held in a transaction of its own, on one connection
 of the shared pool, from the `pending` nonce read through signing, the caller's
-`record` step and `eth_sendRawTransaction`. The transaction touches no rows and
-sets `idle_in_transaction_session_timeout` to 5 minutes, above the critical
-section's worst case. See the
-[ADR](docs/adr/2026-12-01-relayer-nonce-lock.md).
+`record` step and `eth_sendRawTransaction`. The transaction sets
+`idle_in_transaction_session_timeout` to 5 minutes, above the critical
+section's worst case, and touches only the wallet's `shop.relayer_nonces` row
+(below). See the [ADR](docs/adr/2026-12-01-relayer-nonce-lock.md).
+
+`shop.relayer_nonces` holds one row per chain and lowercase relayer address
+(primary key `(chain_id, address)`, checked lowercase): `last_nonce`, the
+highest nonce a send was attempted with; `max_pending`, the highest `pending`
+count read; and `pending_rose_at`, the database clock (`clock_timestamp()`)
+when that count last rose or a gap was last filled. Under the lock the signer
+reads the `pending` count `p` and runs one statement that raises
+`max_pending`/`pending_rose_at` when `p > max_pending` and returns the row. The
+nonce is `p` with no row or when `p > last_nonce`. Otherwise it is
+`last_nonce + 1` while `pending_rose_at` is within `NONCE_GAP_SECS` (120 s) of
+the database clock, and `p` after that, which fills a gap left by a send that
+reached no node and is logged. After `eth_sendRawTransaction` was attempted,
+one upsert sets `last_nonce` to `GREATEST(last_nonce, nonce)` and, on a gap
+fill, `pending_rose_at` to the clock. A definite not-sent answer (an error
+before the send, a lock session that ended, a node refusal answered as not
+sent) does not advance it. `rebroadcast` writes nothing. Both statements run on
+the lock's transaction, so they commit when the lock is released, and a session
+that ends early loses them with it. See the
+[stored nonce ADR](docs/adr/2026-12-02-relayer-stored-nonce.md).
 
 The re-send of a recorded transaction (`rebroadcast`) takes the same lock
 around its send. Under the lock it does not send the recorded bytes when the
 `pending` count has passed their nonce and the node does not know them.
 
-Workload: one lock transaction per relayed, signed or re-sent transaction. Each
+Workload: one lock transaction per relayed, signed or re-sent transaction, with
+one primary-key read-and-update and one upsert of `shop.relayer_nonces` per
+signed send; the table holds one row per relayer wallet and chain. Each
 signer has at most one transaction open or waiting per process, because the
 signer's process mutex is taken first. Invariant: processes that share a key and
 read one consistent RPC endpoint never sign two transactions with one nonce on
 one chain, and never re-send a recorded transaction beside another one at its
-nonce. No nonce is stored, so the invariant holds only while the node's
-`pending` count includes every transaction it has accepted. A load-balanced
-endpoint whose backends lag one another can still return a stale count. A
-stored last nonce, used as `max(pending, last + 1)`, would remove that
-dependency. The `record` step of any `send_direct_call_recorded` caller runs
-under the lock and writes its claim row through the pool, on a second
-connection. It must wait on no other send of the same signer, so it cannot
-deadlock against the lock. Changing the key text, what the lock covers or its
-timeout updates this section and the ADR.
+nonce. With a load-balanced endpoint whose backends lag one another, the stored
+nonce keeps that invariant while the lag stays under `NONCE_GAP_SECS`. It can
+still fail when a backend lags longer, or when a process crashes (or its send
+is cancelled) after a send and before the lock transaction commits. The
+bootstrap defines `shop.relayer_nonces`; an existing database gains it from
+the object pass, so no step exists. No importer reads or writes it. The
+`record` step of any `send_direct_call_recorded` caller runs under the lock and
+writes its claim row through the pool, on a second connection. It must wait on
+no other send of the same signer, so it cannot deadlock against the lock.
+Changing the key text, what the lock covers, its timeout, or the nonce rule
+updates this section and the ADRs.
 
 ## Daily MANA/USD closes
 

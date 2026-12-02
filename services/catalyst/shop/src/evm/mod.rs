@@ -77,6 +77,9 @@ pub mod upstream;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod stored_nonce_tests;
+
 use std::sync::Arc;
 use std::time::Duration;
 

@@ -560,6 +560,7 @@ impl ExploreState {
             });
         }
         events::recurrence::spawn(self.pool.clone(), jobs);
+        places::visits::spawn(jobs, self.pool.clone());
         if let Some(scope) = self.settings.places_derive {
             places::derive::spawn_job(
                 jobs,

@@ -845,6 +845,40 @@ Failed or timed-out reads are not retained, and process restart rebuilds from
 the events API. Page views reuse the same calendar read within the freshness
 budget while live/catalogue reads stay uncached.
 
+## Place visits workload
+
+`explore.place_visits` is the `user_visits` a Genesis place answers when this
+node's presence archive saw it: the distinct wallets in the last 30 days.
+Explore reads `presence.snapshots` (`id`, `taken_at`) and
+`presence.scene_occupancy` (`snapshot_id`, `pointer`, `addresses`) by shared
+SQL and writes neither; the presence collector owns them.
+
+- Input: one occupancy row per hot scene (at most 100) per collector pass,
+  every 300 s, a few wallets each; the archive keeps every pass unless
+  `PRESENCE_RETENTION_DAYS` is set. Thirty days is 8,640 passes. A busy node
+  with 100 occupied scenes of five wallets reads about 4.3 million
+  (pointer, wallet) pairs per pass of the job; this is an estimate, not a
+  measurement.
+- Update rule: the leased `place-visits` job runs hourly. One statement
+  selects the window's snapshots through `snapshots_taken_at_idx`, reads
+  their occupancy rows by the primary key's `snapshot_id` prefix, and
+  deduplicates (pointer, wallet). It maps each distinct pointer to one
+  enabled non-world `explore.place` row. A base position match wins, found by
+  a hash join on `base_position`. Otherwise a row whose `raw->'positions'`
+  holds the pointer, which can use `place_positions_path_gin`. Ties go to the
+  newest `deployed_at`, then `id`. The statement counts distinct wallets per
+  place across all its pointers and realms, upserts those rows and deletes
+  every other row. Readers see the old table or the new one, never a mix.
+- Invariants: `place_id` is the primary key, and a row exists only for a
+  count above zero (`CHECK`). There is no FK to `explore.place`, because the
+  mirror's sweep and the derive delete places. A deleted, disabled or
+  world place loses its row on the next successful pass. The table is derived and can be rebuilt from the archive by the next
+  pass.
+- Read: `rows::USER_VISITS_SQL` probes the primary key once per served row:
+  this count, else the mirrored `user_visits_num`, else 0. The `user_visits`
+  order sorts on the same expression. Only `POST /api/places` reaches that
+  order, over at most 100 ids, so no index serves it.
+
 ## Measurement and acceptance
 
 Use read-only PostgreSQL catalogue and statistics queries through psql for a

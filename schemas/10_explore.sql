@@ -377,6 +377,23 @@ CREATE TABLE explore.place_interaction_counts (
     CONSTRAINT place_interaction_counts_nonnegative CHECK (favorites >= 0 AND likes >= 0 AND dislikes >= 0)
 );
 
+-- The distinct wallets this node's presence archive saw in each Genesis place
+-- over the last 30 days (presence.scene_occupancy, mapped to the enabled
+-- non-world place whose base position is the occupancy pointer, else to one
+-- whose positions hold it). Derived: the leased `place-visits` job
+-- (src/explore/places/visits.rs) recomputes the whole table hourly in one
+-- statement, so a place no longer seen, deleted or disabled drops out on the
+-- next pass. A row exists only for a place with at least one visitor. The read
+-- column `user_visits` (src/explore/places/rows.rs place_columns: one PK probe
+-- per row) answers this count, else the mirrored `user_visits`. No FK to
+-- explore.place: the mirror's sweep deletes places without touching this table.
+CREATE TABLE explore.place_visits (
+    place_id    text PRIMARY KEY,
+    visits_30d  integer NOT NULL,
+    computed_at timestamp without time zone NOT NULL,
+    CONSTRAINT place_visits_positive CHECK (visits_30d > 0)
+);
+
 -- ── events ─────────────────────────────────────────────────────────────────
 
 -- The recurrence instants of an event: each `raw.recurrent_dates` entry that

@@ -1,4 +1,4 @@
-# Places and worlds: like rates, moderation notices and browser origins
+# Places and worlds: like rates, visits, moderation notices and browser origins
 
 The places routes answer the old places service (`decentraland/places@e660fbc2`) for the Explorer and its website; `tests/fixtures/explore_parity/README.md` describes the fixtures that pin them. This page covers what a node operator configures or runs for them.
 
@@ -14,6 +14,16 @@ catalyst explore import-likes --database-url "$DATABASE_URL" --file user_likes.j
 ```
 
 Each row becomes a fact marked as imported in its `source` column, with its voting power at vote time (an export names the entity `entity_id` or `place_id`; both are read). A wallet that already voted here keeps its local fact, so nobody counts twice, and a later local vote replaces the imported one. Each entity is settled and recounted in its own transaction: a vote on a settled entity waits for that entity alone, and a stopped import keeps what it settled. A malformed line imports nothing and names itself. The import settles an entity once; a fresher export adds nothing to a settled entity, so export the rows after the old service stops taking votes. An entity the import covered takes its likes, dislikes, like rate and like score from the fact table alone, even after its imported voters withdraw; the mirrored totals, which count the same voters, stay out of its answer. The command prints the outcome as JSON (`read`, `imported`, `kept_local`, `settled`, `entities`); a later import leaves an entity it already covered alone, so importing the same export again changes nothing and a vote a wallet withdrew here stays withdrawn. Run the import before the likes routes of this node take votes: until the import covers an entity, a vote by a wallet the export already counts adds to the mirrored totals, a vote that wallet withdrew here returns with the export, and a vote re-cast with its exported value keeps the fresh voting power where the old service kept the stored one.
+
+## Visits
+
+A Genesis place's `user_visits` is the number of distinct wallets this node's presence archive saw in it over the last 30 days. The `place-visits` job computes it every hour from `presence.scene_occupancy` into `explore.place_visits`. Each occupancy pointer counts for the enabled place whose base position it is, or else for one whose positions hold it. A place the archive never saw answers the mirrored figure, or 0 without one.
+
+The count covers only the population this node observes, not the whole network. That population is the scene rooms of this node's comms in the realm `PRESENCE_GENESIS_REALM` (`main`), for the 100 busiest scenes of each collector pass, sampled every 300 s. A short visit between two passes is missed. Worlds keep the mirrored figure, which is 0 upstream.
+
+The archive is written only while the presence collector runs: `DATA_WRITES_ENABLED`, or `PRESENCE_COLLECTOR_ENABLED` when set. No posture turns it on for a mirror or an island, so by default every place answers the mirrored figure. On a mirror, a place this node has seen would show the node's count in place of the network's, so leave the collector off there unless that is what you want. Keep `PRESENCE_RETENTION_DAYS` unset or at 30 or more; a shorter retention shortens the window.
+
+Live counts (`user_count`, `most_active`) read the latest collector pass in the same way and describe the same population.
 
 ## Moderation notices
 

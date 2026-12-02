@@ -346,14 +346,15 @@ failed, 2 usage or manifest error.";
             if command.contains("{cef_dir}") && cef_dir.contains(['"', '%', '\n']) {
                 return None;
             }
-            Some(self.fill(command))
+            Some(self.expand_placeholders(command))
         }
 
-        fn fill(&self, text: &str) -> String {
+        fn expand_placeholders(&self, template: &str) -> String {
             let cef_dir = cef_directory()
                 .map(|dir| dir.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            text.replace("{version}", &self.version)
+            template
+                .replace("{version}", &self.version)
                 .replace("{major}", &major(&self.version).to_string())
                 .replace("{components}", &self.components.join(","))
                 .replace("{targets}", &self.targets.join(","))
@@ -362,7 +363,7 @@ failed, 2 usage or manifest error.";
 
         fn hint_text(&self) -> String {
             self.install_command()
-                .unwrap_or_else(|| self.fill(&self.hint))
+                .unwrap_or_else(|| self.expand_placeholders(&self.hint))
         }
     }
 
@@ -464,12 +465,15 @@ failed, 2 usage or manifest error.";
                 tool.required()
             );
             let Some(command) = tool.install_command() else {
-                println!("  No install command. {}", tool.fill(&tool.hint));
+                println!(
+                    "  No install command. {}",
+                    tool.expand_placeholders(&tool.hint)
+                );
                 failed = true;
                 continue;
             };
             if !tool.hint.is_empty() {
-                println!("  Note: {}", tool.fill(&tool.hint));
+                println!("  Note: {}", tool.expand_placeholders(&tool.hint));
             }
             println!("  Command: {command}");
             if !confirm("  Run it?") {
@@ -493,7 +497,7 @@ failed, 2 usage or manifest error.";
                             println!(
                                 "  It installed {found}, but {} is required. {}",
                                 tool.required(),
-                                tool.fill(&tool.hint)
+                                tool.expand_placeholders(&tool.hint)
                             );
                             return Ok(ExitCode::FAILURE);
                         }

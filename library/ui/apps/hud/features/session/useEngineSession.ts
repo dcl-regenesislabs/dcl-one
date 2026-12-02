@@ -3536,6 +3536,8 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   settingsOpenRef.current = settingsOpen
   const openSettingsOn = useCallback(
     (tab: string) => {
+      // Read at call time: a modal popup (permission dialog, password, Connection Lost) must not get Settings opened beneath it.
+      if (hasOpenPopup()) return
       setSettingsTab(tab)
       if (!settingsOpenRef.current) toggleSettings()
     },

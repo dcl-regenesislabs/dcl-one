@@ -1,5 +1,6 @@
 //! `GetAutoGraphicsStream`: each time Auto Graphics settles on lower graphics, the streams get
-//! an `AutoGraphicsNotice`. A notice raised before a stream opened is not replayed.
+//! an `AutoGraphicsNotice`. The notice is a one-time event: unlike a state stream, nothing is
+//! sent on subscribe, and a notice raised before a stream opened is not replayed.
 
 use bevy::{
     app::{App, Plugin, Update},
@@ -17,9 +18,12 @@ use common::{
 use system_bridge::{AutoGraphicsNotice, SystemApi};
 
 /// Auto Graphics settled on lower graphics than it has told the player about; carries what is
-/// lowered.
+/// lowered. `sample`: raised by the console to check the HUD, not by the controller.
 #[derive(Event, Clone, Copy)]
-pub(crate) struct AutoGraphicsRaised(pub AutoGraphics);
+pub(crate) struct AutoGraphicsRaised {
+    pub adjusted: AutoGraphics,
+    pub sample: bool,
+}
 
 /// What the HUD is told about lowered graphics.
 fn notice(adjusted: &AutoGraphics) -> AutoGraphicsNotice {
@@ -32,7 +36,7 @@ fn notice(adjusted: &AutoGraphics) -> AutoGraphicsNotice {
     }
 }
 
-/// The open streams, and the number of notices raised this session.
+/// The open streams, and the number of notices the controller raised this session.
 #[derive(Resource, Default)]
 pub(crate) struct AutoGraphicsStreams {
     streams: Vec<RpcStreamSender<AutoGraphicsNotice>>,
@@ -51,8 +55,10 @@ fn publish_auto_graphics(
         }
     }
     streams.streams.retain(|stream| !stream.is_closed());
-    for AutoGraphicsRaised(adjusted) in raised.read() {
-        streams.raised = streams.raised.wrapping_add(1);
+    for AutoGraphicsRaised { adjusted, sample } in raised.read() {
+        if !sample {
+            streams.raised = streams.raised.wrapping_add(1);
+        }
         let notice = notice(adjusted);
         for stream in &streams.streams {
             let _ = stream.send(notice.clone());

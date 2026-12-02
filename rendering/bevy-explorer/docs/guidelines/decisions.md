@@ -228,7 +228,10 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   the CPU side under 85% of it, it lowers rung by rung until the frame is shorter than at the
   rung it started from (by 1.5 ms or 6%) or at its target, in two readings in a row, and goes
   back if the bottom brings neither. It tries one rung up after 30 seconds and keeps it if the
-  frame is at its target or no longer (0.75 ms or 3%). A trial that is undone is not repeated
+  frame is at its target, or no longer (0.75 ms or 3%) and still within 110% of it; where
+  lowering was blocked when the climb started (the CPU side is most of the frame, or a hold is
+  running) the frame may stay over its target, so a frame that graphics do not shorten does not
+  keep the session lowered. A trial that is undone is not repeated
   for a hold that doubles from 30 seconds to 10 minutes. The gain is measured across several
   rungs because frames snap to the display's refresh, so one rung alone may change nothing. Once
   it has stayed 10 seconds on a rung lower than it has told the player about, the HUD shows a

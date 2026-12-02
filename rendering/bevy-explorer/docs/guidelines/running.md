@@ -574,6 +574,9 @@ State, in every build:
   `retryAttempt` (reopens since its last 5 s of playback), `retryFailures` (failures since the
   source was created), `retryDelaySeconds` (the wait before the scheduled one, else null),
   `retryGaveUp` and `lastError`.
+- `/auto_graphics_state`: Auto Graphics' reading (enabled, phase, rung, the shadows, render scale and bloom it
+  lowered, and the messages the controller raised). `/auto_graphics_notice` raises a sample message
+  (shadows off, 70%, not counted) without changing any setting, to check the HUD's Auto Graphics toast.
 
 On the web only:
 
@@ -592,10 +595,6 @@ On the web only:
 - `/scene_loop_mode <both|relay|deadline|legacy>`: switches the scheduling mode without a
   reload, as `?sceneLoop=` sets it at load; the engine's loop takes it at its next frame and
   each relay at its next step. The reply names the mode; an unknown name fails with the list.
-
-- `/auto_graphics_state`: Auto Graphics' reading (enabled, phase, rung, the shadows, render scale and bloom it
-  lowered, and the messages raised). `/auto_graphics_notice` raises a sample message (shadows off, 70%)
-  without changing any setting, to check the HUD's Auto Graphics toast.
 
 Movement:
 

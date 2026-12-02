@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderSession, enterAsGuest } from '../harness'
-import { ToastHost, dismissToast } from '../../design'
+import { ToastHost, dismissToast, openPopup, resetPopups } from '../../design'
 import { getSettingsTab, setSettingsTab, subscribeSettingsTab } from '../../features/settings/settingsTab'
 import {
   AUTO_GRAPHICS_TITLE,
@@ -49,6 +49,18 @@ describe('auto graphics domain', () => {
     expect(h.session().autoGraphics.notice).toBeNull()
   })
 
+  it('openOn does nothing while a popup is open', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    act(() => {
+      openPopup(() => <div>Modal</div>)
+    })
+    act(() => h.session().settings.openOn('Performance'))
+    expect(h.session().settings.open).toBe(false)
+    expect(getSettingsTab()).toBeNull()
+    act(() => resetPopups())
+  })
+
   it('openOn opens Settings on the given tab, and changes the tab of Settings already open', async () => {
     const h = renderSession()
     await enterAsGuest(h)
@@ -77,14 +89,17 @@ describe('the settings tab store', () => {
 })
 
 describe('the auto graphics toast', () => {
-  const withId = (notice: AutoGraphicsNotice, id = 1) => ({ ...notice, id })
+  // Notices are created once so their identity, and so their id, is stable across renders.
+  const first = { ...NOTICE, id: 1 }
+  const next = { ...ALL, id: 2 }
+  type Shown = typeof first | null
 
-  function mount(notice: AutoGraphicsNotice | null, active = true) {
+  function mount(notice: Shown, active = true) {
     const dismiss = vi.fn()
     const openSettings = vi.fn()
     render(<ToastHost />)
     const hook = renderHook(
-      ({ notice, active }) => useAutoGraphicsToast({ notice: notice && withId(notice), dismiss }, active, openSettings),
+      ({ notice, active }) => useAutoGraphicsToast({ notice, dismiss }, active, openSettings),
       { initialProps: { notice, active } }
     )
     return { dismiss, openSettings, ...hook }
@@ -102,7 +117,7 @@ describe('the auto graphics toast', () => {
   })
 
   it('shows the title, what changed and that saved settings are unchanged, and takes the notice', () => {
-    const h = mount(NOTICE)
+    const h = mount(first)
     const status = screen.getByRole('status')
     expect(status.textContent).toContain(AUTO_GRAPHICS_TITLE)
     expect(status.textContent).toContain('Shadows off · Resolution 70%')
@@ -112,7 +127,7 @@ describe('the auto graphics toast', () => {
   })
 
   it('drops a notice that arrives outside the world or with the chrome hidden', () => {
-    const h = mount(NOTICE, false)
+    const h = mount(first, false)
     expect(toast()).toBeNull()
     expect(h.dismiss).toHaveBeenCalledOnce()
     // the notice is gone, so it does not pop up when the chrome returns
@@ -121,21 +136,21 @@ describe('the auto graphics toast', () => {
   })
 
   it('takes the toast down when the chrome goes away', () => {
-    const h = mount(NOTICE)
+    const h = mount(first)
     expect(toast()).not.toBeNull()
     h.rerender({ notice: null, active: false })
     expect(toast()).toBeNull()
   })
 
   it('Settings opens the Performance tab and takes the toast down', async () => {
-    const h = mount(NOTICE)
+    const h = mount(first)
     await userEvent.click(screen.getByRole('button', { name: 'Open graphics settings' }))
     expect(h.openSettings).toHaveBeenCalledExactlyOnceWith('Performance')
     expect(toast()).toBeNull()
   })
 
   it('Dismiss takes the toast down without opening settings', async () => {
-    const h = mount(NOTICE)
+    const h = mount(first)
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(toast()).toBeNull()
     expect(h.openSettings).not.toHaveBeenCalled()
@@ -143,7 +158,7 @@ describe('the auto graphics toast', () => {
 
   it('goes after 15 seconds', () => {
     vi.useFakeTimers()
-    mount(NOTICE)
+    mount(first)
     act(() => vi.advanceTimersByTime(AUTO_GRAPHICS_TOAST_MS - 1))
     expect(toast()).not.toBeNull()
     act(() => vi.advanceTimersByTime(1))
@@ -152,9 +167,12 @@ describe('the auto graphics toast', () => {
 
   it('a new notice replaces the toast and restarts the wait', () => {
     vi.useFakeTimers()
-    const h = mount(NOTICE)
+    const h = mount(first)
     act(() => vi.advanceTimersByTime(10_000))
-    h.rerender({ notice: ALL, active: true })
+    // the same notice again changes nothing: it neither re-shows nor restarts the wait
+    h.rerender({ notice: first, active: true })
+    expect(screen.getByRole('status').textContent).not.toContain('Bloom off')
+    h.rerender({ notice: next, active: true })
     expect(screen.getAllByRole('status')).toHaveLength(1)
     expect(screen.getByRole('status').textContent).toContain('Bloom off')
     act(() => vi.advanceTimersByTime(10_000))

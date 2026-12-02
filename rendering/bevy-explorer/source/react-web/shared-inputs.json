@@ -14527,7 +14527,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/session/useEngineSession.ts",
-      "sha256": "b8f7f186c2a286bd0b7335b6c4b9cec9684da401462c33c6fb767d58bfabece4"
+      "sha256": "95d8d6b3d29570cf82a1b4bbf7a7967d13e5aba4711d073984543e803e567f07"
     },
     {
       "path": "library/ui/apps/hud/features/settings/KeyBindingsTab.module.css",
@@ -14923,7 +14923,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/autoGraphics.test.tsx",
-      "sha256": "9811ad09614b5fa8fb8e391f13012ef758d0141bcc83c71f983274f49142570c"
+      "sha256": "e5d056f58163eba4b5159a5f1ef7c414012a766e27e6f9f916acd3dcadad86b8"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx",

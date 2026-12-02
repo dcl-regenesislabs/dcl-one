@@ -654,6 +654,9 @@ HUD's `library/ui/apps/hud/features/autoGraphics/autoGraphicsToast.tsx` shows it
   `src/test/bridgeAutoGraphics.test.ts` (each notice forwarded as the page message; a runtime without the
   stream); the end-to-end `apps/bevy-explorer/e2e/specs/auto-graphics.test.ts`.
 
+Not yet baselined: the Auto Graphics toast (tier-1.5 visual baseline). Its contract is tier-1:
+`library/ui/apps/hud/test/hosted/autoGraphics.test.tsx` and `autoGraphicsHud.test.tsx`.
+
 ## Rewards
 
 A reward's two notifications, on every host. Expectations:

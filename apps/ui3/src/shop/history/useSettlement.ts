@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { useShopServices } from "../checkout/services";
 import { defaultSleep, waitForReceipt } from "../checkout/chain/rpc";
-import { fetchOwnsItem } from "../checkout/lib/api";
+import { fetchOwnsItem } from "@shop/market/activityReads";
 
 export type Settlement = "pending" | "indexing" | "confirmed" | "failed" | "timed-out";
 

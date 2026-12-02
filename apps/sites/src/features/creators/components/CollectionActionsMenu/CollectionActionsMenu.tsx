@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from '@/data/lib/creators/intl'
 import { useDeleteCollection } from '../../hooks/useCollection'
-import { useMediaQuery } from '../../hooks/useMediaQuery'
+import { useMediaQuery } from '@dcl/one-ui'
 import { copyToClipboard } from '@/data/lib/creators/clipboard'
 import { hasBeenApproved, isCollectionLocked, isLinkedCollection, type Collection } from '@/data/lib/creators/collections'
 import { isCollectionOwner, type RoleKind } from '@/data/lib/creators/collectionRoles'

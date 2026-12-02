@@ -15,7 +15,7 @@
 import type { ReviewToken } from '@shop/model/review'
 import type { Eip1193Provider } from '@ui/data/auth/wallet'
 import { catalystBase, forwardFailure, getJSON } from '@ui/data/catalyst/client'
-import { fetchProfile, mapProfile, profileFaceUrl } from '@ui/data/catalyst/profile'
+import { fetchProfile, mapProfile, profileFaceUrl } from '@web-core/catalyst/profile'
 import { encodeManaTransfer, fetchTipTarget, manaToWei, TIP_DELIVERY_WINDOW_MS, TIP_FORWARD_PATH, type TipTarget } from './manaTip'
 import { settlementChainId } from '@ui/shop/checkout/chain/config'
 import { readRemoteFlags } from '@ui/shop/discovery/lib/remoteFlags'

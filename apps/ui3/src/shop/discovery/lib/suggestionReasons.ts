@@ -1,6 +1,6 @@
 // from: shop@94584a5c:app/src/lib/suggestionReasons.ts
 import type { SuggestionReasonKind } from "@catalyst-api/market/SuggestionReasonKind";
-import { itemRoute } from "./routes";
+import { itemRoute } from "@shop/discovery/lib/routes";
 
 const REASON_KEYS: Record<SuggestionReasonKind, string> = {
   co_owned: "overview.suggested.reason.coOwned",

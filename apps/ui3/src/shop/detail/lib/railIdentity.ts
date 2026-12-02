@@ -3,7 +3,7 @@
 // its placeholder says Polygon, and an item's metadata is read by contract and item ID alone.
 
 import { catalogNetwork, type CatalogNetwork } from "@shop/discovery/lib/catalogItem";
-import { itemIdFromTokenId } from "./token-id";
+import { itemIdFromTokenId } from "@shop/detail/lib/token-id";
 
 export type RailRow = { chainId?: number | null; network?: string | null; itemId?: string | null } | null | undefined;
 

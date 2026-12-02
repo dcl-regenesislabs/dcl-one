@@ -10,7 +10,7 @@ import type { ReviewToken } from "@shop/model/review";
 import { isShopApiError } from "@shop/api/client";
 import { type ShopClient } from "@shop/api/shop";
 import type { ImportableListing } from "@catalyst-api/market/ImportableListing";
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ChainId } from "@shop/model/chain";
 import { CENTS_PER_CREDIT } from "@shop/model/money";
 import {

@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { PreviewSurface, WebItemPreview } from "@dcl/one-ui/apps/shop/preview";
 
-import { fetchProfile } from "../../../data/catalyst/profile";
+import { fetchProfile } from "@web-core/catalyst/profile";
 import type { AvatarStatus } from "../../../wearable-preview/avatar";
 import WearablePreview from "../../../wearable-preview/WearablePreview";
 import type { OutfitData } from "../../../wearable-preview/outfit";
@@ -14,7 +14,8 @@ import { avatarShape as profileShape, BASE_MALE, itemShapes, type BodyShapeUrn }
 import { pickRenderer } from "../lib/pickRenderer";
 import { decidePreviewDevice } from "../lib/previewDevice";
 import { itemUrn } from "@shop/detail/lib/urn";
-import { fetchWearableRules, keepEquipped, sharedEntityBase } from "../lib/wearable-rules";
+import { keepEquipped } from "@shop/detail/lib/wearableRules";
+import { fetchWearableRules, sharedEntityBase } from "../lib/wearable-rules";
 import { fetchEmoteClipUrl } from "../lib/emoteBase64";
 import { useShopQuery } from "../../discovery/query";
 import { REMOTE_FLAG, useRemoteFlagState } from "../../discovery/lib/remoteFlags";

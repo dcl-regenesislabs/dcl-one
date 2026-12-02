@@ -7,7 +7,7 @@ import { cartLineId, shopCart } from "../cart/store";
 import { invalidateShopQueries } from "../discovery/query";
 import { COLLECTION, CREATOR, ITEM_ID, ITEM_META, L1_MINT, PRIMARY_WEARABLE, RESALE_WEARABLE, tokenNft, RESELLER, ShopHarness, TOKEN_ID, catalogClient, catalogTransport, defaultAnswers, fixtureHost, type CatalogAnswers, type CatalogScenario, type SessionKind } from "../discovery/fixtures";
 import type { TransportRequest } from "@shop/api/signer";
-import { encodeTokenId, itemIdFromTokenId } from "./lib/token-id";
+import { encodeTokenId, itemIdFromTokenId } from "@shop/detail/lib/token-id";
 import { createShopClient, type ShopClient } from "../api";
 import { BOOK } from "@shop/payment/fixtures";
 import { fixtureOfferSource, type OfferScenario } from "./fixtures";

@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Spinner } from "@dcl/one-ui";
 import { shortAddress } from "@shop/model/address";
+import { explorerAddressUrl } from "@shop/checkout/chain/explorer";
 import { CHAIN, chainLabel, type ChainId } from "@shop/model/chain";
 import { useMarketplace } from "../market/access";
 import { MarketSignIn } from "../seller/pages/SellerSignIn";
@@ -27,9 +28,9 @@ import {
   setAuthorization,
   type ShopAuthorizationDescriptor,
 } from "./lib/authorizations";
-import { friendlyError, isRejection } from "./lib/errors";
-import { isWrongNetworkError } from "./lib/network";
-import { showsWalletConfirmations } from "./lib/wallet-kind";
+import { friendlyError, isRejection } from "@shop/checkout/lib/errors";
+import { isWrongNetworkError } from "@shop/checkout/chain/wallet-network";
+import { showsWalletConfirmations } from "@shop/checkout/lib/wallet-kind";
 import FlowBanner from "./components/FlowBanner";
 import Blockie from "./settings/Blockie";
 import { EnsureQueryClient, useShopServices } from "./services";
@@ -90,20 +91,6 @@ function managerGrants(pol: ChainId): Grant[] {
   const replaced = replacedCreditsManager(pol);
   if (replaced) out.push({ ...mana(pol, replaced.address, replaced.label, "buying"), revokeOnly: true });
   return out;
-}
-
-function explorerAddressUrl(chainId: ChainId, address: string): string | null {
-  const base =
-    chainId === CHAIN.POLYGON
-      ? "https://polygonscan.com"
-      : chainId === CHAIN.AMOY
-        ? "https://amoy.polygonscan.com"
-        : chainId === CHAIN.ETHEREUM
-          ? "https://etherscan.io"
-          : chainId === CHAIN.SEPOLIA
-            ? "https://sepolia.etherscan.io"
-            : null;
-  return base ? `${base}/address/${address}` : null;
 }
 
 function statusKey(auth: ShopAuthorizationDescriptor, account: string) {

@@ -17,10 +17,11 @@
 import type { ReviewToken } from '@shop/model/review'
 import { encodeFunctionData } from 'viem'
 import type { Eip1193Provider } from '@ui/data/auth/wallet'
-import { fetchProfile, mapProfile, profileFaceUrl } from '@ui/data/catalyst/profile'
+import { fetchProfile, mapProfile, profileFaceUrl } from '@web-core/catalyst/profile'
 import { settlementChainId } from '@ui/shop/checkout/chain/config'
 import { readRemoteFlags } from '@ui/shop/discovery/lib/remoteFlags'
-import { fetchToken } from '@ui/shop/market/lib/api'
+import { shopClient } from '@ui/shop/api/host'
+import { fetchToken } from '@shop/market/lib/api'
 import { collectionV2, ERC721_ABI, type ContractData } from '@shop/market/lib/contracts'
 import { MetaTransactionError, readNonce, sendMetaTransaction } from '@ui/shop/market/lib/metaTx'
 import { readContract } from '@ui/shop/market/lib/rpc'
@@ -125,7 +126,7 @@ const LIVE: ShellGiftServices = {
   },
   chainId: () => settlementChainId(),
   async token(contract, tokenId) {
-    const t = await fetchToken(contract, tokenId).catch(() => null)
+    const t = await fetchToken(shopClient(), contract, tokenId).catch(() => null)
     return t ? { contractAddress: t.contractAddress, tokenId: t.tokenId, owner: t.owner, name: t.name, image: t.image, rarity: t.rarity, category: t.category, chainId: t.chainId } : null
   },
   async recipient(address) {

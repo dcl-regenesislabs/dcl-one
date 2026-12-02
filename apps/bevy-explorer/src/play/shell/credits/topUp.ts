@@ -27,7 +27,8 @@ import {
 } from '@dcl/one-ui/apps/shop/creditsProtocol'
 import type { CreditsTopUpHandlers, CreditsTopUpView, TopUpPack } from '@hud/features/credits/topUpTypes'
 import { hostApiOptions } from '@ui/shop/api/host'
-import { createPackCheckout, fetchCreditPacks, pollCreditGrant, type CheckoutSession, type CreditPack, type OrderStatus } from '@ui/shop/credits/payments'
+import { fetchCreditPacks, type CreditPack } from '@shop/credits/packs'
+import { createPackCheckout, pollCreditGrant, type CheckoutSession, type OrderStatus } from '@ui/shop/credits/payments'
 import { loginSigner } from '../loginSigner'
 import { isSafeImageUrl } from '../safeDisplay'
 

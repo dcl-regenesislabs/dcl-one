@@ -14,7 +14,7 @@ import {
 } from "../../data/hooks/useProfile";
 import { baseItemUrn, color3ToHex, hexToColor3 } from "@web-core/catalyst/backpack";
 import { catalystBase } from "../../data/catalyst/client";
-import { normalizeAddress } from "../../data/catalyst/profile";
+import { normalizeAddress } from "@web-core/catalyst/profile";
 import { useOwnedWearables } from "../../data/hooks/useOwnedItems";
 import { useBridgeState } from "../../overlay/bridge";
 import { useFriends } from "../../data/hooks/useFriends";

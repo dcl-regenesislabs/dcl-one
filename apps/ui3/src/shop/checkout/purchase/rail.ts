@@ -3,7 +3,7 @@
 // ethers Signer and read the session from a zustand store; here it is one explicit value, so a rail
 // can run in the Explorer, in sites, or against fakes in a test with the same code.
 
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ShopClient } from "@shop/api/shop";
 import type { WalletKind } from "../../wallet/session";
 import type { ChainReader } from "../chain/rpc";

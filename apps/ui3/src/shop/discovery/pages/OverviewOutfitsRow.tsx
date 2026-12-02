@@ -15,7 +15,7 @@ import { formatCredits, formatCreditsFull } from "../components/PriceTag";
 import Icon from "../components/Icon";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
-import { railGeometry, railPageFromGeometry, scrollRailToPage } from "../lib/pagedRail";
+import { railGeometry, railPageFromGeometry, scrollRailToPage } from "@web-core/pagedRail";
 import { useShopQuery } from "../query";
 import navChevronLeft from "../icons/nav-chevron-left.svg?url";
 import navChevronRight from "../icons/nav-chevron-right.svg?url";

@@ -1054,12 +1054,20 @@
           "kind": "regular"
         },
         {
+          "name": "freshnessState.ts",
+          "kind": "regular"
+        },
+        {
           "name": "intl.ts",
           "kind": "regular"
         },
         {
           "name": "lib",
           "kind": "directory"
+        },
+        {
+          "name": "overviewRails.ts",
+          "kind": "regular"
         }
       ]
     },
@@ -1075,7 +1083,31 @@
           "kind": "regular"
         },
         {
+          "name": "catalogRows.ts",
+          "kind": "regular"
+        },
+        {
           "name": "categories.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "chip-links.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "chip-links.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "creatorView.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "highlight.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "highlight.ts",
           "kind": "regular"
         },
         {
@@ -1091,6 +1123,14 @@
           "kind": "regular"
         },
         {
+          "name": "listingKey.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "listingKey.ts",
+          "kind": "regular"
+        },
+        {
           "name": "outfit.test.ts",
           "kind": "regular"
         },
@@ -1099,11 +1139,35 @@
           "kind": "regular"
         },
         {
+          "name": "pagedRail.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "pagedRail.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "popularSearches.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "popularSearches.ts",
+          "kind": "regular"
+        },
+        {
           "name": "price-slider.test.ts",
           "kind": "regular"
         },
         {
           "name": "price-slider.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "pricing.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "pricing.ts",
           "kind": "regular"
         },
         {
@@ -1119,11 +1183,63 @@
           "kind": "regular"
         },
         {
+          "name": "routes.ts",
+          "kind": "regular"
+        },
+        {
           "name": "sale.test.ts",
           "kind": "regular"
         },
         {
           "name": "sale.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchClear.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchClear.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchFacets.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchFacets.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchHistory.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchHistory.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestionEvents.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestionEvents.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestionSeeds.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestionSeeds.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestions.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestions.ts",
           "kind": "regular"
         },
         {
@@ -1189,6 +1305,10 @@
         },
         {
           "name": "gallery",
+          "kind": "directory"
+        },
+        {
+          "name": "hooks",
           "kind": "directory"
         },
         {
@@ -10092,6 +10212,15 @@
       ]
     },
     {
+      "path": "library/ui/hooks",
+      "entries": [
+        {
+          "name": "useMediaQuery.ts",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
       "path": "library/web-core",
       "entries": [
         {
@@ -10107,8 +10236,20 @@
           "kind": "regular"
         },
         {
+          "name": "cartPictures.ts",
+          "kind": "regular"
+        },
+        {
           "name": "catalyst",
           "kind": "directory"
+        },
+        {
+          "name": "clipboard.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "clipboard.ts",
+          "kind": "regular"
         },
         {
           "name": "connection-speed.test.ts",
@@ -10159,6 +10300,22 @@
           "kind": "directory"
         },
         {
+          "name": "pageStorage.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "pageWindow.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "pageWindow.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "pagedRail.ts",
+          "kind": "regular"
+        },
+        {
           "name": "place-view.ts",
           "kind": "regular"
         },
@@ -10175,7 +10332,23 @@
           "kind": "directory"
         },
         {
+          "name": "shop-auth-return.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "shop-auth-return.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "shop-chain-config.ts",
+          "kind": "regular"
+        },
+        {
           "name": "shop-chain-env.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "shop-rpc.ts",
           "kind": "regular"
         },
         {
@@ -10187,12 +10360,24 @@
           "kind": "regular"
         },
         {
+          "name": "thumbnail.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "thumbnail.ts",
+          "kind": "regular"
+        },
+        {
           "name": "tsconfig.json",
           "kind": "regular"
         },
         {
           "name": "validate",
           "kind": "directory"
+        },
+        {
+          "name": "web-lock.ts",
+          "kind": "regular"
         }
       ]
     },
@@ -18078,8 +18263,12 @@
       "sha256": "4224fd5c2c14a6e9858e6af7b34c21643b6611840a8dc6c06c621086f5822cd9"
     },
     {
+      "path": "library/ui/hooks/useMediaQuery.ts",
+      "sha256": "dab6984a4d0c4c20a7608af25b1162cc7a7eb1b2eae8cf4a58592e7cc4c8df2a"
+    },
+    {
       "path": "library/ui/index.ts",
-      "sha256": "c9e060b4cd5cf78174c9120e3c70b9496fba888f610c62c0cfa2617c8e5224ee"
+      "sha256": "70d08d457e2ac139e397ae016b1b20589c6468ac32224774b9ae093f3d74ccf6"
     },
     {
       "path": "library/ui/link.helpers.ts",
@@ -69447,6 +69636,21 @@
     },
     {
       "from": "library/ui/index.ts",
+      "to": "library/ui/hooks/useMediaQuery.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/hooks/useMediaQuery.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/hooks/useMediaQuery.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
       "to": "library/ui/text-styles.ts",
       "kind": "native:runtime"
     },
@@ -74843,6 +75047,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/foundations/typography/typography.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/hooks/useMediaQuery.ts",
       "kind": "type"
     },
     {

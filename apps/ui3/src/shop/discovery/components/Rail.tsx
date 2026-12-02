@@ -6,8 +6,8 @@ import { Link } from "react-router";
 
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
-import { listingKey } from "../lib/listingKey";
-import { railPageCount, railPageFromScroll } from "../lib/pagedRail";
+import { listingKey } from "@shop/discovery/lib/listingKey";
+import { railPageCount, railPageFromScroll } from "@shop/discovery/lib/pagedRail";
 import AssetCard, { type CardSource } from "./AssetCard";
 import Icon from "./Icon";
 import { ShopSkeletonCards } from "@dcl/one-ui";

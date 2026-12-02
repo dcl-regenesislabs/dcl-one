@@ -8,11 +8,11 @@
 // option exists anywhere in this module.
 
 import type { ReviewToken } from "@shop/model/review";
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ChainId } from "@shop/model/chain";
 import { parseManaWei } from "@shop/model/money";
 import { LEGACY_ACCEPT_BID_ABI, LEGACY_BID, LEGACY_BID_ABI, latestOffChainMarketplace } from "@shop/market/lib/contracts";
-import type { Bid } from "../lib/api";
+import type { Bid } from "@shop/market/lib/api";
 import { ensureManaAllowance } from "../lib/mana";
 import { acceptTrade, cancelTrade, createBidTrade, ensureApproval, fetchTrade, postTrade, type Trade } from "../lib/trades";
 import { sendCall, waitForReceipt, walletAccount, type WaitOptions } from "../lib/tx";

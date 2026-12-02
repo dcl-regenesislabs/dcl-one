@@ -8,9 +8,9 @@
 import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import { numberToHex, type Hex } from "viem";
 
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { CHAIN, type ChainId } from "@shop/model/chain";
-import { requireChain } from "../../wallet/chain";
+import { requireChain } from "@shop/checkout/chain/wallet-network";
 import { waitForReceipt, type ChainReader, type TxReceipt, type WaitOptions } from "./rpc";
 
 /** Amoy enforces a ~25 gwei minimum priority fee that wallets often undershoot (upstream `amoyGasOverrides`). */
@@ -114,17 +114,7 @@ export function isPendingTxError(err: unknown): boolean {
   return err instanceof TxPendingError || (err as { name?: string } | null)?.name === "TxPendingError";
 }
 
-/**
- * What an account is by the bytecode a node read for it: `eoa` only for exactly `0x`, `contract` for one or more whole bytes
- * of hex, and `unknown` for anything else (a failed read, half a byte, not hex at all). Every reader of an account's kind
- * goes through this one classification, so an answer is never a contract in one place and inconclusive in another.
- * An EIP-7702 delegated account (`0xef0100` and an address) is a contract here, on purpose: its sends may run through its
- * delegate as a call to itself, so it is followed as a smart wallet is (fails safe), never kept by a call it may not carry.
- */
-export function accountCodeKind(code: unknown): "eoa" | "contract" | "unknown" {
-  if (code === "0x") return "eoa";
-  return typeof code === "string" && /^0x(?:[0-9a-fA-F]{2})+$/.test(code) ? "contract" : "unknown";
-}
+export { accountCodeKind } from "@shop/checkout/chain/wallet-network";
 
 /**
  * A request the page itself refused before handing it to the wallet (a guard over the provider, such as /play's

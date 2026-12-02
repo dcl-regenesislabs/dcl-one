@@ -9,13 +9,14 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { Button } from "@dcl/one-ui";
 import { useShopWallet } from "../wallet/context";
-import { SHOP_QUERY_KEYS } from "../checkout/lib/after-purchase";
+import { SHOP_QUERY_KEYS } from "@shop/checkout/lib/after-purchase";
 import { CURRENCY, formatAmount } from "@shop/checkout/lib/currency";
 import { EnsureQueryClient, useShopServices } from "../checkout/services";
 import { cancelCreditOrder, creditOrderPill, fetchUserCreditOrders, resumeCreditOrder, type CreditOrder } from "@shop/credits/credits";
 import { useCreditPacks } from "./hooks";
 import { isIapMode } from "./iap";
-import { createPackCheckout, packBonus, pollCreditGrant, type CreditPack } from "./payments";
+import { packBonus, type CreditPack } from "@shop/credits/packs";
+import { createPackCheckout, pollCreditGrant } from "./payments";
 import { clearTopUpHandoffs, keepHandoffsOf, takeTopUpReturn } from "./returns";
 import packStack1 from "./assets/pack-stack1-512.webp?url";
 import packStack2 from "./assets/pack-stack2-512.webp?url";

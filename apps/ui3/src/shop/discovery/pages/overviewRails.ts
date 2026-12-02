@@ -1,21 +1,10 @@
 // The overview's rail reads, apart from the page so a client navigation's loader can send them without loading it.
 
-import { fetchShopItems, fetchTrendingItems, type Opts } from "@shop/discovery/api";
+import { RAIL_KEYS, readDeals, readListings, readTrending } from "@shop/discovery/overviewRails";
 import { shopFlags } from "../flags";
 import { remoteFlagsPrimed } from "../lib/remoteFlags";
 import { prefetchShopQuery } from "../query";
 import { shopReadsAfter } from "../reads";
-
-export const readListings = (opts: Opts) => fetchShopItems({ first: 12, sortBy: "newest", listingType: "primary" }, opts);
-export const readTrending = (listingType: "primary" | undefined, opts: Opts) => fetchTrendingItems({ first: 12, listingType }, opts);
-export const readDeals = (opts: Opts) => fetchShopItems({ first: 12, discounted: true, sortBy: "discount", listingType: "primary" }, opts);
-
-/** The rails' query keys, the same for the page, this prefetch and the server render that primes them. */
-export const RAIL_KEYS = {
-  listings: ["overview-listings"],
-  trending: (listingType: "primary" | undefined) => ["overview-trending", listingType ?? "all"],
-  deals: ["overview-deals"],
-} as const;
 
 /**
  * Sends the rails' reads before the page mounts, under the keys it reads: a client navigation's loader calls it with

@@ -5,7 +5,7 @@ import { evmAddress } from "@shop/model/address";
 import { itemAsset } from "@shop/model/asset";
 import { CHAIN } from "@shop/model/chain";
 import "../../atoms/primitives.css";
-import { createCartDrawer } from "../../shop/cart/drawer";
+import { createCartDrawer } from "@shop/cart/drawer";
 import { createCartStore } from "../../shop/cart/store";
 import CartDrawer from "../../shop/checkout/components/CartDrawer";
 

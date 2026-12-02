@@ -1,7 +1,8 @@
 import { siteUrl } from "../../data/site";
 import SitesChrome from "../frames/SitesChrome";
 import { asset } from "../../asset";
-import { publicThumbnail, useThumbnailPublicBase } from "../../data/thumbnail";
+import { useThumbnailPublicBase } from "@dcl/one-ui";
+import { publicThumbnail } from "@web-core/thumbnail";
 import CoverImage from "../../components/CoverImage";
 import HeroVideo from "../../components/HeroVideo";
 import "./siteshome.css";

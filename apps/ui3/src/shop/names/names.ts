@@ -19,13 +19,13 @@
 import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import type { Hex } from "viem";
 
-import type { Eip1193Provider } from "../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { isShopApiError } from "@shop/api/client";
 import { type ShopClient } from "@shop/api/shop";
 import type { AuthorizedCredit, CreditAuthorization } from "@shop/api/types";
 import { CHAIN, type ChainId } from "@shop/model/chain";
 import { manaUsdCentsCeil, type ManaUsdRate, type ManaWei, type UsdCents } from "@shop/model/money";
-import { requireChain } from "../wallet/chain";
+import { requireChain } from "@shop/checkout/chain/wallet-network";
 import { requireContracts } from "../checkout/chain/contracts";
 import { isGaslessUnavailable, relayMetaTransaction } from "../checkout/chain/metatx";
 import { shopChainReader, type ChainReader as ShopChainReader } from "../checkout/chain/rpc";

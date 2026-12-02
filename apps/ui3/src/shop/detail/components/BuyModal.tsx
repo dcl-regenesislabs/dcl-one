@@ -42,7 +42,7 @@ import { useReviewAttempts } from "../../checkout/useReviewAttempts";
 import { useCheckout, type Blocker, type BlockerKind, type PurchasedLine } from "../../checkout/useCheckout";
 import { isIapMode } from "../../credits/iap";
 import { bindBuyNowTopUp, dropBuyNowTopUp, stashBuyNowTopUp, type BuyNowReturn } from "../../credits/returns";
-import { myItemsRouteFor } from "../../discovery/lib/routes";
+import { myItemsRouteFor } from "@shop/discovery/lib/routes";
 import { invalidateShopQueries } from "../../discovery/query";
 import { Confetti, JumpInIcon } from "../../history/celebration";
 import { creditsCeil, manaWei, ZERO_MANA } from "@shop/model/money";

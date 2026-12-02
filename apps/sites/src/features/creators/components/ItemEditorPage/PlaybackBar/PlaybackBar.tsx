@@ -4,7 +4,7 @@ import { BookmarkIcon as CollectionIcon, StopIcon, VolumeOffIcon, VolumeUpIcon }
 import { EmoteControls, type WearablePreviewController } from '../../WearablePreview'
 import { Select } from '../../Select'
 import { Tooltip } from '../../Tooltip'
-import { useMediaQuery } from '../../../hooks/useMediaQuery'
+import { useMediaQuery } from '@dcl/one-ui'
 import { useTranslation } from '@/data/lib/creators/intl'
 import { track } from '@/data/lib/creators/analytics'
 import { ItemType, type Item } from '@/data/lib/creators/items'

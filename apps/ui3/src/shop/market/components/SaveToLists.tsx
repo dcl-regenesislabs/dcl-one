@@ -7,13 +7,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { Button } from "@dcl/one-ui";
-import { bulkPick, fetchLists } from "../lib/favorites";
+import { shopClient } from "../../api/host";
+import { bulkPick, fetchLists } from "@shop/market/lib/favorites";
 import { ListEditor } from "./ListEditor";
 import { LoadFailure, Loading, useWrite, WriteStatus } from "./kit";
 
 export default function SaveToLists({ itemKey, itemName, onClose }: { itemKey: string; itemName: string; onClose: () => void }) {
   const qc = useQueryClient();
-  const lists = useQuery({ queryKey: ["favorite-lists", "for-item", itemKey], queryFn: () => fetchLists({ first: 100, itemId: itemKey }) });
+  const lists = useQuery({ queryKey: ["favorite-lists", "for-item", itemKey], queryFn: () => fetchLists(shopClient(), { first: 100, itemId: itemKey }) });
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
   const [creating, setCreating] = useState(false);
   const write = useWrite();
@@ -59,7 +60,7 @@ export default function SaveToLists({ itemKey, itemName, onClose }: { itemKey: s
           disabled={write.busy || (pickedFor.length === 0 && unpickedFrom.length === 0)}
           onClick={() =>
             void write.run("Saving…", "Saved.", async () => {
-              await bulkPick(itemKey, pickedFor, unpickedFrom);
+              await bulkPick(shopClient(), itemKey, pickedFor, unpickedFrom);
               await qc.invalidateQueries({ queryKey: ["favorite-lists"] });
               await qc.invalidateQueries({ queryKey: ["favorite-list-items"] });
               onClose();

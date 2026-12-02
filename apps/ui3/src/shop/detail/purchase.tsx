@@ -6,7 +6,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import { shopCartDrawer, type CartDrawerStore } from "../cart/drawer";
+import { shopCartDrawer, type CartDrawerStore } from "@shop/cart/drawer";
 import { cartLineId, shopCart, type CartAddInput, type CartStore } from "../cart/store";
 import type { PurchaseOffer } from "@shop/model/purchase";
 import type { PaymentMethod } from "@shop/model/settlement";

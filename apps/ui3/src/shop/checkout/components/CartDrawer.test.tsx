@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, createRoutesStub, useLocation, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { createCartDrawer } from "../../cart/drawer";
+import { createCartDrawer } from "@shop/cart/drawer";
 import { createCartStore, type CartStorage } from "../../cart/store";
 import { cartLauncher } from "../../detail/purchase";
 import { evmAddress } from "@shop/model/address";

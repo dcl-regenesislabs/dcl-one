@@ -280,17 +280,18 @@ The shared foundations are implemented in `library/ui/foundations`, with bundled
 - design foundations and tokens shared across surfaces;
 - React components used by more than one app, or by an app and the Bevy HUD
   (for example Button);
+- React hooks shared across surfaces, such as `useMediaQuery`;
 - the Figma MCP integration.
 
 The Figma MCP integration is Node-only tooling and is never imported by browser
-code; the shared runtime is foundations and components, with React as a peer
+code; the shared runtime contains foundations, components and hooks, with React as a peer
 dependency. "Bevy HUD" here means the Explorer's React DOM HUD: its source in
 `rendering/bevy-explorer/source/react-web` and its Sites adaptation in
 `apps/bevy-explorer/src/play` (see [Explorer HUD transition](#explorer-hud-transition)).
 Sharing components with it does not extend to Rust Bevy widgets or SDK scene
 UI.
 
-Use the public `@dcl/one-ui/foundations` entry for foundation-only consumers. The root `@dcl/one-ui` entry is the public foundation and component surface, and the Explorer HUD imports shared components from it ([ADR](adr/2026-11-24-explorer-hud-shared-entry.md)): everything the entry reaches is part of the HUD's compiled source and build fingerprint. Shared foundation CSS continues to use the existing CSS subpaths. Import shared UI from `@dcl/one-ui`, for example `import { Button, NavBar } from "@dcl/one-ui"`. Stylesheets (`foundations.css`, `text-styles.module.css` and the token sheets) keep their paths. Only the Inspector’s [Tooltip module](../apps/creator-hub/packages/inspector/src/components/ui/Tooltip.ts) imports Tooltip from its component subpath. Its browser bundle and declaration project compile the component in isolation. The Creator Hub renderer imports Tooltip from the public root. Its Vite and TypeScript aliases expose only the shared Tooltip module, which both hosts compile against their React 18 runtime.
+Use the public `@dcl/one-ui/foundations` entry for foundation-only consumers. The root `@dcl/one-ui` entry exports public foundations, components and hooks, and the Explorer HUD imports shared components from it ([ADR](adr/2026-11-24-explorer-hud-shared-entry.md)): everything the entry reaches is part of the HUD's compiled source and build fingerprint. Shared foundation CSS continues to use the existing CSS subpaths. Import shared UI from `@dcl/one-ui`, for example `import { Button, NavBar } from "@dcl/one-ui"`. Stylesheets (`foundations.css`, `text-styles.module.css` and the token sheets) keep their paths. Only the Inspector’s [Tooltip module](../apps/creator-hub/packages/inspector/src/components/ui/Tooltip.ts) imports Tooltip from its component subpath. Its browser bundle and declaration project compile the component in isolation. The Creator Hub renderer imports Tooltip from the public root. Its Vite and TypeScript aliases expose only the shared Tooltip module, which both hosts compile against their React 18 runtime.
 
 The Explorer HUD records its computed shared-library import closure in `rendering/bevy-explorer/source/react-web/shared-inputs.json`. The owned root inventory contains every tracked file under `rendering/bevy-explorer/source/react-web/src` plus `app.html` and `index.html`. Any edit, addition, deletion or rename of those roots, including comment-only edits, requires regenerating this manifest before CI planning or strict artifact acceptance. Other owned files, including bridge-scene and web-engine sources, become controls only when the actual compiler or Vite graph reaches them; changes to those recorded controls, shared imports or resolver configuration also require regeneration. Unreached owned files remain covered by the separate Explorer source fingerprint. From the repository root, run `pnpm --dir rendering/bevy-explorer/source/react-web run gen:shared-inputs` with locked dependencies and canonical Rust-generated bindings available. Local Vite/Vitest configuration still supports ordinary owned-source edits, and native staleness still invokes the existing rebuild without updating the manifest. `pnpm run check:shared-inputs` recomputes the compiler, web/native bundle and CSS-processor graphs in CI. The manifest binds all tracked HUD roots and resolver/font identity controls separately from the actually reached UI, Shop and Catalyst API source files. Selection and artifact checks validate each revision's own hashes, reject stale head metadata and conservatively rebuild when a historical revision has no contract. Vite, native stale checks and the pure Nix fileset read the same checked graph. The engine-generated bindings (`library/explorer-core/engine/generated`) are not in it: the engine build produces them and the Sites import compares the tracked copy with its own.
 
@@ -300,6 +301,7 @@ The manifest also witnesses the immediate names and kinds in the finite ancestor
 
 ```text
 library/ui/
+  hooks/                shared React hooks including useMediaQuery
   foundations/
     colors/             primitive and semantic colors; gradients
     typography/         font families, sizes and text styles
@@ -315,7 +317,7 @@ library/ui/
     AppChrome/          web chrome contexts and host adapters, imported by path
   apps/
     <app>/              app-specific UI: components and styles used by one app
-  index.ts              public foundation and component exports
+  index.ts              public foundation, component and hook exports
   figma/                Node-only Figma MCP server and CLI, config, verified cache
 ```
 
@@ -324,6 +326,7 @@ library/ui/
 - **Components:** use React and colocated CSS Modules, export public components
   from `index.ts`, and declare React and React DOM as peer dependencies. Each
   consumer bundles the shared source it imports.
+- **Hooks:** keep framework-level React hooks that more than one surface uses, such as `useMediaQuery`, in `hooks/` and export them from `index.ts`.
 - **App-specific UI:** keep components used by a single app in
   `apps/<app>/`, built from the shared foundations and components; only that
   app imports them. See [App-specific UI](#app-specific-ui).

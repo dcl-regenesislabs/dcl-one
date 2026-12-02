@@ -29,7 +29,7 @@ let
     fileset = lib.fileset.unions ((map (p: ui + p) [
       /package.json /pnpm-lock.yaml /pnpm-workspace.yaml /tsconfig.json
       /index.ts /css-modules.d.ts /content.helpers.ts /link.helpers.ts /text-styles.ts
-      /components /foundations /assets /apps/hud
+      /components /foundations /hooks /assets /apps/hud
       /gallery/index.html /gallery/frame.html /gallery/hud.html /gallery/vite.config.ts /gallery/hudBuild.ts
       /gallery/tsconfig.json /gallery/src /gallery/scripts/hosted-digest.mjs
     ]) ++ [ (root + /library/explorer-core) ]);

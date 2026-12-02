@@ -4,25 +4,27 @@ import { describe, expect, it } from "vitest";
 
 import type { RentalListing } from "@catalyst-api/market/RentalListing";
 import { CHAIN } from "@shop/model/chain";
-import { WrongNetworkError } from "../wallet/chain";
+import { WrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import { LAND_NETWORKS } from "@shop/land/contracts";
 import { erc20Abi } from "./evm";
-import { estateRegistryAbi } from "./estate";
+import { estateRegistryAbi } from "@shop/land/estate";
 import {
-  acceptRentalListing,
   canBeClaimed,
   canCreateANewRental,
-  claimAsset,
-  generateECDSASignatureWithValidV,
   isLandLocked,
   isOwnedBy,
-  listingPeriods,
   maxPriceOfPeriods,
   PeriodOption,
   pricePerRent,
+  rentalEndDate,
+} from "@shop/land/rentalTerms";
+import {
+  acceptRentalListing,
+  claimAsset,
+  generateECDSASignatureWithValidV,
+  listingPeriods,
   removeRental,
   RentalInputError,
-  rentalEndDate,
   rentalsAbi,
   rentalTypedData,
   upsertRental,
@@ -358,7 +360,7 @@ describe("CLAIM_ASSET and REMOVE_RENTAL", () => {
 
 describe("the rentals API through the one Shop client", () => {
   it("reads listings and the price histogram from the signatures envelopes", async () => {
-    const { fetchRentalListings, fetchRentalListingPrices } = await import("./rentals");
+    const { fetchRentalListings, fetchRentalListingPrices } = await import("@shop/land/rentalListings");
     const client = stubClient({
       "GET /shop-api/v1/rentals-listings": { body: { ok: true, data: { results: [listing()], total: 1, page: 0, pages: 1, limit: 100 } } },
       "GET /shop-api/v1/rental-listings/prices": { body: { ok: true, data: { "1000000000000000000": 3 } } },

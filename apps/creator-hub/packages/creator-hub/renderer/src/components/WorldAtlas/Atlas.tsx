@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import LandMap from '@ui/shop/land/LandMap';
 import type { MapLayer, MapViewport } from '@ui/shop/land/mapView';
-import type { Tiles } from '@ui/shop/land/tiles';
+import type { Tiles } from '@shop/land/tiles';
 
 import type { AtlasTileProps } from '/@/modules/store/land';
 

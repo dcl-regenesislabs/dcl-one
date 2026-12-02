@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { railIdentity } from "./railIdentity";
-import { encodeTokenId } from "./token-id";
+import { encodeTokenId } from "@shop/detail/lib/token-id";
 
 const ON_POLYGON = { chainId: 137, network: "MATIC" };
 const ON_ETHEREUM = { chainId: 1, network: "ETHEREUM" };

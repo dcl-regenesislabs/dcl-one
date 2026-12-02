@@ -152,7 +152,7 @@ WORKFLOW_TESTS = Step('workflow tests', 'python3 -m unittest tooling.tests.test_
 # tooling/tests/test_ci_local.py checks that every library/ui module either imports falls under one of these.
 UI3_SOURCES = ('apps/ui3/*', f'{PLAY_HOST}/*', 'library/catalyst-api/*', 'library/shop/*', 'library/web-core/*',
                'library/explorer-core/*',
-               'library/ui/index.ts', 'library/ui/components/*', 'library/ui/foundations/*',
+               'library/ui/index.ts', 'library/ui/components/*', 'library/ui/foundations/*', 'library/ui/hooks/*',
                'library/ui/apps/hud/*', 'library/ui/apps/shop/*', 'library/ui/apps/sites/*',
                'library/ui/figma/review/scripts/*')
 

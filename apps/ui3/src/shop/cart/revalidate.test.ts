@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { usdCents } from "@shop/model/money";
 import type { CartLine, PurchaseOffer } from "@shop/model/purchase";
 import { parcelResale, storeMint, web2, web3 } from "@shop/payment/fixtures";
-import { diffLine, SEEN_RECENT_MS, seenRecently, useCartRevalidation, type OfferFetcher } from "./revalidate";
+import { diffLine, SEEN_RECENT_MS, seenRecently, type OfferFetcher } from "@shop/cart/revalidate";
+import { useCartRevalidation } from "./revalidate";
 
 function lineFor(offer: PurchaseOffer, over: Partial<CartLine> = {}): CartLine {
   return {

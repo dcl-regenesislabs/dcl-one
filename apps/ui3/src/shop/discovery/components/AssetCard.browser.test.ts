@@ -4,8 +4,8 @@ import { browserPage } from "../../../test/browser/harness";
 
 const page = browserPage("/src/test/browser/assetCard.tsx", {
   aliases: true,
-  dedupe: ["viem"],
-  prebundle: ["react/jsx-runtime", "react-router", "viem"],
+  dedupe: ["viem", "zod"],
+  prebundle: ["react/jsx-runtime", "react-router", "viem", "zod"],
 });
 beforeAll(page.open, 120_000);
 afterAll(page.close);
@@ -25,4 +25,4 @@ it.each([360, 390])("keeps the alternate MANA price clear of the cart button at 
   })()`);
   expect(layout.buttonWidth).toBe(32);
   expect(layout.gap).toBeGreaterThanOrEqual(layout.requiredGap - 0.5);
-});
+}, 30_000);

@@ -14,7 +14,7 @@ import { purchaseFailure, type PurchaseFailure } from "../../market/lib/tx";
 import { fetchTrade, TRADE_ASSET, type Trade } from "../../market/lib/trades";
 import { buyTradeWithMana, type OrderPhase } from "../../market/purchase/executeOrder";
 import { useShopWallet } from "../../wallet/context";
-import { invalidateAfterPurchase } from "../../checkout/lib/after-purchase";
+import { invalidateAfterPurchase } from "@shop/checkout/lib/after-purchase";
 import ConfirmingNotice from "./ConfirmingNotice";
 import "./legacyorderbuy.css";
 

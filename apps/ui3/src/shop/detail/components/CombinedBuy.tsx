@@ -22,7 +22,7 @@ import { useReviewAttempts } from "../../checkout/useReviewAttempts";
 import { Button } from "@dcl/one-ui";
 import Modal from "../../../components/Modal";
 import { authorizeUsdCredit, cancelUsdIntents } from "@shop/credits/credits";
-import { invalidateAfterPurchase } from "../../checkout/lib/after-purchase";
+import { invalidateAfterPurchase } from "@shop/checkout/lib/after-purchase";
 import { isSignatureDeclined } from "../../checkout/chain/metatx";
 import { isPendingTxError, isRevertedTxError } from "../../checkout/chain/wallet";
 import AuthorizeStep from "../../checkout/components/AuthorizeStep";
@@ -41,8 +41,8 @@ import {
   setAuthorization,
   type ShopAuthorization,
 } from "../../checkout/lib/authorizations";
-import { friendlyError, isRejection } from "../../checkout/lib/errors";
-import { webLock } from "../../checkout/lib/web-lock";
+import { friendlyError, isRejection } from "@shop/checkout/lib/errors";
+import { webLock } from "@web-core/web-lock";
 import { isSettlementPending } from "../../checkout/purchase/gasless";
 import { purchaseTargetFor, resolveLine, tradeManaPrice } from "../../checkout/purchase/cart";
 import { buyMintWithCreditsAndMana, buyWithCreditsAndMana, manaSpenderFor, SaleCancelledError, splitTerms, type PurchaseTarget, type SplitDispatch } from "../../checkout/purchase/mana";
@@ -74,11 +74,11 @@ import { useShopServices } from "../../checkout/services";
 import type { CartAddInput } from "../../cart/store";
 import { parseAssetKey } from "@shop/model/asset";
 import { Link } from "react-router";
-import { itemRoute, tokenRoute } from "../../discovery/lib/routes";
+import { itemRoute, tokenRoute } from "@shop/discovery/lib/routes";
 import { formatMana } from "@shop/model/money";
 import type { CartLine, PurchaseOffer } from "@shop/model/purchase";
 import type { MixedPayment } from "@shop/payment/present";
-import { subscribeWallet } from "../../wallet/chain";
+import { subscribeWallet } from "@web-core/auth/wallet-events";
 import { useShopWallet } from "../../wallet/context";
 import "./legacyorderbuy.css";
 

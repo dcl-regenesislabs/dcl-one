@@ -10,7 +10,7 @@ import { createFakeWallet, creatorTrade } from '@ui/shop/checkout/fakes'
 import { buildStoreUseCreditsArgs, buildUseCreditsArgs, encodeUseCredits, type SpendableCredit, type StoreItemToBuy, type UseCreditsArgs } from '@ui/shop/checkout/purchase/encoding'
 import { BOOK, ITEM } from '@shop/payment/fixtures'
 import { ADDRESS, OPERATION_STATES, parseBuyNameRequest, parseBuyRequest, parseCartAck, parseLines, parseOperationEvent, SHOP_EVENT, SHOP_PROTOCOL } from '@dcl/one-ui/apps/shop/shopProtocol'
-import { AMOY_ADD_PARAMS } from '@ui/shop/wallet/chain'
+import { AMOY_ADD_PARAMS } from '@shop/checkout/chain/wallet-network'
 import { guardedProvider, type PurchaseIntent } from '../shell/shop/walletGuard'
 import { RefusedBeforeWallet } from '@ui/shop/checkout/chain/wallet'
 

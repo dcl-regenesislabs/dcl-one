@@ -10,11 +10,13 @@ import type { AuthIdentity } from "@web-core/auth/identity";
 import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
 import { COUPON_MANAGER_ABI, COUPON_MANAGERS, MARKETPLACE_ABI, latestOffChainMarketplace } from "@shop/market/lib/contracts";
-import type { MyAsset } from "../../market/lib/api";
+import type { MyAsset } from "@shop/market/lib/api";
 import { createPrimaryUsdPeggedListing, TRADE_ASSET, type Trade } from "../../market/lib/trades";
 import { fakeChain, fakeShop, fakeWallet, noWait } from "../../market/testing";
-import { fetchCreatorCollections, fetchPublishableItems, isPublishable, RARITY_MAX_SUPPLY } from "./builder";
-import { fetchCreatorSaleState, sanitizeCollectionName } from "./collections";
+import { fetchCreatorCollections, fetchPublishableItems, isPublishable, RARITY_MAX_SUPPLY } from "@shop/market/publishableInventory";
+import { builderInventoryReads } from "./builder";
+import { fetchCreatorSaleState } from "@shop/market/collections";
+import { sanitizeCollectionName } from "@shop/discovery/api";
 import {
   collectionsRoot,
   couponTypes,
@@ -34,8 +36,9 @@ import { DEFAULT_CAPABILITIES, myStoreAccess, myStoreAccessWith, parseAddressLis
 import { countConfirmations, fetchImportable, ImportRestrictedError, importListing, postListingWithRetry, RelistFailedError, type ImportItem } from "./import";
 import { patchManageCaches } from "./manage-cache";
 import { standardLeafHash, standardMerkleRoot } from "./merkle";
-import { fetchSellerSales } from "./sales";
-import { buildStoreMetadata, draftFromStore, fetchStore, isValidLink, saveStore, storeUrn } from "./store";
+import { fetchSellerSales } from "@shop/market/sales";
+import { buildStoreMetadata, draftFromStore, isValidLink, storeUrn } from "@shop/market/creatorStore";
+import { fetchStore, saveStore } from "./store";
 
 const FIXTURES = join(__dirname, "../../../../../../services/catalyst/tests/fixtures/shop/offchain-marketplace-contract@87350c63e/derived");
 const eip712 = JSON.parse(readFileSync(join(FIXTURES, "eip712.json"), "utf8")) as { typeHashes: { constant: string; computed: string }[] };
@@ -357,11 +360,11 @@ describe("creations and sale state", () => {
         ],
       });
     }) as typeof fetch;
-    const items = await fetchPublishableItems(BOOK.creator, { signer, base: "https://node.test", fetchImpl });
+    const items = await fetchPublishableItems(BOOK.creator, builderInventoryReads({ signer, base: "https://node.test", fetchImpl }));
     expect(items.map((i) => [i.name, i.remainingSupply])).toEqual([["Jacket", RARITY_MAX_SUPPLY.legendary! - 40]]);
     expect(items[0]!.thumbnail).toBe("https://node.test/builder-api/v1/storage/contents/bafthumb");
     expect(signed[0]).toBe(`/builder-api/v1/${BOOK.creator}/collections`);
-    const all = await fetchPublishableItems(BOOK.creator, { signer, base: "https://node.test", fetchImpl, includeSoldOut: true });
+    const all = await fetchPublishableItems(BOOK.creator, builderInventoryReads({ signer, base: "https://node.test", fetchImpl, includeSoldOut: true }));
     expect(all).toHaveLength(2);
     expect(isPublishable(all[1]!)).toBe(false);
   });
@@ -391,7 +394,7 @@ describe("creations and sale state", () => {
         ],
       });
     }) as typeof fetch;
-    const [item, ...rest] = await fetchPublishableItems(BOOK.creator, { signer, base: "https://node.test", fetchImpl, includeSoldOut: true });
+    const [item, ...rest] = await fetchPublishableItems(BOOK.creator, builderInventoryReads({ signer, base: "https://node.test", fetchImpl, includeSoldOut: true }));
     expect(rest).toHaveLength(0);
     expect(item).toMatchObject({ contractAddress: contract, blockchainItemId: "0", isApproved: true, createdAt: 1_700_000_000_000, thumbnail: "https://peer.test/thumbnail" });
     expect(isPublishable(item!)).toBe(true);
@@ -409,7 +412,7 @@ describe("creations and sale state", () => {
         data: [{ id: `${contract}-0`, collection_id: contract, contract_address: contract, blockchain_item_id: "0", name: "Jacket", rarity: "common", total_supply: 2, is_published: true }],
       });
     }) as typeof fetch;
-    const items = await fetchPublishableItems(BOOK.creator, { signer, base: "https://node.test", fetchImpl, includeSoldOut: true });
+    const items = await fetchPublishableItems(BOOK.creator, builderInventoryReads({ signer, base: "https://node.test", fetchImpl, includeSoldOut: true }));
     expect(items.map((i) => [i.name, i.collectionId, i.contractAddress])).toEqual([["Jacket", "c011ec71-0000-4000-8000-000000000103", contract]]);
   });
 
@@ -427,7 +430,7 @@ describe("creations and sale state", () => {
         ],
       });
     }) as typeof fetch;
-    const collections = await fetchCreatorCollections(BOOK.creator, { signer, base: "https://node.test", fetchImpl });
+    const collections = await fetchCreatorCollections(BOOK.creator, builderInventoryReads({ signer, base: "https://node.test", fetchImpl }));
     expect(asked).toEqual(["?is_published=true"]);
     expect(collections.map((c) => c.name)).toEqual(["Neon"]);
   });

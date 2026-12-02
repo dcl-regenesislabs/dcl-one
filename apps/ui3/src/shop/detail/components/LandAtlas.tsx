@@ -7,11 +7,11 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { useNavigate } from "react-router";
 
 import { GRID_PARCELS } from "../../../explorer/components/MapSurface";
-import { serviceHref } from "../../../data/catalyst/client";
+import { serviceHref } from "@web-core/catalyst/client";
 import { shortAddress } from "@shop/model/address";
 import { tileHref } from "../../land/LandMap";
 import { Mana } from "../../land/format";
-import { coordsId, isTileInSelection, selectionCenter, type Coord, type LandTile, type Tiles } from "../../land/tiles";
+import { coordsId, isTileInSelection, selectionCenter, type Coord, type LandTile, type Tiles } from "@shop/land/tiles";
 import "../../land/land.css";
 
 const GRID_MIN = -170;

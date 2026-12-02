@@ -5,8 +5,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { ShopClient } from "@shop/api/shop";
-import type { LandFilters } from "./api";
-import { fetchRentalListingPrices } from "./rentals";
+import type { LandFilters } from "@shop/land/api";
+import { fetchRentalListingPrices } from "@shop/land/rentalListings";
 import { shopClient } from "../api/host";
 
 export const CHART_LOG_SCALE = 5;
@@ -88,8 +88,8 @@ async function fetchLandPrices(f: LandFilters, client: ShopClient | undefined, s
         ...(f.minDistanceToPlaza ? { minDistanceToPlaza: Number(f.minDistanceToPlaza) } : {}),
         ...(f.maxDistanceToPlaza ? { maxDistanceToPlaza: Number(f.maxDistanceToPlaza) } : {}),
         ...(f.adjacentToRoad ? { adjacentToRoad: true } : {}),
-      } as never,
-      { client, signal },
+      },
+      { client: client ?? shopClient(), signal },
     );
     return fromWei(data ?? {});
   }

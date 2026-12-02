@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { createShopClient, fetchTransport } from "@ui/shop/api";
+import { createShopClient } from "@shop/api/shop";
+import { fetchTransport } from "@web-core/auth/shopRequest";
 import { REMOTE_FLAG, remoteFlagVariant } from "@ui/shop/discovery/lib/remoteFlags";
 
 import { resetDappsFlags } from "../feature-flags.server";

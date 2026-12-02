@@ -14,7 +14,7 @@ vi.mock('decentraland-transactions', () => ({
 }))
 vi.mock('~/config', () => ({ config: { chainId: 80002, rpcUrl: 'http://localhost' } }))
 
-import { buildIssueArgs, isIssueValid, isValidIssueAddress, totalToIssue, type IssueEntry } from './issue'
+import { buildIssueArgs, isIssueValid, isValidIssueAddress, totalToIssue, type IssueEntry } from '@shop/market/issueBatch';
 
 const A = '0x1111111111111111111111111111111111111111'
 const B = '0x2222222222222222222222222222222222222222'

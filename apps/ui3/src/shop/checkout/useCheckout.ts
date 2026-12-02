@@ -6,7 +6,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useQueryClient } from "@tanstack/react-query";
 
 import { partitionCart, type CartGroup, type CartPartition, type LineRefusal } from "@shop/cart/partition";
-import { useCartRevalidation, type LineChange, type OfferFetcher } from "../cart/revalidate";
+import { type LineChange, type OfferFetcher } from "@shop/cart/revalidate";
+import { useCartRevalidation } from "../cart/revalidate";
 import { checkoutSummary, type CheckoutSummary } from "@shop/cart/machine";
 import { useCart } from "../cart/store";
 import { offerQuote, type CartLine, type PurchaseOffer, type PurchaseState } from "@shop/model/purchase";
@@ -16,13 +17,13 @@ import { presentPayment, presentUnpriced, type PaymentPresentation } from "@shop
 import { ruleFor } from "@shop/payment/rule";
 import { assetKindOf } from "@shop/discovery/cardPrice";
 import { useShopWallet, type ShopWalletState } from "../wallet/context";
-import { subscribeWallet, TRANSIENT_DISCONNECT_CODE } from "../wallet/chain";
+import { subscribeWallet, TRANSIENT_DISCONNECT_CODE } from "@web-core/auth/wallet-events";
 import { cancelUsdIntents, type UsdBalance } from "@shop/credits/credits";
 import { useBalance, useManaBalance } from "../credits/hooks";
 import { bindTopUpReturn, stashTopUpReturn } from "../credits/returns";
 import { settlementChainId } from "./chain/config";
-import { stashResumeIntent, takeResumeIntent } from "./lib/auth-return";
-import { invalidateAfterPurchase } from "./lib/after-purchase";
+import { stashResumeIntent, takeResumeIntent } from "@web-core/shop-auth-return";
+import { invalidateAfterPurchase } from "@shop/checkout/lib/after-purchase";
 import { setAuthorization, type ShopAuthorization } from "./lib/authorizations";
 import { RESUME_CART_KEY, reviewCart, type CartReview, type ResolvedLine } from "./purchase/cart";
 import { releaseAuthorizing, resumeCheckout, runGroups, watchGroup, type ApprovalRequest, type CheckoutDeps, type GroupResult } from "./purchase/executor";

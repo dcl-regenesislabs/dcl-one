@@ -6,11 +6,11 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router";
 
 import { Spinner } from "@dcl/one-ui";
 import { useShopWallet } from "../wallet/context";
-import { explorerTxUrl } from "../checkout/chain/config";
+import { explorerTxUrl } from "@shop/checkout/chain/explorer";
 import { formatCredits } from "@shop/checkout/lib/currency";
 import { CreatorBadge } from "../discovery/components/Hero";
-import { myItemsRouteFor } from "../discovery/lib/routes";
-import { showsWalletConfirmations } from "../checkout/lib/wallet-kind";
+import { myItemsRouteFor } from "@shop/discovery/lib/routes";
+import { showsWalletConfirmations } from "@shop/checkout/lib/wallet-kind";
 import { EnsureQueryClient } from "../checkout/services";
 import CreditMark from "../credits/components/CreditMark";
 import { isIapMode } from "../credits/iap";

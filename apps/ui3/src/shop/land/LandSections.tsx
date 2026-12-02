@@ -9,15 +9,17 @@ import { Button } from "@dcl/one-ui";
 import type { NftResult } from "@catalyst-api/market/NftResult";
 import { shortAddress } from "@shop/model/address";
 import type { ShopClient } from "@shop/api/shop";
-import { nodeMapImage } from "../../data/thumbnail";
-import { landData, landParcels } from "./api";
-import { isEstateListingAffectedByUpgrade } from "./estate";
+import { nodeMapImage } from "@web-core/thumbnail";
+import { landData, landParcels } from "@shop/land/api";
+import { isEstateListingAffectedByUpgrade } from "@shop/land/estate";
 import { dateText, epochMs, Mana } from "./format";
 import LandMap from "./LandMap";
 import MapGridAge from "./MapGridAge";
-import { distanceText, estateProximity, parcelProximity, proximityIndex, PROXIMITY_TITLE, type ProximityKind } from "./proximity";
-import { fetchRentalListings, isRentalExecuted, rentalEndDate, type RentalListing } from "./rentals";
-import { selectionCenter, type Tiles } from "./tiles";
+import { distanceText, estateProximity, parcelProximity, proximityIndex, PROXIMITY_TITLE, type ProximityKind } from "@shop/land/proximity";
+import { isRentalExecuted, rentalEndDate, type RentalListing } from "@shop/land/rentalTerms";
+import { shopClient } from "../api/host";
+import { fetchRentalListings } from "@shop/land/rentalListings";
+import { selectionCenter, type Tiles } from "@shop/land/tiles";
 import { useResource } from "./useResource";
 import "./land.css";
 
@@ -154,7 +156,7 @@ const HISTORY_PAGE = 12;
 export function RentalHistory({ contractAddress, tokenId, client }: { contractAddress: string; tokenId: string; client?: ShopClient }) {
   const [page, setPage] = useState(1);
   const history = useResource(
-    (signal) => fetchRentalListings({ contractAddresses: [contractAddress], tokenId, status: ["executed", "claimed"], limit: HISTORY_PAGE, page: (page - 1) * HISTORY_PAGE }, { client, signal }),
+    (signal) => fetchRentalListings({ contractAddresses: [contractAddress], tokenId, status: ["executed", "claimed"], limit: HISTORY_PAGE, page: (page - 1) * HISTORY_PAGE }, { client: client ?? shopClient(), signal }),
     [contractAddress, tokenId, page, client],
   );
   const rows = history.data?.results ?? [];

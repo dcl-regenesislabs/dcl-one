@@ -8,8 +8,8 @@
 import { useSyncExternalStore } from "react";
 
 import { type ShopClient } from "@shop/api/shop";
-import { fetchCatalogByIds, type FavoriteItem } from "../lib/catalog";
-import { favoriteKey, fetchFavoriteIds, setFavorite } from "../lib/favorites";
+import { fetchCatalogByIds, type FavoriteItem } from "@shop/market/lib/catalog";
+import { favoriteKey, fetchFavoriteIds, setFavorite } from "@shop/market/lib/favorites";
 import { shopClient } from "../../api/host";
 
 const BASE_KEY = "shop-favorites";
@@ -124,7 +124,7 @@ export function createFavoritesStore(getClient: () => ShopClient = shopClient) {
       const seq = ++toggleSeq;
       recent.set(key, { item, faved: !was, seq });
       const at = epoch;
-      return setFavorite(key, !was, getClient()).catch(error => {
+      return setFavorite(getClient(), key, !was).catch(error => {
         if (at !== epoch || generation.get(key) !== gen) return;
         recent.delete(key);
         const rolled = { ...state.items };

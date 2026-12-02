@@ -6,19 +6,25 @@
 
 import { useQuery } from "@tanstack/react-query";
 
-import { SHOP_QUERY_KEYS } from "../checkout/lib/after-purchase";
-import { readManaBalanceWei } from "../checkout/lib/mana";
+import { manaBalanceKey, readManaBalanceWei } from "@shop/credits/mana-balance-query";
 import { manaRateQueryOptions } from "../checkout/lib/mana-rate";
 import { settlementChainId } from "../checkout/chain/config";
 import { useShopServices } from "../checkout/services";
-import type { UsdBalance } from "@shop/credits/credits";
-import { creditsBalanceQuery } from "@shop/credits/balance-query";
-import { CREDIT_PACKS, fetchCreditPacks, type CreditPack } from "./payments";
+import { getUsdBalance, type UsdBalance } from "@shop/credits/credits";
+import { creditsBalanceKey, nextBalancePoll } from "@shop/credits/balance-query";
+import { CREDIT_PACKS, fetchCreditPacks, type CreditPack } from "@shop/credits/packs";
 
 /** The signed-in account's spendable credits (1 credit = $0.10). */
 export function useBalance(address: string | null | undefined) {
   const { client } = useShopServices();
-  return useQuery(creditsBalanceQuery(address, client));
+  return useQuery<UsdBalance>({
+    queryKey: creditsBalanceKey(address),
+    enabled: !!address,
+    staleTime: 30_000,
+    refetchOnWindowFocus: (query) => !!query.state.data?.held,
+    refetchInterval: (query) => nextBalancePoll(query.state.data),
+    queryFn: ({ signal }) => getUsdBalance(address!, client, signal),
+  });
 }
 
 /** A dash when the balance failed to load: a misleading 0 reads as "you have no credits". */
@@ -42,8 +48,8 @@ export function useCreditPacks(): { packs: CreditPack[]; isLoading: boolean; isE
 /** MANA the account holds on one chain (the settlement chain by default), over our RPC. */
 export function useManaBalance(address: string | null | undefined, chainId: number = settlementChainId()) {
   const { reader } = useShopServices();
-  return useQuery<bigint>({
-    queryKey: [SHOP_QUERY_KEYS.manaBalance, address?.toLowerCase() ?? null, chainId],
+  return useQuery({
+    queryKey: manaBalanceKey(address, chainId),
     enabled: !!address,
     staleTime: 30_000,
     queryFn: () => readManaBalanceWei(address!, chainId, reader),

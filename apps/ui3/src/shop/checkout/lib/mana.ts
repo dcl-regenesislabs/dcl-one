@@ -3,24 +3,20 @@
 // MANA lives at different addresses on Polygon and Ethereum), both balances for display, and what a
 // trade costs in MANA right now. None of this decides eligibility; it only fills the option's state.
 
-import { decodeFunctionResult, encodeFunctionData, type Hex } from "viem";
+import { decodeFunctionResult, encodeFunctionData } from "viem";
 
 import { CHAIN } from "@shop/model/chain";
-import { AGGREGATOR_ABI, ERC20_ABI, MARKETPLACE_ABI } from "@shop/checkout/chain/abi";
+import { AGGREGATOR_ABI, MARKETPLACE_ABI } from "@shop/checkout/chain/abi";
 import { ethereumChainId, settlementChainId } from "../chain/config";
-import { requireContracts } from "../chain/contracts";
+import { readManaBalanceWei as readBalance } from "@shop/credits/mana-balance-query";
 import { shopChainReader, type ChainReader } from "../chain/rpc";
 import { ASSET_TYPE, type SignedTrade } from "../purchase/encoding";
-
-export { formatMana, manaWeiToNumber } from "./mana-format";
 
 const PPM = 1_000_000n;
 
 /** An address's MANA in wei on one chain (the settlement chain by default). */
 export async function readManaBalanceWei(address: string, chainId: number = settlementChainId(), reader: ChainReader = shopChainReader()): Promise<bigint> {
-  const mana = requireContracts(chainId).mana.address;
-  const raw = await reader.call(chainId, mana, encodeFunctionData({ abi: ERC20_ABI, functionName: "balanceOf", args: [address as Hex] }));
-  return decodeFunctionResult({ abi: ERC20_ABI, functionName: "balanceOf", data: raw });
+  return readBalance(address, chainId, reader);
 }
 
 /**

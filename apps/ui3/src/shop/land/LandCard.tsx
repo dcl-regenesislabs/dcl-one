@@ -5,10 +5,10 @@
 import { Link } from "react-router";
 
 import type { NftResult } from "@catalyst-api/market/NftResult";
-import { nodeMapImage } from "../../data/thumbnail";
-import { landData } from "./api";
+import { nodeMapImage } from "@web-core/thumbnail";
+import { landData } from "@shop/land/api";
 import { Mana } from "./format";
-import { isRentalOpen, maxPriceOfPeriods } from "./rentals";
+import { isRentalOpen, maxPriceOfPeriods } from "@shop/land/rentalTerms";
 import "./land.css";
 import "./lands.css";
 

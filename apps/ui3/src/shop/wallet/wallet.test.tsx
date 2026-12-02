@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import type { AuthIdentity } from "@web-core/auth/identity";
-import type { Eip1193Provider } from "../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { createCartStore } from "../cart/store";
 import { evmAddress } from "@shop/model/address";
 import { itemAsset } from "@shop/model/asset";
@@ -11,7 +11,8 @@ import { CHAIN } from "@shop/model/chain";
 import { manaFromWhole } from "@shop/model/money";
 import { presentPayment } from "@shop/payment/present";
 import { BOOK, parcelResale, rental, SIGNED_OUT, web2 } from "@shop/payment/fixtures";
-import { readChainId, requestChainSwitch, requireChain, subscribeWallet, WrongNetworkError } from "./chain";
+import { readChainId, requestChainSwitch, requireChain, WrongNetworkError } from "@shop/checkout/chain/wallet-network";
+import { subscribeWallet } from "@web-core/auth/wallet-events";
 import { ShopWalletProvider, useShopWallet } from "./context";
 import ManaGuidance from "./ManaGuidance";
 import { takeWalletReturn } from "./returnTo";

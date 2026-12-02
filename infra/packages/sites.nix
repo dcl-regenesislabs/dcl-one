@@ -72,6 +72,7 @@ let
       (lib.fileset.maybeMissing (root + /library/ui/package.json))
       (lib.fileset.maybeMissing (root + /library/ui/tsconfig.json))
       (root + /library/ui/foundations)
+      (root + /library/ui/hooks)
       (root + /library/ui/assets)
       (root + /library/ui/apps/sites)
       (root + /library/ui/apps/hud) (root + /library/ui/apps/shop) (root + /library/explorer-core)

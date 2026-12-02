@@ -38,7 +38,7 @@ import { chainIdSalt, DOMAIN_TYPE, metaTxType } from '@ui/shop/checkout/chain/me
 import { ASSET_TYPE } from '@ui/shop/checkout/purchase/encoding'
 import { amoyGasOverrides } from '@ui/shop/checkout/chain/wallet'
 import { CHAIN, type ChainId } from '@shop/model/chain'
-import { AMOY_ADD_PARAMS } from '@ui/shop/wallet/chain'
+import { AMOY_ADD_PARAMS } from '@shop/checkout/chain/wallet-network'
 import { assertWalletAccount, sameFields, sameKeys, sameUnits, WalletRefusal } from './walletGuard'
 
 /** What the buyer confirmed paying for in MANA: listings as their exact calldata, or mints as units under a total. */

@@ -12,7 +12,7 @@ import { useSearchParams } from "react-router";
 import { Button, EmptyState } from "@dcl/one-ui";
 import type { ShopClient } from "@shop/api/shop";
 import { reasonText } from "@shop/payment/copy";
-import { indexOutage } from "../land/api";
+import { indexOutage } from "@shop/land/api";
 import { useResource } from "../land/useResource";
 import { shopClient } from "../api/host";
 import { fetchNameResales, NAME_SORT_LABEL, nameOf, parsePriceBound, nameResaleQueryFromSearch, nameResaleQueryToSearch, NAMES_PAGE_SIZE, type NameResaleQuery } from "@shop/names/api";

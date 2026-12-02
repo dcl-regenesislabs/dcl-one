@@ -8,10 +8,10 @@
 // accepts the signed trade, or executes the legacy on-chain order.
 
 import { ReviewEndedError, type ReviewToken } from "@shop/model/review";
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ChainId } from "@shop/model/chain";
 import { withCapHeadroom, type ManaWei } from "@shop/model/money";
-import type { Order } from "../lib/api";
+import type { Order } from "@shop/market/lib/api";
 import { LEGACY_MARKETPLACE, LEGACY_MARKETPLACE_ABI, marketplaceForTrade } from "@shop/market/lib/contracts";
 import { ensureManaAllowance } from "../lib/mana";
 import { acceptTrade, TRADE_ASSET, type Trade } from "../lib/trades";

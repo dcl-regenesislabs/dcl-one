@@ -5,7 +5,7 @@
 
 import { Button } from "@dcl/one-ui";
 import { coarseDuration } from "@web-core/freshness/coarseDuration";
-import { needsNotice, type Freshness } from "@shop/discovery/freshness";
+import { needsNotice, type Freshness } from "@shop/discovery/freshnessState";
 import { t } from "@shop/discovery/intl";
 import Icon from "./Icon";
 import "./indexnotice.css";

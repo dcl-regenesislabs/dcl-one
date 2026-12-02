@@ -2,10 +2,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useWalletAccount } from "@dcl/one-ui/apps/shop/wallet-account";
-import type { Eip1193Provider } from "../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { sessionAccount, SIGNED_OUT, type Session } from "@shop/model/settlement";
 import { shopCart, type CartStore } from "../cart/store";
-import { isUserRejection, readChainId, requestChainSwitch, subscribeWallet } from "./chain";
+import { isUserRejection, readChainId, requestChainSwitch } from "@shop/checkout/chain/wallet-network";
+import { subscribeWallet } from "@web-core/auth/wallet-events";
 import { applyWalletReturn } from "./returnTo";
 import { shopSession, type ShopWalletHost } from "./session";
 

@@ -6,10 +6,10 @@
 import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import { encodeFunctionData, type Hex } from "viem";
 
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { isShopApiError } from "@shop/api/client";
 import { isPolygon, type ChainId } from "@shop/model/chain";
-import { requireChain } from "../../wallet/chain";
+import { requireChain } from "@shop/checkout/chain/wallet-network";
 import {
   COLLECTION_V2_ABI,
   collectionV2,

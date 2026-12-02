@@ -4,12 +4,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
-import { fetchCommunityProfiles } from "../../../data/hooks/useCommunityProfiles";
-import { sameOriginContentUrl } from "../../../data/catalyst/profile";
+import { fetchCommunityProfiles } from "@web-core/catalyst/memberProfiles";
+import { sameOriginContentUrl } from "@web-core/catalyst/profile";
 import { SHOP_BASE } from "../../routes";
 import { fetchShopTopCreators } from "@shop/discovery/api";
 import { t } from "@shop/discovery/intl";
-import { railGeometry, railPageFromGeometry, scrollRailToPage } from "../lib/pagedRail";
+import { railGeometry, railPageFromGeometry, scrollRailToPage } from "@web-core/pagedRail";
 import { avatarBackgroundColor, selectTopCreators, type CreatorProfile, type TopCreator } from "../lib/topCreators";
 import { useShopQuery } from "../query";
 import navChevronLeft from "../icons/nav-chevron-left.svg?url";

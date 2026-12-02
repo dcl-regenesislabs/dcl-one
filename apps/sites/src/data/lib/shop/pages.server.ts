@@ -1,20 +1,21 @@
-// The /shop SSR loaders' server-only reads. Every read goes through ui3's ONE Shop client over the
+// The /shop SSR loaders' server-only reads. Every read goes through the shared Shop client over the
 // canonical /shop-api paths (SHOP_API_MODE=legacy sends them to the legacy aliases while a node has
 // not mounted /shop-api), unsigned: the server never reads anything on a visitor's behalf, so only
 // public catalogue answers are fetched and primed into the page's query cache. Each answer is primed
 // under the exact key the ui3 page asks for, so the first paint and hydration show it and the page's
 // own hooks keep it current (a money read such as a listing is refetched on mount, never trusted).
 
-import { createShopClient, hostApiOptions, type ShopClient } from "@ui/shop/api";
+import { createShopClient, type ShopClient } from "@shop/api/shop";
+import { fetchTransport } from "@web-core/auth/shopRequest";
 import { fetchCollection } from "@shop/discovery/api";
 import { fetchItemMeta, fetchPrimaryListingForItem, fetchTokenById, itemListingKey } from "@shop/detail/api";
 import { LAND_NETWORKS } from "@shop/land/contracts";
-import { itemIdFromTokenId } from "@ui/shop/detail/lib/token-id";
-import { routeSegment } from "@ui/shop/discovery/lib/routes";
+import { itemIdFromTokenId } from "@shop/detail/lib/token-id";
+import { routeSegment } from "@shop/discovery/lib/routes";
 import { dealsRequestedIn, itemsFilterDefaults, itemsGrid, itemsPageIndex, itemsPageRequest, itemsQuery } from "@shop/discovery/lib/itemsGrid";
 import { readUrlFilters } from "@shop/discovery/lib/urlFilters";
 import { REMOTE_FLAG, remoteFlagOn } from "@shop/discovery/lib/rolloutFlags";
-import { RAIL_KEYS, readDeals, readListings, readTrending } from "@ui/shop/discovery/pages/overviewRails";
+import { RAIL_KEYS, readDeals, readListings, readTrending } from "@shop/discovery/overviewRails";
 import type { ShopPageId } from "@ui/shop/routes";
 
 import { catalystUrl, processEnv, publicPageUrl, type BaseEnv } from "../catalyst/bases";
@@ -36,8 +37,11 @@ function shopTarget(env: BaseEnv) {
 /** The server's unsigned client for CATALYST_URL, rebuilt when the base or the mode changes. */
 export function serverShopClient(env: BaseEnv = processEnv(), fetchImpl?: typeof fetch): ShopClient {
   const { base, mode, key } = shopTarget(env);
-  if (fetchImpl) return createShopClient(hostApiOptions({ base, mode, signer: null, fetchImpl }));
-  if (!shared || shared.key !== key) shared = { key, client: createShopClient(hostApiOptions({ base, mode, signer: null })) };
+  if (fetchImpl || !shared || shared.key !== key) {
+    const client = createShopClient({ base, mode, signer: null, transport: fetchTransport(fetchImpl) });
+    if (fetchImpl) return client;
+    shared = { key, client };
+  }
   return shared.client;
 }
 

@@ -7383,15 +7383,15 @@ builds it from its own indexes.
 The `places-derive` job gives each derived Genesis row its id
 (`explore::places::derive::assign_ids`,
 [decision](docs/adr/2026-12-02-place-ids-from-the-creating-deployment.md)).
-Workload: one page of up to 1000 scenes per statement, every pass. In steady
-state every scene of a page is already bound to a row, so a page costs two
-reads of `explore.place`: the rows whose `raw.entity_id` is one of the page's
-entities, and the rows without that key under one of the page's base-parcel
-ids. Neither has an index: both are filters over the catalogue (tens of
-thousands of rows), once per page. Only a scene new to the catalogue goes
-further: one read of `content.deployments` per step for the scenes it replaced
-(`deleter_deployment = ANY(...)`, on `deployments_full_snapshots_ix`), then the
-two catalogue reads for those, at most 64 steps.
+Workload: one read of `explore.place` per pass, the id and `raw.entity_id` of
+every content-derived row (a filter over the catalogue with no index: 28 ms
+for 26 000 derived rows among 52 000 of 1 kB on a development machine), held
+in memory for the pass, tens of thousands of short strings. A lookup by entity
+for each page instead filtered the whole catalogue a page at a time, 540 ms
+per page of 1000 on the same table. In steady state every scene is bound to a
+row and nothing else is read. Only a scene new to the catalogue goes further:
+one read of `content.deployments` per step for the scenes it replaced
+(`deleter_deployment = ANY(...)`), at most 64 steps.
 
 Invariants:
 

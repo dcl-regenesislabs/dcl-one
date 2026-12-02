@@ -739,6 +739,32 @@ class WorkflowTest(unittest.TestCase):
             step,
         )
 
+    def test_the_avatar_renderer_binary_is_tested_and_linted_with_the_feature_the_node_build_ships(self):
+        workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
+        # The bin needs its feature, so neither `cargo test --all` nor `cargo clippy --workspace` builds it.
+        manifest = tomllib.loads((ci.ROOT / 'rendering/bevy-explorer/source/Cargo.toml').read_text(encoding='utf-8'))
+        binary = next(bin for bin in manifest['bin'] if bin['name'] == 'avatar_render')
+        self.assertEqual(binary['required-features'], ['avatar_render'])
+        self.assertNotIn('avatar_render', manifest['features']['default'])
+        build = (ci.ROOT / 'apps/bevy-explorer/build-avatar-render.py').read_text(encoding='utf-8')
+        self.assertIn("FEATURES = 'avatar_render'", build)
+        self.assertIn("'--no-default-features', f'--features={FEATURES}'", build)
+        flags = '-p decentra-bevy --no-default-features --features=avatar_render --bin avatar_render'
+        _, _, after = workflow.partition('      - name: Test the avatar renderer binary\n')
+        step = after.split('      - name:', 1)[0]
+        self.assertIn("if: runner.os == 'Linux'", step)
+        self.assertIn(f'cargo test {flags} --profile ci-test --locked --no-run --message-format=json-render-diagnostics', step)
+        self.assertIn('> target/cargo-messages/avatar-render.jsonl', step)
+        self.assertIn(f'cargo test {flags} --profile ci-test --locked\n', step)
+        _, _, after = workflow.partition('      - name: Avatar renderer binary with its feature\n')
+        step = after.split('      - ', 1)[0]
+        self.assertIn(f'cargo clippy --locked {flags} --message-format=json-render-diagnostics -- -D warnings'
+                      ' > target/cargo-messages/avatar-render.jsonl', step)
+        # The tests are in the job and the lint in the job that the gate requires.
+        jobs = dict(re.findall(r'(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)', workflow.split('\njobs:\n', 1)[1]))
+        self.assertIn('Test the avatar renderer binary', jobs['test'])
+        self.assertIn('Avatar renderer binary with its feature', jobs['clippy'])
+
 
 class SelectionTest(unittest.TestCase):
     def setUp(self):

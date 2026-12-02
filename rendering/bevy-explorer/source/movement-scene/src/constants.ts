@@ -52,8 +52,9 @@ export const AIR_JUMP_COOLDOWN = 0.32; // s from the previous jump's press befor
 export const AIR_JUMP_HOVER_TIME = 0.2; // s the height is held from the end of the press step to the launch step
 export const AIR_JUMP_HOVER_SPEED = 0; // m/s
 export const AIR_JUMP_IMPULSE = 8; // m/s, the least horizontal speed of an air jump's launch
-export const GLIDE_FALL_SPEED = 1; // max fall speed while gliding (m/s)
-export const GLIDE_DAMP_TIME = 0.1; // s, time constant of the glider's drag on the vertical speed of scene pushes
+// m/s, the glide's sink speed: the glider fades the vertical speed, pushes included, with time constant sink / g
+// (src/vertical.ts, glideMove)
+export const GLIDE_FALL_SPEED = 1;
 export const GLIDE_HORIZONTAL_SPEED = 6; // horizontal speed limit while gliding (m/s)
 export const GLIDE_MIN_GROUND_DISTANCE = 0.12; // m above the ground that the glider needs to open and to stay open
 export const JUMP_TO_GLIDE_TIME = 0.52; // s from the latest jump's press before the glider can open

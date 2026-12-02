@@ -3,7 +3,7 @@ import { Vector3 } from '@dcl/sdk/math';
 import { castGrounded, centreOnGround, centreSupported, groundDistance, grounded, GROUNDED_ANGLE_Y_LEN, groundNormal, groundRayDistance, groundRayNormal, prevGrounded, setGrounded } from './ground';
 import {
   AIR_JUMP_COOLDOWN, AIR_JUMP_HOVER_SPEED, AIR_JUMP_HOVER_TIME,
-  GLIDE_CLOSE_TIME, GLIDE_COOLDOWN, GLIDE_DAMP_TIME, GLIDE_MIN_GROUND_DISTANCE, GLIDE_OPEN_TIME,
+  GLIDE_CLOSE_TIME, GLIDE_COOLDOWN, GLIDE_MIN_GROUND_DISTANCE, GLIDE_OPEN_TIME,
   GRAVITY, GROUNDED_HEIGHT,
   JUMP_BUFFER_TIME, JUMP_COYOTE_TIME, JUMP_HOLD_SCALE, JUMP_HOLD_TIME, JUMP_RISE_DECEL,
   JUMP_TO_GLIDE_TIME, LANDING_STUN_DROP, MAX_EXTERNAL_SPEED, MAX_STEP_HEIGHT, MIN_STEP_HEIGHT, STEP_UP_PLAN_SPEED, STEP_UP_REACH_TIME, STEP_UP_TIME,
@@ -259,19 +259,20 @@ function vstep(
   if (hover) {
     own = s.vy * h;
   } else if (!onGround || justJumped) {
-    own = ownMove(s, pressed, noGravity, t0, h, glideDrag ? -glidingFallingSpeed : -Infinity);
+    own = glideDrag ? glideMove(s, noGravity, h) : ownMove(s, pressed, noGravity, t0, h);
   } else {
     s.vy = 0;
     own = 0.5 * vy0 * h;
   }
+  const g = noGravity ? 0 : G;
   // on the ground the ballistic speed is all the pushes', so gravity takes it and the ground stops it
-  const vb = vb0 > 0 ? vb0 * Math.exp(-h / VERTICAL_DAMP_TIME) : vb0;
   if (onGround && !justJumped) {
-    s.ve = Math.max(0, noGravity ? vb : vb - G * h);
+    s.ve = Math.max(0, ballisticStep(vb0, g, h).v);
     s.vg = 0;
   } else {
-    if (glideDrag) s.ve *= Math.exp(-h / GLIDE_DAMP_TIME);
-    else s.ve -= vb0 - vb;
+    // the pushes' part takes the fade: what the step leaves of the ballistic speed beyond gravity's own fall
+    if (glideDrag) s.ve *= glideFade(h);
+    else s.ve -= vb0 - g * h - ballisticStep(vb0, g, h).v;
     if (!hover && s.vy <= 0) s.vg = s.vy;
     else if (!noGravity) s.vg -= G * h;
   }
@@ -285,12 +286,66 @@ function vstep(
   }
 }
 
+// The glider fades the vertical speed, up and down alike, with the time constant at which gravity settles at its sink
+// speed (sink / G): the player's own speed toward the sink speed (glideMove), the pushes' toward 0 (glideFade).
+function glideTimeConstant(): number {
+  return Math.max(0, glidingFallingSpeed) / G;
+}
+
+// What the glider leaves of a push's speed after a step of `h`.
+function glideFade(h: number): number {
+  const tau = glideTimeConstant();
+  return tau > 0 ? Math.exp(-h / tau) : 0;
+}
+
+// Where the ballistic speed vb0 goes over a step of `h` under gravity `g` (G, or 0 without gravity): while it rises it
+// also fades with VERTICAL_DAMP_TIME, and from where it stops rising it falls freely. In closed form, split at that
+// point, so the result does not depend on the step length. Returns the speed at the end and the height moved.
+const ballistic = { v: 0, dy: 0 };
+function ballisticStep(vb0: number, g: number, h: number): { v: number, dy: number } {
+  let v = vb0, dy = 0, t = 0;
+  if (v > 0) {
+    const tau = VERTICAL_DAMP_TIME;
+    const a = v + g * tau;
+    const top = g > 0 ? tau * Math.log(a / (g * tau)) : Infinity;
+    t = Math.min(h, top);
+    const e = Math.exp(-t / tau);
+    dy = tau * a * (1 - e) - g * tau * t;
+    v = t < top ? a * e - g * tau : 0;
+  }
+  const rest = h - t;
+  ballistic.dy = dy + v * rest - 0.5 * g * rest * rest;
+  ballistic.v = v - g * rest;
+  return ballistic;
+}
+
+// The pushes' vertical speed the reply sends: its mean over the coming step of `h` as that step fades it (vstep), so the
+// engine moves the avatar as far as the fade does, at any frame length.
+export function publishedPushSpeed(s: VState, h: number): number {
+  if (h <= 0) return s.ve;
+  if (s.prop === GlideProp.GLIDING) {
+    const tau = glideTimeConstant();
+    return tau > 0 ? s.ve * tau * (1 - Math.exp(-h / tau)) / h : 0;
+  }
+  const vb = s.vg + s.ve;
+  return s.ve - (vb * h - 0.5 * G * h * h - ballisticStep(vb, G, h).dy) / h;
+}
+
+// The player's own vertical move over one step of the glide, in closed form. Updates s.vy and returns the height moved.
+function glideMove(s: VState, noGravity: boolean, h: number): number {
+  const tau = glideTimeConstant();
+  const target = noGravity ? 0 : -G * tau;
+  const e = glideFade(h);
+  const dy = target * h + (s.vy - target) * tau * (1 - e);
+  s.vy = target + (s.vy - target) * e;
+  return dy;
+}
+
 // The player's own vertical move over one step, in closed form. The step splits where the acceleration changes (the
-// apex, the end of the held window, the fall reaching minVy), so the height does not depend on the step length.
+// apex, the end of the held window), so the height does not depend on the step length.
 // Updates s.vy and returns the height moved.
-function ownMove(s: VState, pressed: boolean, noGravity: boolean, t0: number, h: number, minVy: number): number {
+function ownMove(s: VState, pressed: boolean, noGravity: boolean, t0: number, h: number): number {
   const holdEnd = heldUntil(s, pressed);
-  if (s.vy < minVy) s.vy = minVy;
   let dy = 0, t = 0;
   for (let k = 0; k < 6 && t < h - 1e-12; k++) {
     const held = t0 + t < holdEnd - 1e-12;
@@ -307,17 +362,10 @@ function ownMove(s: VState, pressed: boolean, noGravity: boolean, t0: number, h:
         dy += (s.vy - 0.5 * a * seg) * seg;
         s.vy -= a * seg;
       }
-    } else if (!noGravity && s.vy > minVy) {
+    } else if (!noGravity) {
       const a = G * scale;
-      const floor = (s.vy - minVy) / a;
-      if (floor <= seg) {
-        dy += 0.5 * (s.vy + minVy) * floor;
-        s.vy = minVy;
-        seg = floor;
-      } else {
-        dy += (s.vy - 0.5 * a * seg) * seg;
-        s.vy -= a * seg;
-      }
+      dy += (s.vy - 0.5 * a * seg) * seg;
+      s.vy -= a * seg;
     } else {
       dy += s.vy * seg;
     }
@@ -420,7 +468,7 @@ function applyJumpAndGravity(noGravity: boolean) {
   isDoubleJump = vstate.airLaunchT !== NEVER && vstate.glideOpenT < vstate.airPressT;
   if (vstate.vy <= 0 || isGliding) jumpStartHeight = undefined;
 
-  velocity.y = vy + vstate.ve;
+  velocity.y = vy + publishedPushSpeed(vstate, oneStep());
 }
 // NEVER: no air jump.
 export function airLaunchTime(): number { return vstate.airLaunchT; }

@@ -24,6 +24,9 @@ pub enum RenderOutcome {
 }
 
 const NOT_FOUND_TTL: Duration = Duration::from_secs(300);
+/// A render work directory older than this was left by a render that never
+/// cleaned up (its process was killed); far past any render's timeout.
+const STALE_WORKDIR_AGE: Duration = Duration::from_secs(60 * 60);
 const NOT_FOUND_MAX: usize = 65536;
 const UNDRAWABLE_MESSAGE: &str =
     "the avatar renderer could not draw this avatar complete; not rendered again for a while";
@@ -92,6 +95,11 @@ impl RenderQueue {
         max_concurrent: usize,
         workdir_root: impl Into<std::path::PathBuf>,
     ) -> Self {
+        let workdir_root = workdir_root.into();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let root = workdir_root.clone();
+            runtime.spawn_blocking(move || sweep_stale_workdirs(&root, STALE_WORKDIR_AGE));
+        }
         Self {
             inner: Arc::new(Inner {
                 inflight: Mutex::new(HashMap::new()),
@@ -102,7 +110,7 @@ impl RenderQueue {
                 pool,
                 renderer,
                 content_base,
-                workdir_root: workdir_root.into(),
+                workdir_root,
             }),
         }
     }
@@ -177,10 +185,10 @@ impl RenderQueue {
             }
         };
 
-        let workdir =
-            self.inner
-                .workdir_root
-                .join(format!("render-{}-{}", entity, std::process::id()));
+        // Unique per render: every pod runs as process 1 and the in-flight
+        // guard is per process, so on a shared cache directory two processes
+        // rendering one entity would otherwise share, and delete, one directory.
+        let workdir = workdir_for(&self.inner.workdir_root, entity);
 
         let result = self
             .inner
@@ -258,6 +266,41 @@ impl Drop for InflightGuard {
     }
 }
 
+/// A work directory no other render uses. Unique per render: every pod runs
+/// as process 1 and the in-flight guard is per process, so on a shared cache
+/// directory two processes rendering one entity would otherwise share, and
+/// delete, one directory.
+fn workdir_for(root: &std::path::Path, entity: &str) -> std::path::PathBuf {
+    root.join(format!("render-{entity}-{}", uuid::Uuid::new_v4().simple()))
+}
+
+/// Removes `render-*` work directories older than `max_age`, which a killed
+/// render left behind (a random name is never reused, so nothing else would).
+/// Age keeps a render still running in another process safe. Best effort.
+fn sweep_stale_workdirs(root: &std::path::Path, max_age: Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let stale = entry.file_name().to_string_lossy().starts_with("render-")
+            && entry.metadata().is_ok_and(|m| {
+                m.is_dir()
+                    && m.modified()
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age >= max_age)
+            });
+        if stale && std::fs::remove_dir_all(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        tracing::info!(removed, root = %root.display(), "removed abandoned render work directories");
+    }
+    removed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,6 +331,36 @@ mod tests {
             "{outcome:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renders_of_one_entity_get_their_own_work_directories() {
+        let root = std::path::Path::new("/cache/.render-tmp");
+        assert_ne!(workdir_for(root, "bafy"), workdir_for(root, "bafy"));
+    }
+
+    #[test]
+    fn a_stale_work_directory_is_swept_and_a_fresh_one_kept() {
+        let root =
+            std::env::temp_dir().join(format!("render-sweep-{}", uuid::Uuid::new_v4().simple()));
+        let (old, fresh, other) = (
+            root.join("render-a-1"),
+            root.join("render-b-2"),
+            root.join("keep"),
+        );
+        for dir in [&old, &fresh, &other] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let aged = std::time::SystemTime::now() - 2 * STALE_WORKDIR_AGE;
+        for dir in [&old, &other] {
+            std::fs::File::open(dir)
+                .unwrap()
+                .set_modified(aged)
+                .unwrap();
+        }
+        assert_eq!(sweep_stale_workdirs(&root, STALE_WORKDIR_AGE), 1);
+        assert!(!old.exists() && fresh.exists() && other.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

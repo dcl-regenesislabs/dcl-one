@@ -1,12 +1,15 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { cx } from '/@/lib/cx';
 import Button from '@ui/atoms/Button';
 import { CloseIcon } from '@ui/atoms/icons-material';
 
 import { analytics } from '#preload';
+import { useDispatch, useSelector } from '#store';
 import artwork from '/assets/images/earn/home-banner.webp';
+import { useAuth } from '/@/hooks/useAuth';
 import { useFeatureFlags } from '/@/hooks/useFeatureFlags';
+import { actions } from '/@/modules/store/creatorFund';
 import { FeatureFlag } from '/@/modules/store/featureFlags';
 import { t } from '/@/modules/store/translation/utils';
 
@@ -31,11 +34,22 @@ function saveDismissed() {
   }
 }
 
-/** The Home promo for the Creator Fund, shown under the `creatorhub-creator-fund` flag. */
+/**
+ * The Home promo for the Creator Fund, shown under the `creatorhub-creator-fund` flag to creators
+ * who have not opted in; a signed-in creator sees it once their enrollment is known not to exist.
+ */
 export function CreatorFundBanner() {
   const navigate = useNavigate();
+  const dispatch = useDispatch();
   const { isEnabled } = useFeatureFlags();
+  const { isSignedIn } = useAuth();
+  const enrollment = useSelector(state => state.creatorFund.enrollment);
   const [dismissed, setDismissed] = useState(readDismissed);
+  const enabled = isEnabled(FeatureFlag.CREATOR_FUND);
+
+  useEffect(() => {
+    if (enabled && isSignedIn && !dismissed) void dispatch(actions.fetchEnrollment());
+  }, [enabled, isSignedIn, dismissed, dispatch]);
 
   const handleLearnMore = useCallback(() => {
     void analytics.track('Creator Fund Banner Clicked', undefined);
@@ -48,7 +62,9 @@ export function CreatorFundBanner() {
     setDismissed(true);
   }, []);
 
-  if (dismissed || !isEnabled(FeatureFlag.CREATOR_FUND)) return null;
+  const known = enrollment.status === 'loading' ? enrollment.lastSettled : enrollment.status;
+  const notOptedIn = known === 'failed' || (known === 'succeeded' && !enrollment.data);
+  if (dismissed || !enabled || (isSignedIn && !notOptedIn)) return null;
 
   return (
     <section

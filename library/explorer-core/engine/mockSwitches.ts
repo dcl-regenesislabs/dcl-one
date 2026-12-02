@@ -23,5 +23,7 @@ export const MOCK_SWITCHES = [
   // the Backpack's wearables pages failing: every read, or only the first one
   'mockWearables',
   // the players nearby reacting, with reactions shown on screen
-  'mockreactions'
+  'mockreactions',
+  // a scene asking for the Shop on a section
+  'mockshop'
 ] as const

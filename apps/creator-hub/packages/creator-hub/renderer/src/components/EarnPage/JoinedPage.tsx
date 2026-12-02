@@ -57,18 +57,18 @@ export function JoinedPage({
 }) {
   const id = useId();
   const payoutEnabled = useFeatureFlags().isEnabled(FeatureFlag.CREATOR_FUND_PAYOUT);
-  const hasClosedCycle = useSelector(state => !!selectors.getLatestClosedCycle(state));
+  const hasLeaderboard = useSelector(state => selectors.getLeaderboardCycles(state).length > 0);
   const payoutSetupPending = useSelector(selectors.isPayoutSetupPending);
   const [setupRequest, setSetupRequest] = useState<PayoutSetupRequest | null>(null);
   const fillsWindow = useSelector(state =>
     tab === 'leaderboard'
-      ? state.creatorFund.cycles.status === 'succeeded' && !selectors.getLatestClosedCycle(state)
-      : tab === 'payouts' &&
-        (!payoutEnabled || state.creatorFund.payouts.data?.payouts.length === 0),
+      ? state.creatorFund.cycles.status === 'succeeded' &&
+        selectors.getLeaderboardCycles(state).length === 0
+      : tab === 'payouts' && (!payoutEnabled || state.creatorFund.payouts.data?.length === 0),
   );
   const viewTab = (next: JoinedTab) => {
     void analytics.track('Creator Fund Tab Viewed', {
-      tab: next === 'leaderboard' && !hasClosedCycle ? 'home' : next,
+      tab: next === 'leaderboard' && !hasLeaderboard ? 'home' : next,
     });
     onTabChange(next);
   };
@@ -124,7 +124,7 @@ export function JoinedPage({
               aria-label={dotted ? t('earn.joined.tabs.payouts_pending') : undefined}
             >
               <span className={styles.tabLabel}>
-                {t(tabId === 'leaderboard' && !hasClosedCycle ? 'earn.joined.tabs.home' : label)}
+                {t(tabId === 'leaderboard' && !hasLeaderboard ? 'earn.joined.tabs.home' : label)}
                 {dotted && <NotificationDot />}
               </span>
             </Tab>

@@ -43,10 +43,10 @@ import { useShopFlag } from './flagsQuery'
 import { homeQueries, useNewest, useShopOutfits, useTrending, type OutfitSummary } from './homeQuery'
 import { tryOnUrn, webNameOfferUrl, webNameTokenUrl, webNameUrl, webOutfitUrl, webShopUrl } from './itemLinks'
 import { NAME_RESALES_KEY, resalePageCount, useNameCheck, useNameResales, type NameResale } from './namesQuery'
-import { purchaseQueries, useBuyCredits, useCreditsBalance, useShopPurchase } from './purchaseQuery'
+import { purchaseQueries, useBuyCredits, useCreditsBalance, useManaBalance, useShopPurchase } from './purchaseQuery'
 import { categoryGlyph, CreatorName, SelectedItemPanel, ShopCard } from './ShopItems'
 import { Button, EmptyState, MaskIcon, ScrollThumb, ShopCardSkeleton, Spinner } from '@dcl/one-ui'
-import { CreditsPill, EmoteControls, PriceTag, ShopCart, ShopCartBadge, ShopCartToast, ShopFilters, ShopHome, ShopNameCard, ShopNames, pressedWith, type PressedWith, type ShopHomeOutfitOffer, type ShopNamesTab } from './ui'
+import { CreditsPill, EmoteControls, ManaPill, PriceTag, ShopCart, ShopCartBadge, ShopCartToast, ShopFilters, ShopHome, ShopNameCard, ShopNames, pressedWith, type PressedWith, type ShopHomeOutfitOffer, type ShopNamesTab } from './ui'
 import styles from './InWorldShop.module.css'
 import { inShell } from '@explorer-core/lib/shell'
 
@@ -138,6 +138,21 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
   const [filters, setFilters] = useState<CatalogueFilters>(() => defaultFilters('wearable'))
   const [draft, setDraft] = useState('')
   const [page, setPage] = useState(0)
+  // A scene's request (openExplorerUi) opens the Shop on its section: the Shop's home, or Names where a
+  // NAME is claimed. Taken while rendering, so the first frame of the Shop it opens is that section: the
+  // stage's framing and the catalogue's reads never start from the section the player left. The Shop was
+  // closed until then, so nothing is selected, tried on or playing; All and Names lead into the wearables
+  // catalogue, whose filters they take.
+  const requested = shop.request ?? null
+  const [taken, setTaken] = useState<typeof requested>(null)
+  if (requested !== taken) {
+    setTaken(requested)
+    if (requested != null) {
+      setSection(requested.section === 'names' ? 'names' : 'all')
+      setFilters((current) => ({ ...defaultFilters('wearable'), search: current.search }))
+      setPage(0)
+    }
+  }
   const [menu, setMenu] = useState<'sort' | 'filters' | null>(null)
   const [selected, setSelected] = useState<CatalogItem | null>(null)
   const [tryingOn, setTryingOn] = useState<string | null>(null)
@@ -236,6 +251,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
   const total = grid.data?.total ?? 0
   const credits = useCreditsBalance(shop.open ? (capabilities?.buyer ?? null) : null)
   const buyCredits = useBuyCredits()
+  const mana = useManaBalance(shop.open ? (capabilities?.buyer ?? null) : null)
   // A simulated NAME's PREVIEW ON AVATAR: the NAME in the nametag over the avatar, on UNIQUE NAME, as it
   // would read once claimed. Nothing is saved: the profile's name stays as it is. Only the player who
   // rehearsed it sees it: another account signed in meanwhile gets nothing.
@@ -599,6 +615,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
               <SearchField variant="light" value={draft} onChange={setDraft} placeholder="Search" />
             </div>
             {credits != null && <CreditsPill credits={credits} onBuy={buyCredits && ((e) => buyCredits(pressedWith(e)))} />}
+            {mana != null && <ManaPill mana={mana} />}
             <div ref={cartArea} className={styles.cartArea}>
               <button
                 ref={cartButton}
@@ -706,7 +723,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
                                 <ShopNameCard
                                   key={`${r.contract}:${r.tokenId}`}
                                   name={r.name}
-                                  price={r.priceWei != null ? <PriceTag price={{ kind: 'mana', mana: r.priceWei, reasons: [] }} /> : undefined}
+                                  price={r.priceWei != null ? <PriceTag price={{ kind: 'mana', mana: r.priceWei, reasons: [] }} network="ethereum" /> : undefined}
                                   onSelect={() => openNameResale(r)}
                                 />
                               ))}

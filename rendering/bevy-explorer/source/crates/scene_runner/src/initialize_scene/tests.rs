@@ -4,6 +4,20 @@ use comms::SetCurrentScene;
 
 use super::*;
 
+/// The load distances of an app without stand-ins, with the ring radius the app's own wiring
+/// gives them (`SceneLoadDistance::set_ring`): the live keep ring, or none for a negative load.
+fn load_distance(load: f32, unload: f32) -> SceneLoadDistance {
+    let mut distance = SceneLoadDistance {
+        load,
+        unload,
+        load_imposter: 0.0,
+        ring: 0.0,
+        stand_ins: false,
+    };
+    distance.set_ring(&AppConfig::default());
+    distance
+}
+
 fn lifecycle_world() -> World {
     let mut world = World::new();
     setup_lifecycle(&mut world);
@@ -13,6 +27,7 @@ fn lifecycle_world() -> World {
 fn setup_lifecycle(world: &mut World) {
     world.init_resource::<PortableScenes>();
     world.init_resource::<LiveScenes>();
+    world.init_resource::<RequiredScenes>();
     world.init_resource::<Events<LoadSceneEvent>>();
     world.init_resource::<CurrentImposterScene>();
     world.init_resource::<PreviewMode>();
@@ -23,11 +38,7 @@ fn setup_lifecycle(world: &mut World) {
     world.init_resource::<wallet::Wallet>();
     world.init_resource::<Time>();
     world.init_resource::<AppConfig>();
-    world.insert_resource(SceneLoadDistance {
-        load: 20.0,
-        unload: 10.0,
-        load_imposter: 0.0,
-    });
+    world.insert_resource(load_distance(20.0, 10.0));
 
     let mut pointers = ScenePointers::default();
     for (parcel, hash) in [(IVec2::ZERO, "current"), (IVec2::X, "neighbour")] {
@@ -115,11 +126,7 @@ fn move_player(world: &mut World, x: f32) {
 fn live_scene_is_kept_through_the_unload_margin() {
     let mut world = lifecycle_world();
     // distances wider than the keep ring, so the margin alone decides
-    world.insert_resource(SceneLoadDistance {
-        load: 40.0,
-        unload: 20.0,
-        load_imposter: 0.0,
-    });
+    world.insert_resource(load_distance(40.0, 20.0));
     let neighbour = spawn_live_neighbour(&mut world);
 
     // parcel (-2,0), ring 3: 46 m from its nearest edge, past the 40 m load distance, inside
@@ -148,11 +155,7 @@ fn live_scene_is_kept_through_the_unload_margin() {
 #[test]
 fn ring_one_goes_live_at_a_zero_load_distance() {
     let mut world = lifecycle_world();
-    world.insert_resource(SceneLoadDistance {
-        load: 0.0,
-        unload: 0.0,
-        load_imposter: 0.0,
-    });
+    world.insert_resource(load_distance(0.0, 0.0));
     spawn_current_scene(&mut world, SceneLoading::Failed);
 
     world.run_system_once(process_scene_lifecycle).unwrap();
@@ -165,11 +168,7 @@ fn ring_one_goes_live_at_a_zero_load_distance() {
 #[test]
 fn the_ring_is_off_when_loading_by_position_is() {
     let mut world = lifecycle_world();
-    world.insert_resource(SceneLoadDistance {
-        load: -1.0,
-        unload: 0.0,
-        load_imposter: 0.0,
-    });
+    world.insert_resource(load_distance(-1.0, 0.0));
     spawn_current_scene(&mut world, SceneLoading::Failed);
 
     world.run_system_once(process_scene_lifecycle).unwrap();
@@ -193,11 +192,7 @@ fn ring_parcels_is_the_square_around_the_center() {
 #[test]
 fn live_scene_is_kept_to_ring_two_at_a_zero_load_distance() {
     let mut world = lifecycle_world();
-    world.insert_resource(SceneLoadDistance {
-        load: 0.0,
-        unload: 0.0,
-        load_imposter: 0.0,
-    });
+    world.insert_resource(load_distance(0.0, 0.0));
     let neighbour = spawn_live_neighbour(&mut world);
 
     // parcel (-1,0): the neighbour is in ring 2
@@ -216,11 +211,7 @@ fn live_scene_is_kept_to_ring_two_at_a_zero_load_distance() {
 }
 
 fn zero_load_distance(world: &mut World, live_scene_ring: u16) {
-    world.insert_resource(SceneLoadDistance {
-        load: 0.0,
-        unload: 0.0,
-        load_imposter: 0.0,
-    });
+    world.insert_resource(load_distance(0.0, 0.0));
     world.resource_mut::<AppConfig>().live_scene_ring = live_scene_ring;
 }
 
@@ -264,17 +255,17 @@ fn a_wider_live_ring_goes_live_and_keeps_one_ring_further() {
 #[test]
 fn an_out_of_range_live_ring_is_clamped() {
     let mut world = lifecycle_world();
-    // past the setting's 0 to 3 range, as a hand-edited config could hold
+    // past the setting's 0 to 4 range, as a hand-edited config could hold
     zero_load_distance(&mut world, u16::MAX);
     let neighbour = spawn_live_neighbour(&mut world);
 
-    // parcel (-3,0): ring 4, the keep ring of ring 3
-    move_player(&mut world, -40.0);
+    // parcel (-4,0): ring 5, the keep ring of ring 4
+    move_player(&mut world, -56.0);
     world.run_system_once(process_scene_lifecycle).unwrap();
     assert!(world.get_entity(neighbour).is_ok());
 
-    // parcel (-4,0): ring 5
-    move_player(&mut world, -56.0);
+    // parcel (-5,0): ring 6
+    move_player(&mut world, -72.0);
     world.run_system_once(process_scene_lifecycle).unwrap();
     assert!(world.get_entity(neighbour).is_err());
 }
@@ -283,11 +274,7 @@ fn an_out_of_range_live_ring_is_clamped() {
 /// inside the load distance; the first wave is spawned.
 fn first_wave_world() -> World {
     let mut world = lifecycle_world();
-    world.insert_resource(SceneLoadDistance {
-        load: 200.0,
-        unload: 0.0,
-        load_imposter: 0.0,
-    });
+    world.insert_resource(load_distance(200.0, 0.0));
     let mut pointers = ScenePointers::default();
     for k in 1..=9 {
         pointers.insert(
@@ -392,6 +379,10 @@ fn loading_current_scene_defers_other_scenes() {
 
     assert!(world.resource::<CurrentSceneLoading>().0);
     assert!(spawned_hashes(&world).is_empty());
+    // the deferred neighbour is still one the lifecycle loads around the player
+    let required = world.resource::<RequiredScenes>();
+    assert_eq!(required.around, Some(IVec2::ZERO));
+    assert!(required.hashes.contains("neighbour"));
 }
 
 #[test]
@@ -413,6 +404,7 @@ fn a_smart_wearable_loads_from_its_content_file_while_the_current_scene_loads() 
                 name: "wearable".to_owned(),
                 location: location.clone(),
             },
+            realm_name: None,
         },
     );
 
@@ -455,6 +447,10 @@ fn scene_ban_unloads_only_the_matching_scene_until_admitted() {
     assert!(world.get_entity(current).is_err());
     assert!(!world.resource::<CurrentSceneLoading>().0);
     assert_eq!(spawned_hashes(&world), vec!["neighbour"]);
+    // the banned scene is not one the lifecycle loads
+    let required = &world.resource::<RequiredScenes>().hashes;
+    assert!(!required.contains("current"));
+    assert!(required.contains("neighbour"));
 
     world.run_system_once(process_scene_lifecycle).unwrap();
     assert!(!world
@@ -1473,6 +1469,31 @@ fn a_city_without_the_active_scene_list_resolves_parcels_by_range() {
     }
 }
 
+// A wider radius with the player standing still (a ring setting raised, with no imposters reaching
+// further) lists the parcels again: the new outer parcels resolve without a parcel change.
+#[test]
+fn a_wider_radius_resolves_the_new_parcels_with_the_player_standing_still() {
+    let (content, _) = stub_content_server(
+        Err("404 Not Found"),
+        the_scene_entity(),
+        ListGate::open(),
+        ListGate::open(),
+    );
+    let mut app = city_realm_app(content);
+    run_until(&mut app, |app| pointer(app, IVec2::X).is_some());
+    // past the fixture's radius (the live keep ring, about 68 m): 10 parcels is 160 m
+    let outer = IVec2::new(10, 0);
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        app.update();
+    }
+    assert_eq!(pointer(&app, outer), None);
+
+    app.world_mut().resource_mut::<SceneLoadDistance>().ring = 250.0;
+    run_until(&mut app, |app| pointer(app, outer).is_some());
+    assert_eq!(pointer(&app, outer), Some(PointerResult::Nothing));
+}
+
 /// Puts the player at the centre of `parcel`.
 fn move_player_to(app: &mut App, parcel: IVec2) {
     let player = app
@@ -1636,11 +1657,7 @@ fn a_run_loading_nothing_by_distance_does_not_ask_for_the_scene_list() {
         ListGate::open(),
     );
     let (mut app, _) = realm_app(RealmInitialLocation::None);
-    app.insert_resource(SceneLoadDistance {
-        load: -1.0,
-        unload: 0.0,
-        load_imposter: 0.0,
-    });
+    app.insert_resource(load_distance(-1.0, 0.0));
     enter_city(&mut app, content, "https://realm.example");
 
     run_until(&mut app, |app| pointer(app, IVec2::ZERO).is_some());
@@ -1679,4 +1696,38 @@ fn the_scene_list_does_not_overwrite_a_parcel_resolved_before_it() {
     assert_eq!(pointer(&app, IVec2::ZERO), Some(newer.clone()));
     assert_eq!(pointer(&app, IVec2::new(0, 1)), Some(newer));
     assert_eq!(pointer(&app, IVec2::X), Some(PointerResult::Nothing));
+}
+
+#[test]
+fn a_system_scene_keeps_its_storage_by_realm_and_other_scenes_keep_theirs() {
+    let source = |pid: &str, super_user: bool, realm: Option<&str>| PortableSource {
+        realm_name: realm.map(str::to_owned),
+        ..PortableSource::new(pid.to_owned(), None, None, super_user)
+    };
+    let root = |source: &PortableSource| storage_root(Some(source), || unreachable!());
+
+    let bridge = root(&source("urn:one", true, Some("BevyExplorerUI")));
+    assert_eq!(bridge, "system-scene.BevyExplorerUI");
+    assert_eq!(
+        bridge,
+        root(&source("urn:two", true, Some("BevyExplorerUI")))
+    );
+    assert_eq!(
+        root(&source("urn:one", true, Some("tortilla.dcl.eth"))),
+        "system-scene.tortilla.dcl.eth"
+    );
+    assert_eq!(
+        root(&source("urn:one", true, Some("ui/next"))),
+        "system-scene.ui%2Fnext"
+    );
+    assert_eq!(root(&source("urn:one", true, None)), "urn:one");
+    assert_eq!(root(&source("urn:one", true, Some(""))), "urn:one");
+    assert_eq!(
+        root(&source("urn:one", false, Some("BevyExplorerUI"))),
+        "urn:one"
+    );
+    assert_eq!(
+        storage_root(None, || "https://realm/about:1:2".to_owned()),
+        "https://realm/about:1:2"
+    );
 }

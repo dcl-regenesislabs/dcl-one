@@ -29,6 +29,8 @@ export interface ShopItemPanelProps {
   /** Its category's glyph, before the name. */
   icon: React.ReactNode
   price: CardPrice
+  /** The network its MANA price is in, which picks the MANA mark; Polygon unless it says Ethereum. */
+  network?: 'ethereum' | 'polygon'
   /** The MANA a credits price comes to, shown under it ("≈ 5,000 MANA") to a buyer shown MANA; absent otherwise. */
   manaPrice?: ManaWei | null
   /** What is left of its supply, as "35/1000", when known. */
@@ -51,6 +53,7 @@ export function ShopItemPanel({
   rarity,
   icon,
   price,
+  network,
   manaPrice,
   stock,
   creator,
@@ -79,7 +82,7 @@ export function ShopItemPanel({
           <span className={styles.prices}>
             <span className={styles.price}>
               {/* Credits with the design's full-colour coin (Figma shop/credits-coin). */}
-              <PriceTag price={price} size={24} coin="full" />
+              <PriceTag price={price} size={24} coin="full" network={network} />
             </span>
             {price.kind === 'credits' && manaPrice != null && manaPrice > 0n && (
               <span className={styles.manaPrice} title={`${formatMana(manaPrice, { group: true })} MANA`}>

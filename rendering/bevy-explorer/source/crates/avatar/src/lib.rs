@@ -1334,6 +1334,21 @@ fn face_images<'a>(
     face
 }
 
+/// Whether a model's textures (its glTF's dependencies) are still loading. The asset server
+/// reports a model failed at its first failed texture, so that one releases the build while the
+/// model's other textures may still be loading.
+fn models_textures_loading<'a>(
+    models: impl IntoIterator<Item = &'a WearableModel>,
+    load_state: impl Fn(&Handle<Gltf>) -> Option<bevy::asset::RecursiveDependencyLoadState>,
+) -> bool {
+    models.into_iter().any(|model| {
+        matches!(
+            load_state(&model.gltf),
+            Some(bevy::asset::RecursiveDependencyLoadState::Loading)
+        )
+    })
+}
+
 /// The textures a glTF names in a material: the ones a base mesh or a wearable's
 /// `StandardMaterial` can carry.
 fn material_textures(material: &StandardMaterial) -> impl Iterator<Item = &Handle<Image>> {
@@ -1480,30 +1495,28 @@ fn spawn_scenes(
     for (ent, def, parent) in query.iter() {
         let def = &def.render;
         let body_urn = || WearableUrn::new(&def.body_shape).ok();
-        let any_loading = def
-            .body
-            .model
-            .iter()
-            .chain(
+        let models = || {
+            def.body.model.iter().chain(
                 def.wearables
                     .iter()
                     .flat_map(|(_, wearable)| wearable.model.as_ref()),
             )
-            .any(|model| {
-                let h_model = &model.gltf;
-                match asset_server.get_load_state(h_model) {
-                    Some(bevy::asset::LoadState::Loading) => true,
-                    // a model whose `glb` variant failed loads again from its original: wait
-                    // for it rather than build the avatar without that piece
-                    Some(bevy::asset::LoadState::Failed(_)) => ipfs
-                        .as_ref()
-                        .zip(h_model.path())
-                        .is_some_and(|(ipfs, path)| {
-                            ipfs.bevy_variant_model_reload_pending(path.path())
-                        }),
-                    _ => false,
-                }
-            });
+        };
+        let any_loading = models().any(|model| {
+            let h_model = &model.gltf;
+            match asset_server.get_load_state(h_model) {
+                Some(bevy::asset::LoadState::Loading) => true,
+                // a model whose `glb` variant failed loads again from its original: wait
+                // for it rather than build the avatar without that piece
+                Some(bevy::asset::LoadState::Failed(_)) => ipfs
+                    .as_ref()
+                    .zip(h_model.path())
+                    .is_some_and(|(ipfs, path)| {
+                        ipfs.bevy_variant_model_reload_pending(path.path())
+                    }),
+                _ => false,
+            }
+        });
 
         // the face's textures and masks too: the avatar on show stays until this one can draw its
         // eyes, eyebrows and mouth, instead of showing a bare face while they load
@@ -1512,7 +1525,13 @@ fn spawn_scenes(
             |image| asset_server.get_load_state(image),
         );
 
-        if any_loading || face.loading {
+        // a mesh is not drawn until its material's images load: a build before then shows the
+        // avatar in parts
+        let textures_loading = models_textures_loading(models(), |gltf| {
+            asset_server.get_recursive_dependency_load_state(gltf)
+        });
+
+        if any_loading || face.loading || textures_loading {
             continue;
         }
 
@@ -1848,6 +1867,14 @@ fn process_avatar(
                     hidden_meshes.insert(scene_ent);
                 }
 
+                if !def
+                    .body
+                    .model
+                    .as_ref()
+                    .is_some_and(|model| model.use_vertex_color)
+                {
+                    drop_vertex_colors(&mut meshes, h_mesh);
+                }
                 upload_cpu_mesh(&mut meshes, h_mesh);
 
                 let hidden = def.hides.contains(&WearableCategory::BODY_SHAPE)
@@ -2227,6 +2254,9 @@ fn process_avatar(
                 }
 
                 if let Some(h_mesh) = maybe_h_mesh {
+                    if !model.use_vertex_color {
+                        drop_vertex_colors(&mut meshes, h_mesh);
+                    }
                     upload_cpu_mesh(&mut meshes, h_mesh);
                     meshes_top = meshes_top.max(top_above_head(
                         scene_ent,
@@ -2909,6 +2939,20 @@ fn remove_attach_points_from_avatar_shape(
         commands.entity(entity).try_remove::<AttachPoints>();
         #[cfg(feature = "explorer")]
         commands.entity(entity).try_remove::<NametagHeadOffset>();
+    }
+}
+
+/// The avatar material multiplies a mesh's glTF vertex colours into its colour; a wearable draws
+/// from its material and texture alone unless its metadata sets `useVertexColor`.
+fn drop_vertex_colors(meshes: &mut Assets<Mesh>, mesh: impl Into<AssetId<Mesh>>) {
+    let id = mesh.into();
+    if meshes
+        .get(id)
+        .is_some_and(|mesh| mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR))
+    {
+        if let Some(mesh) = meshes.get_mut(id) {
+            mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR);
+        }
     }
 }
 

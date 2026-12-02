@@ -198,6 +198,22 @@ describe('when only the first row holds saved outfits', () => {
     },
     TIMEOUT
   )
+
+  it(
+    'should show SAVE OUTFIT on an empty slot the keyboard focuses',
+    async () => {
+      await ready({ rows: 'single' })
+      const slot = `document.querySelector('[aria-label="Save outfit in slot 6"]')`
+      const shown = `getComputedStyle(${slot}.querySelector('[class*="outfitSave"]')).display`
+      expect(await evaluate<string>(shown)).toBe('none')
+      // Each of the five saved outfits takes three stops: its card, its delete button and its EQUIP.
+      for (let n = 0; n < 16; n++) await tab()
+      await settle()
+      expect(await evaluate<boolean>(`document.activeElement===${slot}`)).toBe(true)
+      expect(await evaluate<string>(shown)).toBe('flex')
+    },
+    TIMEOUT
+  )
 })
 
 describe('when the keyboard focus is on a saved outfit', () => {

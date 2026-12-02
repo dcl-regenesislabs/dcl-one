@@ -38,6 +38,7 @@ import {
   useDialog,
 } from "../../checkout/components/CheckoutDialog";
 import { EnsureQueryClient, ShopServicesProvider, useShopServices } from "../../checkout/services";
+import { useReviewAttempts } from "../../checkout/useReviewAttempts";
 import { useCheckout, type Blocker, type BlockerKind, type PurchasedLine } from "../../checkout/useCheckout";
 import { isIapMode } from "../../credits/iap";
 import { bindBuyNowTopUp, dropBuyNowTopUp, stashBuyNowTopUp, type BuyNowReturn } from "../../credits/returns";
@@ -176,6 +177,8 @@ export type BuyModalProps = {
   /** The dialog took the resume (paid with it, or set it aside for a press): the page drops it, so no remount reuses it. */
   onResumeUsed?(): void;
   onClose(): void;
+  /** The page moved to another asset or listing since this dialog opened: it asks for review again instead of buying. */
+  changed?: boolean;
 };
 
 export default function BuyModal(props: BuyModalProps) {
@@ -200,7 +203,7 @@ export default function BuyModal(props: BuyModalProps) {
 
 type Phase = "loading" | "nofunds" | "ready" | "processing" | "pending" | "complete" | "error";
 
-function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClose }: BuyModalProps) {
+function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClose, changed = false }: BuyModalProps) {
   // The resume this dialog opened with, kept for its life: the page drops its own copy once it is used (so a dialog
   // mounted again never reuses it), but this one still owes the buyer the price-change notice it implies.
   const [resume] = useState(given);
@@ -208,7 +211,11 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
   const services = useShopServices();
   const [purchased, setPurchased] = useState<PurchasedLine[] | null>(null);
   // The resume confirms on its own (below), once and only at the agreed price: never the hook's standing auto-confirm.
-  const co = useCheckout({ onComplete: (lines) => setPurchased(lines), claimsCartResume: false });
+  // Each confirmation runs on a review token of its own, revoked for good by the first change of the listing (`changed`)
+  // and when the dialog goes: nothing more of it is signed for or sent, even if the page comes back to the same listing.
+  const co = useCheckout({ onComplete: (lines) => setPurchased(lines), claimsCartResume: false, changed });
+  // The pack checkout's own confirmation, on the same terms.
+  const packs = useReviewAttempts(changed);
   const display: CartLineDisplay = line.display;
 
   const cartLine = co.lines[0] ?? null;
@@ -229,7 +236,7 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
   const creditsShort = credits?.state.kind === "topUpRequired" ? creditsCeil(credits.state.short) : null;
   // The split settles in one transaction of its own (CombinedBuy's), shown on this dialog's screens, on the offer the
   // checkout has just priced.
-  const combined = useCombinedBuy({ line, offer: cartLine ? (co.offers[cartLine.id] ?? null) : null, mixed, onDone: () => invalidateShopQueries() });
+  const combined = useCombinedBuy({ line, offer: cartLine ? (co.offers[cartLine.id] ?? null) : null, mixed, onDone: () => invalidateShopQueries(), changed });
   const run = combined.phase;
   // A split sent earlier and not known to be confirmed (CombinedBuy's record): shown as still confirming, never a second.
   const splitSent = run.kind === "pending" || combined.remembered;
@@ -334,15 +341,25 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
     if (!resume || resumed.current || phase !== "ready" || !cartLine || !co.canConfirm) return;
     resumed.current = true;
     onResumeUsed?.();
-    if (resume.account !== co.account?.toLowerCase() || cartLine.id !== resume.lineId || priceChanged || cartLine.method) return;
+    // A listing the page has moved from since the top-up started is never paid for on its own.
+    if (changed || resume.account !== co.account?.toLowerCase() || cartLine.id !== resume.lineId || priceChanged || cartLine.method) return;
     void co.confirm();
-  }, [resume, phase, cartLine, co, priceChanged, onResumeUsed]);
+  }, [resume, phase, cartLine, co, priceChanged, onResumeUsed, changed]);
+
+  // The page moved to another listing while an approval step was open: none is started and none goes on. The split goes
+  // back to its method step, the checkout's approval is refused.
+  useEffect(() => {
+    if (!changed) return;
+    if (run.kind === "approve") combined.declined();
+    co.approval?.resolve(false);
+  }, [changed, run.kind, combined, co.approval]);
 
   const selected = cartLine?.method ?? view?.primary ?? "credits";
   // Why Buy waits (HELD). Not while a new price is what Buy waits for: pressing it agrees to that price. A price that rose
   // since a top-up is only a notice, so a wallet gone in the meantime is still said.
   const held = !co.canConfirm && !reviewRepriced && checked && !co.running ? (co.blocks.find((b) => HELD[b.kind] !== undefined) ?? null) : null;
   const pay = () => {
+    if (changed) return;
     if (reviewRepriced) {
       // The new price is on screen now; this press agrees to it, and the next one pays.
       co.acceptChanges();
@@ -370,6 +387,7 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
   const stepReady = rail === "combined" ? !splitHeld && checked && !!mixed : rail !== null && selected === rail && (co.canConfirm || reviewRepriced);
   const stepHeld: Blocker | null = rail === "combined" ? splitHeld : held;
   const buyWith = (chosen: StepRail) => {
+    if (changed) return;
     if (reviewRepriced) {
       co.acceptChanges();
       return;
@@ -379,10 +397,11 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
   };
 
   if (run.kind === "approve") {
+    if (changed) return null;
     return <AuthorizeStep auth={run.auth} requiredWei={combined.agreed?.manaWei} grant={combined.grant} onAuthorized={combined.approved} onCancel={combined.declined} portal={false} />;
   }
 
-  if (co.approval) {
+  if (co.approval && !changed) {
     return (
       <AuthorizeStep
         auth={co.approval.request.auth}
@@ -410,12 +429,13 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
             manaBalanceWei={co.manaBalance === null ? ZERO_MANA : manaWei(co.manaBalance)}
             onPick={pick}
             initial={rail}
-            ready={stepReady}
+            ready={stepReady && !changed}
             onBuy={buyWith}
             onClose={close}
             notice={
-              priceChanged || stepHeld || slowQuote ? (
+              priceChanged || stepHeld || slowQuote || changed ? (
                 <span className={styles.notes}>
+                  {changed ? <span data-testid="purchase-changed">This listing changed. Close and review it again.</span> : null}
                   {priceChanged ? <span data-testid="price-changed">{TEXT.priceChanged}</span> : null}
                   {stepHeld ? (
                     <span data-testid="buy-modal-held">
@@ -453,16 +473,24 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
             units={1}
             items={<DialogAsset display={display} priceCredits={priceCredits} testId="buy-modal-asset" flapTestId="buy-modal-flap" />}
             shortfall={Math.max(1, creditsShort ?? (co.topUp ? creditsCeil(co.topUp.shortCents) : priceCredits - (co.balance?.credits ?? 0)))}
-            checking={!checked}
+            // A listing the page has moved from buys no pack: the button stays off, and no checkout is created.
+            checking={!checked || changed}
             notice={
-              slowQuote ? (
+              changed ? (
+                <DialogWarning status testId="purchase-changed">
+                  This listing changed. Close and review it again.
+                </DialogWarning>
+              ) : slowQuote ? (
                 <DialogWarning status testId="buy-modal-quoting">
                   {TEXT.quoting}
                 </DialogWarning>
               ) : null
             }
+            // Begun at the click; read before the order is created and once it is (a late answer included).
+            review={() => packs.begin()}
             onLeave={() => {
-              if (!co.account || !cartLine) return null;
+              // No top-up is started for a listing the page has moved from.
+              if (changed || !co.account || !cartLine) return null;
               attempt.current = stashBuyNowTopUp({ path: returnPath, account: co.account, lineId: cartLine.id, credits: priceCredits });
               return attempt.current;
             }}
@@ -500,8 +528,13 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
                 {TEXT.quoting}
               </DialogWarning>
             ) : null}
+            {changed ? (
+              <DialogWarning status testId="purchase-changed">
+                This listing changed. Close and review it again.
+              </DialogWarning>
+            ) : null}
             <DialogCtas>
-              <DialogButton variant="gradient" full onClick={pay} disabled={!co.canConfirm && !reviewRepriced} data-testid="buy-modal-buy">
+              <DialogButton variant="gradient" full onClick={pay} disabled={changed || (!co.canConfirm && !reviewRepriced)} data-testid="buy-modal-buy">
                 {TEXT.buy}
               </DialogButton>
             </DialogCtas>

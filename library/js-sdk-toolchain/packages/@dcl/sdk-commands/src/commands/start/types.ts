@@ -5,7 +5,7 @@ import type {
   IConfigComponent
 } from '@well-known-components/interfaces'
 import type { HTTPProvider } from 'eth-connect'
-import type { RoomComponent } from '@dcl/mini-comms/dist/adapters/rooms'
+import type { RoomComponent } from './server/rooms'
 import type { WebSocketComponent } from './server/ws'
 import type { CliComponents } from '../../components'
 import type { ISignalerComponent } from '../../components/exit-signal'

@@ -15,7 +15,7 @@
   font-size: 11px;
   letter-spacing: 0.4px;
   text-transform: uppercase;
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .mp-report__title {
@@ -25,17 +25,17 @@
 
 .mp-report__verdict {
   padding: 6px 16px;
-  border-radius: var(--r-control);
-  border: 1px solid var(--line);
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.5px;
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 .mp-report__verdict--pass {
-  border-color: color-mix(in srgb, var(--success, #2a4) 50%, transparent);
-  background: color-mix(in srgb, var(--success, #2a4) 12%, transparent);
-  color: var(--success, #2a4);
+  border-color: color-mix(in srgb, var(--dcl-system-green) 50%, transparent);
+  background: color-mix(in srgb, var(--dcl-system-green) 12%, transparent);
+  color: var(--dcl-system-green);
 }
 .mp-report__verdict--fail {
   border-color: color-mix(in srgb, var(--danger, #d33) 50%, transparent);
@@ -46,17 +46,17 @@
 .mp-report__claim {
   margin: 0;
   padding: 8px 12px;
-  border-left: 3px solid var(--brand);
-  background: var(--fill-1);
+  border-left: 3px solid var(--dcl-brand-ruby);
+  background: rgba(255, 255, 255, 0.04);
   font-size: 12px;
   line-height: 1.5;
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .mp-report__pending {
   margin: 0;
   font-size: 13px;
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .mp-report__cards {
@@ -70,16 +70,16 @@
   flex-direction: column;
   gap: 2px;
   padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-card);
-  background: var(--panel);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  background: var(--dcl-neutrals-shadow);
 }
 
 .mp-report__card-label {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.3px;
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .mp-report__card-value {
@@ -90,14 +90,14 @@
 
 .mp-report__card-unit {
   font-size: 11px;
-  color: var(--ink-45);
+  color: rgba(255, 255, 255, 0.5);
 }
 
 .mp-report__panel {
   padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-card);
-  background: var(--panel);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  background: var(--dcl-neutrals-shadow);
   min-width: 0;
   overflow-x: auto;
 }
@@ -108,7 +108,7 @@
   font-weight: 600;
   letter-spacing: 0.3px;
   text-transform: uppercase;
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .mp-report__perbot {
@@ -118,9 +118,9 @@
 }
 .mp-report__perbot-chip {
   padding: 4px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--fill-1);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
   font-size: 12px;
 }
 
@@ -135,13 +135,13 @@
 .mp-report__checks td {
   padding: 5px 8px;
   text-align: left;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .mp-report__divergence th {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.3px;
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
   white-space: nowrap;
 }
 .mp-report__divergence tr.is-open td {
@@ -151,7 +151,7 @@
   color: var(--danger, #d33);
 }
 .mp-report__empty-row {
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 .mp-report__entity {
   font-family: var(--mono, monospace);
@@ -166,7 +166,7 @@
   margin: 8px 0 0;
   font-size: 11px;
   line-height: 1.5;
-  color: var(--ink-45);
+  color: rgba(255, 255, 255, 0.5);
 }
 
 .mp-report__perf {
@@ -184,10 +184,10 @@
   min-width: 80px;
 }
 .mp-report__spark polyline {
-  stroke: var(--brand);
+  stroke: var(--dcl-brand-ruby);
 }
 .mp-report__perf-last {
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .mp-report__timeline {
@@ -207,10 +207,10 @@
 .mp-report__time {
   font-family: var(--mono, monospace);
   font-size: 11px;
-  color: var(--ink-45);
+  color: rgba(255, 255, 255, 0.5);
 }
 .mp-report__detail {
-  color: var(--ink-7);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .mp-report__actions {
@@ -222,9 +222,9 @@
 .mp-report__primary {
   padding: 10px 20px;
   border: none;
-  border-radius: var(--r-control);
-  background: var(--brand);
-  color: var(--on-brand);
+  border-radius: 10px;
+  background: var(--dcl-brand-ruby);
+  color: var(--dcl-neutrals-white);
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -232,10 +232,10 @@
 
 .mp-report__secondary {
   padding: 10px 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--fill-2);
-  color: var(--text);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--dcl-neutrals-snow);
   font-size: 14px;
   cursor: pointer;
 }

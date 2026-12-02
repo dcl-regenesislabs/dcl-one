@@ -2519,6 +2519,14 @@ pub struct OutOfWorld {
     pub spawn_point: Option<String>,
 }
 
+/// How many times the player has come into the world (its `OutOfWorld` removed). Every realm
+/// change and parcel teleport takes it out of world first, so a driver reads this before one and
+/// waits for it to grow: `inWorld` alone is still true for a frame or two after the request. It
+/// also catches a period out of world that began and ended between two samples, which leaves no
+/// trace in a query. Counted in `PreUpdate` by `scene_runner`'s `ArrivalsPlugin`.
+#[derive(Resource, Default, Debug)]
+pub struct Arrivals(pub u64);
+
 /// The primary camera is the camera reel's free photo camera: the player camera systems leave its
 /// transform and projection alone until it is removed.
 #[derive(Component)]
@@ -3156,6 +3164,9 @@ pub struct DmPrivacyOf {
 /// A scene's javascript, as loaded from its content
 #[derive(Asset, Debug, Clone, TypePath)]
 pub struct SceneJsFile(pub Arc<String>);
+
+/// Starts the `localStorage` root of a system scene (`scene_runner::initialize_scene::storage_root`).
+pub const SYSTEM_SCENE_STORAGE_PREFIX: &str = "system-scene.";
 
 /// A world password the HUD must ask for (see `ipfs::world_access`); answered with the password,
 /// or `None` when the player gives up. Dropped unanswered when the realm change no longer needs it.

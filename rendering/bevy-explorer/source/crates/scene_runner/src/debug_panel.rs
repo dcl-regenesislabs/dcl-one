@@ -6,12 +6,14 @@ use common::structs::PrimaryUser;
 use console::{AddDebugSection, DebugInput, DebugInputKind, DebugSection, DoAddConsoleCommand};
 use scene_material::SceneMaterial;
 use serde_json::{json, Value};
+use web_time::Instant;
 
 use crate::{
     asset_preload::plugin::{LoadingPreloadedAsset, PreloadedAsset},
     initialize_scene::{
         CurrentSceneLoading, NoParcelScene, SceneList, SceneLoading, SuperUserScene, PARCEL_SIZE,
     },
+    load_timing::{first_ring_json, FirstRingTiming},
     renderer_context::RendererSceneContext,
     scene_traffic::{Batch, SceneTraffic, Tick},
     stage::{state_of, Stage},
@@ -179,6 +181,8 @@ impl Plugin for SceneDebugPanelPlugin {
                     ("Running scenes", "running"),
                     ("Blocked scenes", "blocked"),
                     ("Broken scenes", "broken"),
+                    ("First ring ready for arrival", "firstRing.arrival"),
+                    ("Since first ring ready (ms)", "firstRing.sinceReadyMs"),
                     ("Commands waiting for a scene to settle", "settleWaits"),
                 ],
                 actions: &[("Reload current parcel scene", "/reload --current")],
@@ -627,8 +631,11 @@ fn permissions_in_force_state(
 
 /// How scene loading stands, as JSON: the parcel scene under the player (`playerParcel`,
 /// `outOfWorld`, `sceneHash`, its `stage`, its lifecycle `state`, what it is `blockedBy` and
-/// whether it `isReady`, the scene readiness `/teleport --wait` and `/reload --wait` wait for)
-/// and counts of every scene by stage
+/// whether it `isReady`, the scene readiness `/teleport --wait` and `/reload --wait` wait for),
+/// counts of every scene by stage, and `firstRing`: the latest arrival (`/world_state`'s
+/// `arrivals`) whose nine parcels around the player have been ready, and the milliseconds since
+/// they were. An arrival at a scene that is already loaded, or at an empty parcel, is ready on its
+/// first frame in world.
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/scene_loading_state")]
 struct LoadingState;
@@ -636,6 +643,7 @@ struct LoadingState;
 fn loading_state(
     mut input: ConsoleCommand<LoadingState>,
     current: Res<CurrentSceneLoading>,
+    timing: Res<FirstRingTiming>,
     containing: ContainingScene,
     bans: comms::SceneBanGate,
     player: Query<Entity, With<PrimaryUser>>,
@@ -688,6 +696,12 @@ fn loading_state(
         }
         Some(Ok(_)) => {}
     }
+    if timing.ready.is_none() {
+        unavailable.insert(
+            "firstRing".to_owned(),
+            "No arrival has had its first ring ready yet.".into(),
+        );
+    }
 
     let (mut running, mut blocked, mut broken, mut gltf) = (0, 0, 0, 0);
     for (scene, loading) in &scenes {
@@ -723,7 +737,8 @@ fn loading_state(
         "blockedBy": blocked_by, "unavailable": unavailable,
         "spawned":spawned,"definition":definition,"crdt":crdt,"javascript":javascript,"failed":failed,
         "running":running,"blocked":blocked,"broken":broken,"gltf":gltf,"preloads":preloads_count,"texturePreloads":textures,
-        "settleWaits":waits.pending()}).to_string());
+        "settleWaits":waits.pending(),
+        "firstRing": first_ring_json(&timing, Instant::now())}).to_string());
 }
 
 #[derive(clap::Parser, ConsoleCommand)]
@@ -850,6 +865,7 @@ mod tests {
         let mut app = scene_state_app();
         app.init_resource::<CurrentSceneLoading>()
             .init_resource::<SceneWaits>()
+            .init_resource::<FirstRingTiming>()
             .add_console_command::<LoadingState, _>(loading_state);
         app
     }
@@ -933,7 +949,12 @@ mod tests {
         assert_eq!(report["state"], "starting");
         assert_eq!(report["isReady"], false);
         assert_eq!(report["blockedBy"], json!([]));
-        assert_eq!(report["unavailable"], json!({}));
+        // no arrival has reached the world in this app
+        assert_eq!(report["firstRing"], Value::Null);
+        assert_eq!(
+            report["unavailable"],
+            json!({"firstRing": "No arrival has had its first ring ready yet."})
+        );
         // the counts every caller already reads are still there
         assert_eq!(report["running"], 1);
         assert_eq!(report["settleWaits"], 0);

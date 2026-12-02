@@ -7,14 +7,25 @@ of every run, changed or not. Crates from git or crates.io are judged by version
 and the forked crates are git dependencies; the one path copy is the Bevy tree that the Bevy crate
 tests build and that `common`'s tests read.
 
-  record <target-dir>   after the build: each build input's git blob id and mtime, and each
-                        directory's mtime with the id of the input names it holds, into every
-                        profile's .fingerprint directory, so the manifest travels in the same
-                        cache archive as the artifacts it vouches for
-  restore <target-dir>  after the checkout and the cache restore, before Cargo runs: each file
+  record <target-dir>   after the build: each build input's git blob id and mtime, each
+                        directory's mtime with the id of the input names it holds, and the time
+                        of the record itself, which no output of the build is newer than, into
+                        every profile's .fingerprint directory, so the manifest travels in the
+                        same cache archive as the artifacts it vouches for
+  restore <target-dir>...
+                        after the checkout and the cache restores, before Cargo runs: each file
                         whose blob id still matches gets its recorded mtime back, and so does each
                         directory that holds the same input names; a changed or new file keeps
-                        the checkout's time, so Cargo rebuilds what depends on it
+                        the checkout's time, so Cargo rebuilds what depends on it. A job that
+                        builds several targets names them all in one restore. A file or directory
+                        then takes the newest time of the manifests that record it unchanged, when
+                        that time is later than the record of every manifest that does not: a
+                        target built from other bytes sees it newer than its build, and no target
+                        sees it older than the time it recorded itself, which is later than any
+                        unit it built from earlier bytes. Otherwise it keeps the checkout's time.
+                        A restore per target would let an older manifest that matches the
+                        checkout give a file a time older than the build of another target that
+                        compiled different bytes, and that target would keep its stale output.
 
 A tracked file's blob id comes from the index. The Bevy tree that `tooling/patched-sources.py` writes for
 the Bevy crate tests and `common`'s tests is not tracked, so its blob ids are those of the bytes on disk, stamp included.
@@ -25,7 +36,7 @@ rounded time is a change, and it makes many files equally new, where the one Car
 depends on the order of a directory listing. A build script that names a directory makes Cargo
 read the time of every directory below it, and a checkout writes those too. In CI the tree is
 only ever written at checkout, before any build. Without a manifest (a cold cache) restore
-changes nothing.
+changes nothing; a target that holds a build but no manifest disagrees with every other.
 
 The script is for CI checkouts. A tracked file's id is the one of the index, so a local edit that
 is not staged would get the recorded time back. A tracked link is no input: its id is the text of
@@ -39,6 +50,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 TREE = 'rendering/bevy-explorer/bevy'
@@ -101,44 +113,72 @@ def record(root, target):
     files, folders = ({path: [name, (Path(root) / path).stat().st_mtime_ns] for path, name in group.items()
                        if (Path(root) / path).exists()}
                       for group in (inputs, directories(inputs)))
-    text = json.dumps({'trees': TREES, 'files': files, 'directories': folders}, sort_keys=True)
+    text = json.dumps({'trees': TREES, 'files': files, 'directories': folders, 'recorded': time.time_ns()}, sort_keys=True)
     profiles = fingerprint_dirs(target)
     for profile in profiles:
         (profile / MANIFEST).write_text(text)
     return len(profiles)
 
 
-def restore(root, target):
+def restore(root, *targets):
     """Give unchanged files, and directories that hold the same names, their recorded mtime; returns the files
     (restored, left with the checkout's time)."""
-    manifests = [d / MANIFEST for d in fingerprint_dirs(target) if (d / MANIFEST).is_file()]
-    manifest = json.loads(manifests[0].read_text()) if manifests else {}
+    manifests = []
+    for target in targets:
+        profiles = fingerprint_dirs(target)
+        found = [d / MANIFEST for d in profiles if (d / MANIFEST).is_file()]
+        if found:
+            manifests.append(json.loads(found[0].read_text()))
+        elif profiles:
+            # A build of unknown inputs: it disagrees on every path, and no record is later than it.
+            manifests.append({})
+
+    def agreed(group, path, name):
+        """The newest time of the manifests that record `path` as `name`, when it is later than the record of every
+        manifest that does not; otherwise None. A manifest from before records were timed never yields to one."""
+        matching, other = [], []
+        for manifest in manifests:
+            entry = manifest.get(group, {}).get(path)
+            if entry and entry[0] == name:
+                matching.append(entry[1])
+            else:
+                other.append(manifest.get('recorded', float('inf')))
+        # Newest, not oldest: an older time another target recorded for these bytes can predate a unit this target
+        # built from earlier bytes and kept, which would then look fresh.
+        if not matching:
+            return None
+        mtime = max(matching)
+        return mtime if all(mtime > recorded for recorded in other) else None
+
     inputs = blobs(root)
     restored = left = 0
     for path, blob in inputs.items():
-        entry = manifest.get('files', {}).get(path)
-        if entry and entry[0] == blob and (Path(root) / path).exists():
-            os.utime(Path(root) / path, ns=(entry[1], entry[1]))
+        mtime = agreed('files', path, blob)
+        if mtime is not None and (Path(root) / path).exists():
+            os.utime(Path(root) / path, ns=(mtime, mtime))
             restored += 1
         else:
             left += 1
     # A manifest from before directories were recorded has none: they keep the checkout's time.
     for path, names in directories(inputs).items():
-        entry = manifest.get('directories', {}).get(path)
-        if entry and entry[0] == names and (Path(root) / path).is_dir():
-            os.utime(Path(root) / path, ns=(entry[1], entry[1]))
+        mtime = agreed('directories', path, names)
+        if mtime is not None and (Path(root) / path).is_dir():
+            os.utime(Path(root) / path, ns=(mtime, mtime))
     return restored, left
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', choices=('record', 'restore'))
-    parser.add_argument('target', help="the explorer's Cargo target directory")
+    parser.add_argument('targets', nargs='+', metavar='target',
+                        help="a Cargo target directory; restore takes every target the job builds")
     args = parser.parse_args()
     if args.command == 'record':
-        print(f'{", ".join(TREES)}: mtimes recorded in {record(ROOT, args.target)} profile(s) of {args.target}')
+        if len(args.targets) != 1:
+            parser.error('record takes one target')
+        print(f'{", ".join(TREES)}: mtimes recorded in {record(ROOT, args.targets[0])} profile(s) of {args.targets[0]}')
     else:
-        restored, left = restore(ROOT, args.target)
+        restored, left = restore(ROOT, *args.targets)
         print(f'{", ".join(TREES)}: {restored} unchanged input(s) and the directories with the same names keep their cached mtime; {left} changed or unrecorded')
     return 0
 

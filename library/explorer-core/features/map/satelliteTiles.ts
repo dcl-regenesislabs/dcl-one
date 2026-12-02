@@ -1,4 +1,4 @@
-// The full-screen map's deep-zoom satellite imagery: which detail tiles the view needs, their
+// The full-screen map's satellite tile imagery, drawn over the base chunks: which detail tiles the view needs, their
 // loading through the engine, and the decoded images kept for drawing. A plain store, read with
 // useSyncExternalStore, so a tile arriving re-renders only the layer that draws them.
 //
@@ -299,8 +299,8 @@ export class SatelliteDetail {
     }
   }
 
-  /** Each wanted tile once loaded, else its nearest loaded ancestor above the base level, coarse
-   *  before fine so the finer tiles draw on top. */
+  /** Each wanted tile once loaded, else its nearest loaded ancestor, coarse before fine so the
+   *  finer tiles draw on top. */
   private publish(usable: readonly TileId[]): void {
     const chosen = new Map<string, Loaded>()
     for (const tile of usable) {
@@ -311,7 +311,7 @@ export class SatelliteDetail {
           chosen.set(tileKey(t), hit)
           break
         }
-        if (t.level <= DETAIL_BASE_LEVEL + 1) break
+        if (t.level <= DETAIL_BASE_LEVEL) break
         t = tileParent(t)
       }
     }

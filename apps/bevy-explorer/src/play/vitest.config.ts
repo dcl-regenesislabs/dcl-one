@@ -31,7 +31,7 @@ export default defineConfig({
   },
   // The HUD UI, the shared modules behind @ui, the Sites assets (the bar's wordmark) and the shared images
   // (AnimatedBackground's) live outside this package; their assets load through the dev server.
-  server: { fs: { allow: [".", at("../../../ui3/src"), library("ui/apps/hud"), library("explorer-core"), library("web-core"), library("ui/apps/sites/assets"), library("ui/assets")] } },
+  server: { fs: { allow: [".", at("../../../ui3/src"), library("ui/apps/hud"), library("explorer-core"), library("web-core"), library("ui/apps/sites/assets"), library("ui/apps/shop/assets"), library("ui/assets")] } },
   plugins: [react()],
   test: {
     environment: "jsdom",

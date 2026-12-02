@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { collection, upperBody, wearable } from './fixtures'
 import { launchApp, type App } from './helpers/app'
 import { byTestId, check, clickTestId, waitForEnabled, waitForTestId } from './helpers/dom'
+import { CREDITS_MANAGER } from './helpers/env'
 import { decodeTransaction } from './helpers/rpc'
 
 let app: App | undefined
@@ -47,8 +48,6 @@ async function publishThroughWizard({ page }: App, method: 'mana' | 'credits' = 
   await waitForTestId(page, 'publish-success-modal', 30_000)
 }
 
-/** CreditsManager on Amoy: what a credits payment calls, with the publish as its external call. */
-const CREDITS_MANAGER = '0x8052a560e6e6ac86eeb7e711a4497f639b322fb3'
 const COLLECTION_MANAGER = '0x5309ae874fc4eb21adcd63f8b6c3f766cc3b1849'
 const CREATE_COLLECTION_SELECTOR = '0x35a629c2'
 
@@ -91,7 +90,7 @@ describe('publish a collection', () => {
     expect(publish?.args?.salt).toBe(app.builder.collections.get(draft.id)?.salt)
     expect(publish?.args?.name).toBe('Summer Drop')
     expect(publish?.args?.items).toHaveLength(2)
-    expect(app.writes).toContain(`POST /v1/collections/${draft.id}/tos`)
+    expect(app.writes).toContain(`POST /builder-api/v1/collections/${draft.id}/tos`)
 
     // Once mined, the server learns about the publication and the first review request opens.
     await clickTestId(page, 'publish-success-done')
@@ -123,7 +122,7 @@ describe('publish a collection', () => {
       used_credits: true,
       credits_amount: 20
     })
-    expect(app.writes).toContain('POST /credits/authorize-publication')
+    expect(app.writes).toContain('POST /credits/credits/authorize-publication')
     // The credits manager runs the publish itself: no createCollection is sent from the wallet.
     expect(app.transactions.map(tx => tx.fn)).toEqual(['useCredits'])
     const [payment] = app.transactions

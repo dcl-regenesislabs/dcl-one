@@ -11,6 +11,7 @@ export {
   type Session
 } from './auth'
 export { readWalletChainId, requireAccount, subscribeWalletChain, switchWalletChain } from './provider'
+export { serverNow } from './serverClock'
 export type {
   ContractCall,
   ContractData,

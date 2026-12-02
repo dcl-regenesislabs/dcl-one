@@ -76,6 +76,7 @@
 /library/dcl-scene-build/ @decentraland/client
 /library/dcl-preview-tunnel/ @decentraland/client
 /library/dcl-preview-tunnel-protocol/ @decentraland/client
+/.github/workflows/dcl-scene-cli.yml @decentraland/client
 
 # comms
 /services/catalyst/comms/ @decentraland/apis
@@ -113,7 +114,6 @@
 /apps/ui3/src/explorer/ @decentraland/web-applications
 
 # creator-ui
-/apps/ui3/editor-scene/ @decentraland/web-applications
 /apps/creator-hub/ @decentraland/web-applications
 /.github/workflows/creator-hub-*.yml @decentraland/web-applications
 /.github/actions/creator-hub-*/ @decentraland/web-applications

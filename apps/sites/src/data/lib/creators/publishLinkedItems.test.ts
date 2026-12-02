@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import './test/setup'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ContractNetwork } from '@dcl/schemas'
 import {
   TEST_SIGNER,
@@ -490,7 +490,7 @@ describe('publishLinkedItems', () => {
     const publish = vi
       .fn<PublishLinkedDeps['publishLinkedItems']>()
       .mockRejectedValueOnce(INSUFFICIENT_SLOTS)
-      .mockRejectedValueOnce(serverError(401, 'Unauthorized'))
+      .mockRejectedValueOnce(serverError(403, 'Unauthorized'))
       .mockResolvedValueOnce(publishedResult)
     const deps = makeDeps({ publishLinkedItems: publish })
 
@@ -498,6 +498,54 @@ describe('publishLinkedItems', () => {
 
     expect(publish).toHaveBeenCalledTimes(3)
     expect(result.itemCurations).toEqual(publishedResult.itemCurations)
+  })
+
+  describe('and upstream builder-server does not list this run’s registration yet', () => {
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('should retry the publish on a Decentraland host, where upstream answers the 401', async () => {
+      vi.stubGlobal('location', { ...window.location, host: 'decentraland.zone' })
+      const publish = vi
+        .fn<PublishLinkedDeps['publishLinkedItems']>()
+        .mockRejectedValueOnce(serverError(401, 'Unauthorized'))
+        .mockResolvedValueOnce(publishedResult)
+      const deps = makeDeps({ publishLinkedItems: publish })
+
+      const result = await publishLinkedItems(makeParams(), deps)
+
+      expect(publish).toHaveBeenCalledTimes(2)
+      expect(result.itemCurations).toEqual(publishedResult.itemCurations)
+    })
+
+    it('should stop on a node, whose 401 only means the identity is unknown', async () => {
+      const publish = vi
+        .fn<PublishLinkedDeps['publishLinkedItems']>()
+        .mockRejectedValue(serverError(401, 'Unauthorized'))
+      const deps = makeDeps({ publishLinkedItems: publish })
+
+      const error = await failure(publishLinkedItems(makeParams(), deps))
+
+      expect(error.step).toBe('publish')
+      expect(publish).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it.each([
+    ['403', serverError(403, 'Unauthorized')],
+    ['401', serverError(401, 'Unauthorized')]
+  ])('should stop at a %s when the run registered nothing the registry could be missing', async (_case, refusal) => {
+    const publish = vi.fn<PublishLinkedDeps['publishLinkedItems']>().mockRejectedValue(refusal)
+    const deps = makeDeps({ publishLinkedItems: publish })
+
+    const error = await failure(
+      publishLinkedItems(
+        makeParams({ thirdParty: { ...thirdParty, published: true }, slots: { available: 3, registered: true } }),
+        deps
+      )
+    )
+
+    expect(error.step).toBe('publish')
+    expect(publish).toHaveBeenCalledTimes(1)
   })
 
   it('counts a pending-review conflict after a server failure as a publish that went through', async () => {

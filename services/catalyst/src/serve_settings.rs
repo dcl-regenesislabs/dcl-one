@@ -1,6 +1,6 @@
 //! Root HTTP server settings.
 use crate::social::communities;
-use crate::{comms, config::Config, explore, shared, shop};
+use crate::{builder, comms, config::Config, explore, shared, shop};
 use anyhow::Context;
 use std::time::Duration;
 
@@ -101,6 +101,7 @@ pub(super) fn credits_settings(config: &Config) -> anyhow::Result<shop::credits:
         credit_cap_headroom_pct: config.shop.credits_cap_headroom_pct,
         credit_buffer_bps: config.shop.credits_oracle_buffer_bps,
         credits_revoker_key: non_empty(&config.shop.credits_revoker_key),
+        credits_external_call_signer_key: non_empty(&config.shop.credits_external_call_signer_key),
         trial_mode: config.shop.credits_trial_mode,
         trial_buyers: non_empty(&config.shop.credits_trial_buyers),
         shop_base_url: config.shop.shop_base_url.clone(),
@@ -151,6 +152,49 @@ pub(super) fn comms_settings(config: &Config) -> anyhow::Result<comms::gatekeepe
         );
     }
     Ok(settings)
+}
+
+/// The builder's settings: its own `CREATE_*`, `BUILDER_*`, `NEWSLETTER_*` and `CORS_*` settings
+/// and the Slack bot token social is configured with.
+pub(super) fn builder_settings(config: &Config) -> anyhow::Result<builder::Settings> {
+    builder::Settings::parse(builder::RawSettings {
+        eth_network: Some(config.node.eth_network.clone()),
+        matic_collections_subgraph_url: config
+            .market_upstreams
+            .matic_collections_subgraph_url
+            .clone(),
+        third_party_registry_subgraph_url: config
+            .validator
+            .third_party_registry_l2_subgraph_url
+            .clone(),
+        writes_enabled: config.create.create_writes_enabled,
+        polygon_rpc_url: config.create.builder_polygon_rpc_url.clone(),
+        admin_addresses: config.create.builder_admin_addresses.clone(),
+        admin_token: config.create.catalyrst_builder_admin_token.clone(),
+        newsletter_service_url: config.create.newsletter_service_url.clone(),
+        newsletter_publication_id: config.create.newsletter_publication_id.clone(),
+        newsletter_api_key: config.create.newsletter_service_api_key.clone(),
+        warehouse_url: config.create.warehouse_url.clone(),
+        warehouse_token: config.create.warehouse_token.clone(),
+        warehouse_context_prefix: config.create.warehouse_context_prefix.clone(),
+        slack_bot_token: config.social.referral_slack_token.clone(),
+        slack_curation_channel: config.create.slack_curation_channel.clone(),
+        creators_url: config.create.creators_url.clone(),
+        builder_url: Some(config.worlds.builder_url.clone()),
+        forum_url: config.create.forum_url.clone(),
+        forum_api_key: config.create.forum_api_key.clone(),
+        forum_api_username: config.create.forum_api_username.clone(),
+        forum_category: config.create.forum_category.clone(),
+        public_url: config.node.public_url.clone(),
+        builder_server_url: config.create.builder_server_url.clone(),
+        validator_secret: config.create.wearable_validator_callback_secret.clone(),
+        cors_origin: config.create.cors_origin.clone(),
+        cors_method: config.create.cors_method.clone(),
+        unpublished_max_bytes: config.create.builder_unpublished_max_bytes,
+        unpublished_max_files: config.create.builder_unpublished_max_files,
+        video_uploads_max: config.create.builder_video_uploads_max,
+    })
+    .context("BUILDER_* / NEWSLETTER_* / CORS_* configuration")
 }
 
 /// The referral settings `social_states` passes on, including the backend
@@ -211,7 +255,7 @@ pub(super) fn referral_settings(config: &Config) -> communities::referral::Setti
 
 #[cfg(test)]
 mod tests {
-    use super::comms_settings;
+    use super::{builder_settings, comms_settings};
     use crate::config::Config;
 
     #[test]
@@ -245,6 +289,106 @@ mod tests {
                 Some(key) => assert!(format!("{:#}", settings.unwrap_err()).contains(key)),
                 None => assert!(settings.is_ok()),
             }
+        }
+    }
+
+    #[test]
+    fn a_node_running_socials_slack_bot_starts_with_the_curation_notices_off_until_their_channel_is_set()
+     {
+        let settings = |extra: &[(&'static str, &'static str)]| {
+            let mut vars = vec![("DATABASE_URL", "postgres:///catalyst")];
+            vars.extend_from_slice(extra);
+            builder_settings(&Config::parse_env_for_tests(vars).unwrap())
+        };
+        let social_only = settings(&[("SLACK_BOT_TOKEN", "xoxb-example")]).unwrap();
+        assert!(social_only.slack.is_none());
+        let both = settings(&[
+            ("SLACK_BOT_TOKEN", "xoxb-example"),
+            ("SLACK_CURATION_CHANNEL", "curation"),
+        ])
+        .unwrap();
+        assert_eq!(
+            both.slack.map(|slack| slack.channel).as_deref(),
+            Some("curation")
+        );
+        let err = format!(
+            "{:#}",
+            settings(&[("SLACK_CURATION_CHANNEL", "curation")]).unwrap_err()
+        );
+        assert!(err.contains("SLACK_BOT_TOKEN"), "{err}");
+    }
+
+    #[test]
+    fn a_node_without_a_public_url_names_no_token_metadata_base() {
+        let settings = |extra: &[(&'static str, &'static str)]| {
+            let mut vars = vec![("DATABASE_URL", "postgres:///catalyst")];
+            vars.extend_from_slice(extra);
+            builder_settings(&Config::parse_env_for_tests(vars).unwrap())
+                .unwrap()
+                .public_url
+        };
+        assert_eq!(settings(&[]), "", "the loopback address is not this node's");
+        assert_eq!(
+            settings(&[("PUBLIC_URL", "https://api.example.org/")]),
+            "https://api.example.org"
+        );
+    }
+
+    #[test]
+    fn the_builder_works_on_the_polygon_chain_eth_network_pairs() {
+        let settings = |extra: &[(&'static str, &'static str)]| {
+            let mut vars = vec![("DATABASE_URL", "postgres:///catalyst")];
+            vars.extend_from_slice(extra);
+            builder_settings(&Config::parse_env_for_tests(vars).unwrap())
+        };
+        assert_eq!(
+            settings(&[]).unwrap().network,
+            crate::builder::network::POLYGON
+        );
+        assert_eq!(
+            settings(&[("ETH_NETWORK", "sepolia")]).unwrap().network,
+            crate::builder::network::AMOY
+        );
+        let err = format!("{:#}", settings(&[("ETH_NETWORK", "goerli")]).unwrap_err());
+        assert!(err.contains("ETH_NETWORK=goerli"), "{err}");
+    }
+
+    #[test]
+    fn the_builder_reads_its_networks_subgraphs_unless_a_setting_names_one() {
+        let subgraphs = |extra: &[(&'static str, &'static str)]| {
+            let mut vars = vec![("DATABASE_URL", "postgres:///catalyst")];
+            vars.extend_from_slice(extra);
+            let settings = builder_settings(&Config::parse_env_for_tests(vars).unwrap()).unwrap();
+            (
+                settings.default_collections_subgraph,
+                settings.default_registry_subgraph,
+            )
+        };
+        let some = |url: &str| Some(url.to_string());
+        assert_eq!(
+            subgraphs(&[]),
+            (
+                some("https://subgraph.decentraland.org/collections-matic-mainnet"),
+                some("https://subgraph.decentraland.org/tpr-matic-mainnet")
+            )
+        );
+        assert_eq!(
+            subgraphs(&[("ETH_NETWORK", "sepolia")]),
+            (
+                some("https://subgraph.decentraland.org/collections-matic-amoy"),
+                some("https://subgraph.decentraland.org/tpr-matic-amoy")
+            )
+        );
+        for value in ["https://subgraph.example/set", ""] {
+            assert_eq!(
+                subgraphs(&[
+                    ("ETH_NETWORK", "sepolia"),
+                    ("MATIC_COLLECTIONS_SUBGRAPH_URL", value),
+                    ("THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL", value),
+                ]),
+                (None, None),
+                "{value:?} is set: the node's settings answer"
+            );
         }
     }
 

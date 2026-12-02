@@ -735,9 +735,10 @@ of the contract.
   the top frame, never the engine.
 - **Change log levels while the client runs.** `/log_level <category> <level>` sets one
   category (`/log_levels` lists them, with the effective filter) and `startup` returns it to
-  the startup filter; the debug panel's Log levels section binds the same commands. The console
-  and session log hide a message they showed in the last 5 s (`/log_debounce <seconds>`, 0 shows
-  every repeat); the benchmark log keeps every line.
+  the startup filter. A target outside every category moves only with `default`. The debug
+  panel's Log levels section binds the same commands. The console and session log hide a
+  message they showed in the last 5 s (`/log_debounce <seconds>`, 0 shows every repeat); the
+  benchmark log keeps every line.
 - **The startup filter is compiled in on wasm.** `RUST_LOG="ipfs=debug,scene_runner=info"
   wasm-pack build ...`. Natively `RUST_LOG` replaces the whole filter, so prefix `info,` or
   the scene runner's info lines vanish.

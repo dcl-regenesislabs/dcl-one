@@ -35,8 +35,8 @@ pub(super) const CATEGORIES: &[(&str, &str, &[&str])] = &[
 /// The level of targets no directive names.
 pub(super) const DEFAULT_CATEGORY: &str = "default";
 
-/// The level a filter without a bare level gives unnamed targets (`EnvFilter`'s).
-const UNNAMED_TARGET_LEVEL: LevelFilter = LevelFilter::ERROR;
+/// What a filter without a bare level gives unnamed targets: `EnvFilter` disables them.
+const UNNAMED_TARGET_LEVEL: LevelFilter = LevelFilter::OFF;
 
 /// The startup filter, split into its bare level and its target directives in order.
 /// Anything that is not `target=level` (a span or field directive) is kept verbatim.
@@ -103,7 +103,7 @@ impl Directives {
 
 /// The startup filter and the categories set since. An unset category keeps what the startup
 /// filter gives its targets.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct LevelMatrix {
     startup: Directives,
     default: Option<LevelFilter>,
@@ -181,8 +181,8 @@ impl LevelMatrix {
         directives
             .targets
             .retain(|(target, _)| !owner(target).is_some_and(is_set));
-        // an unset category's prefix that extends a set one (`avatar` under `av`) keeps the
-        // startup level rather than the shorter prefix's
+        // an unset category's prefix that extends a set one (`avatar` under `av`) keeps the level
+        // it had rather than the shorter prefix's
         for (_, _, prefixes) in CATEGORIES {
             for prefix in prefixes.iter().filter(|prefix| !is_set(prefix)) {
                 let shadowed = set
@@ -194,7 +194,7 @@ impl LevelMatrix {
                         .iter()
                         .any(|(t, _)| t.as_str() == *prefix)
                 {
-                    let level = self.startup.level_of(prefix);
+                    let level = directives.level_of(prefix);
                     directives.insert(prefix, &level);
                 }
             }
@@ -208,22 +208,65 @@ impl LevelMatrix {
 
 #[cfg(test)]
 mod tests {
+    use bevy::log::tracing_subscriber::{EnvFilter, Layer, Registry};
+    use tracing::{
+        callsite::{Callsite, Identifier},
+        field::FieldSet,
+        metadata::Kind,
+        subscriber::Interest,
+        Level, Metadata,
+    };
+
     use super::*;
 
-    #[test]
-    fn unset_matrix_is_the_startup_filter() {
-        let matrix = LevelMatrix::new("info,wgpu=error,naga=error");
-        assert_eq!(matrix.filter(), "info,wgpu=error,naga=error");
+    struct TestCallsite;
+
+    static TEST_CALLSITE: TestCallsite = TestCallsite;
+
+    impl Callsite for TestCallsite {
+        fn set_interest(&self, _: Interest) {}
+
+        fn metadata(&self) -> &Metadata<'_> {
+            unreachable!("the tests ask the filter directly")
+        }
+    }
+
+    /// Whether the matrix's composed filter enables an event at `level` from `target`.
+    fn enables(matrix: &LevelMatrix, target: &'static str, level: Level) -> bool {
+        let metadata: &'static Metadata<'static> = Box::leak(Box::new(Metadata::new(
+            "event",
+            target,
+            level,
+            None,
+            None,
+            None,
+            FieldSet::new(&[], Identifier(&TEST_CALLSITE)),
+            Kind::EVENT,
+        )));
+        let filter = EnvFilter::builder().parse_lossy(matrix.filter());
+        <EnvFilter as Layer<Registry>>::register_callsite(&filter, metadata).is_always()
     }
 
     #[test]
-    fn a_set_category_replaces_the_startup_directives_under_it() {
+    fn unset_matrix_follows_the_startup_filter() {
+        let matrix = LevelMatrix::new("info,wgpu=error");
+        assert!(enables(&matrix, "scene_runner", Level::INFO));
+        assert!(!enables(&matrix, "scene_runner", Level::DEBUG));
+        assert!(enables(&matrix, "wgpu::device", Level::ERROR));
+        assert!(!enables(&matrix, "wgpu::device", Level::WARN));
+    }
+
+    #[test]
+    fn a_set_category_overrides_the_startup_directives_under_it() {
         let mut matrix = LevelMatrix::new("info,wgpu=error,bevy_animation=error,matrix=error");
         matrix.set("engine", Some(LevelFilter::DEBUG)).unwrap();
-        assert_eq!(
-            matrix.filter(),
-            "info,matrix=error,bevy_kira_audio=info,bevy=debug,wgpu=debug,naga=debug"
-        );
+        assert!(enables(&matrix, "wgpu::device", Level::DEBUG));
+        assert!(enables(&matrix, "bevy_animation::graph", Level::DEBUG));
+        assert!(!enables(&matrix, "bevy_render", Level::TRACE));
+        // outside the category: unchanged
+        assert!(!enables(&matrix, "matrix", Level::WARN));
+        assert!(enables(&matrix, "bevy_kira_audio", Level::INFO));
+        assert!(!enables(&matrix, "bevy_kira_audio", Level::DEBUG));
     }
 
     #[test]
@@ -231,34 +274,51 @@ mod tests {
         let mut matrix = LevelMatrix::new("info,wgpu=error");
         matrix.set("engine", Some(LevelFilter::TRACE)).unwrap();
         matrix.set("engine", None).unwrap();
-        assert_eq!(matrix.filter(), "info,wgpu=error");
         assert_eq!(matrix.level("engine"), None);
+        assert!(!enables(&matrix, "wgpu", Level::WARN));
+        assert!(enables(&matrix, "bevy_render", Level::INFO));
+        assert!(!enables(&matrix, "bevy_render", Level::DEBUG));
     }
 
     #[test]
-    fn the_default_category_sets_the_bare_level() {
+    fn the_default_category_sets_unnamed_targets() {
         let mut matrix = LevelMatrix::new("info,symphonia=warn");
         matrix
             .set(DEFAULT_CATEGORY, Some(LevelFilter::WARN))
             .unwrap();
-        assert_eq!(matrix.filter(), "warn,symphonia=warn");
         assert_eq!(matrix.level(DEFAULT_CATEGORY), Some(LevelFilter::WARN));
+        assert!(!enables(&matrix, "visuals", Level::INFO));
+        assert!(enables(&matrix, "visuals", Level::WARN));
+        assert!(!enables(&matrix, "symphonia", Level::INFO));
     }
 
     #[test]
-    fn a_longer_prefix_of_an_unset_category_keeps_its_startup_level() {
+    fn a_longer_prefix_of_an_unset_category_keeps_its_level() {
         let mut matrix = LevelMatrix::new("info");
         matrix.set("media", Some(LevelFilter::TRACE)).unwrap();
-        let filter = matrix.filter();
-        assert!(filter.contains("avatar=info"), "{filter}");
-        assert!(filter.contains("av=trace"), "{filter}");
+        assert!(enables(&matrix, "av::video", Level::TRACE));
+        assert!(enables(&matrix, "avatar", Level::INFO));
+        assert!(!enables(&matrix, "avatar", Level::DEBUG));
     }
 
     #[test]
-    fn a_filter_without_a_bare_level_leaves_unnamed_targets_at_error() {
+    fn a_longer_prefix_keeps_the_runtime_default() {
+        let mut matrix = LevelMatrix::new("info");
+        matrix
+            .set(DEFAULT_CATEGORY, Some(LevelFilter::WARN))
+            .unwrap();
+        matrix.set("media", Some(LevelFilter::TRACE)).unwrap();
+        assert!(!enables(&matrix, "avatar", Level::INFO));
+        assert!(enables(&matrix, "avatar", Level::WARN));
+    }
+
+    #[test]
+    fn a_filter_without_a_bare_level_keeps_unnamed_targets_off() {
         let mut matrix = LevelMatrix::new("scene_runner=debug");
         matrix.set("media", Some(LevelFilter::INFO)).unwrap();
-        assert!(matrix.filter().contains("avatar=error"));
+        assert!(!enables(&matrix, "avatar", Level::ERROR));
+        assert!(enables(&matrix, "av", Level::INFO));
+        assert!(enables(&matrix, "scene_runner", Level::DEBUG));
     }
 
     #[test]

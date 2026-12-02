@@ -10,6 +10,7 @@ use serde_json::{json, Map, Value};
 use tracing::level_filters::LevelFilter;
 
 use super::{
+    debounce::MAX_WINDOW,
     matrix::{CATEGORIES, DEFAULT_CATEGORY},
     LogLevels,
 };
@@ -27,12 +28,22 @@ const LEVEL_OPTIONS: &[(&str, &str)] = &[
     ("Trace", "trace"),
 ];
 
+/// The default row, then each category: name and label.
+fn rows() -> impl Iterator<Item = (&'static str, &'static str)> {
+    std::iter::once((DEFAULT_CATEGORY, "Default"))
+        .chain(CATEGORIES.iter().map(|(name, label, _)| (*name, *label)))
+}
+
+/// A level as the commands take it; `None` is the startup filter's.
+fn level_name(level: Option<LevelFilter>) -> String {
+    level.map_or_else(|| STARTUP_LEVEL.to_owned(), |level| level.to_string())
+}
+
 pub(crate) struct LogLevelsDebugPanelPlugin;
 
 impl Plugin for LogLevelsDebugPanelPlugin {
     fn build(&self, app: &mut App) {
-        let rows: Vec<(&str, String, String)> = std::iter::once((DEFAULT_CATEGORY, "Default"))
-            .chain(CATEGORIES.iter().map(|(name, label, _)| (*name, *label)))
+        let rows: Vec<(&str, String, String)> = rows()
             .map(|(name, label)| {
                 (
                     label,
@@ -56,7 +67,7 @@ impl Plugin for LogLevelsDebugPanelPlugin {
             command: "/log_debounce {value}",
             kind: DebugInputKind::Number {
                 min: 0.0,
-                max: 60.0,
+                max: MAX_WINDOW.as_secs_f64(),
                 step: 1.0,
             },
         });
@@ -85,13 +96,9 @@ struct LogLevelsCommand;
 
 fn log_levels(mut input: ConsoleCommand<LogLevelsCommand>, levels: Res<LogLevels>) {
     if let Some(Ok(_)) = input.take() {
-        let by_category: Map<String, Value> = std::iter::once(DEFAULT_CATEGORY)
-            .chain(CATEGORIES.iter().map(|(name, _, _)| *name))
-            .map(|name| {
-                let level = levels
-                    .matrix
-                    .level(name)
-                    .map_or_else(|| STARTUP_LEVEL.to_owned(), |level| level.to_string());
+        let by_category: Map<String, Value> = rows()
+            .map(|(name, _)| {
+                let level = level_name(levels.matrix.level(name));
                 (name.to_owned(), Value::String(level))
             })
             .collect();
@@ -137,15 +144,15 @@ fn set_log_level(mut input: ConsoleCommand<LogLevelCommand>, mut levels: ResMut<
             Ok(()) => input.reply_ok(format!(
                 "log level {}: {}",
                 command.category,
-                level.map_or_else(|| STARTUP_LEVEL.to_owned(), |level| level.to_string())
+                level_name(level)
             )),
             Err(e) => input.reply_failed(e),
         }
     }
 }
 
-/// Hide a message the console and session log showed within this many seconds; 0 shows every
-/// repeat.
+/// Hide a message the console and session log showed within this many seconds (whole
+/// milliseconds, 60 at most); 0 shows every repeat.
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/log_debounce")]
 struct LogDebounceCommand {
@@ -154,13 +161,15 @@ struct LogDebounceCommand {
 
 fn set_log_debounce(mut input: ConsoleCommand<LogDebounceCommand>, levels: Res<LogLevels>) {
     if let Some(Ok(command)) = input.take() {
-        let Ok(window) = Duration::try_from_secs_f64(command.seconds) else {
+        let max = MAX_WINDOW.as_secs_f64();
+        if !(0.0..=max).contains(&command.seconds) {
             input.reply_failed(format!(
-                "invalid debounce window `{}`: use seconds, 0 or more",
+                "invalid debounce window `{}`: use 0 to {max} seconds",
                 command.seconds
             ));
             return;
-        };
+        }
+        let window = Duration::from_millis((command.seconds * 1000.0).round() as u64);
         levels.set_debounce_window(window);
         input.reply_ok(format!("log debounce window: {}s", window.as_secs_f64()));
     }

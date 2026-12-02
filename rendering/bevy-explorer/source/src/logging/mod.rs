@@ -109,22 +109,26 @@ fn set_global(subscriber: impl tracing::Subscriber + Send + Sync + 'static) {
 
 /// The level of each category and the debounce window, changed while the client runs.
 #[derive(Resource)]
-pub struct LogLevels {
+pub(crate) struct LogLevels {
     matrix: LevelMatrix,
     handle: FilterHandle,
     debounce: Arc<Debounce>,
 }
 
 impl LogLevels {
-    /// Sets a category's level (`None`: the startup filter's) and reloads the filter.
-    pub fn set(&mut self, category: &str, level: Option<LevelFilter>) -> Result<(), String> {
-        self.matrix.set(category, level)?;
+    /// Sets a category's level (`None`: the startup filter's) and reloads the filter. The level
+    /// is kept only once the reloaded filter is in effect.
+    pub(crate) fn set(&mut self, category: &str, level: Option<LevelFilter>) -> Result<(), String> {
+        let mut matrix = self.matrix.clone();
+        matrix.set(category, level)?;
         self.handle
-            .reload(EnvFilter::builder().parse_lossy(self.matrix.filter()))
-            .map_err(|e| format!("could not reload the log filter: {e}"))
+            .reload(EnvFilter::builder().parse_lossy(matrix.filter()))
+            .map_err(|e| format!("could not reload the log filter: {e}"))?;
+        self.matrix = matrix;
+        Ok(())
     }
 
-    pub fn set_debounce_window(&self, window: Duration) {
+    pub(crate) fn set_debounce_window(&self, window: Duration) {
         self.debounce.set_window(window);
     }
 }

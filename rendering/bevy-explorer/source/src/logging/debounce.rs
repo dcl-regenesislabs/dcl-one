@@ -25,15 +25,25 @@ use tracing::{
 /// How long the same message stays hidden after it was shown.
 pub(super) const DEFAULT_WINDOW: Duration = Duration::from_secs(5);
 
-/// Messages remembered before those outside the window are forgotten.
+/// The most messages remembered. Past it, those outside the window are forgotten at most once a
+/// window, and all of them when that frees nothing.
 const REMEMBERED_MESSAGES: usize = 1024;
+
+/// The longest debounce window.
+pub(super) const MAX_WINDOW: Duration = Duration::from_secs(60);
 
 /// The window and what it hid, shared by the output filter and the console commands.
 pub(super) struct Debounce {
     window_ms: AtomicU64,
     suppressed: AtomicU64,
+    shown: Mutex<Shown>,
+}
+
+#[derive(Default)]
+struct Shown {
     /// when each message, by callsite and field values, was last shown
-    shown: Mutex<HashMap<u64, Instant>>,
+    at: HashMap<u64, Instant>,
+    pruned_at: Option<Instant>,
 }
 
 impl Debounce {
@@ -49,11 +59,12 @@ impl Debounce {
         Duration::from_millis(self.window_ms.load(Ordering::Relaxed))
     }
 
-    /// A zero window shows every message.
+    /// A zero window shows every message. Whole milliseconds, up to [`MAX_WINDOW`].
     pub(super) fn set_window(&self, window: Duration) {
+        let window = window.min(MAX_WINDOW);
         self.window_ms
             .store(window.as_millis() as u64, Ordering::Relaxed);
-        self.shown.lock_ignore_poison().clear();
+        *self.shown.lock_ignore_poison() = Shown::default();
     }
 
     /// Messages hidden since startup.
@@ -61,17 +72,30 @@ impl Debounce {
         self.suppressed.load(Ordering::Relaxed)
     }
 
-    /// Whether to show the message keyed `key` at `now`; showing it restarts its window.
+    /// Whether to show the message keyed `key` at `now`; showing it restarts its window. A
+    /// message logged while another thread holds the map is shown, so logging never waits.
     fn admit(&self, key: u64, now: Instant) -> bool {
         let window = self.window();
         if window.is_zero() {
             return true;
         }
-        let mut shown = self.shown.lock_ignore_poison();
-        if shown.len() >= REMEMBERED_MESSAGES {
-            shown.retain(|_, at| now.duration_since(*at) < window);
+        let Some(mut shown) = self.shown.try_lock_ignore_poison() else {
+            return true;
+        };
+        let shown = &mut *shown;
+        if shown.at.len() >= REMEMBERED_MESSAGES {
+            if shown
+                .pruned_at
+                .is_none_or(|pruned| now.duration_since(pruned) >= window)
+            {
+                shown.at.retain(|_, at| now.duration_since(*at) < window);
+                shown.pruned_at = Some(now);
+            }
+            if shown.at.len() >= REMEMBERED_MESSAGES {
+                shown.at.clear();
+            }
         }
-        match shown.entry(key) {
+        match shown.at.entry(key) {
             Entry::Occupied(at) if now.duration_since(*at.get()) < window => {
                 self.suppressed.fetch_add(1, Ordering::Relaxed);
                 false
@@ -98,14 +122,19 @@ impl<S> Filter<S> for DebounceFilter {
     }
 
     fn callsite_enabled(&self, metadata: &'static Metadata<'static>) -> Interest {
+        // `sometimes`: `event_enabled` can reject, and the per-layer filter state expects
+        // `enabled` to have run for the event first
         if is_shown(metadata) {
-            Interest::always()
+            Interest::sometimes()
         } else {
             Interest::never()
         }
     }
 
     fn event_enabled(&self, event: &Event<'_>, _: &Context<'_, S>) -> bool {
+        if self.0.window().is_zero() {
+            return true;
+        }
         // keyed before locking: formatting a field value may log
         let key = message_key(event);
         self.0.admit(key, Instant::now())
@@ -170,6 +199,41 @@ mod tests {
         assert!(debounce.admit(1, start));
         assert!(debounce.admit(1, start + Duration::from_secs(6)));
         assert!(!debounce.admit(1, start + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn the_remembered_messages_stay_bounded() {
+        let debounce = Debounce::new(Duration::from_secs(5));
+        let start = Instant::now();
+        for key in 0..(REMEMBERED_MESSAGES as u64 * 3) {
+            assert!(debounce.admit(key, start));
+        }
+        assert!(debounce.shown.lock_ignore_poison().at.len() <= REMEMBERED_MESSAGES);
+    }
+
+    #[test]
+    fn the_window_is_capped() {
+        let debounce = Debounce::new(Duration::from_secs(5));
+        debounce.set_window(Duration::from_secs(u64::MAX));
+        assert_eq!(debounce.window(), MAX_WINDOW);
+    }
+
+    #[test]
+    fn repeats_through_the_subscriber_are_hidden() {
+        use bevy::log::tracing_subscriber::{layer::SubscriberExt, Layer, Registry};
+
+        let debounce = Arc::new(Debounce::new(Duration::from_secs(5)));
+        let subscriber = Registry::default().with(
+            bevy::log::tracing_subscriber::fmt::layer()
+                .with_writer(std::io::sink)
+                .with_filter(DebounceFilter(debounce.clone())),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            for _ in 0..3 {
+                tracing::warn!("the same line");
+            }
+        });
+        assert_eq!(debounce.suppressed(), 2);
     }
 
     #[test]

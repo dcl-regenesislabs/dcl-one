@@ -261,6 +261,10 @@ hyper = { version = "1", default-features = false, features = [
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 anyhow = "1.0.70"
 thiserror = "2.0"
+tracing-error = "0.2.0"
+tracing-log = "0.2.0"
+tracing-tracy = "0.11.4"
+tracing-wasm = "0.2.1"
 url = "2"
 livekit-signaling = "0.1.7"
 http = "1.4"
@@ -491,9 +495,9 @@ chrono = { workspace = true }
 # tracing = { version = "0.1", features = ["release_max_level_info"] }
 tracing = { version = "0.1" }
 tracing-appender = "0.2.3"
-tracing-log = "0.2.0"
-tracing-error = { version = "0.2.0", optional = true }
-tracing-tracy = { version = "0.11.4", optional = true }
+tracing-log = { workspace = true }
+tracing-error = { workspace = true, optional = true }
+tracing-tracy = { workspace = true, optional = true }
 log-panics = { workspace = true }
 libc = { workspace = true }
 
@@ -538,7 +542,7 @@ uuid = { workspace = true, features = ["js"] }
 dcl_wasm = { workspace = true }
 console_error_panic_hook = "0.1.7"
 log = "0.4"
-tracing-wasm = "0.2.1"
+tracing-wasm = { workspace = true }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true }

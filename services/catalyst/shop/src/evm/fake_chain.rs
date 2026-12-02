@@ -1,0 +1,393 @@
+//! A JSON-RPC chain for tests that send real signed transactions: it decodes
+//! every raw transaction to its sender, nonce and hash, keeps each sender's
+//! nonces, mines an accepted transaction as soon as every lower nonce of its
+//! sender is mined, and answers receipts, lookups and transaction counts from
+//! what it mined. Every block is final at once, so `finalized` is `latest`.
+//!
+//! It also checks the one rule a relayer must never break: two different
+//! transactions sent for one (sender, nonce). A send that reaches the node
+//! while another accepted transaction holds its nonce is refused as a node
+//! would ("nonce too low", or "replacement transaction underpriced" for a
+//! queued one) and noted in [`FakeChain::violations`].
+//!
+//! Knobs: [`FakeChain::drop_next_sends`] loses sends before the node takes
+//! them (the caller sees a timeout), [`FakeChain::stall_next_sends`] never
+//! answers them (the caller is stopped mid-send), and
+//! [`FakeChain::lag_pending`] answers an older `pending` count for a number
+//! of reads, as a load-balanced endpoint whose backends lag one another can.
+//! Methods it does not model (`eth_call`, `eth_getCode`, ...) go to the
+//! handler given to [`FakeChain::with_calls`].
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use alloy_consensus::{SignableTransaction, Transaction as _, TxEnvelope};
+use alloy_eips::eip2718::Decodable2718;
+use alloy_primitives::{Address, B256, Signature};
+use axum::Json;
+use axum::routing::post;
+use serde_json::{Value, json};
+
+/// A transaction the node accepted.
+#[derive(Debug, Clone)]
+pub(crate) struct ChainTx {
+    pub hash: B256,
+    pub from: Address,
+    pub nonce: u64,
+    pub to: Option<Address>,
+    /// The block it was mined in; `None` while a lower nonce is missing.
+    pub block: Option<u64>,
+}
+
+/// What a method outside the modelled set answers: a result, or an error
+/// message the node reports as a revert.
+pub(crate) type CallAnswer = Option<Result<Value, String>>;
+type CallHandler = Box<dyn Fn(&str, &Value) -> CallAnswer + Send + Sync>;
+type LogsHandler = Box<dyn Fn(&ChainTx) -> Vec<Value> + Send + Sync>;
+
+#[derive(Default)]
+struct Ledger {
+    txs: HashMap<B256, ChainTx>,
+    /// The accepted transaction holding each (sender, nonce).
+    held: HashMap<(Address, u64), B256>,
+    /// Each sender's mined transaction count.
+    mined_count: HashMap<Address, u64>,
+    /// Hashes in mining order: block `n` holds `mined[n - 1]`.
+    mined: Vec<B256>,
+    violations: Vec<String>,
+    /// The `pending` counts [`FakeChain::lag_pending`] answers, and how many
+    /// reads still get them.
+    lag: Option<(HashMap<Address, u64>, u32)>,
+}
+
+impl Ledger {
+    /// Mines `from`'s accepted transactions from its next nonce up.
+    fn mine(&mut self, from: Address) {
+        loop {
+            let next = self.mined_count.get(&from).copied().unwrap_or(0);
+            let Some(hash) = self.held.get(&(from, next)).copied() else {
+                return;
+            };
+            self.mined.push(hash);
+            let block = self.mined.len() as u64;
+            if let Some(tx) = self.txs.get_mut(&hash) {
+                tx.block = Some(block);
+            }
+            self.mined_count.insert(from, next + 1);
+        }
+    }
+}
+
+pub(crate) struct FakeChain {
+    chain_id: u64,
+    ledger: Mutex<Ledger>,
+    drop_sends: AtomicU32,
+    stall_sends: AtomicU32,
+    stalled: AtomicU32,
+    calls: CallHandler,
+    logs: LogsHandler,
+}
+
+impl FakeChain {
+    pub(crate) fn new(chain_id: u64) -> Self {
+        Self {
+            chain_id,
+            ledger: Mutex::default(),
+            drop_sends: AtomicU32::new(0),
+            stall_sends: AtomicU32::new(0),
+            stalled: AtomicU32::new(0),
+            calls: Box::new(|_, _| None),
+            logs: Box::new(|_| Vec::new()),
+        }
+    }
+
+    /// Answers the methods the chain does not model (`eth_call`,
+    /// `eth_getCode`, `eth_getStorageAt`, ...); `None` is "method not found".
+    pub(crate) fn with_calls(
+        mut self,
+        calls: impl Fn(&str, &Value) -> CallAnswer + Send + Sync + 'static,
+    ) -> Self {
+        self.calls = Box::new(calls);
+        self
+    }
+
+    /// The logs of a mined transaction's receipt.
+    pub(crate) fn with_logs(
+        mut self,
+        logs: impl Fn(&ChainTx) -> Vec<Value> + Send + Sync + 'static,
+    ) -> Self {
+        self.logs = Box::new(logs);
+        self
+    }
+
+    /// Serves the chain on a local port; the URL is its JSON-RPC endpoint.
+    pub(crate) async fn spawn(self) -> (Arc<Self>, String) {
+        let chain = Arc::new(self);
+        let app = axum::Router::new()
+            .route("/", post(handle))
+            .with_state(chain.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind the fake chain");
+        let addr = listener.local_addr().expect("fake chain address");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (chain, format!("http://{addr}"))
+    }
+
+    /// The next `n` sends are lost before the node takes them; each caller
+    /// sees a timeout.
+    pub(crate) fn drop_next_sends(&self, n: u32) {
+        self.drop_sends.store(n, Ordering::SeqCst);
+    }
+
+    /// The next `n` sends are never answered and never taken: their callers
+    /// hang until they are stopped.
+    pub(crate) fn stall_next_sends(&self, n: u32) {
+        self.stall_sends.store(n, Ordering::SeqCst);
+    }
+
+    /// How many sends are hanging ([`Self::stall_next_sends`]).
+    pub(crate) fn stalled(&self) -> u32 {
+        self.stalled.load(Ordering::SeqCst)
+    }
+
+    /// The next `reads` `pending` transaction counts (of any sender) answer
+    /// each sender's count as it is now, however many transactions are
+    /// accepted meanwhile.
+    pub(crate) fn lag_pending(&self, reads: u32) {
+        let mut ledger = self.ledger.lock().unwrap();
+        let counts = ledger.mined_count.clone();
+        ledger.lag = Some((counts, reads));
+    }
+
+    /// Every accepted transaction mined so far, in mining order.
+    pub(crate) fn mined(&self) -> Vec<ChainTx> {
+        let ledger = self.ledger.lock().unwrap();
+        ledger
+            .mined
+            .iter()
+            .filter_map(|hash| ledger.txs.get(hash).cloned())
+            .collect()
+    }
+
+    /// Two different transactions sent for one (sender, nonce), as the node
+    /// saw them.
+    pub(crate) fn violations(&self) -> Vec<String> {
+        self.ledger.lock().unwrap().violations.clone()
+    }
+
+    async fn send(&self, raw_hex: &str) -> Result<Value, String> {
+        let bytes = hex::decode(raw_hex.trim().trim_start_matches("0x"))
+            .map_err(|_| "invalid raw transaction hex".to_string())?;
+        let hash = alloy_primitives::keccak256(&bytes);
+        let envelope = TxEnvelope::decode_2718(&mut &bytes[..]).map_err(|e| format!("rlp: {e}"))?;
+        let from = sender(&envelope).ok_or("invalid sender")?;
+        if envelope.chain_id() != Some(self.chain_id) {
+            return Err("invalid chain id for signer".into());
+        }
+        if take(&self.stall_sends) {
+            self.stalled.fetch_add(1, Ordering::SeqCst);
+            std::future::pending::<()>().await;
+        }
+        if take(&self.drop_sends) {
+            return Err("upstream request timeout".into());
+        }
+        let nonce = envelope.nonce();
+        let mut ledger = self.ledger.lock().unwrap();
+        if ledger.txs.contains_key(&hash) {
+            return Err("already known".into());
+        }
+        if let Some(holder) = ledger.held.get(&(from, nonce)).copied() {
+            let mined = ledger.txs.get(&holder).is_some_and(|tx| tx.block.is_some());
+            ledger.violations.push(format!(
+                "chain {}: {hash:#x} sent for {from:#x} nonce {nonce}, held by {holder:#x}",
+                self.chain_id
+            ));
+            return Err(if mined {
+                "nonce too low".into()
+            } else {
+                "replacement transaction underpriced".into()
+            });
+        }
+        if nonce < ledger.mined_count.get(&from).copied().unwrap_or(0) {
+            return Err("nonce too low".into());
+        }
+        ledger.txs.insert(
+            hash,
+            ChainTx {
+                hash,
+                from,
+                nonce,
+                to: envelope.to(),
+                block: None,
+            },
+        );
+        ledger.held.insert((from, nonce), hash);
+        ledger.mine(from);
+        Ok(json!(format!("{hash:#x}")))
+    }
+
+    fn transaction_count(&self, params: &Value) -> Result<Value, String> {
+        let from: Address = params[0]
+            .as_str()
+            .and_then(|a| a.parse().ok())
+            .ok_or("invalid address")?;
+        let mut ledger = self.ledger.lock().unwrap();
+        let mut count = ledger.mined_count.get(&from).copied().unwrap_or(0);
+        if params[1] == "pending"
+            && let Some((counts, reads)) = ledger.lag.as_mut()
+        {
+            count = counts.get(&from).copied().unwrap_or(0);
+            *reads -= 1;
+            if *reads == 0 {
+                ledger.lag = None;
+            }
+        }
+        Ok(json!(format!("{count:#x}")))
+    }
+
+    fn lookup(&self, params: &Value) -> Option<ChainTx> {
+        let hash: B256 = params[0].as_str()?.parse().ok()?;
+        self.ledger.lock().unwrap().txs.get(&hash).cloned()
+    }
+
+    fn receipt(&self, params: &Value) -> Value {
+        match self.lookup(params) {
+            Some(tx) if tx.block.is_some() => json!({
+                "transactionHash": format!("{:#x}", tx.hash),
+                "status": "0x1",
+                "blockNumber": format!("{:#x}", tx.block.unwrap_or_default()),
+                "logs": (self.logs)(&tx),
+            }),
+            _ => Value::Null,
+        }
+    }
+
+    fn head(&self) -> u64 {
+        self.ledger.lock().unwrap().mined.len() as u64
+    }
+}
+
+/// The recovered signer of a decoded transaction.
+fn sender(envelope: &TxEnvelope) -> Option<Address> {
+    let (signature, prehash): (&Signature, B256) = match envelope {
+        TxEnvelope::Legacy(tx) => (tx.signature(), tx.tx().signature_hash()),
+        TxEnvelope::Eip2930(tx) => (tx.signature(), tx.tx().signature_hash()),
+        TxEnvelope::Eip1559(tx) => (tx.signature(), tx.tx().signature_hash()),
+        TxEnvelope::Eip4844(tx) => (tx.signature(), tx.tx().signature_hash()),
+        TxEnvelope::Eip7702(tx) => (tx.signature(), tx.tx().signature_hash()),
+    };
+    signature.recover_address_from_prehash(&prehash).ok()
+}
+
+fn take(counter: &AtomicU32) -> bool {
+    counter
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+        .is_ok()
+}
+
+async fn handle(
+    axum::extract::State(chain): axum::extract::State<Arc<FakeChain>>,
+    Json(req): Json<Value>,
+) -> Json<Value> {
+    let id = req.get("id").cloned().unwrap_or(json!(1));
+    let params = req.get("params").cloned().unwrap_or(json!([]));
+    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+    let answer: Result<Value, (i64, String)> = match method {
+        "eth_chainId" => Ok(json!(format!("{:#x}", chain.chain_id))),
+        "eth_blockNumber" => Ok(json!(format!("{:#x}", chain.head()))),
+        "eth_getBlockByNumber" => Ok(json!({
+            "number": format!("{:#x}", chain.head()),
+            "baseFeePerGas": "0x3b9aca00",
+            "timestamp": "0x6553f100",
+        })),
+        "eth_estimateGas" => Ok(json!("0x5208")),
+        "eth_gasPrice" => Ok(json!("0x3b9aca00")),
+        "eth_maxPriorityFeePerGas" => Ok(json!("0x59682f00")),
+        "eth_getTransactionCount" => chain.transaction_count(&params).map_err(|e| (-32602, e)),
+        "eth_sendRawTransaction" => match params[0].as_str() {
+            Some(raw) => chain.send(raw).await.map_err(|e| (-32000, e)),
+            None => Err((-32602, "missing raw transaction".into())),
+        },
+        "eth_getTransactionByHash" => Ok(match chain.lookup(&params) {
+            Some(tx) => json!({
+                "hash": format!("{:#x}", tx.hash),
+                "from": format!("{:#x}", tx.from),
+                "nonce": format!("{:#x}", tx.nonce),
+                "blockNumber": tx.block.map(|b| format!("{b:#x}")),
+            }),
+            None => Value::Null,
+        }),
+        "eth_getTransactionReceipt" => Ok(chain.receipt(&params)),
+        other => match (chain.calls)(other, &params) {
+            Some(Ok(result)) => Ok(result),
+            Some(Err(message)) => Err((3, message)),
+            None => Err((-32601, "method not found".into())),
+        },
+    };
+    Json(match answer {
+        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err((code, message)) => {
+            json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use alloy_primitives::Bytes;
+    use alloy_signer_local::PrivateKeySigner;
+
+    use super::*;
+    use crate::evm::chain::ChainComponent;
+    use crate::evm::signer::DirectSigner;
+
+    /// The check can fail: a `pending` count that lags by one transaction
+    /// makes a signer sign its next send at a nonce already mined, and the
+    /// chain refuses it and reports the reuse.
+    #[tokio::test]
+    async fn a_lagging_pending_count_is_reported_as_a_reused_nonce() {
+        let (chain, url) = FakeChain::new(137).spawn().await;
+        let rpc = Arc::new(ChainComponent::new(
+            crate::http::Outbound::for_tests(),
+            &url,
+            Duration::from_secs(5),
+        ));
+        let key = hex::encode(PrivateKeySigner::random().to_bytes());
+        let signer = DirectSigner::new(
+            rpc,
+            &key,
+            137,
+            1_000_000,
+            Duration::from_millis(10),
+            Duration::from_millis(200),
+        )
+        .unwrap();
+        let to = Address::repeat_byte(0x11);
+
+        chain.lag_pending(2);
+        let first = signer.send_direct_call(to, Bytes::from_static(&[1])).await;
+        assert!(first.is_ok(), "{first:?}");
+        assert!(chain.violations().is_empty());
+        let second = signer.send_direct_call(to, Bytes::from_static(&[2])).await;
+        assert!(second.is_err(), "the reused nonce is refused: {second:?}");
+        let violations = chain.violations();
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert_eq!(chain.mined().len(), 1);
+
+        let third = signer.send_direct_call(to, Bytes::from_static(&[3])).await;
+        assert!(third.is_ok(), "the lag is over: {third:?}");
+        let mined = chain.mined();
+        assert_eq!(
+            mined.iter().map(|tx| tx.nonce).collect::<Vec<_>>(),
+            [0, 1],
+            "one transaction per nonce"
+        );
+        assert_eq!(chain.violations().len(), 1);
+    }
+}

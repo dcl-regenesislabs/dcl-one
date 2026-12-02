@@ -68,6 +68,8 @@ pub mod transaction;
 pub mod transfer_shortfall;
 pub mod upstream;
 
+#[cfg(test)]
+pub(crate) mod fake_chain;
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

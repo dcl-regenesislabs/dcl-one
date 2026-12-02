@@ -24,6 +24,7 @@ import {
   findCouponContracts,
   getCouponContracts,
   liveSaleStatus,
+  postCoupon,
   SaleInputError,
   UNCAPPED_USES,
   validateSaleTerms,
@@ -33,6 +34,8 @@ import { buildEntity, hashV1, signEntityId } from "./entity";
 import { DEFAULT_CAPABILITIES, myStoreAccess, myStoreAccessWith, parseAddressList, setShopCapabilities, shopCapabilities } from "./featureFlags";
 import { countConfirmations, fetchImportable, ImportRestrictedError, importListing, postListingWithRetry, RelistFailedError, type ImportItem } from "./import";
 import { patchManageCaches } from "./manage-cache";
+import { stubClient } from "../../land/testkit";
+import type { ShopSigner } from "@shop/api/signer";
 import { standardLeafHash, standardMerkleRoot } from "./merkle";
 import { fetchSellerSales } from "./sales";
 import { buildStoreMetadata, draftFromStore, fetchStore, isValidLink, saveStore, storeUrn } from "./store";
@@ -273,6 +276,40 @@ describe("listing import is restricted to eligible primary inventory", () => {
     const controller = new AbortController();
     controller.abort();
     await expect(postListingWithRetry({} as never, { review: reviewAttempt(), post, signal: controller.signal })).rejects.toBeDefined();
+  });
+
+  it("postListingWithRetry returns a listing the Shop accepted, even when its signal aborts meanwhile", async () => {
+    const controller = new AbortController();
+    const post = vi.fn(async () => {
+      controller.abort();
+      return { id: "accepted" };
+    });
+    expect(await postListingWithRetry({} as never, { review: reviewAttempt(), post: post as never, signal: controller.signal })).toEqual({ id: "accepted" });
+  });
+
+  it("postCoupon publishes the sale only while its review is live: one that ends while the request is signed sends nothing", async () => {
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let signing = () => {};
+    const started = new Promise<void>((r) => (signing = r));
+    const sign: ShopSigner["sign"] = async () => {
+      signing();
+      await held;
+      return { "x-identity-auth-chain-0": "stub" };
+    };
+    const routes = { "POST /shop-api/v1/coupons": { body: { ok: true, data: { id: "c1" } } } };
+    const client = stubClient(routes, { sign });
+    const review = reviewAttempt();
+    const posted = postCoupon({} as never, review, client);
+    await started;
+    review.revoke();
+    release();
+    await expect(posted).rejects.toBeInstanceOf(ReviewEndedError);
+    expect(client.requests).toHaveLength(0);
+    // Live: published.
+    const live = stubClient(routes);
+    expect(await postCoupon({} as never, reviewAttempt(), live)).toEqual({ id: "c1" });
+    expect(live.requests).toHaveLength(1);
   });
 
   it("postListingWithRetry reads the review before every POST: one that ends during the wait publishes nothing more", async () => {

@@ -85,7 +85,7 @@ export function CreatorSaleForm({ collection, chainId = settlementChainId(), onC
       const payload = await createCollectionSale({ provider, review, chainId, collections: [collection.contractAddress], discountPct: pct, endsAtMs: now() + days * DAY, uses: cap ? Number(cap) : undefined });
       progress("Publishing the discount…");
       try {
-        const sale = await postCoupon(payload);
+        const sale = await postCoupon(payload, review);
         await qc.invalidateQueries({ queryKey: ["creator-sales"] });
         return sale.id;
       } catch (e) {

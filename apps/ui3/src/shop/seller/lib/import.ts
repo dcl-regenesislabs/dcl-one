@@ -117,9 +117,8 @@ export async function postListingWithRetry(
     assertReviewLive(opts.review);
     try {
       opts.onPhase?.(attempt === 0 ? { step: "publishing" } : { step: "indexing", attempt, of: CLEAR_RETRY_DELAYS_MS.length });
-      const created = await post(trade, { review: opts.review });
-      opts.signal?.throwIfAborted();
-      return created;
+      // Accepted: returned to be tracked, whatever the signal or the review does after.
+      return await post(trade, { review: opts.review });
     } catch (e) {
       if (!stillOnSale(e) || attempt >= CLEAR_RETRY_DELAYS_MS.length) throw e;
       await sleep(CLEAR_RETRY_DELAYS_MS[attempt]!);

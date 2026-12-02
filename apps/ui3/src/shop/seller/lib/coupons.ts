@@ -223,9 +223,13 @@ export async function createCollectionSale(
   };
 }
 
-/** Upstream `postCoupon`: stores the signed sale (signed fetch, intent dcl:create-coupon). */
-export async function postCoupon(payload: CouponCreation, c: ShopClient = shopClient()): Promise<CreatorSale> {
-  const json = await c.market.createCoupon<{ ok?: boolean; data?: CreatorSale; message?: string }>(payload);
+/**
+ * Upstream `postCoupon`: stores the signed sale (signed fetch, intent dcl:create-coupon). `review` is the creator's
+ * confirmation: the Shop client reads it before the request is signed and right before it is sent, so a review that
+ * ended meanwhile publishes nothing (`ReviewEndedError`).
+ */
+export async function postCoupon(payload: CouponCreation, review: ReviewToken, c: ShopClient = shopClient()): Promise<CreatorSale> {
+  const json = await c.market.createCoupon<{ ok?: boolean; data?: CreatorSale; message?: string }>(payload, "dcl:marketplace", { review });
   if (!json?.ok || !json.data) throw new Error(json?.message ?? "The Shop did not store the sale");
   return json.data;
 }

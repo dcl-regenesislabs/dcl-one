@@ -3,6 +3,7 @@
 // catalyrst-v2 ui3/src/marketplace/workflows/MkClaimNameWizardView.tsx and pages/MkClaimNamePage.tsx (superseded)
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace sources). Licensed under the Apache License, Version 2.0.
 import { useReviewAttempts } from "../checkout/useReviewAttempts";
+import { assertReviewLive, ReviewEndedError } from "@shop/model/review";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -504,27 +505,38 @@ function TopUp({ shortBy, iapMode, name, client, navigate, account }: { shortBy:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const active = (packs.data ?? []).find((p) => p.id === picked) ?? recommended;
+  // The order is for the pack and buyer it was pressed on: another pack or account, a dismissal or an unmount ends it,
+  // and a request signed or answered after that opens no checkout.
+  const orderKey = active && account ? `${active.id}|${account.toLowerCase()}` : null;
+  const [orderedFor, setOrderedFor] = useState<string | null>(null);
+  const attempts = useReviewAttempts(orderedFor !== null && orderedFor !== orderKey);
   useEffect(() => {
     const onShow = (e: PageTransitionEvent) => e.persisted && setBusy(false);
     window.addEventListener("pageshow", onShow);
     return () => window.removeEventListener("pageshow", onShow);
   }, []);
   const buyCredits = async () => {
-    if (!active || busy || !account) return;
+    if (!active || busy || !account || !orderKey) return;
+    const review = attempts.begin();
+    setOrderedFor(orderKey);
     setBusy(true);
     setError(null);
     stashNameResume(name);
     try {
-      const order = await client.packs.order({ packId: active.id, source: "website" });
+      // The Shop client reads the review before the order is signed and right before it is sent.
+      const order = await client.packs.order({ packId: active.id, source: "website" }, { review });
+      // A late answer for an order the buyer left opens nothing.
+      assertReviewLive(review);
       if (order.url) {
         window.location.assign(order.url);
         return;
       }
       if (!order.orderId) throw new Error("The checkout returned neither a redirect nor an order.");
       navigate(`/shop/credits?order=${encodeURIComponent(order.orderId)}`);
-    } catch {
+    } catch (e) {
       clearNameResume();
-      setError("We couldn't start the Credits checkout. Nothing was charged; please try again.");
+      setOrderedFor(null);
+      if (!(e instanceof ReviewEndedError)) setError("We couldn't start the Credits checkout. Nothing was charged; please try again.");
       setBusy(false);
     }
   };

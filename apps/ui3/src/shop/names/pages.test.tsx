@@ -278,6 +278,32 @@ describe("the NAME buy dialog", () => {
     vi.unstubAllGlobals();
   });
 
+  it("a dismissed top-up's late answer leaves the NAME to resume alone: it may be a newer dialog's", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    let answer = () => {};
+    const answered = new Promise<void>((r) => (answer = r));
+    let sending = () => {};
+    const sent = new Promise<void>((r) => (sending = r));
+    const order: Answer = async () => {
+      sending();
+      await answered;
+      return { body: { orderId: "o1", url: "https://checkout.stripe.test/o1" } };
+    };
+    const { view } = setup({ session: "web2", balanceCents: 1_000, extra: { "POST /shop-api/v1/pack-orders": order } });
+    const dialog = await open();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Buy Credits" }));
+    await sent;
+    view.unmount();
+    // Meanwhile a newer dialog saved its own NAME for its checkout.
+    sessionStorage.setItem(RESUME_NAME_KEY, "Mira");
+    answer();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(assign).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(RESUME_NAME_KEY)).toBe("Mira");
+    vi.unstubAllGlobals();
+  });
+
   it("in the iOS app's web view states the shortfall but sells no pack", async () => {
     setup({ session: "web2", balanceCents: 1_000, path: "/shop/names?view=mobile-iap" });
     const dialog = await open();

@@ -38,7 +38,7 @@ import {
   type NameRegistrationStage,
   type UseCreditsSubmitter,
 } from "./names";
-import { stashNameResume, clearNameResume } from "./resume";
+import { stashNameResume } from "./resume";
 import { shopClient } from "../api/host";
 import "./names.css";
 
@@ -521,20 +521,21 @@ function TopUp({ shortBy, iapMode, name, client, navigate, account }: { shortBy:
     setOrderedFor(orderKey);
     setBusy(true);
     setError(null);
-    stashNameResume(name);
     try {
       // The Shop client reads the review before the order is signed and right before it is sent.
       const order = await client.packs.order({ packId: active.id, source: "website" }, { review });
-      // A late answer for an order the buyer left opens nothing.
+      // A late answer for an order the buyer left opens nothing, and leaves the NAME to resume alone: it may be a
+      // newer dialog's. The NAME is saved only for the checkout this answer opens.
       assertReviewLive(review);
       if (order.url) {
+        stashNameResume(name);
         window.location.assign(order.url);
         return;
       }
       if (!order.orderId) throw new Error("The checkout returned neither a redirect nor an order.");
+      stashNameResume(name);
       navigate(`/shop/credits?order=${encodeURIComponent(order.orderId)}`);
     } catch (e) {
-      clearNameResume();
       setOrderedFor(null);
       if (!(e instanceof ReviewEndedError)) setError("We couldn't start the Credits checkout. Nothing was charged; please try again.");
       setBusy(false);

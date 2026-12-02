@@ -2251,9 +2251,9 @@ async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() 
     .execute(&db.pool)
     .await
     .unwrap();
-    let day = chrono::Utc::now().timestamp() / 86400 * 86400;
-    let older = day - 10 * 86400;
-    let recent = day - 3600;
+    let recent = chrono::Utc::now().timestamp() / 86400 * 86400;
+    let older = recent - 10 * 86400;
+    let week_only = recent - 2 * 86400;
     sqlx::query(
         "INSERT INTO shop.collection_event(network,block_number,log_index,block_time,kind,
             contract_address,account,previous_account)
@@ -2393,7 +2393,7 @@ async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() 
             ChainNet::Ethereum,
             eth - 1,
             1,
-            recent,
+            week_only,
             "order",
             "order",
             LAND_REGISTRY_MAINNET,
@@ -2406,7 +2406,7 @@ async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() 
             ChainNet::Ethereum,
             eth - 1,
             2,
-            recent,
+            week_only,
             "trade",
             "mint",
             FIRST_COLLECTION,
@@ -2454,6 +2454,12 @@ async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() 
     let count_path = format!("{week}?sortBy=most_sales");
     let alice = json!({"id":ALICE,"sales":4,"earned":"130","uniqueCollectors":2,"collections":3});
     let bob = json!({"id":BOB,"sales":2,"earned":"250","uniqueCollectors":1,"collections":2});
+    // The Ethereum mint falls outside the day. The daily page credits ALICE
+    // and BOB for the Polygon mints, including those CARL signed for them.
+    let (code, daily) = get_json(&app, "/v1/rankings/creators/day?sortBy=most_sales").await;
+    assert_eq!(code, StatusCode::OK, "{daily}");
+    let alice_daily = json!({"id":ALICE,"sales":3,"earned":"120","uniqueCollectors":2,"collections":3});
+    assert_eq!(daily["data"], json!([alice_daily, bob]));
     let (code, counts) = get_json(&app, &count_path).await;
     assert_eq!(code, StatusCode::OK, "{counts}");
     assert_eq!(counts["data"], json!([alice, bob]));
@@ -2531,10 +2537,10 @@ async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() 
     .unwrap();
     {
         let mut conn = db.pool.acquire().await.unwrap();
-        sale_fold::rollups(&mut conn, ChainNet::Matic, &[older, day - 86400])
+        sale_fold::rollups(&mut conn, ChainNet::Matic, &[older, recent])
             .await
             .unwrap();
-        sale_fold::rollups(&mut conn, ChainNet::Ethereum, &[day - 86400])
+        sale_fold::rollups(&mut conn, ChainNet::Ethereum, &[week_only])
             .await
             .unwrap();
     }

@@ -113,12 +113,15 @@ export function placeLocation(place: Record<string, unknown>): PlaceLocation | n
 const LOOKUP_TIMEOUT_MS = 10_000;
 
 /**
- * The place `creator` deployed, from the node's Places API: only when there is exactly one, and something locates it.
- * Never throws: a place is decoration on a tip, and a lookup that fails shows the tip without one.
+ * The place whose served `creator_address` is `creator`, from the node's Places API: only when there is exactly one, and
+ * something locates it. The API's `creator_address` filter also matches the creator a scene's `scene.json` names, which
+ * any deployer can set to any wallet, so the rows whose served `creator_address` (where a tip goes) is another wallet are
+ * dropped first. Never throws: a place is decoration on a tip, and a lookup that fails shows the tip without one.
  */
 export async function fetchCreatorPlace(creator: string, fetchImpl: typeof fetch = fetch): Promise<TipPlace | null> {
+  const wallet = creator.toLowerCase();
   try {
-    const res = await fetchImpl(`/places/api/places?creator_address=${creator.toLowerCase()}`, {
+    const res = await fetchImpl(`/places/api/places?creator_address=${wallet}`, {
       signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
     });
     if (!res.ok) {
@@ -126,8 +129,12 @@ export async function fetchCreatorPlace(creator: string, fetchImpl: typeof fetch
       return null;
     }
     const body = (await res.json()) as { ok?: unknown; data?: unknown };
-    if (body.ok !== true || !Array.isArray(body.data) || body.data.length !== 1) return null;
-    const place = body.data[0] as Record<string, unknown>;
+    if (body.ok !== true || !Array.isArray(body.data)) return null;
+    const own = (body.data as Record<string, unknown>[]).filter(
+      (p) => typeof p?.creator_address === "string" && p.creator_address.toLowerCase() === wallet,
+    );
+    if (own.length !== 1) return null;
+    const place = own[0];
     const location = placeLocation(place);
     if (!location) return null;
     return { name: formatUntrustedLabel(place.title, 64) || "Unknown place", imageUrl: httpsUrl(place.image) ?? "", location };

@@ -120,6 +120,10 @@ export async function logDeployment(entry: DeploymentLogEntry): Promise<void> {
     log.info(
       `[Deploy] Published "${entry.title}" to ${entry.target} at ${entry.baseParcel}: ${entry.rootCID}`,
     );
+  } else if (entry.outcome === 'status') {
+    const message = `[Deploy] Asset bundle status of ${entry.rootCID} from ${entry.registry}: ${entry.result}`;
+    if (entry.result === 'polling' || entry.result === 'complete') log.info(message);
+    else log.warn(message);
   } else {
     log.warn(`[Deploy] Publish failed: ${entry.error}`);
   }

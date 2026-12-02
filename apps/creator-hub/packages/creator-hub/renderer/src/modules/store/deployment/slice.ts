@@ -1,4 +1,5 @@
 import {
+  createAction,
   createSlice,
   type PayloadAction,
   isRejectedWithValue,
@@ -24,7 +25,7 @@ import type {
   ErrorName,
 } from '/@/lib/deploy';
 import { DeploymentError, isDeploymentError } from '/@/lib/deploy';
-import { FeatureFlag } from '/@/modules/store/featureFlags';
+import { usesAbgenRegistry } from '/@/modules/store/featureFlags';
 import { actions as managementActions } from '/@/modules/store/management';
 import { createAsyncThunk } from '/@/modules/store/thunk';
 import {
@@ -33,6 +34,7 @@ import {
   deriveOverallStatus,
   fetchDeploymentStatus,
   getInitialDeploymentStatus,
+  getStatusRegistry,
   retryDelayInMs,
   maxRetries,
   deploy as deployFn,
@@ -320,9 +322,17 @@ export const deploy = createAsyncThunk(
   },
 );
 
+/** A deployment's status is now read from `registry` (on its first poll, and on a switch). */
+export const statusRegistryPolled = createAction<{
+  /** The `executeDeployment` run that polls. */
+  requestId: string;
+  rootCID: string;
+  registry: string;
+}>('deployment/statusRegistryPolled');
+
 export const executeDeployment = createAsyncThunk(
   'deployment/execute',
-  async (path: string, { dispatch, signal, getState, rejectWithValue }) => {
+  async (path: string, { dispatch, signal, getState, rejectWithValue, requestId }) => {
     const deployment = getState().deployment.deployments[path];
 
     if (!deployment) {
@@ -353,12 +363,16 @@ export const executeDeployment = createAsyncThunk(
 
       // Read on every poll rather than once: flags are fetched asynchronously at startup and
       // this runs for up to an hour, so a late arrival still takes effect.
-      const fetchStatus = () =>
-        fetchDeploymentStatus(
-          info,
-          identity,
-          getState().featureFlags.flags[FeatureFlag.ABGEN_PIPELINE] === true,
-        );
+      let polledRegistry: string | undefined;
+      const fetchStatus = () => {
+        const useAbgen = usesAbgenRegistry(getState().featureFlags);
+        const registry = getStatusRegistry(useAbgen);
+        if (registry !== polledRegistry) {
+          polledRegistry = registry;
+          dispatch(statusRegistryPolled({ requestId, rootCID: info.rootCID, registry }));
+        }
+        return fetchDeploymentStatus(info, identity, useAbgen);
+      };
       let hasFailed = false;
       const shouldAbort = () => signal.aborted || hasFailed;
 

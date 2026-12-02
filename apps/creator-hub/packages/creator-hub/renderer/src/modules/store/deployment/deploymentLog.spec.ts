@@ -6,7 +6,7 @@ import type { AuthIdentity } from '/@/lib/identity';
 import type { Info } from '/@/lib/deploy';
 
 import { deploymentLogMiddleware } from './deploymentLog';
-import { deploy, type Deployment } from './slice';
+import { deploy, executeDeployment, statusRegistryPolled, type Deployment } from './slice';
 
 const createStore = () =>
   configureStore({
@@ -16,6 +16,7 @@ const createStore = () =>
   });
 
 const arg = { identity: {} as AuthIdentity, deployment: { path: '/scenes/a' } as Deployment };
+const REGISTRY = 'https://asset-bundle-registry-abgen.decentraland.org';
 
 describe('deploymentLogMiddleware', () => {
   beforeEach(() => {
@@ -56,6 +57,79 @@ describe('deploymentLogMiddleware', () => {
         outcome: 'failed',
         error: 'Error: Request timed out',
       });
+    });
+  });
+
+  describe('when a run starts reading its status from a registry', () => {
+    it('should log the entity and the registry', () => {
+      createStore().dispatch(
+        statusRegistryPolled({ requestId: 'run-1', rootCID: 'bafyroot', registry: REGISTRY }),
+      );
+
+      expect(misc.logDeployment).toHaveBeenCalledWith({
+        outcome: 'status',
+        rootCID: 'bafyroot',
+        registry: REGISTRY,
+        result: 'polling',
+      });
+    });
+  });
+
+  describe('when a run that polled a registry ends', () => {
+    let store: ReturnType<typeof createStore>;
+
+    beforeEach(() => {
+      store = createStore();
+      store.dispatch(
+        statusRegistryPolled({ requestId: 'run-1', rootCID: 'bafyroot', registry: REGISTRY }),
+      );
+      vi.mocked(misc.logDeployment).mockClear();
+    });
+
+    it('should log the final status with the registry it came from', () => {
+      store.dispatch(
+        executeDeployment.fulfilled(
+          {
+            info: {} as Info,
+            componentsStatus: { catalyst: 'complete', assetBundle: 'complete' },
+          },
+          'run-1',
+          '/scenes/a',
+        ),
+      );
+
+      expect(misc.logDeployment).toHaveBeenCalledWith({
+        outcome: 'status',
+        rootCID: 'bafyroot',
+        registry: REGISTRY,
+        result: 'complete',
+      });
+    });
+
+    it('should log why the status could not be read', () => {
+      store.dispatch(
+        executeDeployment.rejected(null, 'run-1', '/scenes/a', {
+          name: 'REGISTRY_UNREACHABLE',
+          message: 'No answer',
+        } as never),
+      );
+
+      expect(misc.logDeployment).toHaveBeenCalledWith({
+        outcome: 'status',
+        rootCID: 'bafyroot',
+        registry: REGISTRY,
+        result: 'REGISTRY_UNREACHABLE: No answer',
+      });
+    });
+  });
+
+  describe('when a run ends without having polled a registry', () => {
+    it('should not log a status', () => {
+      createStore().dispatch(
+        executeDeployment.rejected(new Error('Upload failed'), 'run-2', '/scenes/a'),
+      );
+
+      expect(misc.logDeployment).not.toHaveBeenCalled();
     });
   });
 });

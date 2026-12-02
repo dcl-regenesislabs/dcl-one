@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { AuthLinkType, ChainId } from '@dcl/schemas';
 import type * as SharedFetch from '/shared/fetch';
+import { FetchError } from '/shared/fetch';
 import { type AuthIdentity, createIdentityKeys } from '/@/lib/identity';
-import type { DeploymentComponentsStatus, Info } from '/@/lib/deploy';
+import { DeploymentError, type DeploymentComponentsStatus, type Info } from '/@/lib/deploy';
 
 const REGISTRY = 'https://asset-bundle-registry.example.org';
 const ABGEN_REGISTRY = 'https://asset-bundle-registry-abgen.example.org';
@@ -51,8 +52,11 @@ vi.mock('/@/lib/worlds', () => ({
 
 // Imported after the mocks: `utils` reads the registry hosts from config at module load.
 const {
+  checkDeploymentStatus,
   deploy,
   fetchDeploymentStatus,
+  maxUnansweredPolls,
+  RegistryUnansweredError,
   fetchWorldSceneSizeLimit,
   getAvailableCatalystServer,
   getGenesisCitySceneSizeLimit,
@@ -207,10 +211,99 @@ describe('fetchDeploymentStatus', () => {
       );
     });
 
+    it('should count as an answer from the registry', async () => {
+      await expect(fetchDeploymentStatus(info, identity, true)).rejects.not.toBeInstanceOf(
+        RegistryUnansweredError,
+      );
+    });
+
     it('should release the error body rather than leave it to the collector', async () => {
       await fetchDeploymentStatus(info, identity, true).catch(() => undefined);
 
       expect(cancelErrorBody).toHaveBeenCalled();
+    });
+  });
+
+  describe('when the registry fails with a server error', () => {
+    beforeEach(() => {
+      fetchMock.mockResolvedValue({
+        ok: false,
+        status: 503,
+        body: { cancel: vi.fn().mockResolvedValue(undefined) },
+      });
+    });
+
+    it('should reject as unanswered, naming the registry', async () => {
+      const error = await fetchDeploymentStatus(info, identity, true).catch(e => e);
+
+      expect(error).toBeInstanceOf(RegistryUnansweredError);
+      expect(error.registry).toBe(ABGEN_REGISTRY);
+    });
+  });
+
+  describe('when the request to the registry times out', () => {
+    beforeEach(() => {
+      fetchMock.mockRejectedValue(new FetchError('REQUEST_TIMEOUT'));
+    });
+
+    it('should reject as unanswered', async () => {
+      await expect(fetchDeploymentStatus(info, identity, true)).rejects.toBeInstanceOf(
+        RegistryUnansweredError,
+      );
+    });
+  });
+});
+
+describe('checkDeploymentStatus', () => {
+  const PENDING: DeploymentComponentsStatus = { catalyst: 'complete', assetBundle: 'pending' };
+  const COMPLETE: DeploymentComponentsStatus = { catalyst: 'complete', assetBundle: 'complete' };
+  const unanswered = () => new RegistryUnansweredError(ABGEN_REGISTRY, new Error('timeout'));
+  const notFound = () => new Error('Error fetching deployment status: 404');
+
+  const poll = (fetchStatus: () => Promise<DeploymentComponentsStatus>, maxRetries = 20) =>
+    checkDeploymentStatus(maxRetries, 0, fetchStatus, vi.fn(), () => false);
+
+  describe(`when the registry leaves ${maxUnansweredPolls} polls in a row unanswered`, () => {
+    let fetchStatus: ReturnType<typeof vi.fn>;
+    let error: unknown;
+
+    beforeEach(async () => {
+      fetchStatus = vi.fn().mockRejectedValue(unanswered());
+      error = await poll(fetchStatus).catch(e => e);
+    });
+
+    it('should stop polling', () => {
+      expect(fetchStatus).toHaveBeenCalledTimes(maxUnansweredPolls);
+    });
+
+    it('should report the registry as unreachable', () => {
+      expect(error).toBeInstanceOf(DeploymentError);
+      expect((error as DeploymentError).name).toBe('REGISTRY_UNREACHABLE');
+    });
+  });
+
+  describe('when an answer comes between unanswered polls', () => {
+    it('should start counting again and keep polling', async () => {
+      const fetchStatus = vi.fn();
+      for (let i = 0; i < maxUnansweredPolls - 1; i++)
+        fetchStatus.mockRejectedValueOnce(unanswered());
+      fetchStatus.mockResolvedValueOnce(PENDING);
+      for (let i = 0; i < maxUnansweredPolls - 1; i++)
+        fetchStatus.mockRejectedValueOnce(unanswered());
+      fetchStatus.mockResolvedValueOnce(COMPLETE);
+
+      await expect(poll(fetchStatus)).resolves.toEqual(COMPLETE);
+    });
+  });
+
+  describe('when the registry keeps answering that it does not know the deployment yet', () => {
+    it('should keep polling until the retries run out', async () => {
+      const fetchStatus = vi.fn().mockRejectedValue(notFound());
+
+      const error = await poll(fetchStatus, maxUnansweredPolls + 2).catch(e => e);
+
+      expect(fetchStatus).toHaveBeenCalledTimes(maxUnansweredPolls + 2);
+      expect(error.name).toBe('MAX_RETRIES');
     });
   });
 });

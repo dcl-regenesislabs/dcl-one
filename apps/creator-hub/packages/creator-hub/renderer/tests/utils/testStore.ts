@@ -1,4 +1,4 @@
-import { configureStore } from '@reduxjs/toolkit';
+import { configureStore, type Middleware } from '@reduxjs/toolkit';
 import * as ai from '../../src/modules/store/ai';
 import * as aiSharing from '../../src/modules/store/aiSharing';
 import * as editor from '../../src/modules/store/editor';
@@ -18,8 +18,11 @@ import * as placeAnalytics from '../../src/modules/store/placeAnalytics';
 import * as optimizer from '../../src/modules/store/optimizer';
 import * as creatorFund from '../../src/modules/store/creatorFund';
 
-/** Mirrors the app's root reducer, so a component under test finds every slice. */
-export const createTestStore = () =>
+/**
+ * Mirrors the app's root reducer, so a component under test finds every slice. `middleware`
+ * is added after the defaults, e.g. one that records the actions a thunk dispatches.
+ */
+export const createTestStore = (middleware: Middleware[] = []) =>
   configureStore({
     reducer: {
       ai: ai.reducer,
@@ -45,7 +48,7 @@ export const createTestStore = () =>
       getDefaultMiddleware({
         thunk: true,
         serializableCheck: false,
-      }),
+      }).concat(middleware),
   });
 
 export type TestStore = ReturnType<typeof createTestStore>;

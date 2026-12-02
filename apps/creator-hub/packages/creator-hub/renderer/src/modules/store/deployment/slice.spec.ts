@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Middleware } from '@reduxjs/toolkit';
 import { ChainId } from '@dcl/schemas';
 import { localStorageGetIdentity } from '@dcl/single-sign-on-client';
 import { editor } from '#preload';
@@ -8,7 +9,13 @@ import { createTestStore } from '../../../../tests/utils/testStore';
 import { FeatureFlag, fetchFeatureFlags } from '../featureFlags';
 import { DeploymentError } from '../../../lib/deploy';
 import { accountChanged } from '../account';
-import { actions, cancelDeployment, executeDeployment, initializeDeployment } from './slice';
+import {
+  actions,
+  cancelDeployment,
+  executeDeployment,
+  initializeDeployment,
+  statusRegistryPolled,
+} from './slice';
 
 const TEST_PATH = '/test/path';
 const TEST_WALLET = '0x123';
@@ -77,8 +84,8 @@ describe('deployment slice', () => {
   let store: ReturnType<typeof createTestStore>;
   let mockDate: number;
 
-  const initDeploymentStore = async () => {
-    const store = createTestStore();
+  const initDeploymentStore = async (middleware: Middleware[] = []) => {
+    const store = createTestStore(middleware);
     await store
       .dispatch(
         initializeDeployment({
@@ -539,7 +546,7 @@ describe('deployment slice', () => {
         expect(vi.mocked(fetchDeploymentStatus)).toHaveBeenCalledWith(
           expect.objectContaining({ rootCID: REBUILT_SCENE_INFO.rootCID }),
           expect.anything(),
-          false,
+          expect.any(Boolean),
         );
       });
 
@@ -552,31 +559,111 @@ describe('deployment slice', () => {
       });
     });
 
-    describe('when the abgen pipeline flag is on', () => {
-      beforeEach(async () => {
-        store = await initDeploymentStore();
+    describe('when choosing the registry to read the status from', () => {
+      const pollOnce = async () => {
+        await store.dispatch(executeDeployment(TEST_PATH));
+        const fetchStatus = vi.mocked(checkDeploymentStatus).mock.calls[0][2];
+        await fetchStatus();
+      };
+
+      const receiveFlags = (flags: Record<string, boolean>, answered: string[]) =>
         store.dispatch(
           fetchFeatureFlags.fulfilled(
-            { flags: { [FeatureFlag.ABGEN_PIPELINE]: true }, variants: {} },
+            { flags, variants: {}, answered },
             'test-request-id',
             undefined,
           ),
         );
+
+      beforeEach(async () => {
+        store = await initDeploymentStore();
         mockDeploySuccess();
         mockCheckStatus();
-
-        await store.dispatch(executeDeployment(TEST_PATH));
       });
 
-      it('should poll the abgen registry for the conversion status', async () => {
-        const fetchStatus = vi.mocked(checkDeploymentStatus).mock.calls[0][2];
-        await fetchStatus();
+      describe('and the abgen pipeline flag is on', () => {
+        beforeEach(async () => {
+          receiveFlags({ [FeatureFlag.ABGEN_PIPELINE]: true }, ['creatorhub', 'explorer']);
+          await pollOnce();
+        });
 
-        expect(vi.mocked(fetchDeploymentStatus)).toHaveBeenCalledWith(
-          expect.anything(),
-          expect.anything(),
-          true,
-        );
+        it('should poll the abgen registry', () => {
+          expect(vi.mocked(fetchDeploymentStatus)).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.anything(),
+            true,
+          );
+        });
+      });
+
+      describe("and the explorer's flags arrived without the abgen pipeline flag", () => {
+        beforeEach(async () => {
+          receiveFlags({}, ['creatorhub', 'explorer']);
+          await pollOnce();
+        });
+
+        it('should poll the previous registry', () => {
+          expect(vi.mocked(fetchDeploymentStatus)).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.anything(),
+            false,
+          );
+        });
+      });
+
+      describe("and the explorer's flags failed to load", () => {
+        beforeEach(async () => {
+          receiveFlags({}, ['creatorhub']);
+          await pollOnce();
+        });
+
+        it('should poll the abgen registry', () => {
+          expect(vi.mocked(fetchDeploymentStatus)).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.anything(),
+            true,
+          );
+        });
+      });
+
+      describe('and the flags have not arrived yet', () => {
+        beforeEach(async () => {
+          await pollOnce();
+        });
+
+        it('should poll the abgen registry', () => {
+          expect(vi.mocked(fetchDeploymentStatus)).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.anything(),
+            true,
+          );
+        });
+      });
+
+      describe('and the status is polled twice from the same registry', () => {
+        let announced: unknown[];
+
+        beforeEach(async () => {
+          announced = [];
+          const record: Middleware = () => next => action => {
+            if (statusRegistryPolled.match(action)) announced.push(action.payload);
+            return next(action);
+          };
+          store = await initDeploymentStore([record]);
+          await pollOnce();
+          const fetchStatus = vi.mocked(checkDeploymentStatus).mock.calls[0][2];
+          await fetchStatus();
+        });
+
+        it('should announce the registry once, with the deployed entity', () => {
+          expect(announced).toEqual([
+            {
+              requestId: expect.any(String),
+              rootCID: TEST_SCENE_INFO.rootCID,
+              registry: expect.any(String),
+            },
+          ]);
+        });
       });
     });
 

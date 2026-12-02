@@ -64,7 +64,7 @@ async function renderPage(tab: JoinedTab, { payout = true } = {}) {
   const store = createTestStore();
   store.dispatch(
     fetchFeatureFlags.fulfilled(
-      { flags: { [FeatureFlag.CREATOR_FUND_PAYOUT]: payout }, variants: {} },
+      { flags: { [FeatureFlag.CREATOR_FUND_PAYOUT]: payout }, variants: {}, answered: [] },
       '',
     ),
   );

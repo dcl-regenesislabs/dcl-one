@@ -178,6 +178,12 @@ export const getInitialDeploymentStatus = (): DeploymentComponentsStatus => ({
 export const retryDelayInMs = seconds(10);
 // Estimated time as of 5/12/2024 for a full deployment is around 60 minutes.
 export const maxRetries = minutes(60) / retryDelayInMs; // Total number of retries calculated based on a X-minute retry window
+/**
+ * Polls in a row the registry may leave unanswered (offline, timed out or a 5xx) before the
+ * publish reports it, about 1.5 minutes. A 404 is an answer: the registry has not seen the
+ * deployment yet.
+ */
+export const maxUnansweredPolls = 6;
 
 /**
  * Validates a status string against known values.
@@ -223,11 +229,32 @@ export function cleanPendingsFromDeploymentStatus(
   ) as DeploymentComponentsStatus;
 }
 
+/** The asset-bundle registry sent no answer: the request failed, timed out or got a 5xx. */
+export class RegistryUnansweredError extends Error {
+  constructor(
+    public registry: string,
+    cause: unknown,
+  ) {
+    super(`No answer from ${registry}: ${cause instanceof Error ? cause.message : String(cause)}`);
+    this.name = 'RegistryUnansweredError';
+  }
+}
+
 async function fetchEntityStatus(
   url: URL,
   headers: Record<string, string>,
 ): Promise<AssetBundleRegistryResponse> {
-  const response = await fetch(url, { method: 'get', headers });
+  let response: Response;
+  try {
+    response = await fetch(url, { method: 'get', headers });
+  } catch (error) {
+    throw new RegistryUnansweredError(url.origin, error);
+  }
+
+  if (response.status >= 500) {
+    await discardBody(response);
+    throw new RegistryUnansweredError(url.origin, new Error(`HTTP ${response.status}`));
+  }
 
   if (!response.ok) {
     // A publish polls this until the deployment event reaches the registry, so the 404 branch
@@ -237,6 +264,11 @@ async function fetchEntityStatus(
   }
 
   return (await response.json()) as AssetBundleRegistryResponse;
+}
+
+/** The asset-bundle registry a deployment's status is read from. */
+export function getStatusRegistry(useAbgenRegistry: boolean): string {
+  return useAbgenRegistry ? ASSET_BUNDLE_REGISTRY_ABGEN : ASSET_BUNDLE_REGISTRY;
 }
 
 /**
@@ -257,10 +289,7 @@ export async function fetchDeploymentStatus(
   useAbgenRegistry: boolean = false,
 ): Promise<DeploymentComponentsStatus> {
   const { rootCID: sceneId } = info;
-  const url = new URL(
-    `/entities/status/${sceneId}`,
-    useAbgenRegistry ? ASSET_BUNDLE_REGISTRY_ABGEN : ASSET_BUNDLE_REGISTRY,
-  );
+  const url = new URL(`/entities/status/${sceneId}`, getStatusRegistry(useAbgenRegistry));
   const headers = await signedHeaders(identity, 'get', url.pathname);
 
   const status = await fetchEntityStatus(url, Object.fromEntries(headers.entries()));
@@ -294,6 +323,7 @@ export async function checkDeploymentStatus(
 ): Promise<DeploymentComponentsStatus> {
   let currentStatus = initialStatus;
   let retries = 0;
+  let unanswered = 0;
   let error: Error | undefined = undefined;
 
   function _onChange(status: DeploymentComponentsStatus) {
@@ -308,8 +338,15 @@ export async function checkDeploymentStatus(
         return currentStatus;
       }
       const status = await fetchStatus();
+      unanswered = 0;
       if (!equal(currentStatus, status)) _onChange(status);
     } catch (e: any) {
+      unanswered = e instanceof RegistryUnansweredError ? unanswered + 1 : 0;
+      if (unanswered >= maxUnansweredPolls) {
+        // The previous registry is retired, so there is nothing to fall back to: report it
+        // instead of polling a registry that stopped answering for the rest of the hour.
+        throw new DeploymentError('REGISTRY_UNREACHABLE', currentStatus, e);
+      }
       error = new DeploymentError('FETCH_STATUS', currentStatus, e);
       console.error(error);
     }
@@ -391,6 +428,8 @@ export function translateError(error: SerializedError) {
       return t('modal.publish_project.deploy.deploying.errors.deploy_state_lost');
     case 'DEPLOY_REQUEST_TIMEOUT':
       return t('modal.publish_project.deploy.deploying.errors.deploy_request_timeout');
+    case 'REGISTRY_UNREACHABLE':
+      return t('modal.publish_project.deploy.deploying.errors.registry_unreachable');
     default:
       return t('modal.publish_project.deploy.deploying.errors.unknown');
   }

@@ -78,7 +78,8 @@ export type ErrorName =
   | 'INVALID_CREATOR_WALLET'
   | 'DEPLOYMENT_CANCELLED'
   | 'DEPLOY_STATE_LOST'
-  | 'DEPLOY_REQUEST_TIMEOUT';
+  | 'DEPLOY_REQUEST_TIMEOUT'
+  | 'REGISTRY_UNREACHABLE';
 
 export class DeploymentError extends ErrorBase<ErrorName> {
   /** The Sentry event that reported this failure, linked from the user's issue report. */

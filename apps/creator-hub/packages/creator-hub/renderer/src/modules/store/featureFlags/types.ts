@@ -13,7 +13,9 @@ export enum FeatureFlag {
   /**
    * Reads asset-bundle conversion status from the abgen registry instead of the Unity
    * converter's. Owned by the explorer, which flips its registry and CDN together on this
-   * same flag — the two apps have to agree on which pipeline converted a scene.
+   * same flag — the two apps have to agree on which pipeline converted a scene. Only an
+   * explicit off turns it back (see `usesAbgenRegistry`): the old registry no longer
+   * finishes conversions.
    */
   ABGEN_PIPELINE = 'explorer-alfa-abgen-pipeline',
   /**

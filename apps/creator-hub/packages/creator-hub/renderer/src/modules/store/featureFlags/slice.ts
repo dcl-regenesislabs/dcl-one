@@ -11,7 +11,8 @@ import { FeatureFlag } from './types';
 const APPLICATION_NAME = 'creatorhub';
 // The abgen pipeline flag lives in the explorer's namespace, and both apps have to read the
 // same one (see FeatureFlag.ABGEN_PIPELINE).
-const APPLICATION_NAMES = [APPLICATION_NAME, 'explorer'];
+const EXPLORER_APPLICATION_NAME = 'explorer';
+const APPLICATION_NAMES = [APPLICATION_NAME, EXPLORER_APPLICATION_NAME];
 
 export const fetchFeatureFlags = createAsyncThunk('featureFlags/fetch', async () => {
   const featureFlagsUrl = config.get('FEATURE_FLAGS_URL');
@@ -31,13 +32,20 @@ export const fetchFeatureFlags = createAsyncThunk('featureFlags/fetch', async ()
     }),
     { flags: {}, variants: {} },
   );
+  const answered = APPLICATION_NAMES.filter((_, index) => !results[index].error);
 
-  return { ...merged, flags: applyFlagOverrides(merged.flags) };
+  return { ...merged, flags: applyFlagOverrides(merged.flags), answered };
 });
 
 export type FeatureFlagsState = {
   flags: FeatureFlagsResult['flags'];
   variants: FeatureFlagsResult['variants'];
+  /**
+   * The namespaces whose flags arrived. The service lists only the flags that are on, so a
+   * flag missing from an answered namespace is off, and one from an unanswered namespace is
+   * unknown.
+   */
+  answered: string[];
   status: Status;
   error: string | null;
 };
@@ -45,6 +53,7 @@ export type FeatureFlagsState = {
 const initialState: FeatureFlagsState = {
   flags: {},
   variants: {},
+  answered: [],
   status: 'idle',
   error: null,
 };
@@ -62,6 +71,7 @@ const slice = createSlice({
       .addCase(fetchFeatureFlags.fulfilled, (state, action) => {
         state.flags = action.payload.flags;
         state.variants = action.payload.variants;
+        state.answered = action.payload.answered;
         state.status = 'succeeded';
         state.error = action.payload.error?.message ?? null;
       })
@@ -83,6 +93,19 @@ export function getCreatorFundStart(state: AppState): number | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether deployment status comes from the abgen registry. The old registry no longer
+ * finishes conversions, so it is read only when the explorer's flags arrived without
+ * `explorer-alfa-abgen-pipeline`: a deliberate rollback. Flags that are late or failed to
+ * load keep the abgen registry.
+ */
+export function usesAbgenRegistry(state: FeatureFlagsState): boolean {
+  return (
+    state.flags[FeatureFlag.ABGEN_PIPELINE] === true ||
+    !state.answered.includes(EXPLORER_APPLICATION_NAME)
+  );
 }
 
 export const actions = { ...slice.actions, fetchFeatureFlags };

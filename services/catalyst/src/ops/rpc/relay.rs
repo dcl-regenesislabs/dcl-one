@@ -74,8 +74,19 @@ enum Plan {
     Forward(Forward),
 }
 
-fn memo_key(req: &Value, network: &str, method: &str) -> Option<(String, Duration)> {
-    let network = network.to_ascii_lowercase();
+/// The memo key of `req`, bound to the upstream the request is forwarded
+/// to: an answer is only ever reused for the same network on the same
+/// upstream, so replacing or recreating a network's upstream never serves
+/// the previous one's answers, and a request still in flight to the old
+/// upstream stores its answer under the old key. The key stays in process
+/// memory; it is never logged.
+fn memo_key(
+    req: &Value,
+    network: &str,
+    upstream: &str,
+    method: &str,
+) -> Option<(String, Duration)> {
+    let network = format!("{}\u{0}{upstream}", network.to_ascii_lowercase());
     if method == "eth_getBlockByNumber" {
         // Exactly `[tag, false]`: the header and transaction hashes of a
         // moving tag, the shape clients poll.
@@ -116,7 +127,7 @@ fn plan(state: &State, network: &str, upstream: Option<&str>, req: Value) -> Pla
             &format!("Unsupported network: {network}"),
         ));
     }
-    let memo = memo_key(&req, network, method);
+    let memo = upstream.and_then(|upstream| memo_key(&req, network, upstream, method));
     if let Some((key, _)) = &memo
         && let Some(body) = state.memo.get(key)
     {
@@ -891,6 +902,49 @@ pub(super) mod tests {
             }
         }
         assert_eq!(upstream.posts.load(Ordering::SeqCst), 2 * never.len());
+    }
+
+    #[tokio::test]
+    async fn replacing_an_upstream_never_serves_the_previous_ones_answers() {
+        let (first_url, first) = mock_upstream(true).await;
+        let (second_url, second) = mock_upstream(true).await;
+        let state = test_state(&[("polygon", &first_url)]);
+        state
+            .allowed_methods
+            .write()
+            .unwrap()
+            .insert("eth_chainId".to_string());
+        let ask = |id: u64| json!({ "id": id, "method": "eth_chainId", "params": [] });
+        handle_single(&state, "polygon", ask(1)).await;
+        handle_single(&state, "polygon", ask(2)).await;
+        assert_eq!(first.posts.load(Ordering::SeqCst), 1);
+        // Replaced: the new upstream is asked at once.
+        state
+            .upstreams
+            .write()
+            .unwrap()
+            .insert("polygon".into(), second_url.clone());
+        handle_single(&state, "polygon", ask(3)).await;
+        assert_eq!(second.posts.load(Ordering::SeqCst), 1);
+        handle_single(&state, "polygon", ask(4)).await;
+        assert_eq!(second.posts.load(Ordering::SeqCst), 1);
+        // Removed, then recreated on the first upstream: its own answers only.
+        state.upstreams.write().unwrap().remove("polygon");
+        let gone = handle_single(&state, "polygon", ask(5)).await;
+        assert_eq!(gone["error"]["code"], json!(-32602));
+        state
+            .upstreams
+            .write()
+            .unwrap()
+            .insert("polygon".into(), first_url.clone());
+        handle_single(&state, "polygon", ask(6)).await;
+        assert_eq!(second.posts.load(Ordering::SeqCst), 1);
+        assert_eq!(first.posts.load(Ordering::SeqCst), 1);
+        // An answer from the old upstream, stored late, is never read for the new one.
+        let req = ask(7);
+        let (old_key, _) = memo_key(&req, "polygon", &first_url, "eth_chainId").unwrap();
+        let (new_key, _) = memo_key(&req, "polygon", &second_url, "eth_chainId").unwrap();
+        assert_ne!(old_key, new_key);
     }
 
     #[test]

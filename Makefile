@@ -9,8 +9,8 @@ check:
 	python3 tooling/ui_standards.py --shared-imports
 	python3 tooling/ui_standards.py --kit-ceiling
 
-# The development environment at the versions tooling/versions.toml pins: on Linux and macOS the
-# Nix development shell (docs/development.md); on Windows, windoctor's check of this machine.
+# The development environment: on Linux and macOS the Nix development shell (docs/development.md);
+# on Windows, windoctor's check of this machine against tooling/versions.toml.
 develop:
 ifeq ($(OS),Windows_NT)
 	$(WINDOCTOR) check

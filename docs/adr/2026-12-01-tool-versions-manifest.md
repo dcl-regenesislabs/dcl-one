@@ -38,7 +38,9 @@ and its Windows install command.
   the Windows-only tools (the Visual Studio C++ Build Tools, the Windows SDK, LLVM for
   `LIBCLANG_PATH`, the shared FFmpeg build and the Explorer's target directory rules), and
   installs a missing tool after the user confirms the printed command. It is a single Rust file
-  run through rust-script, with `anyhow`, `clap`, `serde` and `toml` pinned in its embedded manifest.
+  run through rust-script, with its direct dependencies (`anyhow`, `clap`, `serde`, `toml`) pinned
+  exactly in its embedded manifest; without a lockfile, their own dependencies resolve at build
+  time.
   Python is one of the tools it checks rather than its runtime, so a missing or older Python is
   reported instead of stopping the check.
 

@@ -157,6 +157,9 @@ failed, 2 usage or manifest error.";
         /// `env-dir`: the variable naming the directory, and the file it must hold.
         env: Option<String>,
         file: Option<String>,
+        /// `env-dir`: where the tool's installer puts `file`, so an unset `env` is reported as
+        /// such, not as a missing tool.
+        default_dir: Option<String>,
     }
 
     /// The manifest's `match`.
@@ -191,7 +194,7 @@ failed, 2 usage or manifest error.";
             match self {
                 VersionRequirement::Any => true,
                 VersionRequirement::Exact(version) => found == version,
-                VersionRequirement::AtLeast(version) => numbers(found) >= numbers(version),
+                VersionRequirement::AtLeast(version) => at_least(found, version),
                 VersionRequirement::SameMajor(version) => major(found) == major(version),
             }
         }
@@ -334,7 +337,11 @@ failed, 2 usage or manifest error.";
                     .as_deref()
                     .and_then(|probe| probe.split_whitespace().next())
                     .is_some_and(|name| find_program(name).is_some());
-                return if on_path {
+                let in_default_dir = self
+                    .default_dir
+                    .as_ref()
+                    .is_some_and(|default_dir| Path::new(default_dir).join(file).is_file());
+                return if on_path || in_default_dir {
                     ProbeResult::Unusable(format!("{variable} is not set"))
                 } else {
                     ProbeResult::Absent
@@ -802,20 +809,21 @@ failed, 2 usage or manifest error.";
             return ProbeResult::Absent;
         };
         let vswhere = vswhere.to_string_lossy();
-        let command = [
-            &*vswhere,
-            "-latest",
-            "-products",
-            "*",
-            "-requires",
-            component,
-            "-property",
-            "installationVersion",
-        ];
-        match output(&command, Path::new(".")) {
-            Some(text) if !text.trim().is_empty() => ProbeResult::Version(text.trim().to_string()),
-            Some(_) => ProbeResult::Absent,
+        let installation_version = |requires: &[&str]| {
+            let mut command = vec![&*vswhere, "-latest", "-products", "*"];
+            command.extend_from_slice(requires);
+            command.extend(["-property", "installationVersion"]);
+            output(&command, Path::new(".")).map(|text| text.trim().to_string())
+        };
+        match installation_version(&["-requires", component]) {
             None => ProbeResult::Unusable("vswhere fails".into()),
+            Some(version) if !version.is_empty() => ProbeResult::Version(version),
+            Some(_) => match installation_version(&[]) {
+                Some(version) if !version.is_empty() => {
+                    ProbeResult::Unusable(format!("Visual Studio {version} without {component}"))
+                }
+                _ => ProbeResult::Absent,
+            },
         }
     }
 
@@ -982,6 +990,42 @@ failed, 2 usage or manifest error.";
         find_program(name).unwrap_or_else(|| PathBuf::from(name))
     }
 
+    /// Missing parts count as 0 (`1.2` is `1.2.0`), and a pre-release (`3.12.0b1`, `1.2.0-rc1`) is
+    /// below its release.
+    fn at_least(found: &str, minimum: &str) -> bool {
+        let (found_parts, found_is_prerelease) = release_parts(found);
+        let (minimum_parts, _) = release_parts(minimum);
+        let length = found_parts.len().max(minimum_parts.len());
+        let padded = |parts: &[u64]| -> Vec<u64> {
+            parts
+                .iter()
+                .copied()
+                .chain(std::iter::repeat(0))
+                .take(length)
+                .collect()
+        };
+        match padded(&found_parts).cmp(&padded(&minimum_parts)) {
+            std::cmp::Ordering::Greater => true,
+            std::cmp::Ordering::Equal => !found_is_prerelease,
+            std::cmp::Ordering::Less => false,
+        }
+    }
+
+    /// The dotted numbers at the start of `version`, and whether a pre-release suffix follows them.
+    fn release_parts(version: &str) -> (Vec<u64>, bool) {
+        let version = version.strip_prefix('v').unwrap_or(version);
+        let end = version
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(version.len());
+        let parts = version[..end]
+            .split('.')
+            .filter_map(|part| part.parse().ok())
+            .collect();
+        let is_prerelease =
+            version[end..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '-');
+        (parts, is_prerelease)
+    }
+
     fn numbers(version: &str) -> Vec<u64> {
         version
             .split(|c: char| !c.is_ascii_digit())
@@ -1071,6 +1115,13 @@ failed, 2 usage or manifest error.";
             assert_eq!(numbers("3.14.5"), [3, 14, 5]);
             assert_eq!(major("v24.1.0"), 24);
             assert_eq!(major("6.0-full_build-www.gyan.dev"), 6);
+            assert!(at_least("3.12.10", "3.12"));
+            assert!(at_least("1.2", "1.2.0"));
+            assert!(at_least("3.13.0b1", "3.12"));
+            assert!(!at_least("3.12.0b1", "3.12"));
+            assert!(!at_least("1.2.0-rc1", "1.2.0"));
+            assert!(!at_least("3.11.9", "3.12"));
+            assert!(at_least("v130", "129"));
         }
 
         #[test]

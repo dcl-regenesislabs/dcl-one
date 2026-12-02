@@ -7,12 +7,14 @@ on:
       - 'tooling/windoctor.rs'
       - 'tooling/windoctor.ps1'
       - 'tooling/versions.toml'
+      - 'Makefile'
       - '.github/workflows/windoctor.yml'
   pull_request:
     paths:
       - 'tooling/windoctor.rs'
       - 'tooling/windoctor.ps1'
       - 'tooling/versions.toml'
+      - 'Makefile'
       - '.github/workflows/windoctor.yml'
 permissions:
   contents: read
@@ -26,9 +28,19 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the Rust and rust-script versions from tooling/versions.toml
+        id: versions
+        shell: bash
+        run: |
+          python - >> "$GITHUB_OUTPUT" <<'EOF'
+          import tomllib
+          tools = tomllib.load(open('tooling/versions.toml', 'rb'))['tools']
+          print('rust=' + tools['rust']['version'])
+          print('rust_script=' + tools['rust-script']['version'])
+          EOF
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16
         with:
-          toolchain: 1.99.1
+          toolchain: ${{ steps.versions.outputs.rust }}
       - name: Parse the wrapper
         shell: pwsh
         run: |
@@ -36,11 +48,21 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile("$PWD\tooling\windoctor.ps1", [ref]$null, [ref]$errors) | Out-Null
           if ($errors) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }
       - name: Install rust-script
-        run: cargo +1.99.1 install rust-script --version 0.35.0 --locked
+        env:
+          RUST_VERSION: ${{ steps.versions.outputs.rust }}
+          RUST_SCRIPT_VERSION: ${{ steps.versions.outputs.rust_script }}
+        shell: bash
+        run: cargo +"$RUST_VERSION" install rust-script --version "$RUST_SCRIPT_VERSION" --locked
       - name: Test windoctor
         run: rust-script --test tooling/windoctor.rs
-      # The runner lacks some tools, so the table is the result, not the exit code.
-      - name: Check the runner through the wrapper
+      # The tools the runner image ships must read as installed, under Windows PowerShell 5.1.
+      - name: Check the runner's preinstalled tools
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tooling\windoctor.ps1 check git git-lfs git-bash python rustup msvc-build-tools windows-sdk cmake ninja chrome
+          exit $LASTEXITCODE
+      # The runner lacks some tools, so the whole table is the result, not the exit code.
+      - name: Check every tool through the wrapper
         shell: pwsh
         run: |
           ./tooling/windoctor.ps1 help

@@ -53,6 +53,7 @@ version = "3.12"
 match = "at-least"
 probe = "python --version"
 install = "winget install --id Python.Python.{version} -e"
+hint = "make runs python3: if `python3` opens the Microsoft Store, turn off its App execution alias"
 
 [tools.node]
 areas = ["core", "sites", "e2e"]
@@ -76,13 +77,7 @@ probe = "pnpm --version"
 probe_dir = "apps/ui3"
 # `enable` writes the shims; `install` fetches the pinned pnpm.
 install = "corepack enable pnpm && cd apps/ui3 && corepack install"
-hint = "corepack runs the pnpm each package.json pins; remove another pnpm earlier on PATH"
-
-[tools.rust-script]
-areas = ["core"]
-version = "0.35.0"
-probe = "rust-script --version"
-install = "cargo install rust-script --version {version} --locked"
+hint = "corepack runs the pnpm each package.json pins; remove another pnpm earlier on PATH. With Node under Program Files, run the install in an administrator terminal"
 
 [tools.rustup]
 areas = ["core"]
@@ -90,6 +85,13 @@ version = "any"
 probe = "rustup --version"
 install = "winget install --id Rustlang.Rustup -e"
 hint = "see https://rustup.rs; Rust's MSVC target needs msvc-build-tools"
+
+# A running rust-script cannot replace itself, so it has no install command here.
+[tools.rust-script]
+areas = ["core"]
+version = "0.35.0"
+probe = "rust-script --version"
+hint = "tooling\\windoctor.ps1 installs this version before it starts windoctor"
 
 [tools.rust]
 areas = ["catalyst", "explorer"]
@@ -116,7 +118,7 @@ version = "any"
 kind = "vswhere"
 requires = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
 install = "winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override \"--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended\""
-hint = "an existing Visual Studio installation counts when it has the C++ build tools"
+hint = "an existing Visual Studio installation counts when it has the C++ build tools; without them, add Desktop development with C++ in the Visual Studio Installer (winget does not change an installed edition)"
 
 [tools.windows-sdk]
 areas = ["catalyst", "explorer"]
@@ -146,6 +148,7 @@ version = "any"
 kind = "env-dir"
 env = "LIBCLANG_PATH"
 file = "libclang.dll"
+default_dir = "C:\\Program Files\\LLVM\\bin"
 install = "winget install --id LLVM.LLVM -e"
 hint = "then set LIBCLANG_PATH to the LLVM bin directory (C:\\Program Files\\LLVM\\bin by default)"
 

@@ -100,7 +100,7 @@ fn analytics_debug(
     } else {
         cmd.reply_ok(serde_json::json!({
             "service": "Segment", "consent": config.terms_accepted(), "queued": events.events.len(),
-            "restored": events.restored, "saving": !file.disabled,
+            "restored": events.restored, "saving": file.saving(&events, &config),
             "writeFailures": file.failures, "inFlight": events.in_flight.is_some(), "rejections": events.rejections
         }).to_string());
     }
@@ -408,7 +408,7 @@ impl SegmentMetricsEvents {
                 continue;
             }
             let Some(json) = queued.batch_item(user_id) else {
-                error!("dropping a damaged queued event");
+                warn!("dropping a damaged queued event");
                 self.events.pop_front();
                 self.unsaved = true;
                 continue;
@@ -490,26 +490,23 @@ fn restore_queue(
         return;
     }
     let deadline = *deadline.get_or_insert(time.elapsed() + QUEUE_READ_DEADLINE);
-    if time.elapsed() >= deadline {
-        warn!("the analytics queue read did not answer, not saving it this run");
-        *read = None;
-        file.disabled = true;
-        metrics.restore(Vec::new(), Utc::now());
-        return;
-    }
-    if time.elapsed() < *retry_at {
-        return;
-    }
-    let task = read.get_or_insert_with(|| {
-        IoTaskPool::get().spawn(async {
+    if read.is_none() && time.elapsed() >= *retry_at {
+        *read = Some(IoTaskPool::get().spawn(async {
             let mut contents = Vec::new();
             for name in QUEUE_FILES {
                 contents.push(platform::read_state_file(name).await);
             }
             contents
-        })
-    });
-    let Some(results) = task.complete() else {
+        }));
+    }
+    // a read that has answered counts even when this frame comes late
+    let Some(results) = read.as_mut().and_then(|task| task.complete()) else {
+        if time.elapsed() >= deadline {
+            warn!("the analytics queue read did not answer, not saving it this run");
+            *read = None;
+            file.disabled = true;
+            metrics.restore(Vec::new(), Utc::now());
+        }
         return;
     };
     *read = None;
@@ -616,6 +613,17 @@ struct QueueFile {
 }
 
 impl QueueFile {
+    /// `off` once a read failed, `waiting` for the read or the terms, else `on`.
+    fn saving(&self, events: &SegmentMetricsEvents, config: &AppConfig) -> &'static str {
+        if self.disabled {
+            "off"
+        } else if events.restored.is_none() || !config.terms_accepted() {
+            "waiting"
+        } else {
+            "on"
+        }
+    }
+
     /// The `seq` and file of the next write: always the one after the latest whole file, so a
     /// failed write is retried in the same file and never in the one holding the latest good copy.
     fn next_write(&self) -> (u64, &'static str) {
@@ -633,7 +641,7 @@ impl QueueFile {
             Err(e) => {
                 self.failures += 1;
                 if self.failures == 1 || self.failures.is_multiple_of(WRITE_FAILURES_PER_LOG) {
-                    error!(
+                    warn!(
                         "can't write the analytics queue ({} failed writes so far): {e}",
                         self.failures
                     );
@@ -809,10 +817,10 @@ fn send_segment_metric_event(
     app_config: Res<AppConfig>,
     mut send_task: Local<Option<Task<Result<(), SendError>>>>,
 ) {
-    if !timer.0.tick(time.delta()).just_finished() {
-        return;
-    }
+    let due = timer.0.tick(time.delta()).just_finished();
     let now = Utc::now();
+    // settled as soon as it answers, so a delivered batch leaves the saved queue at once and a
+    // quit right after does not send it again next run
     if let Some(mut t) = send_task.take() {
         match t.complete() {
             Some(Ok(_)) => metrics.sent(),
@@ -833,11 +841,11 @@ fn send_segment_metric_event(
                 error!("send_segment_metric_event task error: {e}");
                 metrics.send_failed(now);
             }
-            None => {
-                *send_task = Some(t);
-                return;
-            }
+            None => *send_task = Some(t),
         }
+    }
+    if !due || send_task.is_some() {
+        return;
     }
 
     // nothing leaves before the user accepted the terms, or before the queue file is read (its
@@ -1315,6 +1323,34 @@ pub(crate) mod tests {
         assert!(file.finish_write(6, Ok(())));
         assert_eq!(file.next_write().0, 7);
         assert_eq!(file.next_write().1, QUEUE_FILES[7 % QUEUE_FILES.len()]);
+    }
+
+    // Before the terms are accepted nothing is written: the queue stays unsaved in memory.
+    #[test]
+    fn nothing_is_saved_before_the_terms_are_accepted() {
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>()
+            .init_resource::<AppConfig>()
+            .init_resource::<SegmentMetricsEvents>()
+            .init_resource::<QueueFile>()
+            .add_event::<AppExit>()
+            .add_systems(Update, save_queue);
+        assert!(!app.world().resource::<AppConfig>().terms_accepted());
+        let mut metrics = app.world_mut().resource_mut::<SegmentMetricsEvents>();
+        metrics.restore(Vec::new(), Utc::now());
+        first_move(&mut metrics, &common());
+        app.update();
+        let file = app.world().resource::<QueueFile>();
+        assert!(file.write.is_none());
+        assert_eq!(file.seq, 0);
+        assert!(app.world().resource::<SegmentMetricsEvents>().unsaved);
+        assert_eq!(
+            file.saving(
+                app.world().resource::<SegmentMetricsEvents>(),
+                app.world().resource::<AppConfig>()
+            ),
+            "waiting"
+        );
     }
 
     // `restored` counts what the cap kept of the earlier runs' events.

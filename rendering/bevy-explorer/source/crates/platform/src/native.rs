@@ -128,9 +128,12 @@ pub fn write_config_file<T: Serialize>(config: &T) {
     }
 }
 
-/// The contents of `name` in the config directory; `None` when there is no such file.
+/// The contents of `name` in the config directory; `None` when there is no such file. Also removes
+/// the temporary files that killed writes of `name` by other processes left behind
+/// (`write_state_file`), once they are a minute old: no live write takes that long.
 pub async fn read_state_file(name: &str) -> std::io::Result<Option<String>> {
     let dirs = project_directories().ok_or(std::io::ErrorKind::NotFound)?;
+    remove_stale_temporaries(dirs.config_dir(), name);
     match std::fs::read_to_string(dirs.config_dir().join(name)) {
         Ok(contents) => Ok(Some(contents)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -149,6 +152,33 @@ pub async fn write_state_file(name: &str, contents: &[u8]) -> std::io::Result<()
         .config_dir()
         .join(format!("{name}.{}.tmp", std::process::id()));
     write_atomically_through(&path, &temporary, contents)
+}
+
+fn remove_stale_temporaries(dir: &std::path::Path, name: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let own = format!("{name}.{}.tmp", std::process::id());
+    let prefix = format!("{name}.");
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(file_name) = file_name.to_str() else {
+            continue;
+        };
+        let is_temporary = file_name
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix(".tmp"))
+            .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()));
+        let stale = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(60));
+        if is_temporary && file_name != own && stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 mod client_logins;

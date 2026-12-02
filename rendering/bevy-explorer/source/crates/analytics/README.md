@@ -39,17 +39,20 @@ dropped rather than sent late, when its batch is built.
 Once the terms are accepted, the queue and the batch in flight are also saved (`QUEUE_FILES` in
 `segment_system.rs`), at most once a second while they change, so what a crash or a quit leaves
 unsent goes out on the next run: natively `analytics-queue.json` in the config directory, replaced
-whole by each write and written once more on quit; on the web two files in the origin's private
-file system, written in turn, so a write cut short by a closing tab leaves the previous one. A
-run reads them before it sends or saves anything; their events go ahead of its own, under the same
-2000 cap, without those already older than 36 h, and a batch that was in flight goes out again
-under its `messageId`s. Before the terms are accepted nothing is saved, so a run that never
-accepts them leaves nothing behind. A file that cannot be read after three tries, or a read that
-has not answered in 5 s, turns saving off for that run rather than being overwritten; a failed
-write is retried in the same file, so the other keeps the latest whole queue. The debug panel's
-Analytics section shows the events restored, whether saving is on and the failed writes. Client events keep their `context.auth_chain` in the
-file: the public delegation, no key, so the node still accepts them on the next run while it is
-valid. Two instances running at once each save their own queue over the other's.
+whole by each write and written once more on quit; on the web two files in the origin's private file
+system, written in turn, so a write cut short by a closing tab leaves the previous one. A run reads
+them before it sends or saves anything; their events go ahead of its own, under the same 2000 cap,
+without those already older than 36 h, and a batch that was in flight goes out again under its
+`messageId`s. Before the terms are accepted nothing is saved, so a run that never accepts them
+leaves nothing behind. A file that cannot be read after three tries, or a read that has not answered
+in 5 s, turns saving off for that run rather than being overwritten; a failed write is retried in
+the same file, so the other keeps the latest whole queue. The debug panel's Analytics section shows
+the events restored, whether saving is `on`, `waiting` (for the read or the terms) or `off`, and the
+failed writes. Client events keep their `context.auth_chain` in the file: the public delegation, no
+key, so the node still accepts them on the next run while it is valid. Two instances running at once
+each save their own queue over the other's. Segment drops a resent `messageId` only within its
+deduplication window (about a day), so an event resent later than that, within the 36 h, can count
+twice.
 
 A scene being developed still reports, flagged `is_local_scene` on every event as the desktop
 client does, so the warehouse filters previews out of visits while keeping their crashes and

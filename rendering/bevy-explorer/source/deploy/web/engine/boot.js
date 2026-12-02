@@ -117,6 +117,8 @@ publish()
   // world. `uncaptured wgpu error` is the render worker's on_uncaptured_error handler (bevy's
   // web_worker module), mirrored to this console: the device-level GPU fault that blanks the screen
   // while the render loop keeps beating.
+  // The engine debounces repeated log lines; a signal's target must be in UNDEBOUNCED_TARGETS
+  // (src/logging/debounce.rs) or it reaches this console once per window and never floods.
   const FATAL_SIGNALS = ['uncaptured wgpu error']
   // signature -> { count, since }. Per-signature counters (not a single last-seen key) so an identical
   // per-frame error still floods even when the loop interleaves it with a second error each frame.
@@ -237,8 +239,8 @@ publish()
   }
 
   // Engine LOG lines — including every error!() — come through console.LOG, not console.error:
-  // bevy_log's wasm path (LogPlugin with no custom_layer) is tracing-wasm, whose only console
-  // binding is `log`. Each event is a 4-arg styled call whose first argument starts with the level
+  // the engine's wasm logging (src/logging) is tracing-wasm, whose only console binding is
+  // `log`. Each event is a 4-arg styled call whose first argument starts with the level
   // ("%cERROR%c src/lib.rs:505 …"). So the flood detector has to listen here, or the wgpu storm this
   // watchdog exists for never reaches it. FATAL_SIGNALS keeps the benign ERROR spam out.
   const origConsoleLog = console.log.bind(console)

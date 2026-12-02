@@ -178,26 +178,29 @@ impl LevelMatrix {
         if let Some(level) = self.default {
             directives.default = Some(level.to_string());
         }
+        // an unset category's prefix that extends a set one (`avatar` under `av`) keeps the level
+        // it had rather than the shorter prefix's: resolved before the set prefixes' directives go
+        let shadowed: Vec<(&str, String)> = CATEGORIES
+            .iter()
+            .flat_map(|(_, _, prefixes)| prefixes.iter())
+            .filter(|prefix| !is_set(prefix))
+            .filter(|prefix| {
+                set.iter()
+                    .any(|(p, _)| prefix.len() > p.len() && prefix.starts_with(p))
+            })
+            .filter(|prefix| {
+                !directives
+                    .targets
+                    .iter()
+                    .any(|(t, _)| t.as_str() == **prefix)
+            })
+            .map(|prefix| (*prefix, directives.level_of(prefix)))
+            .collect();
         directives
             .targets
             .retain(|(target, _)| !owner(target).is_some_and(is_set));
-        // an unset category's prefix that extends a set one (`avatar` under `av`) keeps the level
-        // it had rather than the shorter prefix's
-        for (_, _, prefixes) in CATEGORIES {
-            for prefix in prefixes.iter().filter(|prefix| !is_set(prefix)) {
-                let shadowed = set
-                    .iter()
-                    .any(|(p, _)| prefix.len() > p.len() && prefix.starts_with(p));
-                if shadowed
-                    && !directives
-                        .targets
-                        .iter()
-                        .any(|(t, _)| t.as_str() == *prefix)
-                {
-                    let level = directives.level_of(prefix);
-                    directives.insert(prefix, &level);
-                }
-            }
+        for (prefix, level) in shadowed {
+            directives.insert(prefix, &level);
         }
         for (prefix, level) in set {
             directives.insert(prefix, &level.to_string());
@@ -310,6 +313,15 @@ mod tests {
         matrix.set("media", Some(LevelFilter::TRACE)).unwrap();
         assert!(!enables(&matrix, "avatar", Level::INFO));
         assert!(enables(&matrix, "avatar", Level::WARN));
+    }
+
+    #[test]
+    fn a_longer_prefix_keeps_a_startup_directive_of_the_set_category() {
+        let mut matrix = LevelMatrix::new("info,bevy=warn");
+        matrix.set("engine", Some(LevelFilter::DEBUG)).unwrap();
+        assert!(enables(&matrix, "bevy_render", Level::DEBUG));
+        assert!(enables(&matrix, "bevy_kira_audio", Level::WARN));
+        assert!(!enables(&matrix, "bevy_kira_audio", Level::INFO));
     }
 
     #[test]

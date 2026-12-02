@@ -161,6 +161,9 @@ to the same spans the in-app profiler reads:
 just native-tracy --realm <realm>
 ```
 
+The runtime log levels (`/log_level`) filter Tracy and the scope profiler too: keep Engine at
+its startup level or above while profiling, or the frame marks and spans disappear.
+
 Tracy shows the main thread's schedules and systems, the task pool's systems, the render world's
 nodes and, on Vulkan and DX12, GPU zones per pass (`bevy_render`'s `tracy_gpu`); each frame ends
 at Bevy's frame mark after present. `trace_tracy_memory` (a Bevy feature, add it to the `tracy`

@@ -26,8 +26,13 @@ use tracing::{
 pub(super) const DEFAULT_WINDOW: Duration = Duration::from_secs(5);
 
 /// The most messages remembered. Past it, those outside the window are forgotten at most once a
-/// window, and all of them when that frees nothing.
+/// window, and all of them while the map is still full.
 const REMEMBERED_MESSAGES: usize = 1024;
+
+/// Targets shown on every repeat: a reader counts them. The web page's GPU-fault flood detector
+/// (`deploy/web/engine/boot.js`, `FATAL_SIGNALS`) counts bevy's uncaptured wgpu error, and a crash
+/// report needs every panic (`log_panics`).
+const UNDEBOUNCED_TARGETS: &[&str] = &["bevy_render::web_worker", "panic"];
 
 /// The longest debounce window.
 pub(super) const MAX_WINDOW: Duration = Duration::from_secs(60);
@@ -122,23 +127,29 @@ impl<S> Filter<S> for DebounceFilter {
     }
 
     fn callsite_enabled(&self, metadata: &'static Metadata<'static>) -> Interest {
-        // `sometimes`: `event_enabled` can reject, and the per-layer filter state expects
-        // `enabled` to have run for the event first
-        if is_shown(metadata) {
-            Interest::sometimes()
-        } else {
+        if !is_shown(metadata) {
             Interest::never()
+        } else if metadata.is_span() || !is_debounced(metadata) {
+            Interest::always()
+        } else {
+            // `sometimes`: `event_enabled` can reject, and the per-layer filter state expects
+            // `enabled` to have run for the event first
+            Interest::sometimes()
         }
     }
 
     fn event_enabled(&self, event: &Event<'_>, _: &Context<'_, S>) -> bool {
-        if self.0.window().is_zero() {
+        if self.0.window().is_zero() || !is_debounced(event.metadata()) {
             return true;
         }
         // keyed before locking: formatting a field value may log
         let key = message_key(event);
         self.0.admit(key, Instant::now())
     }
+}
+
+fn is_debounced(metadata: &Metadata<'_>) -> bool {
+    !UNDEBOUNCED_TARGETS.contains(&metadata.target())
 }
 
 /// Bevy's renderer marks each frame for Tracy with an info event the outputs omit.
@@ -234,6 +245,24 @@ mod tests {
             }
         });
         assert_eq!(debounce.suppressed(), 2);
+    }
+
+    #[test]
+    fn repeats_of_a_counted_target_are_shown() {
+        use bevy::log::tracing_subscriber::{layer::SubscriberExt, Layer, Registry};
+
+        let debounce = Arc::new(Debounce::new(Duration::from_secs(5)));
+        let subscriber = Registry::default().with(
+            bevy::log::tracing_subscriber::fmt::layer()
+                .with_writer(std::io::sink)
+                .with_filter(DebounceFilter(debounce.clone())),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            for _ in 0..3 {
+                tracing::error!(target: "bevy_render::web_worker", "uncaptured wgpu error");
+            }
+        });
+        assert_eq!(debounce.suppressed(), 0);
     }
 
     #[test]

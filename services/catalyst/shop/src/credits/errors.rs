@@ -49,6 +49,10 @@ pub enum ApiError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    /// The subject is held by work already under way: a collection this node
+    /// is publishing.
+    #[error("{0}")]
+    Locked(String),
     #[error("{0}")]
     PaymentRequired(String),
     #[error("{0}")]
@@ -96,6 +100,9 @@ impl ApiError {
     pub fn conflict(msg: impl Into<String>) -> Self {
         Self::Conflict(msg.into())
     }
+    pub fn locked(msg: impl Into<String>) -> Self {
+        Self::Locked(msg.into())
+    }
     pub fn payment_required(msg: impl Into<String>) -> Self {
         Self::PaymentRequired(msg.into())
     }
@@ -133,6 +140,7 @@ impl ApiError {
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Locked(_) => StatusCode::LOCKED,
             Self::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::NotImplemented(_) => StatusCode::NOT_IMPLEMENTED,
             Self::BadGateway(_) => StatusCode::BAD_GATEWAY,

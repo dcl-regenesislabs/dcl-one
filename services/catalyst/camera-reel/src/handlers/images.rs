@@ -977,12 +977,16 @@ mod decode_guard_tests {
 
     #[test]
     fn refuses_an_image_wider_than_the_dimension_cap() {
-        assert!(thumbnail_for_format(&jpeg(MAX_IMAGE_DIMENSION + 1, 1), ImageFormat::Jpeg).is_err());
+        assert!(
+            thumbnail_for_format(&jpeg(MAX_IMAGE_DIMENSION + 1, 1), ImageFormat::Jpeg).is_err()
+        );
     }
 
     #[test]
     fn refuses_an_image_taller_than_the_dimension_cap() {
-        assert!(thumbnail_for_format(&jpeg(1, MAX_IMAGE_DIMENSION + 1), ImageFormat::Jpeg).is_err());
+        assert!(
+            thumbnail_for_format(&jpeg(1, MAX_IMAGE_DIMENSION + 1), ImageFormat::Jpeg).is_err()
+        );
     }
 
     #[test]

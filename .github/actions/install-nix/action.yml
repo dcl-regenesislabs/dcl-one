@@ -1,0 +1,12 @@
+name: Install Nix
+description: Install Nix with cachix/install-nix-action, retrying its downloads.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/install-nix-curl"
+        printf 'retry = 4\nretry-all-errors\nretry-delay = 5\nconnect-timeout = 20\nspeed-limit = 1024\nspeed-time = 30\n' > "$RUNNER_TEMP/install-nix-curl/.curlrc"
+    - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      env:
+        CURL_HOME: ${{ runner.temp }}/install-nix-curl

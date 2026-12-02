@@ -3282,12 +3282,17 @@ async fn a_refusal_of_a_send_the_node_holds_answers_its_hash() {
     if scratch_pool().await.is_none() {
         return;
     }
-    for fault in [RpcFault::RefuseASendTheNodeTook, RpcFault::AnswerAlreadyKnown] {
+    for fault in [
+        RpcFault::RefuseASendTheNodeTook,
+        RpcFault::AnswerAlreadyKnown,
+    ] {
         let ((status, body), sent, rows, hash) = relay_through(fault).await;
         assert_eq!(sent, 1, "the node holds the transaction");
         assert_eq!(status, 200, "{body}");
         assert_eq!(body["ok"], true, "{body}");
-        let tx_hash = body["txHash"].as_str().expect("the answer carries the hash");
+        let tx_hash = body["txHash"]
+            .as_str()
+            .expect("the answer carries the hash");
         assert_eq!(rows, 1, "the reservation counts against the quota");
         assert_eq!(hash.as_deref(), Some(tx_hash), "the hash is recorded");
     }

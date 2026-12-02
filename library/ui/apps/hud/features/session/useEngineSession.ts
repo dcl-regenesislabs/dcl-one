@@ -1247,6 +1247,8 @@ export interface EngineSession {
   connectivity: ReturnType<typeof useConnectivity>
   /** One 0–100 value for the whole loader, across every stage it waits on; it only rises. */
   loadingProgress: number
+  /** Counts each step the loading moves forward (`LoadingProgress.advances`). */
+  loadingAdvances: number
   /** Why the last in-world travel failed (the engine kept the player where they were), shown as a notice. */
   travelError: string | null
   dismissTravelError: () => void
@@ -5232,6 +5234,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       ? MOCK_HOLD_LOADING_PROGRESS
       : loadingTracker.current.next({ scene: sceneLoading, playerReady, revealing, travelling: travellingTo != null })
     : 100
+  const loadingAdvances = loadingTracker.current.advances()
 
   const phase: SessionPhase = !submitted
     ? 'login'
@@ -5667,6 +5670,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     sceneLoading,
     connectivity,
     loadingProgress,
+    loadingAdvances,
     travelError,
     dismissTravelError,
     platformBan: { notice: platformBan, travelRefused: banRefusedTravel, dismissTravelRefused: dismissBanRefusedTravel },

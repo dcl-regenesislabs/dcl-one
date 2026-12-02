@@ -9,8 +9,8 @@ use catalyst::comms::pulse::transport::webtransport::framing::{datagram_frame, s
 use catalyst::comms::pulse::transport::webtransport::{WtConfig, WtHost};
 use catalyst::comms::pulse::transport::{Event, Packet};
 
-use sha2::{Digest, Sha256};
 use catalyst::comms::pulse::transport::webtransport::client::{Client, ClientConfig};
+use sha2::{Digest, Sha256};
 
 const SLOT_BASE: u32 = 4095;
 

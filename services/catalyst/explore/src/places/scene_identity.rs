@@ -7,7 +7,9 @@
 //! footprint that overlaps exactly one active identity of its world keeps it,
 //! and the identity takes the new footprint (a moved base included); one
 //! overlapping none or several gets a new identity, and every overlapped one
-//! is deactivated. Every `worlds.world_scenes` write calls [`assign`] for the
+//! is deactivated. A new identity is derived from the deployment that creates
+//! it ([`super::world_deployment_place_id`]), the value Places derives too; the
+//! identities minted before that rule are random and stay as they are. Every `worlds.world_scenes` write calls [`assign`] for the
 //! scenes it wrote and [`retire_orphans`] after its deletes, in its own
 //! transaction under the world row; storage rows are never deleted here.
 
@@ -82,7 +84,18 @@ pub async fn assign(
     .bind(&overlapped)
     .execute(&mut *conn)
     .await?;
-    let minted = Uuid::new_v4();
+    // A new identity is the one Places derives for the same deployment. An
+    // identity already on record under that id is a retired incarnation of
+    // this entity in this world (it left and came back): a retired identity is
+    // never bound to a deployment again, so that scene gets a random one.
+    let derived = super::world_deployment_place_id(world, entity_id);
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM explore.world_scene_place WHERE identity = $1)",
+    )
+    .bind(derived)
+    .fetch_one(&mut *conn)
+    .await?;
+    let minted = if taken { Uuid::new_v4() } else { derived };
     sqlx::query(
         "INSERT INTO explore.world_scene_place (world_name, identity, parcels, entity_id) VALUES ($1, $2, $3::text[], $4)",
     )

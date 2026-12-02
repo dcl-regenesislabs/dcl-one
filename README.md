@@ -61,7 +61,7 @@ sessions in `apps/creator-hub/`.
 
 ## Build
 
-Needs Python 3.12+, Rust per `services/catalyst/rust-toolchain.toml`, Node 24+
+Needs Python 3.12+, Rust per `services/catalyst/rust-toolchain.toml`, Node 24.x
 and pnpm, at the versions in [`tooling/versions.toml`](tooling/versions.toml). On Linux and
 macOS, `nix develop` provides them ([development](docs/development.md); the flake's versions are
 not yet compared with the manifest, and its Node is 26); on Windows, `make windoctor`

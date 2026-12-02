@@ -33,7 +33,7 @@ function Install-Missing([string] $What, [string] $Command) {
         [Console]::Error.WriteLine("windoctor: $What not installed")
         exit 1
     }
-    Invoke-Expression $Command
+    cmd /d /c $Command
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 

@@ -436,8 +436,12 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
                 .replace("{cef_dir}", &cef_dir)
         }
 
-        fn hint_text(&self) -> String {
+        /// An unconfigured tool gets only its hint: installing again would not configure it.
+        fn hint_text(&self, status: HostDependencyStatus) -> String {
             let hint = self.expand_placeholders(&self.hint);
+            if status == HostDependencyStatus::Unconfigured {
+                return hint;
+            }
             match self.install_command() {
                 Some(command) if hint.is_empty() => command,
                 Some(command) => format!("{command}; {hint}"),
@@ -489,7 +493,7 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
                 let hint = if status == HostDependencyStatus::Installed {
                     String::new()
                 } else {
-                    host_dependency.hint_text()
+                    host_dependency.hint_text(status)
                 };
                 [
                     host_dependency.name.clone(),
@@ -501,20 +505,26 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
             })
             .collect();
         print_table(&["tool", "required", "found", "status", "install"], &rows);
-        let failing = rows
-            .iter()
-            .filter(|row| row[3] != HostDependencyStatus::Installed.label())
-            .count();
-        if failing == 0 {
+        let count = |status: HostDependencyStatus| {
+            rows.iter().filter(|row| row[3] == status.label()).count()
+        };
+        let installable =
+            count(HostDependencyStatus::Missing) + count(HostDependencyStatus::Broken);
+        let unconfigured = count(HostDependencyStatus::Unconfigured);
+        if installable == 0 && unconfigured == 0 {
             println!("\nEvery checked tool is installed.");
-            Ok(ExitCode::SUCCESS)
-        } else {
-            println!(
-            "\n{failing} missing or broken. Install one with `tooling\\windoctor.ps1 install <tool>` \
-             (`make windoctor-install DEPS=<tool>`), or all with `install all`."
-        );
-            Ok(ExitCode::FAILURE)
+            return Ok(ExitCode::SUCCESS);
         }
+        if installable > 0 {
+            println!(
+                "\n{installable} missing or broken. Install one with `tooling\\windoctor.ps1 install <tool>` \
+                 (`make windoctor-install DEPS=<tool>`), or all with `install all`."
+            );
+        }
+        if unconfigured > 0 {
+            println!("\n{unconfigured} unconfigured. Follow the hint in its row; installing does not change it.");
+        }
+        Ok(ExitCode::FAILURE)
     }
 
     /// The tools `names` selects, in manifest order; `all` selects every host_dependency. No names selects
@@ -534,16 +544,17 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
             }
             return Ok(vec![]);
         }
-        if names.iter().any(|name| name == "all") {
-            return Ok(manifest.host_dependencies.iter().collect());
-        }
         if let Some(name) = names.iter().find(|name| {
-            !manifest
-                .host_dependencies
-                .iter()
-                .any(|host_dependency| &host_dependency.name == *name)
+            *name != "all"
+                && !manifest
+                    .host_dependencies
+                    .iter()
+                    .any(|host_dependency| &host_dependency.name == *name)
         }) {
             bail!("unknown tool `{name}`; `tooling\\windoctor.ps1 install` lists the names");
+        }
+        if names.iter().any(|name| name == "all") {
+            return Ok(manifest.host_dependencies.iter().collect());
         }
         Ok(manifest
             .host_dependencies
@@ -839,8 +850,17 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
         if dir.parent().is_none() || dir.is_file() {
             return not_a_cef_directory();
         }
-        let Ok(mut entries) = fs::read_dir(dir) else {
-            return ProbeResult::Absent;
+        let mut entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return ProbeResult::Absent;
+            }
+            Err(error) => {
+                return ProbeResult::Unconfigured(format!(
+                    "{} cannot be read: {error}",
+                    dir.display()
+                ));
+            }
         };
         if entries.next().is_none() {
             return ProbeResult::Absent;
@@ -977,6 +997,7 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
             .unwrap_or_else(|| root_path.join(r"rendering\bevy-explorer\source\target"));
         let target = std::path::absolute(&target).unwrap_or(target);
         let cargo_home = env::var_os("CARGO_HOME")
+            .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
             .or_else(|| home().map(|home| home.join(".cargo")))
             .unwrap_or_default();
@@ -1056,6 +1077,7 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
     /// `cargo install` put tools there without changing a running process's PATH.
     fn add_cargo_bin_to_path() {
         let cargo_home = env::var_os("CARGO_HOME")
+            .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
             .or_else(|| home().map(|home| home.join(".cargo")));
         let Some(bin) = cargo_home
@@ -1222,6 +1244,25 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
             assert_eq!(names(&["all"]), ["a", "b"]);
             assert!(names(&[]).is_empty());
             assert!(selected_host_dependencies(&manifest, &["c".to_string()]).is_err());
+            assert!(
+                selected_host_dependencies(&manifest, &["all".to_string(), "c".to_string()])
+                    .is_err()
+            );
+        }
+
+        #[test]
+        fn an_unconfigured_tool_gets_only_its_hint() {
+            let text = "[areas]\n[tools.a]\nareas = []\nversion = \"any\"\ninstall = \"setup a\"\nhint = \"set A_DIR\"\n";
+            let manifest = HostDependenciesManifest::parse(text).unwrap();
+            let host_dependency = &manifest.host_dependencies[0];
+            assert_eq!(
+                host_dependency.hint_text(HostDependencyStatus::Missing),
+                "setup a; set A_DIR"
+            );
+            assert_eq!(
+                host_dependency.hint_text(HostDependencyStatus::Unconfigured),
+                "set A_DIR"
+            );
         }
 
         #[test]

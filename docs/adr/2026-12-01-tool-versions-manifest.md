@@ -31,7 +31,8 @@ and its Windows install command.
 **Each platform gets its tools from the manifest's versions in its own way.**
 
 - Linux, macOS and the Linux CI lanes take their tools from the Nix development shells
-  (`nix develop`, [development](../development.md)).
+  (`nix develop`, [development](../development.md)); the flake does not read the manifest, and
+  its Node and pnpm come from nixpkgs (Consequences).
 - Windows, which Nix does not run on natively and which the desktop Explorer and the Creator Hub
   ship to, uses windoctor: `tooling/windoctor.rs`, through `tooling/windoctor.ps1` or
   `make windoctor`. It reads only the manifest, checks a machine against it per area, including

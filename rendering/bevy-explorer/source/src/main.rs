@@ -53,8 +53,20 @@ fn main() {
     }
 
     decentraland_log_file();
+    // before Sentry's, which calls it after its own: a `console` build keeps the default panic
+    // hook, which prints to stderr, so a panic there makes no exception block in the benchmark log
+    #[cfg(not(feature = "console"))]
+    log_panics::init();
+    // first of what only the app does: in the crash reporter process, this binary run again, it
+    // never returns
+    let _crash_reporting = analytics::crash_sentry::init(
+        webgpu_build::version(),
+        Path::new(SESSION_LOG.get().unwrap()),
+        || serialized_app_config().terms_accepted(),
+    );
     create_logs_folder();
     create_log_files();
+    analytics::crash::set_session_marker(crash_marker());
 
     let decentraland_app = DecentralandApp::new(LogPlugin {
         filter: "wgpu=error,naga=error,bevy_animation=error,matrix=error,symphonia=warn"
@@ -71,7 +83,11 @@ fn main() {
             let layer = bevy::log::tracing_subscriber::fmt::layer()
                 .with_writer(non_blocking)
                 .with_ansi(false)
-                .and_then(PerfLogLayer::new(&BENCHMARK_LOG));
+                .and_then(PerfLogLayer::new(&BENCHMARK_LOG))
+                .and_then(
+                    analytics::crash_sentry::active()
+                        .then(analytics::crash_sentry::breadcrumb_layer),
+                );
             #[cfg(feature = "performance-profiler")]
             let layer =
                 layer.and_then(webgpu_build::perf::profiled_scopes::profiled_scopes_layer());
@@ -83,10 +99,6 @@ fn main() {
     // requires local version of `bevy_mod_debugdump` due to once_cell version conflict.
     // probably resolved by updating deno. TODO: add feature flag for this after bumping deno
     // bevy_mod_debugdump::print_main_schedule(&mut app);
-    // a `console` build keeps the default panic hook, which prints to stderr: a panic there makes
-    // no exception block in the benchmark log
-    #[cfg(not(feature = "console"))]
-    log_panics::init();
 
     // args first, so --help and a bad flag answer without spawning the scene runtime
     let exit_code = match decentraland_app_config() {

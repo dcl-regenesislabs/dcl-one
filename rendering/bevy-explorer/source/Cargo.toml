@@ -323,6 +323,18 @@ sysinfo = { version = "0.34.2", default-features = false, features = [
 cap = "0.1.2"
 winreg = "0.50"
 uuid = { version = "1.23", features = ["v4"] }
+# desktop crash reports (crates/analytics/src/crash_sentry.rs): panics with their stack, native
+# crashes as minidumps from an out-of-process reporter, log breadcrumbs; sent over ureq and rustls
+sentry = { version = "0.49.6", default-features = false, features = [
+  "backtrace",
+  "contexts",
+  "debug-images",
+  "minidump",
+  "panic",
+  "rustls",
+  "tracing",
+  "ureq",
+] }
 build-time = "0.1.3"
 async-tungstenite = { version = "0.25", features = ["async-native-tls"] }
 tungstenite = { version = "0.21.0" }

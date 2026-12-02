@@ -1,11 +1,24 @@
 //! A crash report the host can post once the engine no longer can: the engine keeps what an
-//! Explorer Error batch needs in a static snapshot, and [`crash_batch`] builds the request from
-//! it. On the web the page thread holds a wasm instance on the shared memory, so `src/web.rs`
-//! exposes it to boot.js's crash watchdog there. The trapped engine worker may hold any lock, so
-//! the snapshot is only ever `try_lock`ed on that path.
+//! Explorer Error batch needs in a static snapshot, with the last log lines ([`RecentLogLayer`]),
+//! and [`crash_batch`] builds the request from them. On the web the page thread holds a wasm
+//! instance on the shared memory, so `src/web.rs` exposes it to boot.js's crash watchdog there.
+//! The trapped engine worker may hold any lock, so both are only ever `try_lock`ed on that path.
+//!
+//! On desktop the same snapshot stamps the session onto the run's crash marker, which the next
+//! run reports from (`system_ui::crash_report`), and onto its Sentry reports
+//! ([`crate::crash_sentry`]).
 
 use common::sync::MutexExt;
-use std::sync::Mutex;
+use std::{collections::VecDeque, fmt::Write as _, sync::Mutex};
+
+use bevy::log::{
+    tracing::{
+        field::{Field, Visit},
+        Event, Subscriber,
+    },
+    tracing_subscriber::{layer::Context, Layer},
+};
+use perf_output::scrub::credentials;
 
 use bevy::prelude::*;
 use chrono::Utc;
@@ -40,11 +53,23 @@ struct Snapshot {
 
 static SNAPSHOT: Mutex<Option<Snapshot>> = Mutex::new(None);
 
+/// This run's crash marker (desktop): it holds the session's common fields as JSON, so a crash
+/// is reported with the session it happened in.
+#[cfg(not(target_arch = "wasm32"))]
+static SESSION_MARKER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Names this run's crash marker, which [`refresh_crash_snapshot`] keeps stamped with the session.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn set_session_marker(marker: std::path::PathBuf) {
+    let _ = SESSION_MARKER.set(marker);
+}
+
 pub fn refresh_crash_snapshot(
     config: Res<SegmentConfig>,
     app_config: Res<AppConfig>,
     flags: Res<FeatureFlags>,
     settings: Res<Settings>,
+    #[cfg(not(target_arch = "wasm32"))] mut marked: Local<String>,
 ) {
     if !config.is_changed()
         && !app_config.is_changed()
@@ -53,7 +78,7 @@ pub fn refresh_crash_snapshot(
     {
         return;
     }
-    *SNAPSHOT.lock_ignore_poison() = Some(Snapshot {
+    let snapshot = Snapshot {
         user_id: config.user_id().to_owned(),
         write_key: config.write_key().to_owned(),
         consent: app_config.terms_accepted(),
@@ -61,11 +86,112 @@ pub fn refresh_crash_snapshot(
         feature_flags: (flags.source() != FlagsSource::Pending)
             .then(|| (flags.report(), flags.overrides_report())),
         settings: snapshot(&settings),
-    });
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::crash_sentry::stamp_session(
+            &snapshot.common,
+            snapshot.feature_flags.as_ref(),
+            &snapshot.settings,
+        );
+        stamp_marker(&snapshot.common, &mut marked);
+    }
+    *SNAPSHOT.lock_ignore_poison() = Some(snapshot);
+}
+
+/// Writes the session's common fields to the crash marker when they differ from what it holds.
+#[cfg(not(target_arch = "wasm32"))]
+fn stamp_marker(common: &SegmentEventCommonExplorerFields, marked: &mut String) {
+    let Some(marker) = SESSION_MARKER.get() else {
+        return;
+    };
+    let Ok(json) = serde_json::to_string(common) else {
+        return;
+    };
+    if *marked == json {
+        return;
+    }
+    match std::fs::write(marker, &json) {
+        Ok(()) => *marked = json,
+        Err(e) => warn!("failed to stamp the crash marker {}: {e}", marker.display()),
+    }
+}
+
+/// The most log text a web crash report carries: the batch item stays under Segment's 32 KB.
+const RECENT_LOG_BYTES: usize = 24 * 1024;
+
+/// The last log lines, at most [`RECENT_LOG_BYTES`] of them, and their total length.
+static RECENT_LOG: Mutex<(VecDeque<String>, usize)> = Mutex::new((VecDeque::new(), 0));
+
+/// Keeps the last log lines for a web crash report, credentials removed.
+pub struct RecentLogLayer;
+
+impl<S: Subscriber> Layer<S> for RecentLogLayer {
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+        let metadata = event.metadata();
+        let mut line = format!("{} {}: ", metadata.level(), metadata.target());
+        event.record(&mut LineVisitor(&mut line));
+        let line = credentials(&line).into_owned();
+        keep_line(&mut RECENT_LOG.lock_ignore_poison(), line);
+    }
+}
+
+fn keep_line((lines, bytes): &mut (VecDeque<String>, usize), line: String) {
+    *bytes += line.len() + 1;
+    lines.push_back(line);
+    while *bytes > RECENT_LOG_BYTES {
+        let Some(oldest) = lines.pop_front() else {
+            break;
+        };
+        *bytes -= oldest.len() + 1;
+    }
+}
+
+/// An event's message, then its other fields as `name=value`.
+struct LineVisitor<'a>(&'a mut String);
+
+impl Visit for LineVisitor<'_> {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            let _ = write!(self.0, "{value:?}");
+        } else {
+            let _ = write!(self.0, " {}={value:?}", field.name());
+        }
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            self.0.push_str(value);
+        } else {
+            let _ = write!(self.0, " {}={value}", field.name());
+        }
+    }
+}
+
+/// The message, then the log lines after a blank line when there are any.
+fn with_log(message: String, log: &str) -> String {
+    if log.is_empty() {
+        message
+    } else {
+        format!("{message}\n\n{log}")
+    }
+}
+
+/// The kept log lines, oldest first; empty while a thread holds them.
+fn recent_log() -> String {
+    let Some(guard) = RECENT_LOG.try_lock_ignore_poison() else {
+        return String::new();
+    };
+    guard.0.iter().fold(String::new(), |mut log, line| {
+        log.push_str(line);
+        log.push('\n');
+        log
+    })
 }
 
 /// The Segment request for an Explorer Error, `(url, body)`, with the common fields as the engine
-/// last knew them. None before the terms are accepted, or while the engine holds the snapshot.
+/// last knew them and the last log lines after the message. None before the terms are accepted,
+/// or while the engine holds the snapshot.
 pub fn crash_batch(message: &str, source: &str) -> Option<(String, String)> {
     let guard = SNAPSHOT.try_lock_ignore_poison()?;
     let snapshot = guard.as_ref().filter(|s| s.consent)?;
@@ -74,7 +200,7 @@ pub fn crash_batch(message: &str, source: &str) -> Option<(String, String)> {
         &snapshot.common,
         &SegmentEvent::ExplorerError(SegmentEventExplorerError {
             error_type: "Crash".to_owned(),
-            error_message: format!("[{source}] {message}"),
+            error_message: with_log(format!("[{source}] {message}"), &recent_log()),
             error_stack: String::new(),
         }),
         Utc::now(),
@@ -109,7 +235,7 @@ pub fn crash_batch(message: &str, source: &str) -> Option<(String, String)> {
 mod tests {
     use super::*;
 
-    // One static for the whole test binary: this is the only test that touches it.
+    // One static for the whole test binary: this is the only test that touches it, or the log's.
     #[test]
     fn crash_batch_needs_consent_and_carries_the_snapshot() {
         let common = SegmentEventCommonExplorerFields::new("s".into(), "1.0".into(), None);
@@ -163,5 +289,30 @@ mod tests {
             serde_json::json!({ "Fog": "Off" })
         );
         assert_eq!(properties["session_id"], "s");
+
+        keep_line(
+            &mut RECENT_LOG.lock_ignore_poison(),
+            "ERROR wgpu: lost".into(),
+        );
+        let (_, body) = crash_batch("panicked at x", "panic").unwrap();
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            body["batch"][0]["properties"]["error_message"],
+            "[panic] panicked at x\n\nERROR wgpu: lost\n"
+        );
+    }
+
+    // The kept lines stay under the budget, dropping the oldest first.
+    #[test]
+    fn recent_log_keeps_the_newest_lines_within_its_budget() {
+        let mut kept = (VecDeque::new(), 0);
+        let line = "x".repeat(RECENT_LOG_BYTES / 3);
+        for n in 0..5 {
+            keep_line(&mut kept, format!("{n}{line}"));
+        }
+        assert!(kept.1 <= RECENT_LOG_BYTES);
+        assert_eq!(kept.1, kept.0.iter().map(|l| l.len() + 1).sum::<usize>());
+        let first: Vec<char> = kept.0.iter().filter_map(|l| l.chars().next()).collect();
+        assert_eq!(first, ['3', '4']);
     }
 }

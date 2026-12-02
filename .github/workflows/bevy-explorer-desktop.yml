@@ -42,6 +42,12 @@ jobs:
       # truthy `'1'` has to be the selected branch.
       BEVY_SEGMENT_WRITE_KEY: ${{ vars.BEVY_SEGMENT_WRITE_KEY }}
       BEVY_ANALYTICS_DEV: ${{ (github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')) && '1' || '' }}
+      # The Sentry project the build sends crash reports to (crates/analytics/src/crash_sentry.rs);
+      # unset, the build sends none.
+      BEVY_SENTRY_DSN: ${{ vars.BEVY_SENTRY_DSN }}
+      # Line tables for Sentry to symbolicate reports with, when the build can upload them; the
+      # Linux binaries are stripped of them again before packaging.
+      CARGO_PROFILE_RELEASE_DEBUG: ${{ secrets.SENTRY_AUTH_TOKEN != '' && 'line-tables-only' || 'false' }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Clone repo
@@ -185,6 +191,23 @@ jobs:
       - name: Cargo build (linux)
         if: runner.os == 'linux'
         run: cargo build --release --locked --package dcl_deno_ipc && cargo build --release --locked
+      - name: Upload the debug files for crash symbolication
+        # Sentry matches a report's stack and minidump to these by debug id; without the token
+        # the build has no line tables and uploads nothing.
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.BEVY_SENTRY_PROJECT }}
+        run: |-
+          if [ -z "$SENTRY_AUTH_TOKEN" ]; then exit 0; fi
+          shopt -s nullglob
+          files=(target/release/{decentra-bevy,decentra-bevy-cef,dcl_deno_ipc}{,.exe} target/release/{decentra_bevy,decentra_bevy_cef,dcl_deno_ipc}.pdb)
+          npx --yes @sentry/cli@3.8.2 debug-files upload "${files[@]}"
+          if [ "$RUNNER_OS" = Linux ]; then
+            for binary in target/release/{decentra-bevy,decentra-bevy-cef,dcl_deno_ipc}; do
+              objcopy --strip-debug "$binary"
+            done
+          fi
       - name: Record the path dependencies' file times for the cache
         run: python "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" record target
       - name: Package common

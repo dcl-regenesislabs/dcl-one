@@ -1,6 +1,8 @@
 //! A desktop crash, reported on the next run: a run creates its crash marker with its log and
 //! removes it on a graceful exit, so one left behind names a log to report as an Explorer Error,
-//! under the session the marker holds.
+//! under the session the marker holds: the crashed run keeps its wallet, realm and parcel there
+//! (`analytics::crash`). The report is queued at startup, so a run that crashes while loading
+//! still reports the one before it.
 
 use std::{
     io::ErrorKind,
@@ -21,14 +23,14 @@ pub struct CrashReportPlugin {
 impl Plugin for CrashReportPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(CrashReport(self.file.clone()));
-        app.add_systems(OnEnter::<ui_core::State>(ui_core::State::Ready), setup);
+        app.add_systems(Startup, setup);
     }
 }
 
 #[derive(Resource)]
 pub struct CrashReport(PathBuf);
 
-/// A run's crash marker, beside its log; it holds the run's analytics session id.
+/// A run's crash marker, beside its log; it holds the run's analytics session.
 pub fn marker_of(log: &Path) -> PathBuf {
     let mut marker = log.as_os_str().to_owned();
     marker.push(".touch");
@@ -46,15 +48,26 @@ pub fn crashed_log(log_dir: &Path, own_log: &Path) -> Option<PathBuf> {
         .map(|marker| marker.with_extension(""))
 }
 
-/// The session id a crashed run's marker holds, if it holds one (main.rs writes a uuid). The
-/// marker is consumed either way: one whose log cannot be read must not be found again on every
-/// run.
-fn take_marker(log: &Path) -> Option<String> {
+/// What a crashed run's marker says of its session: the session's fields as the run last stamped
+/// them, or only its id (main.rs writes it before the session has fields).
+enum MarkedSession {
+    Fields(Box<SegmentEventCommonExplorerFields>),
+    Id(String),
+}
+
+/// The session a crashed run's marker holds, if it holds one. The marker is consumed either way:
+/// one whose log cannot be read must not be found again on every run.
+fn take_marker(log: &Path) -> Option<MarkedSession> {
     let marker = marker_of(log);
-    let session_id = std::fs::read_to_string(&marker)
-        .ok()
-        .map(|id| id.trim().to_owned())
-        .filter(|id| Uuid::parse_str(id).is_ok());
+    let session = std::fs::read_to_string(&marker).ok().and_then(|text| {
+        let text = text.trim();
+        if let Ok(fields) = serde_json::from_str(text) {
+            return Some(MarkedSession::Fields(Box::new(fields)));
+        }
+        Uuid::parse_str(text)
+            .is_ok()
+            .then(|| MarkedSession::Id(text.to_owned()))
+    });
     if let Err(e) = std::fs::remove_file(&marker) {
         if e.kind() != ErrorKind::NotFound {
             warn!(
@@ -63,7 +76,7 @@ fn take_marker(log: &Path) -> Option<String> {
             );
         }
     }
-    session_id
+    session
 }
 
 /// The report for a crashed run's log: its tail as the error, under the run's own session when
@@ -72,7 +85,7 @@ fn crash_report(
     log: &Path,
     common: &SegmentEventCommonExplorerFields,
 ) -> Option<(SegmentEventExplorerError, SegmentEventCommonExplorerFields)> {
-    let session_id = take_marker(log);
+    let session = take_marker(log);
     let buf = match std::fs::read(log) {
         Ok(buf) => buf,
         Err(e) => {
@@ -85,10 +98,14 @@ fn crash_report(
         warn!("failed to convert crash log to utf8");
         return None;
     };
-    let mut common = common.clone();
-    if let Some(session_id) = session_id {
-        common.session_id = session_id;
-    }
+    let common = match session {
+        Some(MarkedSession::Fields(fields)) => *fields,
+        Some(MarkedSession::Id(session_id)) => SegmentEventCommonExplorerFields {
+            session_id,
+            ..common.clone()
+        },
+        None => common.clone(),
+    };
     Some((
         SegmentEventExplorerError {
             error_type: "Crash".to_owned(),
@@ -108,17 +125,18 @@ fn setup(
         return;
     };
     metrics.add_event(SegmentEvent::ExplorerError(error), &common);
-    info!("crash report sent");
+    info!("crash report queued");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // Run A crashed, its marker still there with its session; this run B has its own marker and
+    // Run A crashed, its marker still there with its session id; this run B has its own marker and
     // no crash: A's log is reported under A's session and A's marker consumed, while B's marker is
-    // never taken for a crash. A marker that holds no session id, or whose log cannot be read, is
-    // consumed too, so it is not found again on every run.
+    // never taken for a crash. Run D's marker holds its stamped fields, and its report carries
+    // them, not B's. A marker that holds no session, or whose log cannot be read, is consumed
+    // too, so it is not found again on every run.
     #[test]
     fn an_earlier_crash_is_reported_under_its_own_session_and_its_marker_consumed() {
         let dir = std::env::temp_dir().join(format!("crash_report_test_{}", std::process::id()));
@@ -145,6 +163,22 @@ mod tests {
         std::fs::write(marker_of(&c), "not a session").unwrap();
         let (_, under) = crash_report(&c, &common).unwrap();
         assert_eq!(under.session_id, "session-b");
+        assert_eq!(crashed_log(&dir, &b), None);
+
+        let d = dir.join("d.log");
+        std::fs::write(&d, "d panicked").unwrap();
+        let mut crashed =
+            SegmentEventCommonExplorerFields::new("session-d".into(), "0.9".into(), None);
+        crashed.dcl_eth_address = "0xd".into();
+        crashed.realm = "realm-d".into();
+        crashed.position = "1,2".into();
+        std::fs::write(marker_of(&d), serde_json::to_string(&crashed).unwrap()).unwrap();
+        let (_, under) = crash_report(&d, &common).unwrap();
+        assert_eq!(under.session_id, "session-d");
+        assert_eq!(under.dcl_eth_address, "0xd");
+        assert_eq!(under.realm, "realm-d");
+        assert_eq!(under.position, "1,2");
+        assert_eq!(under.renderer_version, "0.9");
         assert_eq!(crashed_log(&dir, &b), None);
 
         let gone = dir.join("gone.log");

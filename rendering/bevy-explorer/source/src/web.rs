@@ -439,9 +439,9 @@ pub fn engine_set_pulse_certificate_hash(hash: &str) -> Result<(), JsValue> {
 }
 
 /// The Segment request for an Explorer Error, as JSON `{ url, body }`, built on the page thread
-/// from the snapshot the engine keeps (`analytics::crash`): for boot.js's crash watchdog, once
-/// the engine worker can no longer send anything itself. Null before the terms are accepted, or
-/// while the engine holds the snapshot.
+/// from the snapshot and the last log lines the engine keeps (`analytics::crash`): for boot.js's
+/// crash watchdog, once the engine worker can no longer send anything itself. Null before the
+/// terms are accepted, or while the engine holds the snapshot.
 #[wasm_bindgen]
 pub fn engine_crash_event(message: &str, source: &str) -> Option<String> {
     analytics::crash::crash_batch(message, source)
@@ -606,21 +606,16 @@ pub fn engine_run(options: JsValue) -> Result<(), JsValue> {
         level: Level::INFO,
         filter,
         custom_layer: |_| {
-            // the benchmark log when the page streams it
-            let benchmark_log = perf_output::stream::log_sink().map(PerfLogLayer::new);
+            use bevy::log::tracing_subscriber::{Layer, Registry};
+            // the benchmark log when the page streams it, and the last lines for a crash report
+            let layer = <Option<PerfLogLayer> as Layer<Registry>>::and_then(
+                perf_output::stream::log_sink().map(PerfLogLayer::new),
+                analytics::crash::RecentLogLayer,
+            );
             // and in a `performance-profiler` build the scope profiler's layer
             #[cfg(feature = "performance-profiler")]
-            {
-                use bevy::log::tracing_subscriber::{Layer, Registry};
-                Some(
-                    Box::new(<Option<PerfLogLayer> as Layer<Registry>>::and_then(
-                        benchmark_log,
-                        crate::perf::profiled_scopes::profiled_scopes_layer(),
-                    )) as BoxedLayer,
-                )
-            }
-            #[cfg(not(feature = "performance-profiler"))]
-            benchmark_log.map(|layer| Box::new(layer) as BoxedLayer)
+            let layer = layer.and_then(crate::perf::profiled_scopes::profiled_scopes_layer());
+            Some(Box::new(layer) as BoxedLayer)
         },
     });
 

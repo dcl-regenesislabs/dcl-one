@@ -1,5 +1,5 @@
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The os natively; wasm32-unknown-unknown has no os name (`std::env::consts::OS` is empty).
 #[cfg(not(target_arch = "wasm32"))]
@@ -55,8 +55,8 @@ pub(crate) fn is_client_event(name: &str) -> bool {
     CLIENT_EVENTS.iter().any(|e| e.eq_ignore_ascii_case(name))
 }
 
-#[derive(Serialize, Clone)]
-// Same for all events sent from the explorer
+#[derive(Serialize, Deserialize, Clone)]
+// Same for all events sent from the explorer; a desktop run's crash marker holds them as JSON
 pub struct SegmentEventCommonExplorerFields {
     // User’s wallet id, even for guests.
     pub dcl_eth_address: String,

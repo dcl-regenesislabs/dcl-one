@@ -1,4 +1,4 @@
-.shop-authorize {
+.root {
   display: grid;
   gap: 12px;
   color: var(--dcl-neutrals-snow);
@@ -6,20 +6,20 @@
   line-height: 1.5;
 }
 
-.shop-authorize p {
+.root p {
   margin: 0;
 }
 
-.shop-authorize__count {
+.count {
   color: var(--dcl-transparencies-white-60);
   font-size: 13px;
 }
 
-.shop-authorize__note {
+.note {
   color: var(--dcl-transparencies-white-60);
   font-size: 13px;
 }
 
-.shop-authorize__error {
+.error {
   color: var(--dcl-feedback-error);
 }

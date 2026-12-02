@@ -37,8 +37,8 @@ import SaleTag from "./SaleTag";
 import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import { sameOriginContentUrl } from "@web-core/catalyst/profile";
 import coin from "./assets/credits-coin.svg?url";
-import "./assetcard.css";
-import accessibility from "@/features/shop/ShopAccessibility.module.css";
+import styles from "./AssetCard.module.css";
+import accessibility from "../../ShopAccessibility.module.css";
 
 export type CardSource =
   "grid" | "trending" | "deals" | "new_creations" | "suggested" | "related" | "recently_viewed" | "collection" | "creator" | "search";
@@ -143,7 +143,7 @@ export function CardCreator({
     ? { profile: { name: carried.name, picture: hydrated && carried.face ? sameOriginContentUrl(carried.face) : null }, loading: false }
     : asked;
   const face = profile?.picture ?? null;
-  if (loading && !name) return <span className="shop-card__sub">&nbsp;</span>;
+  if (loading && !name) return <span className={styles.sub}>&nbsp;</span>;
   const own = profile?.name?.trim();
   const shown = name || (own ? own.charAt(0).toUpperCase() + own.slice(1) : shortAddress(address));
   return <ShopCreatorBadge size="card" name={shown} picture={face} fallback={{initial: avatarInitial(name || own, address), color: addressAvatarColor(address)}} accessibleLabel={t("search.byCreator", {name: shown})}/>;
@@ -204,21 +204,21 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
   const priceNode =
     price.kind === "credits" ? (
       showSale && price.compareAt ? (
-        <span className="shop-card__price" data-variant="sale">
-          <span className="shop-card__pricenow" data-testid="card-price-now" title={formatCreditsFull(price.credits)}>
-            <img className="shop-card__coin" src={coin} alt="" aria-hidden />
+        <span className={styles.price} data-variant="sale">
+          <span className={styles.pricenow} data-testid="card-price-now" title={formatCreditsFull(price.credits)}>
+            <img className={styles.coin} src={coin} alt="" aria-hidden />
             <span aria-hidden>{formatCredits(price.credits)}</span>
             <span className={accessibility.visuallyHidden}>{t("assetCard.credits", { count: price.credits })}</span>
           </span>
-          <span className="shop-card__pricewas" data-testid="card-price-was" title={formatCreditsFull(price.compareAt)}>
+          <span className={styles.pricewas} data-testid="card-price-was" title={formatCreditsFull(price.compareAt)}>
             <span aria-hidden>{formatCredits(price.compareAt)}</span>
             <span className={accessibility.visuallyHidden}>{t("assetCard.wasCredits", { count: price.compareAt })}</span>
           </span>
           {manaLine}
         </span>
       ) : (
-        <span className="shop-card__price" data-testid="card-price" title={formatCreditsFull(price.credits)}>
-          <img className="shop-card__coin" src={coin} alt="" aria-hidden />
+        <span className={styles.price} data-testid="card-price" title={formatCreditsFull(price.credits)}>
+          <img className={styles.coin} src={coin} alt="" aria-hidden />
           <span aria-hidden>{formatCredits(price.credits)}</span>
           <span className={accessibility.visuallyHidden}>{t("assetCard.credits", { count: price.credits })}</span>
           {manaLine}
@@ -249,12 +249,12 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
               <SaleTag pct={saleDiscountPct(price.compareAt, price.credits)} testId="card-sale-badge" />
             ) : null}
             {resale ? (
-              <span className="shop-card__resale" data-testid="card-resale">
+              <span className={styles.resale} data-testid="card-resale">
                 {t("assetCard.resale")}
               </span>
             ) : null}
             {item.listingCount && item.listingCount > 1 ? (
-              <span className="shop-card__count" data-testid="card-listing-count">
+              <span className={styles.count} data-testid="card-listing-count">
                 {t("assetCard.listings", { count: item.listingCount })}
               </span>
             ) : null}
@@ -263,7 +263,7 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
         artwork={
           thumbSource && thumbFailures < 2 ? (
             <img
-              className="shop-card__img"
+              className={styles.img}
               src={thumbSource}
               alt=""
               loading={early ? "eager" : "lazy"}
@@ -277,15 +277,15 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
         }
         subtitle={
           item.issuedId ? (
-            <span className="shop-card__sub" data-issued data-testid="card-issued">
+            <span className={styles.sub} data-issued data-testid="card-issued">
               #{item.issuedId}
             </span>
           ) : item.creator ? (
-            <span className="shop-card__creator" data-testid="card-author">
+            <span className={styles.creator} data-testid="card-author">
               <CardCreator address={item.creator} name={creatorName} carried={item.creatorProfile} />
             </span>
           ) : (
-            <span className="shop-card__sub">&nbsp;</span>
+            <span className={styles.sub}>&nbsp;</span>
           )
         }
         rarity={item.rarity}
@@ -294,19 +294,19 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
         badges={
           <>
             {item.isSmart ? (
-              <span className="shop-card__chip" data-variant="smart" data-testid="chip-smart">
+              <span className={`${styles.chip} shop-card__chip`} data-variant="smart" data-testid="chip-smart">
                 <Icon name="smart" size={13} />
                 {t("assetCard.smart")}
               </span>
             ) : null}
             {genderIco ? (
-              <span className="shop-card__chip" data-variant="icon">
+              <span className={`${styles.chip} shop-card__chip`} data-variant="icon">
                 <Icon name={genderIco} />
               </span>
             ) : null}
             {item.emoteLoop !== undefined ? (
               <span
-                className="shop-card__chip"
+                className={`${styles.chip} shop-card__chip`}
                 data-variant="icon"
                 data-testid="chip-play-mode"
                 title={item.emoteLoop ? t("itemDetail.playLoop") : t("itemDetail.playOnce")}
@@ -321,7 +321,7 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
           buyable ? (
             <button
               type="button"
-              className="shop-card__addround"
+              className={styles.addround}
               data-testid="card-add-round"
               data-in={cartFull || undefined}
               onClick={add}
@@ -332,7 +332,7 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
             </button>
           ) : viewPath ? (
             <Link
-              className="shop-card__addround"
+              className={styles.addround}
               data-variant="view"
               data-testid="card-view-round"
               to={viewPath}
@@ -349,7 +349,7 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
           buyable ? (
             <button
               type="button"
-              className="shop-card__cart"
+              className={styles.cart}
               data-testid="card-cart"
               data-in={cartFull || undefined}
               onClick={add}
@@ -361,7 +361,7 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
             </button>
           ) : viewPath ? (
             <Link
-              className="shop-card__cart"
+              className={styles.cart}
               data-variant="view"
               data-testid="card-view"
               to={viewPath}
@@ -375,7 +375,7 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
             </Link>
           ) : null
         }
-        footer={unitsLeft != null ? <p className="shop-card__units">{t("assetCard.unitsLeftAtThisPrice", { count: unitsLeft })}</p> : null}
+        footer={unitsLeft != null ? <p className={styles.units}>{t("assetCard.unitsLeftAtThisPrice", { count: unitsLeft })}</p> : null}
       />
     </DetailItem.Provider>
   );

@@ -22,7 +22,7 @@ import {
   type ShopAuthorization,
 } from "@dcl/one-ui/apps/shop/checkout/lib/authorizations";
 import { friendlyError, isRejection } from "@shop/checkout/lib/errors";
-import "./authorizestep.css";
+import styles from "./AuthorizeStep.module.css";
 
 export type AuthorizeStepProps = {
   auth: ShopAuthorization;
@@ -85,9 +85,9 @@ export default function AuthorizeStep({ auth, step, requiredWei, grant, onAuthor
         </>
       }
     >
-      <div className="shop-authorize">
+      <div className={styles.root}>
         {step && step.total > 1 ? (
-          <span className="shop-authorize__count" data-testid="authorize-step-count">
+          <span className={styles.count} data-testid="authorize-step-count">
             {step.index} of {step.total}
           </span>
         ) : null}
@@ -101,9 +101,9 @@ export default function AuthorizeStep({ auth, step, requiredWei, grant, onAuthor
           ) : null}
           . Your wallet asks you to confirm it once.
         </p>
-        <p className="shop-authorize__note">You can revoke it any time from the Shop settings.</p>
+        <p className={styles.note}>You can revoke it any time from the Shop settings.</p>
         {error ? (
-          <p className="shop-authorize__error" role="alert">
+          <p className={styles.error} role="alert">
             {error}
           </p>
         ) : null}

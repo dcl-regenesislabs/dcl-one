@@ -1,4 +1,4 @@
-.shop-card__img {
+.img {
   display: block;
   height: 72.5%;
   width: auto;
@@ -7,8 +7,8 @@
   object-fit: contain;
   filter: drop-shadow(1.049px 4.194px 5.243px rgba(0, 0, 0, 0.1));
 }
-.shop-card__resale,
-.shop-card__count {
+.resale,
+.count {
   position: absolute;
   bottom: 10px;
   left: 10px;
@@ -22,9 +22,9 @@
   background: rgba(0, 0, 0, 0.55);
   color: #fcfcfc;
 }
-.shop-card__count { left: auto; right: 10px; }
+.count { left: auto; right: 10px; }
 
-.shop-card__sub {
+.sub {
   font-size: 12px;
   margin-bottom: 2px;
   color: #a09ba8;
@@ -32,17 +32,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.shop-card__sub[data-issued] {
+.sub[data-issued] {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.2px;
 }
-.shop-card__creator {
+.creator {
   display: flex;
   min-width: 0;
   height: 20px;
   align-items: center;
 }
-.shop-card__chip {
+.chip {
   display: inline-flex;
   align-items: center;
   flex: none;
@@ -56,7 +56,7 @@
   background: #ecebed;
   color: #555;
 }
-.shop-card__chip[data-variant="rarity"] {
+.chip[data-variant="rarity"] {
   height: 21px;
   padding: 3px 6px;
   border-radius: 6px;
@@ -66,19 +66,19 @@
   /* ItemCard paints this chip in the full rarity colour; AssetCard sets its own label colour inline. */
   color: #fff;
 }
-.shop-card__chip[data-variant="icon"] {
+.chip[data-variant="icon"] {
   width: 20px;
   padding: 0;
   justify-content: center;
   background: rgba(255, 255, 255, 0.1);
   color: #fcfcfc;
 }
-.shop-card__chip[data-variant="icon"] .shop-ico {
+.chip[data-variant="icon"] :global(.shop-ico) {
   width: 14.6px;
   height: 14.6px;
   color: #fcfcfc;
 }
-.shop-card__chip[data-variant="smart"] {
+.chip[data-variant="smart"] {
   gap: 2px;
   padding: 4px 4px 4px 2px;
   background: rgba(255, 255, 255, 0.1);
@@ -86,7 +86,7 @@
   text-transform: uppercase;
   letter-spacing: 0.02em;
 }
-.shop-card__price {
+.price {
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -96,27 +96,27 @@
   color: #fcfcfc;
   white-space: nowrap;
 }
-.shop-card__price[data-variant="sale"] {
+.price[data-variant="sale"] {
   white-space: normal;
   flex-wrap: wrap;
   justify-content: flex-end;
   max-width: 58%;
   gap: 6px 10px;
 }
-.shop-card__coin {
+.coin {
   display: block;
   flex: none;
   width: 14.3px;
   height: 15.1px;
 }
-.shop-card__pricenow {
+.pricenow {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   color: #fcfcfc;
   font-weight: 700;
 }
-.shop-card__pricewas {
+.pricewas {
   display: inline-flex;
   align-items: center;
   color: #a09ba8;
@@ -124,9 +124,9 @@
   font-weight: 600;
   font-size: 12px;
 }
-[data-rarity] .shop-price[data-kind="sold-out"],
-[data-rarity] .shop-price[data-kind="not-for-sale"] { color: rgba(255, 255, 255, 0.7); font-weight: 600; }
-.shop-card__cart {
+[data-rarity] :global(.shop-price)[data-kind="sold-out"],
+[data-rarity] :global(.shop-price)[data-kind="not-for-sale"] { color: rgba(255, 255, 255, 0.7); font-weight: 600; }
+.cart {
   position: relative;
   z-index: 4;
   display: flex;
@@ -147,38 +147,38 @@
   cursor: pointer;
   transition: background 0.15s ease;
 }
-.shop-card__cart:hover:not(:disabled),
-.shop-card__cart:active:not(:disabled) {
+.cart:hover:not(:disabled),
+.cart:active:not(:disabled) {
   background: #fcfcfc;
   color: #242129;
 }
-.shop-card__cart[data-in],
-.shop-card__cart:disabled {
+.cart[data-in],
+.cart:disabled {
   background: rgba(255, 255, 255, 0.2);
   opacity: 0.5;
   cursor: default;
 }
-.shop-card__addround { display: none; }
+.addround { display: none; }
 /* VIEW and the round arrow are links on a card with nothing to buy (AssetCard's viewPath), VIEW with the cart
    button's hover as upstream's ViewCtaLink. */
-.shop-card__cart[data-variant="view"],
-.shop-card__addround[data-variant="view"] { text-decoration: none; }
-.shop-card__addround[data-variant="view"] { background: #242129; }
-.shop-card__units {
+.cart[data-variant="view"],
+.addround[data-variant="view"] { text-decoration: none; }
+.addround[data-variant="view"] { background: #242129; }
+.units {
   margin: 0;
   font-size: 12px;
   color: #ffbc5b;
 }
 @media (max-width: 720px) {
-  .shop-card__price,
-  .shop-card__price[data-variant="sale"] {
+  .price,
+  .price[data-variant="sale"] {
     max-width: 100%;
     flex-wrap: wrap;
     justify-content: flex-start;
     white-space: normal;
   }
-  .shop-card__price .shop-price__or { overflow-wrap: anywhere; }
-  .shop-card__addround {
+  .price :global(.shop-price__or) { overflow-wrap: anywhere; }
+  .addround {
     position: relative;
     z-index: 4;
     display: inline-flex;
@@ -196,5 +196,5 @@
     color: #fcfcfc;
     cursor: pointer;
   }
-  .shop-card__addround:disabled { opacity: 0.5; cursor: default; }
+  .addround:disabled { opacity: 0.5; cursor: default; }
 }

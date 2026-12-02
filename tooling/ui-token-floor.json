@@ -423,7 +423,7 @@
     "primitives": 0,
     "tokens": 14
   },
-  "apps/sites/src/features/shop/checkout/components/authorizestep.css": {
+  "apps/sites/src/features/shop/checkout/components/AuthorizeStep.module.css": {
     "primitives": 0,
     "tokens": 5
   },
@@ -479,7 +479,7 @@
     "primitives": 0,
     "tokens": 36
   },
-  "apps/sites/src/features/shop/names/namecard.css": {
+  "apps/sites/src/features/shop/names/NameArt.module.css": {
     "primitives": 1,
     "tokens": 0
   },

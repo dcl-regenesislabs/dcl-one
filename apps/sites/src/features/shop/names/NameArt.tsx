@@ -5,7 +5,7 @@
 
 import { GeneralDecentraland } from "@dcl/one-ui";
 import { LOGOMARK_VIEW_BOX } from "@web-core/status-copy";
-import "./namecard.css";
+import styles from "./NameArt.module.css";
 
 type Gradient = { min: number; max: number; c: [string, string] };
 
@@ -31,15 +31,15 @@ export function nameGradient(name?: string): string {
 export function NameArt({ name, large = false, label }: { name: string; large?: boolean; label?: string }) {
   return (
     <span
-      className={`shop-namecard__art${large ? " shop-namecard__art--large" : ""}`}
+      className={large ? `${styles.art} ${styles.artLarge}` : styles.art}
       {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
       style={{ background: nameGradient(name) }}
     >
-      <span className="shop-namecard__mark">
+      <span className={styles.mark}>
         <GeneralDecentraland size={large ? 64 : 40} viewBox={LOGOMARK_VIEW_BOX} aria-hidden="true" />
       </span>
-      <span className="shop-namecard__name">{name}</span>
-      <span className="shop-namecard__sub">DCL.ETH</span>
+      <span className={styles.name}>{name}</span>
+      <span className={styles.sub}>DCL.ETH</span>
     </span>
   );
 }

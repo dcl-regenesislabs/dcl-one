@@ -119,7 +119,8 @@ fn log_levels(mut input: ConsoleCommand<LogLevelsCommand>, levels: Res<LogLevels
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/log_level")]
 struct LogLevelCommand {
-    /// default (targets no category names) or a category from `/log_levels`
+    /// default (the bare level: targets no directive names, unset categories included) or a
+    /// category from `/log_levels`
     category: String,
     level: String,
 }

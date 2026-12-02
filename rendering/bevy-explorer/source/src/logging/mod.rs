@@ -34,7 +34,7 @@ pub struct Logging {
     pub filter: String,
     /// Layers that take every event the level filter passes, repeats included: the benchmark
     /// log and the profiler.
-    pub record_layer: fn(&mut App) -> Option<BoxedLayer>,
+    pub record_layer: Option<BoxedLayer>,
     /// The session log, written beside stderr without colours and debounced like it.
     #[cfg(not(target_arch = "wasm32"))]
     pub session_log: Option<BoxMakeWriter>,
@@ -57,9 +57,7 @@ impl Logging {
             reload::Layer::new(EnvFilter::builder().parse_lossy(matrix.filter()));
         let debounce = Arc::new(Debounce::new(debounce::DEFAULT_WINDOW));
 
-        let subscriber = Registry::default()
-            .with((self.record_layer)(app))
-            .with(filter);
+        let subscriber = Registry::default().with(self.record_layer).with(filter);
         #[cfg(feature = "performance-profiler")]
         let subscriber = subscriber.with(tracing_error::ErrorLayer::default());
 

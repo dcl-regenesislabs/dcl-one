@@ -604,7 +604,7 @@ pub fn engine_run(options: JsValue) -> Result<(), JsValue> {
     }
     let decentraland_app = DecentralandApp::new(crate::logging::Logging {
         filter,
-        record_layer: |_| {
+        record_layer: {
             // the benchmark log when the page streams it
             let benchmark_log = perf_output::stream::log_sink().map(PerfLogLayer::new);
             // and in a `performance-profiler` build the scope profiler's layer

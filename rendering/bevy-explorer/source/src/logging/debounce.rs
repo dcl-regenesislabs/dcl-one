@@ -21,6 +21,7 @@ use tracing::{
     subscriber::Interest,
     Event, Metadata,
 };
+use tracing_log::NormalizeEvent;
 
 /// How long the same message stays hidden after it was shown.
 pub(super) const DEFAULT_WINDOW: Duration = Duration::from_secs(5);
@@ -139,7 +140,12 @@ impl<S> Filter<S> for DebounceFilter {
     }
 
     fn event_enabled(&self, event: &Event<'_>, _: &Context<'_, S>) -> bool {
-        if self.0.window().is_zero() || !is_debounced(event.metadata()) {
+        if self.0.window().is_zero() {
+            return true;
+        }
+        // a `log` crate record carries its own target in a field
+        let normalized = event.normalized_metadata();
+        if !is_debounced(normalized.as_ref().unwrap_or_else(|| event.metadata())) {
             return true;
         }
         // keyed before locking: formatting a field value may log
@@ -263,6 +269,29 @@ mod tests {
             }
         });
         assert_eq!(debounce.suppressed(), 0);
+    }
+
+    #[test]
+    fn repeats_of_a_panic_through_the_log_bridge_are_shown() {
+        use bevy::log::tracing_subscriber::{layer::SubscriberExt, Layer, Registry};
+
+        // `log_panics` logs through the `log` crate
+        let _ = tracing_log::LogTracer::init();
+        let debounce = Arc::new(Debounce::new(Duration::from_secs(5)));
+        let subscriber = Registry::default().with(
+            bevy::log::tracing_subscriber::fmt::layer()
+                .with_writer(std::io::sink)
+                .with_filter(DebounceFilter(debounce.clone())),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            for _ in 0..3 {
+                tracing_log::log::error!(target: "panic", "thread 'main' panicked");
+            }
+            for _ in 0..3 {
+                tracing_log::log::error!(target: "ipfs", "the same line");
+            }
+        });
+        assert_eq!(debounce.suppressed(), 2);
     }
 
     #[test]

@@ -735,13 +735,13 @@ of the contract.
   the top frame, never the engine.
 - **Change log levels while the client runs.** `/log_level <category> <level>` sets one
   category (`/log_levels` lists them, with the effective filter) and `startup` returns it to
-  the startup filter. A target outside every category moves with `default`, unless the
-  startup filter names it. The debug panel's Log levels section binds the same commands. The
-  levels apply to every layer, so lowering Engine during a profiling session also drops Tracy's
-  frame marks and the profiler's spans, and lowering Explorer or `default` drops benchmark log
-  lines. The console and session log hide a message they showed in the last 5 s
-  (`/log_debounce <seconds>`, 0 shows every repeat), except panics and the wgpu error the web
-  page counts; the benchmark log keeps every line.
+  the startup filter. `default` sets the bare level: it moves every target the startup filter
+  doesn't name, an unset category's included. The debug panel's Log levels section binds the
+  same commands. The levels apply to every layer, so lowering Engine during a profiling session
+  also drops Tracy's frame marks and the profiler's spans, and lowering Explorer or `default`
+  drops benchmark log lines. The console and session log hide a message they showed in the
+  last 5 s (`/log_debounce <seconds>`, 0 shows every repeat), except panics and the wgpu error
+  the web page counts; the benchmark log keeps every line.
 - **The startup filter is compiled in on wasm.** `RUST_LOG="ipfs=debug,scene_runner=info"
   wasm-pack build ...`. Natively `RUST_LOG` replaces the whole filter, so prefix `info,` or
   the scene runner's info lines vanish.

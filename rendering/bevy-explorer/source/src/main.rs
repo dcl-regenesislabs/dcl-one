@@ -68,7 +68,7 @@ fn main() {
                 "info,wgpu=error,naga=error,bevy_animation=error,matrix=error,symphonia=warn"
                     .to_owned()
             }),
-        record_layer: |_| {
+        record_layer: {
             let layer = PerfLogLayer::new(&BENCHMARK_LOG);
             #[cfg(feature = "performance-profiler")]
             let layer = <PerfLogLayer as Layer<Registry>>::and_then(

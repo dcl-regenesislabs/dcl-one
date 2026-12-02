@@ -15,18 +15,45 @@ pub(super) const CATEGORIES: &[(&str, &str, &[&str])] = &[
         "Scenes",
         &["scene_runner", "dcl", "restricted_actions"],
     ),
-    ("assets", "Assets", &["ipfs", "scene_material", "imposters"]),
+    (
+        "assets",
+        "Assets",
+        &["ipfs", "scene_material", "imposters", "nft"],
+    ),
+    (
+        "rendering",
+        "Rendering",
+        &[
+            "visuals",
+            "image_processing",
+            "texture_camera",
+            "particle_system",
+        ],
+    ),
     ("avatar", "Avatars", &["avatar", "collectibles"]),
     ("comms", "Comms", &["comms", "livekit", "social"]),
     (
         "media",
         "Media",
-        &["av", "media", "symphonia", "kira", "bevy_kira_audio"],
+        &[
+            "av",
+            "media",
+            "livestream_manager",
+            "symphonia",
+            "kira",
+            "bevy_kira_audio",
+        ],
     ),
     (
         "ui",
         "UI",
-        &["system_ui", "ui_core", "system_bridge", "world_ui"],
+        &[
+            "system_ui",
+            "ui_core",
+            "system_bridge",
+            "world_ui",
+            "camera_reel",
+        ],
     ),
     ("input", "Input", &["input_manager", "user_input"]),
     ("wallet", "Wallet", &["wallet"]),
@@ -102,7 +129,8 @@ impl Directives {
 }
 
 /// The startup filter and the categories set since. An unset category keeps what the startup
-/// filter gives its targets.
+/// filter gives its targets: a directive that names them, or else the bare level, which
+/// `default` replaces.
 #[derive(Debug, Clone)]
 pub(super) struct LevelMatrix {
     startup: Directives,
@@ -290,8 +318,10 @@ mod tests {
             .set(DEFAULT_CATEGORY, Some(LevelFilter::WARN))
             .unwrap();
         assert_eq!(matrix.level(DEFAULT_CATEGORY), Some(LevelFilter::WARN));
-        assert!(!enables(&matrix, "visuals", Level::INFO));
-        assert!(enables(&matrix, "visuals", Level::WARN));
+        assert!(!enables(&matrix, "platform", Level::INFO));
+        assert!(enables(&matrix, "platform", Level::WARN));
+        // an unset category the startup filter doesn't name follows it
+        assert!(!enables(&matrix, "scene_runner", Level::INFO));
         assert!(!enables(&matrix, "symphonia", Level::INFO));
     }
 

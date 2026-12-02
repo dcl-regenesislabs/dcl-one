@@ -317,6 +317,10 @@ collections and 1,000 items. The tables and indexes occupied 32 KiB and
 and 1.89 ms for items on the measured run. The publication leaves unchanged
 attribution rows in place and replaces the rows a completed sweep changes.
 
+## Marketplace trades page and exact count
+
+A PostgreSQL 17.6 fixture had 157,686 served trades. With 16 MiB of work memory, a 24-row page carrying the exact count in a window took 2.92 s, hit 412,492 shared blocks, read 8,623 and wrote 4,332 temporary blocks. Reading the 24 ordered rows separately took 0.10 ms (34 shared hits, 3 reads). The exact count took 1.67 s (268,411 shared hits, 5,631 reads). Neither statement wrote temporary blocks. The two statements share a repeatable-read snapshot. A short page with a known end gives the exact total directly.
+
 ## Unfiltered Marketplace order browse (2026-11-27)
 
 A local PostgreSQL 17.6 fixture on Apple Silicon held one million legacy

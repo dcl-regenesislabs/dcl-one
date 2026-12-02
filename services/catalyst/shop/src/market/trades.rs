@@ -1266,32 +1266,35 @@ pub async fn list_trades(
 ) -> Result<(Vec<DbTradeListRow>, i64), sqlx::Error> {
     let limit = first.unwrap_or(100).clamp(0, 1000);
     let offset = skip.unwrap_or(0).max(0);
-    let counted = counted_sql("", "$3");
+    let counted = counted_sql("t.", "$1");
     let served = super::catalog::served_trade_sql("t");
+    let predicate = format!("{counted} AND {served}");
+    let mut tx = pool
+        .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .await?;
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {TRADE_COLUMNS}, COUNT(*) OVER()::int8 AS total \
-         FROM shop.trades t WHERE {counted} AND {served} ORDER BY created_at DESC LIMIT $1 OFFSET $2"
+        "SELECT {TRADE_COLUMNS} FROM shop.trades t WHERE {predicate} \
+         ORDER BY t.created_at DESC, t.id DESC LIMIT $2 OFFSET $3"
     )))
+    .bind(since)
     .bind(limit)
     .bind(offset)
-    .bind(since)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
-    let total: i64 = match rows.first() {
-        Some(row) => row.try_get("total").unwrap_or(0),
-        // An empty page past the end (or a zero-row page) says nothing about the total.
-        None if offset > 0 || limit == 0 => {
-            let counted = counted_sql("", "$1");
-            let served = super::catalog::served_trade_sql("t");
-            sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "SELECT COUNT(*) FROM shop.trades t WHERE {counted} AND {served}"
-            )))
-            .bind(since)
-            .fetch_one(pool)
-            .await?
-        }
-        None => 0,
+    let returned = super::casts::len_i64(rows.len());
+    // A nonempty short page ends at the exact total. An empty page beyond
+    // the first still needs the count, as does a zero-sized page.
+    let total = if returned < limit && (returned > 0 || offset == 0) {
+        offset + returned
+    } else {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT COUNT(*) FROM shop.trades t WHERE {predicate}"
+        )))
+        .bind(since)
+        .fetch_one(&mut *tx)
+        .await?
     };
+    tx.commit().await?;
     Ok((rows.iter().map(row_to_list_row).collect(), total))
 }
 
@@ -1670,6 +1673,69 @@ mod tests {
 
     use super::fixtures::{detail as fixture_detail, list_row as fixture_list_row};
     use super::*;
+
+    #[tokio::test]
+    async fn trades_page_and_exact_total_match_windowed_results() {
+        let Some(db) = crate::test_db::OwnDatabase::create("trade_window_parity").await else {
+            return;
+        };
+        // One stale mirrored bid, one bid on another chain, and three local bids.
+        sqlx::query(
+            "INSERT INTO shop.trades (chain_id, network, checks, signature, hashed_signature, signer,
+                 type, created_at, effective_since, expires_at, mirrored_from, mirrored_at)
+             SELECT CASE WHEN i = 5 THEN 0 ELSE $1::integer END, 'MATIC', '{}'::jsonb,
+                 i::text, i::text, '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bid',
+                 timestamp '2026-01-01' + i * interval '1 minute', now(), now(),
+                 CASE WHEN i = 4 THEN 'upstream' END,
+                 CASE WHEN i = 4 THEN timestamp '2025-01-01' END FROM generate_series(1,5) i",
+        )
+        .bind(i32::try_from(super::super::catalog::served_chains().1).unwrap())
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        let floor =
+            NaiveDateTime::parse_from_str("2026-01-01 00:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
+        for since in [None, Some(floor)] {
+            let counted = counted_sql("t.", "$1");
+            let served = super::super::catalog::served_trade_sql("t");
+            let reference = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "SELECT {TRADE_COLUMNS}, COUNT(*) OVER() AS total FROM shop.trades t
+                 WHERE {counted} AND {served} ORDER BY created_at DESC"
+            )))
+            .bind(since)
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+            let total: i64 = reference[0].get("total");
+            assert_eq!(total, if since.is_some() { 3 } else { 4 });
+            for (limit, offset) in [(0, 0), (1, 0), (2, 1), (10, 0), (10, 2), (1, 4), (1, 20)] {
+                let (rows, count) = list_trades(&db.pool, Some(limit), Some(offset), since)
+                    .await
+                    .unwrap();
+                let expected: Vec<_> = reference
+                    .iter()
+                    .skip(offset as usize)
+                    .take(limit as usize)
+                    .map(row_to_list_row)
+                    .collect();
+                assert_eq!(count, total);
+                assert_eq!(
+                    serde_json::to_value(rows).unwrap(),
+                    serde_json::to_value(expected).unwrap()
+                );
+            }
+        }
+        sqlx::query("UPDATE shop.trades SET created_at = timestamp '2026-01-01'")
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        let (tied, total) = list_trades(&db.pool, Some(10), None, Some(floor))
+            .await
+            .unwrap();
+        assert_eq!(total, 3);
+        assert!(tied.windows(2).all(|rows| rows[0].id > rows[1].id));
+        db.drop().await;
+    }
 
     #[test]
     fn the_list_is_inflated_here_not_by_reqwest() {

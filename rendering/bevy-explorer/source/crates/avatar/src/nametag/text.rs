@@ -121,6 +121,8 @@ impl GlyphShaper<'_> {
                 width,
                 // no line limit
                 None,
+                // no line spacing
+                0.0,
                 font_size,
                 false,
                 &mut self.pipeline,

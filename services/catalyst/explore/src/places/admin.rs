@@ -2995,6 +2995,96 @@ mod tests {
         }
     }
 
+    /// A world-scene place shows its world's operator image while its own
+    /// overlay has none; its own image, or its own clear, wins.
+    #[tokio::test]
+    async fn a_world_scene_falls_back_to_its_worlds_highlight_image() {
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            return;
+        };
+        // Leaked so the targets below borrow them for 'static.
+        let world: &'static str = format!(
+            "imgscene-{}.dcl.eth",
+            &uuid::Uuid::new_v4().simple().to_string()[..8]
+        )
+        .leak();
+        let scene: &'static str = uuid::Uuid::new_v4().to_string().leak();
+        sqlx::query("INSERT INTO worlds.worlds (name) VALUES ($1)")
+            .bind(world)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO worlds.world_scenes (world_name, entity_id, deployment_auth_chain, entity, deployer, parcels, size) VALUES ($1, 'scene', '[]', $2, '0xaa', ARRAY['1,1'], 1)")
+            .bind(world)
+            .bind(json!({"metadata": {"scene": {"base": "1,1"}}}))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO explore.world_scene_place (world_name, identity, parcels, entity_id, active) VALUES ($1, $2::uuid, ARRAY['1,1'], 'scene', true)")
+            .bind(world)
+            .bind(scene)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO explore.place (id, base_position, title, raw) VALUES ($1, '0,0', 'lit world', $2)")
+            .bind(world)
+            .bind(json!({ "world": true, "world_name": world }))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let app = router(Arc::new(ExploreState::new(
+            pool.clone(),
+            Settings::for_tests(),
+            None,
+        )));
+        let decide = |target: Target<'static>, image: Option<&'static str>| {
+            let pool = pool.clone();
+            async move {
+                moderation::apply_with(
+                    &pool,
+                    target,
+                    &Decision::Highlighted(true),
+                    "0xoperator",
+                    moderation::Context {
+                        highlighted_image: Some(image),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            }
+        };
+        let served = || {
+            let app = app.clone();
+            let path = format!("/api/places/{scene}");
+            async move {
+                let (status, body) = call(&app, "GET", &path, None, None).await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+                (
+                    body["data"]["highlighted"].clone(),
+                    body["data"]["highlighted_image"].clone(),
+                )
+            }
+        };
+        let world_image = "https://images.example.org/world.jpg";
+        decide(Target::World(world), Some(world_image)).await;
+        assert_eq!(
+            served().await,
+            (json!(true), json!(world_image)),
+            "the world's highlight and image"
+        );
+        let own = "/images/places/scene.jpg";
+        decide(Target::Place(scene), Some(own)).await;
+        assert_eq!(served().await, (json!(true), json!(own)), "its own wins");
+        decide(Target::Place(scene), None).await;
+        assert_eq!(
+            served().await,
+            (json!(true), Value::Null),
+            "so does its own clear"
+        );
+    }
+
     /// The data team cannot rank an excluded world-scene place, and a retired
     /// identity takes a decision without a notice.
     #[tokio::test]

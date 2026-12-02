@@ -1,29 +1,40 @@
 // from: shop@94584a5c:app/src/components/FittingRoom/FittingRoom.tsx
 // Try the item on together with the wearables already in the cart: one per slot (equipping one swaps
 // out what held its slot), emotes never worn, the body chosen so nothing renders invisible. A signed-in
-// shopper with an avatar wears them on her own avatar, anyone else on a default mannequin. The 3D
+// shopper with an avatar wears them on her own avatar when at least one of them fits her body, anyone else
+// on a default mannequin of a body the cart fits. Her avatar keeps its saved outfit under the ticked items,
+// so unticking one shows what she already wears in that slot, and an item she already wears stays on. The 3D
 // preview is the wearable-preview iframe; the list works without it, and the stage says when it can't draw.
 
 import { Modal } from "@dcl/one-ui";
 import { useMemo, useState } from "react";
 
-import { fetchProfile } from "../../../data/catalyst/profile";
-
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { conflictingIds, defaultWorn, isWearable, toggleWorn, wornUrns } from "@shop/discovery/lib/outfit";
-import { avatarShape, BASE_MALE, dominantShape, isCompatible, itemShapes, requiredShape, shapeLabel } from "@shop/detail/lib/bodyShape";
-import { useShopQuery } from "../../discovery/query";
+import { avatarShape, BASE_MALE, type BodyShapeUrn, dominantShape, isCompatible, itemShapes, requiredShape, shapeLabel } from "@shop/detail/lib/bodyShape";
+import { useWearerProfile } from "../lib/useWearerProfile";
 import { useShopWallet } from "../../wallet/context";
 import AvatarStage from "./AvatarStage";
 import "./fittingroom.css";
 
 export default function FittingRoom({ items, onClose }: { items: CatalogItem[]; onClose: () => void }) {
   const { account } = useShopWallet();
-  // The item page's query: one fetch of the shopper's profile serves both.
-  const profile = useShopQuery(account ? ["wearer-profile", account] : null, (signal) => fetchProfile(account!, { signal }), { staleMs: 5 * 60_000 });
-  const ownShape = account ? avatarShape(profile.data) : null;
-  const target = useMemo(() => ownShape ?? requiredShape(items) ?? dominantShape(items), [ownShape, items]);
+  const profile = useWearerProfile(account);
+  // Her body once her profile settles, held while it is read again (a purchase evicts it), so the room neither
+  // resets her ticks nor remounts the stage meanwhile.
+  const [settled, setSettled] = useState<{ account: string; shape: BodyShapeUrn | null } | null>(null);
+  if (account && !profile.isLoading) {
+    const shape = avatarShape(profile.data);
+    if (settled?.account !== account || settled.shape !== shape) setSettled({ account, shape });
+  }
+  const known = account && settled?.account === account ? settled : null;
+  const profileLoading = !!account && !known;
+  const ownShape = known?.shape ?? null;
+  // Her avatar only when the cart holds something it can wear; otherwise the cart's body, so something can be ticked.
+  const fitsOwn = !!ownShape && items.some((i) => isWearable(i) && isCompatible(i, ownShape));
+  const ownAddress = fitsOwn ? account : null;
+  const target = useMemo(() => (fitsOwn ? ownShape : null) ?? requiredShape(items) ?? dominantShape(items), [fitsOwn, ownShape, items]);
   const [worn, setWorn] = useState(() => defaultWorn(items, target));
   // Her body becomes known once the profile answers: the ticked set is chosen again for it.
   const [seededFor, setSeededFor] = useState(target);
@@ -34,8 +45,6 @@ export default function FittingRoom({ items, onClose }: { items: CatalogItem[]; 
   const conflicts = useMemo(() => conflictingIds(items), [items]);
   const urns = wornUrns(items, worn, target);
   const body = target ?? BASE_MALE;
-  const profileLoading = !!account && profile.isLoading;
-  const wearsOwn = !!ownShape;
   const loading = (
     <div className="shop-fitting__empty" role="status">
       {t("itemDetail.previewLoading")}
@@ -66,14 +75,14 @@ export default function FittingRoom({ items, onClose }: { items: CatalogItem[]; 
             <AvatarStage
               options={{
                 urns,
-                profile: wearsOwn ? account! : "default",
-                bodyShape: wearsOwn ? undefined : body,
+                profile: ownAddress ?? "default",
+                bodyShape: ownAddress ? undefined : body,
                 type: "avatar",
                 emote: "fashion",
                 disableBackground: true,
                 disableFadeEffect: true,
               }}
-              unityMode={wearsOwn ? "marketplace" : "builder"}
+              unityMode={ownAddress ? "marketplace" : "builder"}
               cover={loading}
               // A browser without WebGL, or a preview that failed: said so, while the list still works.
               unavailable={
@@ -98,7 +107,8 @@ export default function FittingRoom({ items, onClose }: { items: CatalogItem[]; 
                     <input
                       type="checkbox"
                       checked={worn.has(item.id)}
-                      disabled={!isWearable(item) || !compatible}
+                      // Locked until her body is known: the ticks are chosen again for it then.
+                      disabled={profileLoading || !isWearable(item) || !compatible}
                       onChange={() => setWorn((w) => toggleWorn(w, item, items))}
                       aria-label={t("fittingRoom.wear", { name: item.name })}
                     />

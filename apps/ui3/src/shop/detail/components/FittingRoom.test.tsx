@@ -102,6 +102,51 @@ describe("when the shopper is signed in", () => {
     expect(screen.getByRole("checkbox", { name: /Hat/ })).toBeChecked();
   });
 
+  it("should keep the list locked until her profile answers", async () => {
+    render(<FittingRoom items={ITEMS} onClose={() => {}} />);
+    expect(screen.getByRole("checkbox", { name: /Hat/ })).toBeDisabled();
+    await answerProfile({ avatar: { bodyShape: FEMALE } });
+    expect(screen.getByRole("checkbox", { name: /Hat/ })).toBeEnabled();
+  });
+
+  it("should dress a mannequin of the cart's body when nothing in the cart fits hers", async () => {
+    const shirt = item("shirt", HOODIE, "upper_body", "Shirt", "male");
+    const cap = item("cap", HAT, "hat", "Cap", "male");
+    render(<FittingRoom items={[shirt, cap]} onClose={() => {}} />);
+    await answerProfile({ avatar: { bodyShape: FEMALE } });
+    expect(screen.getByRole("checkbox", { name: /Shirt/ })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: /Cap/ })).toBeChecked();
+    expect(params().getAll("urn")).toEqual([HOODIE, HAT]);
+    expect(params().get("profile")).toBe("default");
+    expect(params().get("bodyShape")).toBe(MALE);
+    expect(params().get("mode")).toBe("builder");
+  });
+
+  it("should keep her ticks and her avatar while her profile is read again", async () => {
+    render(<FittingRoom items={ITEMS} onClose={() => {}} />);
+    await answerProfile({ avatar: { bodyShape: FEMALE } });
+    const mounted = frame();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Hat/ }));
+    // A purchase evicts every Shop read, her profile included.
+    act(() => invalidateShopQueries());
+    expect(frame()).toBe(mounted);
+    expect(params().get("profile")).toBe(ACCOUNT);
+    expect(screen.getByRole("checkbox", { name: /Hat/ })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Hat/ })).toBeEnabled();
+    await answerProfile({ avatar: { bodyShape: FEMALE } });
+    expect(frame()).toBe(mounted);
+    expect(screen.getByRole("checkbox", { name: /Hat/ })).not.toBeChecked();
+  });
+
+  it("should fall back to the mannequin when reading her profile again fails", async () => {
+    render(<FittingRoom items={ITEMS} onClose={() => {}} />);
+    await answerProfile({ avatar: { bodyShape: FEMALE } });
+    act(() => invalidateShopQueries());
+    await answerProfile(new Error("catalyst down"));
+    expect(params().get("profile")).toBe("default");
+    expect(params().get("mode")).toBe("builder");
+  });
+
   it("should fall back to the default mannequin when her profile fails to load", async () => {
     render(<FittingRoom items={ITEMS} onClose={() => {}} />);
     await answerProfile(new Error("catalyst down"));

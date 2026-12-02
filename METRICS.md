@@ -1211,6 +1211,21 @@ sizes, request rates and latency are unmeasured.
 
 Building the two wallet indexes and the retired identity index on the synthetic tables took 64, 65 and 108 ms respectively.
 
+## Weekly sales rankings
+
+PostgreSQL 17.6, 200,000 published Polygon sales, one per minute, 5,000 buyers, 89 creators and 1,000 items. Half the sales were settled store mints. The seven-day window included 10,081 sales and 5,041 mints. Each comparison evicted the fixture's Shop relation buffers and verified zero resident OS pages for those files. Times are SQL execution from `EXPLAIN (ANALYZE, BUFFERS)`. The collector time sums the page query and its historical lookup. Shared hits and reads and temporary writes are PostgreSQL 8 KiB blocks.
+
+| Five-row weekly page | Before | Window first | Shared hits before / after | Shared reads before / after | Temp writes before / after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Collectors by spend | 790 ms | 88 ms | 1,395,437 / 81,660 | 12,370 / 1,015 | 11,375 / 350 |
+| Creators by earnings | 677 ms | 247 ms | 735,409 / 164,549 | 12,617 / 12,782 | 10,104 / 2,669 |
+
+Collectors grouped 10,081 window purchases to rank buyers, then 200 historical sales for the five returned wallets. The prior distinct-relationship aggregate grouped 200,000 sales. Creators ranked 5,041 window mints and grouped 6,000 historical relationships for the five winners. The prior query grouped all 100,000 mints. Older creator evidence can still require reading the mint history.
+
+Fresh loopback HTTP requests to `/v1/rankings/collectors/week?first=5` and `/v1/rankings/creators/week?first=5` returned five rows in 166 and 305 ms respectively. Each started with an empty application cache, a new connection pool and cold Shop relation data. The 10,081 qualifying sales were aligned to the route's current UTC week for this check.
+
+At the 5,000-row cap every active wallet qualified on this fixture. Collectors took 772 ms (previously 796 ms). Creators took 792 ms (previously 729 ms) and returned all 89 creators. At five wallets the buyer index lookup took 17 ms. At 1,000 and 5,000 wallets a hashed membership lookup took 164 and 640 ms in a separate comparison, against 232 and 1,090 ms for indexed array lookups.
+
 ## Sales accounting day and order lookups
 
 A PostgreSQL fixture contained 200,000 Polygon account-day rows across 365 UTC days and 250,000 NFT events with one successful order per 50 events. Each figure is one local `EXPLAIN (ANALYZE, BUFFERS)` run.

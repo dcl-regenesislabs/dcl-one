@@ -2193,6 +2193,100 @@ async fn the_latest_sale_follows_the_published_ledger_across_a_rewind() {
 }
 
 #[tokio::test]
+async fn collector_week_ranks_the_window_and_counts_history_only_on_active_networks() {
+    use crate::market::rankings::{AnalyticsTimeframe, get_timestamp_from_timeframe};
+    use sale_fold::test_support::{Sale, insert, publish};
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let mut settings = index_settings(100, 20);
+    settings.sales_enabled = true;
+    let app = market_router(state_over(
+        db.pool.clone(),
+        "http://127.0.0.1",
+        settings,
+        false,
+    ));
+    let cutoff = get_timestamp_from_timeframe(AnalyticsTimeframe::Week) / 1000;
+    for net in ChainNet::ALL {
+        publish(&db.pool, net, 100).await;
+        for id in 1..=3 {
+            seed_item(
+                &db.pool,
+                net.db_name(),
+                DAVE,
+                id,
+                &format!("item-{}-{id}", net.db_name()),
+                "hat",
+                "wearable_v2",
+                "hat",
+            )
+            .await;
+        }
+    }
+    sqlx::query("UPDATE shop.items SET rarity='unique'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let m = ChainNet::Matic;
+    let e = ChainNet::Ethereum;
+    // Alice ranks first by purchases. Her older Polygon relationship counts,
+    // but three Ethereum items bought before the window cannot increase it.
+    for (index, (net, at, buyer, seller, id, price)) in [
+        (m, cutoff - 1, ALICE, CARL, 1, "10"),
+        (m, cutoff, ALICE, BOB, 2, "10"),
+        (m, cutoff + 1, ALICE, BOB, 2, "10"),
+        (m, cutoff + 1, BOB, DAVE, 3, "90"),
+        (e, cutoff - 1, ALICE, BOB, 1, "30"),
+        (e, cutoff - 1, ALICE, CARL, 2, "30"),
+        (e, cutoff - 1, ALICE, DAVE, 3, "30"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        insert(
+            &db.pool,
+            &Sale {
+                net,
+                block: 100,
+                log: index as i32 + 1,
+                ordinal: 0,
+                time: at,
+                execution: "order",
+                kind: "order",
+                contract: DAVE.into(),
+                item_id: Some(id.to_string()),
+                token_id: Some(id.to_string()),
+                price: price.into(),
+                currency: None,
+                buyer: buyer.into(),
+                seller: Some(seller.into()),
+            },
+        )
+        .await;
+    }
+    for (sort, expected) in [
+        (
+            "most_sales",
+            json!({"id":ALICE,"purchases":2,"spent":"20","creatorsSupported":2,"uniqueAndMythicItems":2}),
+        ),
+        (
+            "most_volume",
+            json!({"id":BOB,"purchases":1,"spent":"90","creatorsSupported":1,"uniqueAndMythicItems":1}),
+        ),
+    ] {
+        let (status, page) = get_json(
+            &app,
+            &format!("/v1/rankings/collectors/week?sortBy={sort}&first=1"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["data"], json!([expected]));
+    }
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() {
     use crate::market::collections_index::{CollectionsIndex, Seed, reads_token, write_seeds};
 
@@ -2459,7 +2553,8 @@ async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() 
     // and BOB for the Polygon mints, including those CARL signed for them.
     let (code, daily) = get_json(&app, "/v1/rankings/creators/day?sortBy=most_sales").await;
     assert_eq!(code, StatusCode::OK, "{daily}");
-    let alice_daily = json!({"id":ALICE,"sales":3,"earned":"120","uniqueCollectors":2,"collections":3});
+    let alice_daily =
+        json!({"id":ALICE,"sales":3,"earned":"120","uniqueCollectors":2,"collections":3});
     assert_eq!(daily["data"], json!([alice_daily, bob]));
     let (code, counts) = get_json(&app, &count_path).await;
     assert_eq!(code, StatusCode::OK, "{counts}");

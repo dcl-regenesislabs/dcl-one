@@ -17,7 +17,7 @@
 // 100 MANA to DCLControllerV2 and calls `register(name, buyer)` on Ethereum, paying the gas itself.
 
 import { assertReviewLive, type ReviewToken } from "@shop/model/review";
-import { parseAbi, type Hex } from "viem";
+import type { Hex } from "viem";
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { isShopApiError } from "@shop/api/client";
@@ -34,7 +34,6 @@ import { landNetwork } from "@shop/land/contracts";
 import {
   encodeCall,
   ensureAllowance,
-  erc20Abi,
   readContract,
   sendTransaction,
   TxPendingError,
@@ -43,7 +42,10 @@ import {
   type ChainReader,
 } from "../land/evm";
 import { shopClient } from "../api/host";
-import { NAME_PRICE_IN_WEI, NAME_PRICE_WEI, nameTokenIdOf, registrarAbi, validateName } from "@shop/names/name";
+import { NAME_PRICE_IN_WEI, NAME_PRICE_WEI, nameTokenIdOf, registrarAbi } from "@shop/names/name";
+import { submitNameWithMana } from "@shop/names/mana";
+
+export { controllerAbi, InsufficientManaError, NameControllerChangedError, NameTakenError } from "@shop/names/mana";
 
 export {
   checkNameAvailability,
@@ -58,13 +60,6 @@ export {
   validateName,
   type NameAvailability,
 } from "@shop/names/name";
-
-export const controllerAbi = parseAbi([
-  "function PRICE() view returns (uint256)",
-  "function acceptedToken() view returns (address)",
-  "function registrar() view returns (address)",
-  "function register(string _name, address _beneficiary)",
-]);
 
 /** USD cents a NAME costs at `rate`: 100 MANA, rounded up (upstream `sizeNameUsdCents`). */
 export function sizeNameUsdCents(rate: ManaUsdRate): UsdCents | null {
@@ -455,30 +450,6 @@ function savePending(account: string, name: string, hash: string | null) {
   }
 }
 
-export class NameControllerChangedError extends Error {
-  override name = "NameControllerChangedError";
-  constructor() {
-    super("The NAME controller configuration has changed. Registration is unavailable.");
-  }
-}
-
-export class NameTakenError extends Error {
-  override name = "NameTakenError";
-  constructor() {
-    super("This NAME has already been registered. Choose another.");
-  }
-}
-
-export class InsufficientManaError extends Error {
-  override name = "InsufficientManaError";
-  constructor(
-    readonly balance: bigint,
-    readonly required: bigint,
-  ) {
-    super("Your wallet does not hold enough MANA on Ethereum to register this NAME.");
-  }
-}
-
 export type RegisterWithManaInput = {
   name: string;
   /** The buyer's confirmation (`@shop/model/review`): read right before each wallet action. */
@@ -510,45 +481,24 @@ export async function registerNameWithEthereumMana(input: RegisterWithManaInput)
   const chainId = input.chainId ?? landChainId();
   const network = landNetwork(chainId);
   const buyer = input.buyer.toLowerCase();
-  if (!validateName(input.name).ok) throw new Error("Choose 2-15 letters or numbers for your NAME.");
   progress("preparing");
   await requireChain(input.provider, chainId);
   const reader = input.reader ?? walletReader(input.provider, chainId);
-  const [price, token, registrar] = await Promise.all([
-    readContract<bigint>(reader, network.nameController, controllerAbi, "PRICE", []),
-    readContract<string>(reader, network.nameController, controllerAbi, "acceptedToken", []),
-    readContract<string>(reader, network.nameController, controllerAbi, "registrar", []),
-  ]);
-  if (token.toLowerCase() !== network.mana || registrar.toLowerCase() !== network.nameRegistrar || price !== NAME_PRICE_WEI) {
-    throw new NameControllerChangedError();
-  }
-  let hash = pendingNameRegistration(buyer, input.name);
-  if (!hash) {
-    if (!(await readContract<boolean>(reader, network.nameRegistrar, registrarAbi, "available", [input.name]))) throw new NameTakenError();
-    const balance = await readContract<bigint>(reader, network.mana, erc20Abi, "balanceOf", [buyer]);
-    if (balance < price) throw new InsufficientManaError(balance, price);
-    progress("awaiting-confirmation");
-    await ensureAllowance(input.provider, {
-      chainId,
-      token: network.mana,
-      owner: buyer,
-      spender: network.nameController,
-      required: price,
-      reader,
-      wait: input.wait,
-      onStage: (s) => (s === "approving" ? progress("approving") : undefined),
-      review: input.review,
-    });
-    progress("awaiting-confirmation");
-    hash = await sendTransaction(input.provider, {
-      chainId,
-      from: buyer,
-      to: network.nameController,
-      data: encodeCall(controllerAbi, "register", [input.name, buyer]),
-      review: input.review,
-    });
-    savePending(buyer, input.name, hash);
-  }
+  const hash = await submitNameWithMana(
+    { chainId, buyer, name: input.name, reader },
+    input.review,
+    async (step, call) => {
+      progress("awaiting-confirmation");
+      const submitted = await sendTransaction(input.provider, { ...call, chainId, from: buyer, review: input.review });
+      if (step === "register") savePending(buyer, input.name, submitted);
+      return submitted;
+    },
+    (approval) => {
+      progress("approving");
+      return waitForReceipt(input.provider, approval, input.wait);
+    },
+    () => pendingNameRegistration(buyer, input.name),
+  );
   progress("confirming");
   try {
     await waitForReceipt(input.provider, hash, input.wait);

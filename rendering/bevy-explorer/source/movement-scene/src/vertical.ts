@@ -101,6 +101,8 @@ export type VState = {
   t0: number; // start of the last step
   yo: number; // the player's own vertical travel so far (pushes excluded), for the replies' mean velocity
   yo0: number; // the same at the start of the last step
+  ye: number; // the pushes' vertical travel so far, for the replies' mean velocity
+  ye0: number; // the same at the start of the last step
   groundedLast: boolean;
   lastGroundedEnd: number;
   triggerT: number; // start of the step the latest press is due on
@@ -126,7 +128,7 @@ const EPS = 1e-6;
 // The model's state before its first tick.
 export function initialVState(): VState {
   return {
-    vy: 0, vg: 0, ve: 0, t: 0, t0: 0, yo: 0, yo0: 0, groundedLast: false, lastGroundedEnd: NEVER, triggerT: NEVER, consumedT: NEVER,
+    vy: 0, vg: 0, ve: 0, t: 0, t0: 0, yo: 0, yo0: 0, ye: 0, ye0: 0, groundedLast: false, lastGroundedEnd: NEVER, triggerT: NEVER, consumedT: NEVER,
     jumpCount: 0, glideWanted: false, prop: GlideProp.CLOSED, propT: NEVER, glideOpenT: NEVER, glideClosedT: NEVER,
     launched: false, y: 0, airPressT: NEVER, airLaunchT: NEVER, airLaunched: false,
     topY: -Infinity, stunEndT: NEVER, pressBack: 0,
@@ -168,6 +170,7 @@ function vstep(
   s.t0 = t0;
   s.t = t0 + h;
   s.yo0 = s.yo;
+  s.ye0 = s.ye;
   const vy0 = s.vy;
   let vb0 = s.vg + s.ve; // the ballistic speed at the start of the step
   let justJumped = false;
@@ -265,19 +268,33 @@ function vstep(
     own = 0.5 * vy0 * h;
   }
   const g = noGravity ? 0 : G;
+  // the pushes' travel over the step, for the replies' mean velocity
+  let push: number;
   // on the ground the ballistic speed is all the pushes', so gravity takes it and the ground stops it
   if (onGround && !justJumped) {
-    s.ve = Math.max(0, ballisticStep(vb0, g, h).v);
+    const b = ballisticStep(vb0, g, h);
+    push = Math.max(0, b.dy);
+    s.ve = Math.max(0, b.v);
     s.vg = 0;
   } else {
     // the pushes' part takes the fade: what the step leaves of the ballistic speed beyond gravity's own fall
-    if (glideDrag) s.ve *= glideFade(h);
-    else s.ve -= vb0 - g * h - ballisticStep(vb0, g, h).v;
+    if (glideDrag) {
+      const tau = glideTimeConstant();
+      const e = glideFade(h);
+      push = s.ve * tau * (1 - e);
+      s.ve *= e;
+    } else {
+      const vg0 = vb0 - s.ve;
+      const b = ballisticStep(vb0, g, h);
+      push = b.dy - (vg0 * h - 0.5 * g * h * h);
+      s.ve -= vb0 - g * h - b.v;
+    }
     if (!hover && s.vy <= 0) s.vg = s.vy;
     else if (!noGravity) s.vg -= G * h;
   }
-  s.y += own + s.ve * h;
+  s.y += own + push;
   s.yo += own;
+  s.ye += push;
 
   if (airPress && s.y <= groundY) {
     // the press step reaches the ground: the landing cancels the air jump and spends the press
@@ -317,18 +334,6 @@ function ballisticStep(vb0: number, g: number, h: number): { v: number, dy: numb
   ballistic.dy = dy + v * rest - 0.5 * g * rest * rest;
   ballistic.v = v - g * rest;
   return ballistic;
-}
-
-// The pushes' vertical speed the reply sends: its mean over the coming step of `h` as that step fades it (vstep), so the
-// engine moves the avatar as far as the fade does, at any frame length.
-export function publishedPushSpeed(s: VState, h: number): number {
-  if (h <= 0) return s.ve;
-  if (s.prop === GlideProp.GLIDING) {
-    const tau = glideTimeConstant();
-    return tau > 0 ? s.ve * tau * (1 - Math.exp(-h / tau)) / h : 0;
-  }
-  const vb = s.vg + s.ve;
-  return s.ve - (vb * h - 0.5 * G * h * h - ballisticStep(vb, G, h).dy) / h;
 }
 
 // The player's own vertical move over one step of the glide, in closed form. Updates s.vy and returns the height moved.
@@ -418,7 +423,6 @@ function applyJumpAndGravity(noGravity: boolean) {
   if (grounded && vstate.airLaunchT !== NEVER && vstate.t < vstate.airLaunchT - EPS && vstate.y > groundY && !pushLaunched) {
     setGrounded(false);
   }
-  // A push is added after this tick's steps, so it does not lift them.
   const onGround = grounded;
   // on the ground the model stands where the avatar stands
   if (onGround && vstate.vy <= 0) vstate.y = playerPosition.y - Math.max(0, groundDistance);
@@ -428,11 +432,17 @@ function applyJumpAndGravity(noGravity: boolean) {
   else if (!onGround) vstate.topY = vstate.prop === GlideProp.GLIDING ? playerPosition.y : playerPosition.y > placedY ? Math.max(vstate.topY, playerPosition.y) : vstate.topY;
   vstate.launched = false;
   vstate.airLaunched = false;
+  // A push is added before this tick's steps, so they carry it and the reply sends what they moved.
+  const pushFirst = !onGround || pushLaunched;
+  if (pushFirst) takePush(vstate, prevExternalVelocity.y, onGround);
   // the steps up to the end of this frame run on the previous tick's keys
   vadvance(vstate, prevJumpPressed, prevRunning, onGround, noGravity, tickAdvance);
-  if (!onGround || vstate.launched || pushLaunched) {
-    // the cap is on the rise the pushes give over gravity's part, which a long airtime under a steady force grows
-    vstate.ve = Math.max(-MAX_EXTERNAL_SPEED, Math.min(MAX_EXTERNAL_SPEED - vstate.vg, vstate.ve + prevExternalVelocity.y));
+  // a jump that leaves the ground on this tick takes the push after its steps, and the reply sends it as it is
+  let latePush = 0;
+  if (!pushFirst && vstate.launched) {
+    const ve = vstate.ve;
+    takePush(vstate, prevExternalVelocity.y, false);
+    latePush = vstate.ve - ve;
   }
   // a push launch ends once the avatar no longer rises
   if (pushLaunched && vstate.vy + vstate.ve <= 0) pushLaunched = false;
@@ -454,21 +464,37 @@ function applyJumpAndGravity(noGravity: boolean) {
   prevJumpPressed = pressed;
   prevRunning = running;
 
-  // The reply carries the model's own vertical travel over its last step as a velocity over that step, or over the frame
-  // when the step is shorter, so the engine integrates the model's height whatever the frame length. A launch, and an air
-  // jump's hold and launch, are sent as they are.
-  let vy = vstate.vy;
-  const airJump = vstate.airLaunched || (vstate.airLaunchT !== NEVER && vstate.t < vstate.airLaunchT - EPS);
-  if (frameTime > 0 && !airJump && !vstate.launched && (vstate.vy !== 0 || vstate.airLaunchT !== NEVER)) {
-    vy = (vstate.yo - vstate.yo0) / Math.max(vstate.t - vstate.t0, frameTime);
-  }
-
   glideProp = vstate.prop;
   isGliding = vstate.prop === GlideProp.GLIDING;
   isDoubleJump = vstate.airLaunchT !== NEVER && vstate.glideOpenT < vstate.airPressT;
   if (vstate.vy <= 0 || isGliding) jumpStartHeight = undefined;
 
-  velocity.y = vy + publishedPushSpeed(vstate, oneStep());
+  velocity.y = replyVerticalSpeed(vstate) + latePush;
+}
+
+// Adds a tick's vertical push to the pushes' speed. On the ground, the ground stops the fall first, as the tick's ground
+// step would, so a pad launches the avatar alike whatever speed it landed at. The cap is on the rise the pushes give over
+// gravity's part, which a long airtime under a steady force grows.
+export function takePush(s: VState, push: number, onGround: boolean) {
+  if (onGround && s.vy <= 0) {
+    s.ve = Math.max(0, s.vg + s.ve);
+    s.vg = 0;
+  }
+  s.ve = Math.max(-MAX_EXTERNAL_SPEED, Math.min(MAX_EXTERNAL_SPEED - s.vg, s.ve + push));
+}
+
+// The vertical speed the reply sends. It carries the model's own vertical travel over its last step as a velocity over
+// that step, or over the frame when the step is shorter, so the engine integrates the model's height whatever the frame
+// length. A launch, and an air jump's hold and launch, are sent as they are. The pushes' travel over the step goes the
+// same way.
+export function replyVerticalSpeed(s: VState): number {
+  const step = Math.max(s.t - s.t0, frameTime);
+  let vy = s.vy;
+  const airJump = s.airLaunched || (s.airLaunchT !== NEVER && s.t < s.airLaunchT - EPS);
+  if (frameTime > 0 && !airJump && !s.launched && (s.vy !== 0 || s.airLaunchT !== NEVER)) {
+    vy = (s.yo - s.yo0) / step;
+  }
+  return vy + (step > 0 ? (s.ye - s.ye0) / step : s.ve);
 }
 // NEVER: no air jump.
 export function airLaunchTime(): number { return vstate.airLaunchT; }

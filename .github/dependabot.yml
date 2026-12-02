@@ -1,10 +1,11 @@
-# Keeps the commit-pinned actions in .github/workflows current: one grouped pull request a week
-# that moves each pin to the action's newest release and refreshes the version comment next to it.
+# Keeps the commit-pinned actions in .github/workflows and the install-nix and bevy-explorer-tools actions current:
+# one grouped pull request a week across those directories, moving each pin to the action's newest release and
+# refreshing its version comment.
 # Bevy Explorer / CI runs a reduced matrix for dependabot[bot] (see its test job).
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories: [/, /.github/actions/install-nix, /.github/actions/bevy-explorer-tools]
     schedule:
       interval: weekly
       day: monday

@@ -149,9 +149,6 @@ pub struct Referral {
     settings: Settings,
     slack: std::sync::Arc<super::referral_slack::Adapter>,
     mailer: OnceLock<crate::notifications::email::EmailSender>,
-    /// The node's explorer denylist (mirror plus local overlay), held in memory
-    /// by `explore`. Unset, no wallet is denied.
-    denylist: OnceLock<std::sync::Arc<crate::explore::api::denylist::Snapshot>>,
 }
 impl Referral {
     pub fn new(pool: sqlx::PgPool, http: Outbound, settings: Settings) -> Self {
@@ -162,7 +159,6 @@ impl Referral {
             settings,
             slack: std::sync::Arc::new(slack),
             mailer: OnceLock::new(),
-            denylist: OnceLock::new(),
         }
     }
     #[cfg(test)]
@@ -175,28 +171,26 @@ impl Referral {
         let _ = self.mailer.set(mailer);
     }
 
-    pub fn set_denylist(&self, denylist: std::sync::Arc<crate::explore::api::denylist::Snapshot>) {
-        let _ = self.denylist.set(denylist);
-    }
-
-    pub(crate) fn denied(&self, wallet: &str) -> bool {
-        self.denylist
-            .get()
-            .is_some_and(|list| list.contains(wallet))
+    pub(crate) async fn denied(&self, wallet: &str) -> Result<bool, CommError> {
+        crate::explore::api::denylist::contains_authoritative(&self.pool, wallet)
+            .await
+            .map_err(database_error)
     }
     async fn assert_not_banned(&self, referrer: &str, ip: Option<&str>) -> Result<(), CommError> {
         let context = match ip {
             Some(ip) => format!("{referrer}, {ip}"),
             None => referrer.into(),
         };
-        if self.denied(referrer) {
+        if self.denied(referrer).await? {
             return Err(CommError::bad_request(format!(
                 "Referrer is on the deny list {context}"
             )));
         }
         let original: Option<String> = sqlx::query_scalar("SELECT referrer FROM social.referral_progress WHERE invited_user=$1 ORDER BY created_at DESC LIMIT 1")
             .bind(referrer).fetch_optional(&self.pool).await.map_err(database_error)?;
-        if original.is_some_and(|original| self.denied(&original)) {
+        if let Some(original) = original
+            && self.denied(&original).await?
+        {
             return Err(CommError::bad_request(format!(
                 "Referrer is part of a banned referral chain {context}"
             )));
@@ -1085,7 +1079,7 @@ pub async fn add_referral_email(
         &["email"],
         0,
     )?;
-    if state.referral.denied(referrer.as_str()) {
+    if state.referral.denied(referrer.as_str()).await? {
         return Err(CommError::bad_request(format!(
             "Referrer is on the deny list {referrer}"
         )));
@@ -1333,7 +1327,6 @@ mod tests {
         let referral = Referral::new(pool.clone(), Outbound::for_tests(), settings);
         // The node's in-memory explorer denylist, fed from its local overlay.
         let denylist = std::sync::Arc::new(crate::explore::api::denylist::Snapshot::default());
-        referral.set_denylist(denylist.clone());
         let mut denied: Vec<String> = Vec::new();
         for case in fixture["cases"]
             .as_array()

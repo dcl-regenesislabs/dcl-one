@@ -28,6 +28,8 @@ pub fn now() -> chrono::NaiveDateTime {
 pub struct Credits {
     pub pool: PgPool,
     pub(crate) packs: Arc<TtlMap<(), Vec<PackRow>>>,
+    pub(crate) packs_reload: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) packs_revision: Arc<std::sync::atomic::AtomicI64>,
     pub(crate) kick: Arc<Notify>,
     /// The chain of a configured CreditUsed index (`usage.rs`): the expiry
     /// sweep then waits for the index to read past a pledge's expiry.
@@ -79,6 +81,8 @@ impl Credits {
         Self {
             pool,
             packs: Arc::new(TtlMap::new(PACKS_CACHE_TTL)),
+            packs_reload: Arc::default(),
+            packs_revision: Arc::new(std::sync::atomic::AtomicI64::new(-1)),
             kick: Arc::new(Notify::new()),
             usage_chain: None,
             shop_base_url: crate::subscriptions::DEFAULT_SHOP_BASE_URL.into(),

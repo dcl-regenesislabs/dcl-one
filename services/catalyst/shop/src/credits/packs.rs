@@ -247,15 +247,86 @@ const PACK_AUTHORITY_DEADLINE: Duration = Duration::from_secs(3);
 
 impl Credits {
     pub async fn list_active_packs(&self) -> Result<Vec<PackRow>, ApiError> {
-        self.packs
-            .get_or_fetch((), || self.list_active_packs_uncached())
-            .await
+        if let Some(packs) = self.packs.get_fresh(&()) {
+            return Ok(packs);
+        }
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let _reload = self.packs_reload.lock().await;
+            if let Some(packs) = self.packs.get_fresh(&()) {
+                return Ok(packs);
+            }
+            let packs = self.list_active_packs_uncached().await?;
+            self.packs.insert((), packs.clone());
+            Ok(packs)
+        })
+        .await
+        .unwrap_or_else(|_| {
+            Err(ApiError::service_unavailable(
+                "pack display refresh timed out",
+            ))
+        })
+    }
+
+    pub(crate) async fn list_active_packs_display(&self) -> Result<Vec<PackRow>, ApiError> {
+        match self.list_active_packs().await {
+            Ok(packs) => Ok(packs),
+            Err(error) => self.packs.get_stale(&()).ok_or(error),
+        }
+    }
+
+    pub fn spawn_packs_reload(&self, jobs: &crate::jobs::Jobs) {
+        let state = self.clone();
+        jobs.spawn_periodic(
+            "credits-packs-reload",
+            crate::jobs::PeriodicCfg::every(std::time::Duration::from_secs(5))
+                .after_first_interval(),
+            move |_ctx| {
+                let state = state.clone();
+                async move { state.reload_packs().await }
+            },
+        );
+    }
+
+    async fn reload_packs(&self) -> anyhow::Result<()> {
+        let _reload = self.packs_reload.lock().await;
+        let revision: i64 = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            sqlx::query_scalar(
+                "SELECT COALESCE((SELECT revision FROM credits.packs_revision WHERE singleton), 0)",
+            )
+            .fetch_one(&self.pool),
+        )
+        .await??;
+        if revision
+            == self
+                .packs_revision
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Ok(());
+        }
+        let packs = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            self.list_active_packs_uncached(),
+        )
+        .await??;
+        self.packs.insert((), packs);
+        self.packs_revision
+            .store(revision, std::sync::atomic::Ordering::Release);
+        Ok(())
     }
 
     async fn list_active_packs_uncached(&self) -> Result<Vec<PackRow>, ApiError> {
+        let mut tx = self.pool.begin().await?;
+        // Finish a blocked server read even when the display caller drops its
+        // future. Preserve any tighter configured statement budget.
+        sqlx::query("SELECT set_config('statement_timeout', CASE
+            WHEN current_setting('statement_timeout')::interval = interval '0' THEN '2500ms'
+            ELSE LEAST(EXTRACT(EPOCH FROM current_setting('statement_timeout')::interval) * 1000, 2500)::bigint::text || 'ms'
+            END, true)").execute(&mut *tx).await?;
         let rows = sqlx::query(active_pack_sql!("ORDER BY sort_order, price_cents, sku"))
-            .fetch_all(&self.pool)
+            .fetch_all(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok(rows.into_iter().map(map_pack).collect())
     }
 
@@ -294,7 +365,8 @@ impl Credits {
         }
     }
 
-    pub(crate) fn invalidate_packs(&self) {
+    pub(crate) async fn invalidate_packs(&self) {
+        let _reload = self.packs_reload.lock().await;
         self.packs.clear();
     }
 
@@ -922,6 +994,140 @@ fn map_pack(r: sqlx::postgres::PgRow) -> PackRow {
 #[cfg(test)]
 mod order_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn pack_display_follows_independent_writes_and_survives_pool_loss() {
+        let Some(db) = crate::test_db::OwnDatabase::create("pack_display").await else {
+            return;
+        };
+        let reader = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with((*db.pool.connect_options()).clone())
+            .await
+            .unwrap();
+        let replica = Credits::new(reader.clone());
+        sqlx::query("INSERT INTO credits.packs(sku,title,credits,price_cents,currency,active) VALUES ('fleet','First',10,100,'usd',true)")
+            .execute(&db.pool).await.unwrap();
+        replica.reload_packs().await.unwrap();
+        assert_eq!(
+            replica.list_active_packs_display().await.unwrap()[0].title,
+            "First"
+        );
+        let held = reader.acquire().await.unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            replica.list_active_packs_display(),
+        )
+        .await
+        .expect("cached display must not acquire SQL")
+        .unwrap();
+        drop(held);
+        sqlx::query("UPDATE credits.packs SET title='Second' WHERE sku='fleet'")
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        replica.reload_packs().await.unwrap();
+        assert_eq!(
+            replica.list_active_packs_display().await.unwrap()[0].title,
+            "Second"
+        );
+        // A reload already in progress holds the same gate as manual invalidation.
+        let gate = replica.packs_reload.lock().await;
+        let refreshing = {
+            let replica = replica.clone();
+            tokio::spawn(async move { replica.reload_packs().await })
+        };
+        sqlx::query("UPDATE credits.packs SET title='Third' WHERE sku='fleet'")
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        drop(gate);
+        refreshing.await.unwrap().unwrap();
+        assert_eq!(
+            replica.list_active_packs_display().await.unwrap()[0].title,
+            "Third"
+        );
+        reader.close().await;
+        assert!(replica.reload_packs().await.is_err());
+        replica
+            .packs
+            .backdate(&(), std::time::Duration::from_secs(120));
+        assert_eq!(
+            replica.list_active_packs_display().await.unwrap()[0].title,
+            "Third"
+        );
+        db.drop().await;
+    }
+
+    #[tokio::test]
+    async fn expired_pack_display_bounds_locked_refills_and_concurrent_waiters() {
+        let Some(db) = crate::test_db::OwnDatabase::create("pack_display_lock").await else {
+            return;
+        };
+        let reader = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with((*db.pool.connect_options()).clone())
+            .await
+            .unwrap();
+        let replica = Credits::new(reader.clone());
+        sqlx::query("INSERT INTO credits.packs(sku,title,credits,price_cents,currency,active) VALUES ('fleet','Last display',10,100,'usd',true)")
+            .execute(&db.pool).await.unwrap();
+        replica.list_active_packs_display().await.unwrap();
+        replica.packs.backdate(&(), Duration::from_secs(120));
+        let mut lock = db.pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE credits.packs IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(5));
+        let mut requests = Vec::new();
+        for _ in 0..4 {
+            let replica = replica.clone();
+            let barrier = barrier.clone();
+            requests.push(tokio::spawn(async move {
+                barrier.wait().await;
+                replica.list_active_packs_display().await.unwrap()
+            }));
+        }
+        barrier.wait().await;
+        tokio::time::timeout(Duration::from_secs(6), async {
+            for request in requests {
+                let packs = request.await.unwrap();
+                assert_eq!(
+                    packs.iter().find(|p| p.sku == "fleet").unwrap().title,
+                    "Last display"
+                );
+            }
+        })
+        .await
+        .expect("all concurrent waiters must reach stale fallback within one total budget");
+        tokio::time::timeout(
+            Duration::from_secs(4),
+            sqlx::query("SELECT 1").execute(&reader),
+        )
+        .await
+        .expect("a dropped pack refill must release its backend while the table stays locked")
+        .unwrap();
+        replica.packs.clear();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(6), replica.list_active_packs_display())
+                .await
+                .expect("an uncached refill is also bounded")
+                .is_err()
+        );
+        lock.rollback().await.unwrap();
+        sqlx::query("UPDATE credits.packs SET title='Recovered' WHERE sku='fleet'")
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        let packs = replica.list_active_packs_display().await.unwrap();
+        assert_eq!(
+            packs.iter().find(|p| p.sku == "fleet").unwrap().title,
+            "Recovered"
+        );
+        reader.close().await;
+        db.drop().await;
+    }
 
     fn pack(credits: &str, price_cents: i64) -> PackRow {
         PackRow {

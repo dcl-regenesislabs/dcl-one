@@ -328,7 +328,8 @@ async fn sales_accounting_publishes_one_common_prefix_and_rechecks_inputs_after_
     );
     // Hold the second branch check after rows are staged and before input locks.
     // Exercise both a same-height repair and a rewind by an independent owner.
-    for rewind in [false, true] {
+    for change in ["proof", "revision", "rewind"] {
+        let rewind = change == "rewind";
         let warm = sale_fold::snapshot(&db.pool, &[net], Utc::now())
             .await
             .unwrap()
@@ -351,7 +352,23 @@ async fn sales_accounting_publishes_one_common_prefix_and_rechecks_inputs_after_
         })
         .await
         .unwrap();
-        if rewind {
+        if change == "proof" {
+            // A proof written after selection must survive the losing transaction.
+            let mut tx = db.pool.begin().await.unwrap();
+            chain_walk::rewind(
+                &mut tx,
+                "nft",
+                net,
+                (block as i64 + 5, Some(&chain.hash_of(block + 5))),
+                block as i64,
+                Some((&chain.hash_of(block), 86400)),
+            )
+            .await
+            .unwrap();
+            sqlx::query("UPDATE shop.chain_cursor SET folded_block=last_block,folded_at=timezone('UTC',now())
+                WHERE network='ethereum' AND indexer='nft'").execute(&mut *tx).await.unwrap();
+            tx.commit().await.unwrap();
+        } else if rewind {
             sqlx::query("UPDATE shop.chain_cursor SET last_block=last_block-10,folded_block=NULL,folded_at=NULL,
                          sale_history_revision=sale_history_revision+1,reorg_rewinds=reorg_rewinds+1 WHERE indexer='nft'")
                 .execute(&db.pool).await.unwrap();
@@ -362,6 +379,28 @@ async fn sales_accounting_publishes_one_common_prefix_and_rechecks_inputs_after_
         *chain.gate_at.lock() = None;
         gate.add_permits(1);
         let error = task.await.unwrap().unwrap_err().to_string();
+        if change == "proof" {
+            assert!(error.contains("proof moved"), "{error}");
+            assert_eq!(
+                sqlx::query_as::<_, (i64, String)>(
+                    "SELECT through_block,through_hash FROM shop.sale_input_change
+                WHERE network='ethereum' AND indexer='nft'"
+                )
+                .fetch_one(&db.pool)
+                .await
+                .unwrap(),
+                (block as i64, chain.hash_of(block))
+            );
+            sale_fold::pass(&db.pool, &rpc, net).await.unwrap();
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM shop.sale_input_change")
+                    .fetch_one(&db.pool)
+                    .await
+                    .unwrap(),
+                0
+            );
+            continue;
+        }
         assert!(
             error.contains(if rewind {
                 "withdrawn"
@@ -805,6 +844,10 @@ async fn sales_history_repair_resumes_at_the_next_window_and_discovers_store_iss
             .unwrap(),
         Some(b as i64)
     );
+    sqlx::query("INSERT INTO shop.sale_publication(network,block_number,block_hash,input_version,input_epochs,input_revisions,late_collections)
+        SELECT 'matic',$1,$2,4,ARRAY[gen_random_uuid(),sale_input_epoch,gen_random_uuid()],
+        ARRAY[0::bigint,sale_history_revision,0],0 FROM shop.chain_cursor WHERE indexer='sales'")
+        .bind(tip as i64).bind(&anchor).execute(&db.pool).await.unwrap();
     let owner = chain_walk::test_owner(&db.pool, &sales_index::POLYGON, &settings).await;
     sale_history::repair(
         &db.pool,
@@ -823,6 +866,12 @@ async fn sales_history_repair_resumes_at_the_next_window_and_discovers_store_iss
             .await
             .unwrap();
     assert_eq!(after, (before + 1, tip as i64));
+    let proof:(i64,i64,i64,String)=sqlx::query_as("SELECT base_revision,end_revision,through_block,through_hash FROM shop.sale_input_change WHERE indexer='sales'")
+        .fetch_one(&db.pool).await.unwrap();
+    assert_eq!(
+        proof,
+        (before, before + 1, b as i64 - 1, chain.hash_of(b - 1))
+    );
     // Prove the neighbouring independent walks on the same branch.
     for name in ["nft", "trade_events"] {
         sqlx::query("INSERT INTO shop.chain_cursor(indexer,network,chain_id,start_block,last_block,last_block_hash,
@@ -1021,7 +1070,7 @@ async fn sales_accounting_keeps_unallocated_evidence_out_of_public_totals() {
     event.caller = BOB.into();
     event.assets = Some(
         json!({"sent":[asset("3",DAVE,"12",CARL),asset("3",DAVE,"13",BOB)],
-        "received":[asset("1",mana,"115",DAVE),asset("2",mana,"8",ALICE),asset("1",CARL,"99",ALICE),asset("2",DAVE,"10",ALICE)],"uses":"1"}),
+        "received":[asset("1",mana,"115",DAVE),asset("1",mana,"3",BOB),asset("2",mana,"8",ALICE),asset("1",CARL,"99",ALICE),asset("2",DAVE,"10",ALICE)],"uses":"1"}),
     );
     let mut c = db.pool.acquire().await.unwrap();
     // Source rows remain available to the primary indexes even when their
@@ -1087,13 +1136,67 @@ async fn sales_accounting_keeps_unallocated_evidence_out_of_public_totals() {
     );
     let counts: (i64,i64,i64,i64,i64,i64) = sqlx::query_as("SELECT
          (SELECT count(*) FROM shop.trade_event), (SELECT count(*) FROM shop.sale_asset WHERE price>0),
-         (SELECT count(*) FROM shop.sale_payment),(SELECT count(*) FROM shop.sale_analytics_day),
+         (SELECT count(*) FROM shop.sale_payment),(SELECT count(*) FROM shop.sale_analytics_day WHERE sales>0 OR volume>0),
          (SELECT count(*) FROM shop.sale_account_day),(SELECT count(*) FROM shop.sale_item_day)")
         .fetch_one(&db.pool).await.unwrap();
-    assert_eq!(counts, (7, 0, 9, 0, 0, 0));
+    assert_eq!(counts, (7, 0, 10, 0, 0, 0));
+    let excluded = || {
+        sqlx::query_as::<_, (String, i64)>(
+            "SELECT currency,unallocated_executions FROM shop.sale_analytics_day
+         WHERE network='ethereum' AND unallocated_executions>0 ORDER BY currency",
+        )
+        .fetch_all(&db.pool)
+    };
+    let diagnostics = excluded().await.unwrap();
+    let mut expected = vec![
+        (mana.to_owned(), 3),
+        (CARL.to_owned(), 3),
+        (listings::mana_token(137).unwrap().to_owned(), 1),
+        ("usd".into(), 1),
+    ];
+    expected.sort();
+    assert_eq!(diagnostics, expected);
+    // An older writer can leave these counters absent or zero, first without
+    // coverage and later by advancing the block or correcting the generation.
+    let publication = || {
+        sqlx::query_as::<_, (i32,i64,uuid::Uuid)>(
+        "SELECT input_version,block_number,generation FROM shop.sale_publication WHERE network='ethereum'",
+    ).fetch_one(&db.pool)
+    };
+    let public = publication().await.unwrap();
+    assert_eq!((public.0, public.1), (5, b as i64));
+    for stale_proof in [
+        "DELETE FROM shop.sale_exclusion_coverage WHERE network='ethereum'",
+        "UPDATE shop.sale_exclusion_coverage SET block_number=block_number-1 WHERE network='ethereum'",
+        "UPDATE shop.sale_exclusion_coverage SET generation=gen_random_uuid() WHERE network='ethereum'",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(stale_proof))
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE shop.sale_analytics_day SET unallocated_executions=0 WHERE network='ethereum'",
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        crate::market::sale_fold::pass(&db.pool, &rpc, net)
+            .await
+            .unwrap();
+        assert_eq!(excluded().await.unwrap(), expected);
+        assert_eq!(publication().await.unwrap(), public);
+        let covered: (i64, uuid::Uuid) = sqlx::query_as(
+            "SELECT block_number,generation FROM shop.sale_exclusion_coverage WHERE network='ethereum'",
+        ).fetch_one(&db.pool).await.unwrap();
+        assert_eq!(covered, (public.1, public.2));
+    }
+    crate::market::sale_fold::pass(&db.pool, &rpc, net)
+        .await
+        .unwrap();
+    assert_eq!(excluded().await.unwrap(), expected);
     sqlx::query(
         "INSERT INTO shop.mirror_state(mirror,network,source_url,last_complete_pass_at)
-        VALUES('items','ethereum','test',timezone('UTC',now()))",
+        VALUES('items','ethereum','test',timezone('UTC',now())),('collections','ethereum','test',timezone('UTC',now()))",
     )
     .execute(&db.pool)
     .await
@@ -1159,6 +1262,37 @@ async fn sales_accounting_keeps_unallocated_evidence_out_of_public_totals() {
     assert_eq!(code, StatusCode::OK, "{proceeds}");
     assert_eq!(proceeds["total"], 1);
     assert_eq!(proceeds["data"][0]["netWei"], "25");
+    // A v4 publication recorded the raw caller as the first seller. The
+    // upgrade refolds this day even though the input cursors did not advance.
+    sqlx::query("UPDATE shop.sale_first_purchase SET seller=$1 WHERE seller=$2")
+        .bind(ALICE)
+        .bind(DAVE)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let old = sqlx::query_scalar::<_, uuid::Uuid>(
+        "UPDATE shop.sale_publication SET input_version=4
+        WHERE network='ethereum' RETURNING generation",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    crate::market::sale_fold::pass(&db.pool, &rpc, net)
+        .await
+        .unwrap();
+    let firsts: Vec<String> = sqlx::query_scalar("SELECT seller FROM shop.sale_first_purchase")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(firsts, [DAVE]);
+    let (version, generation): (i32, uuid::Uuid) = sqlx::query_as(
+        "SELECT input_version,generation FROM shop.sale_publication WHERE network='ethereum'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(version, crate::market::sale_fold::PUBLICATION_VERSION);
+    assert_ne!(generation, old);
     db.drop().await;
 }
 
@@ -1397,7 +1531,7 @@ async fn pegged_trade_prices_follow_receipt_proof_and_repair_latest_sales() {
     assert_eq!(free_payment, ("0".into(), mana.into()));
     assert_eq!(last().await.unwrap(), expected);
     let currencies: Vec<String> = sqlx::query_scalar(
-        "SELECT currency FROM shop.sale_analytics_day UNION SELECT currency FROM shop.sale_item_day
+        "SELECT currency FROM shop.sale_analytics_day WHERE sales>0 OR volume>0 UNION SELECT currency FROM shop.sale_item_day
          UNION SELECT currency FROM shop.sale_account_day UNION SELECT currency FROM shop.sale_account_total
          UNION SELECT currency FROM shop.sale_first_purchase",
     )
@@ -1406,6 +1540,10 @@ async fn pegged_trade_prices_follow_receipt_proof_and_repair_latest_sales() {
     .unwrap();
     assert_eq!(currencies, [mana]);
 
+    let excluded = || {
+        sqlx::query_scalar::<_, i64>("SELECT sum(unallocated_executions)::bigint FROM shop.sale_analytics_day WHERE network='ethereum'").fetch_one(&db.pool)
+    };
+    let before_receipt = excluded().await.unwrap();
     let (status, published) = get_json(&app, route).await;
     assert_eq!(status, StatusCode::OK, "{published}");
     assert_eq!(published["total"], 2);
@@ -1427,11 +1565,14 @@ async fn pegged_trade_prices_follow_receipt_proof_and_repair_latest_sales() {
     let (status, published) = get_json(&app, route).await;
     assert_eq!(status, StatusCode::OK, "{published}");
     assert_eq!(published["total"], 3);
-    let totals: (i64, String, String) =
-        sqlx::query_as("SELECT sales,volume::text,venue_fees::text FROM shop.sale_analytics_day")
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
+    assert_eq!(excluded().await.unwrap(), before_receipt - 1);
+    let totals: (i64, String, String) = sqlx::query_as(
+        "SELECT sales,volume::text,venue_fees::text FROM shop.sale_analytics_day WHERE currency=$1",
+    )
+    .bind(mana)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(totals, (3, "1100".into(), "50".into()));
     db.drop().await;
 }
@@ -1520,6 +1661,7 @@ async fn sales_delayed_receipt_corrects_checkout_buyer_and_first_purchase_day() 
         "sent":[{"assetType":"3","contractAddress":DAVE,"value":"11","beneficiary":BOB,"extra":"0x"}],
         "received":[{"assetType":"3","contractAddress":DAVE,"value":"24","beneficiary":ALICE,"extra":"0x"}]
     }));
+    let swap_assets = swap.assets.clone();
     trade_events::insert_events(&mut c, net, &[gift, swap])
         .await
         .unwrap();
@@ -1545,12 +1687,13 @@ async fn sales_delayed_receipt_corrects_checkout_buyer_and_first_purchase_day() 
     };
     sale_fold::pass(&db.pool, &rpc, net).await.unwrap();
     assert_eq!(firsts().await.unwrap(), [(CHECKOUT.into(), 86400)]);
-    let generation = sqlx::query_scalar::<_, uuid::Uuid>(
-        "SELECT generation FROM shop.sale_publication WHERE network='matic'",
-    )
-    .fetch_one(&db.pool)
-    .await
-    .unwrap();
+    let generation = || {
+        sqlx::query_scalar::<_, uuid::Uuid>(
+            "SELECT generation FROM shop.sale_publication WHERE network='matic'",
+        )
+        .fetch_one(&db.pool)
+    };
+    let initial = generation().await.unwrap();
     let barter_fact: (bool, String, i64) = sqlx::query_as(
         "SELECT e.receipt_read,a.token_id::text,
         (SELECT count(*) FROM shop.sale_payment WHERE block_number=$1)
@@ -1668,13 +1811,16 @@ async fn sales_delayed_receipt_corrects_checkout_buyer_and_first_purchase_day() 
         JOIN shop.sale_payment p USING(network,block_number,log_index,ordinal) WHERE block_number=$1")
         .bind(b as i64).fetch_one(&db.pool).await.unwrap();
     assert_eq!(paid, (true, "500".into(), "123".into(), CHECKOUT.into()));
-    let corrected = sqlx::query_scalar::<_, uuid::Uuid>(
-        "SELECT generation FROM shop.sale_publication WHERE network='matic'",
-    )
-    .fetch_one(&db.pool)
-    .await
-    .unwrap();
-    assert_ne!(corrected, generation);
+    assert_ne!(generation().await.unwrap(), initial);
+    publish_receipt(b + 1, 124);
+    sqlx::query("UPDATE shop.sale_execution SET receipt_attempted_at=NULL WHERE network='matic' AND block_number=$1")
+        .bind((b+1) as i64).execute(&db.pool).await.unwrap();
+    sale_fold::pass(&db.pool, &rpc, net).await.unwrap();
+    assert_eq!(
+        firsts().await.unwrap(),
+        [(CARL.into(), 86400), (CHECKOUT.into(), 172800)]
+    );
+    let settled = generation().await.unwrap();
 
     // The provider's remaining purchase is delivered to the same buyer on
     // the second day. Refolding it removes the provider's final relationship
@@ -1691,13 +1837,24 @@ async fn sales_delayed_receipt_corrects_checkout_buyer_and_first_purchase_day() 
     .execute(&db.pool)
     .await
     .unwrap();
-    publish_receipt(b + 1, 124);
-    sqlx::query("UPDATE shop.sale_execution SET receipt_attempted_at=timezone('UTC',now())-interval '6 minutes'
-        WHERE network='matic' AND block_number=$1")
-        .bind((b+1) as i64).execute(&db.pool).await.unwrap();
+    // A new swap refolds the same UTC day without revising any old receipt.
+    let mut next = trade_events::decode_log(&traded(b + 2), 172800)
+        .unwrap()
+        .unwrap();
+    next.caller = BOB.into();
+    next.signer = Some(ALICE.into());
+    next.assets = swap_assets;
+    let mut c = db.pool.acquire().await.unwrap();
+    trade_events::insert_events(&mut c, net, &[next])
+        .await
+        .unwrap();
+    sqlx::query("UPDATE shop.chain_cursor SET last_block=$1,folded_block=$1,sale_verified_through=$1,last_block_hash=$2 WHERE network='matic'")
+        .bind((b + 2) as i64).bind(chain.hash_of(b + 2)).execute(&mut *c).await.unwrap();
+    drop(c);
     sale_fold::pass(&db.pool, &rpc, net).await.unwrap();
     assert_eq!(firsts().await.unwrap(), [(CARL.into(), 86400)]);
 
+    assert_ne!(generation().await.unwrap(), settled, "corrected buyer");
     db.drop().await;
 }
 
@@ -2050,10 +2207,6 @@ async fn a_store_purchase_and_order_in_one_receipt_settle_after_a_failed_batch()
         "Store collection",
     )
     .await;
-    chain
-        .creators_at_hash
-        .lock()
-        .insert((CARL.into(), chain.hash_of(block)), ALICE.into());
     for ix in ["nft", "sales", "trade_events"] {
         sqlx::query("INSERT INTO shop.chain_cursor(indexer,network,chain_id,start_block,last_block,last_block_hash,
             full_history,folded_block,folded_at,sale_input_version,sale_verified_through,sale_covered_rewinds)
@@ -2121,6 +2274,12 @@ async fn a_store_purchase_and_order_in_one_receipt_settle_after_a_failed_batch()
     })
     .collect::<Vec<_>>();
     chain.fail_receipt_batch.store(true, Ordering::SeqCst);
+    let publication = || {
+        sqlx::query_as::<_, (uuid::Uuid, bool)>(
+            "SELECT generation, published_at IS NOT NULL FROM shop.sale_publication WHERE network='matic'",
+        ).fetch_one(&db.pool)
+    };
+    let mut versions = Vec::new();
     for status in [None, Some("0x0"), Some("0x1")] {
         if let Some(status) = status {
             chain.receipts.lock().insert(
@@ -2145,6 +2304,9 @@ async fn a_store_purchase_and_order_in_one_receipt_settle_after_a_failed_batch()
         .unwrap();
         let ok = status == Some("0x1");
         assert_eq!(states, [(true, ok, ok); 2]);
+        let (generation, published) = publication().await.unwrap();
+        assert!(published);
+        versions.push(generation);
     }
     let legs: Vec<(i32, String, String)> = sqlx::query_as(
         "SELECT log_index,recipient,amount::text FROM shop.sale_payout ORDER BY log_index",
@@ -2159,6 +2321,52 @@ async fn a_store_purchase_and_order_in_one_receipt_settle_after_a_failed_batch()
             (4, DAVE.into(), "75".into())
         ]
     );
+    assert_eq!(
+        versions[0], versions[1],
+        "the failed receipt changed no sale"
+    );
+    assert_ne!(versions[1], versions[2], "corrected payments");
+
+    // The creator RPC first succeeds after the receipt is already settled.
+    chain
+        .creators_at_hash
+        .lock()
+        .insert((CARL.into(), chain.hash_of(block)), ALICE.into());
+    sqlx::query("UPDATE shop.sale_execution SET creator_attempted_at=NULL WHERE network='matic' AND kind='store'")
+        .execute(&db.pool).await.unwrap();
+    crate::market::sale_fold::pass(&db.pool, &rpc, net)
+        .await
+        .unwrap();
+    let (creator, published) = publication().await.unwrap();
+    assert!(published);
+    assert_ne!(versions[2], creator, "corrected creator");
+    let seller: String = sqlx::query_scalar(
+        "SELECT seller FROM shop.sale_asset WHERE network='matic' AND log_index=2",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(seller, ALICE);
+
+    // Keep the folded input fixed while the RPC head is outside the publication window.
+    *chain.head.lock() = block + 100_000;
+    crate::market::sale_fold::pass(&db.pool, &rpc, net)
+        .await
+        .unwrap();
+    assert_eq!(publication().await.unwrap(), (creator, false));
+    let caught_up = block + 99_995;
+    sqlx::query("UPDATE shop.chain_cursor SET last_block=$1,folded_block=$1,sale_verified_through=$1,last_block_hash=$2 WHERE network='matic'")
+        .bind(caught_up as i64).bind(chain.hash_of(caught_up)).execute(&db.pool).await.unwrap();
+    crate::market::sale_fold::pass(&db.pool, &rpc, net)
+        .await
+        .unwrap();
+    let (republished, live) = publication().await.unwrap();
+    assert!(live);
+    assert_ne!(republished, creator, "republication after a lapse");
+    crate::market::sale_fold::pass(&db.pool, &rpc, net)
+        .await
+        .unwrap();
+    assert_eq!(publication().await.unwrap(), (republished, true));
     db.drop().await;
 }
 
@@ -2717,7 +2925,7 @@ async fn forward_sales_commit_lands_between_resumable_bid_pages() {
         .await
         .unwrap();
     assert!(
-        chain_walk::mark_folded(pool, &ix, &successor, tip + 1, chrono::Utc::now())
+        chain_walk::mark_folded(pool, &ix, &successor, tip + 1)
             .await
             .unwrap()
     );

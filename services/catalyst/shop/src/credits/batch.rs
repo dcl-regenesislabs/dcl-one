@@ -1165,7 +1165,7 @@ pub async fn authorize_group(
     };
     let reserved = match state
         .credits
-        .reserve_credit_group(&group, idempotency_key, request_digest)
+        .reserve_credit_group(&group, idempotency_key, request_digest, None)
         .await?
     {
         Ok(reserved) => reserved,
@@ -1323,7 +1323,7 @@ fn listed_marketplace(venue: ContractRef) -> bool {
         .is_some_and(|routes| routes.marketplaces.contains(&venue.contract.address()))
 }
 
-fn getrandom_32() -> Option<[u8; 32]> {
+pub(super) fn getrandom_32() -> Option<[u8; 32]> {
     let mut buf = [0u8; 32];
     getrandom::fill(&mut buf).ok()?;
     Some(buf)

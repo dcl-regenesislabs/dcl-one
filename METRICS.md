@@ -1,12 +1,40 @@
 # Measured query workloads
 
+## Marketplace account inventory by wallet
+
+A request names up to 50 wallets and one or both networks. Inventory includes former transfer holders and recipients of v1 Issues and NAME registrations through each network's published block. The unfiltered inventory also enumerates accounts with no economic totals.
+
+On PostgreSQL 17.6 with 128 MiB of shared buffers and 16 MiB of session work memory, a single-client replay used 5,493,872 transfer events plus 10,000 Issue and NAME receipts for 1,000 recipients. Three successive plans for one absent Polygon wallet took 7.19–10.07 s (median 9.29 s) and read 175,872–175,925 shared blocks when the query enumerated both parties across the network. Probing the requested addresses took 0.53–2.19 ms (median 0.95 ms), with 13 shared reads on the first run and zero on the two repeats. Shared reads may hit the OS cache. Comparison of both queries returned identical totals, availability flags and ordered page payloads for a miss, a holder, a mixed-network offset page, a past-end page and an unfiltered page with 3,570,840 total accounts.
+
+The partial receipt index occupied 872 KiB for 10,000 receipts. A separate single insert of 10,000 synthetic events (90% transfers, 5% Issues, 5% NAME registrations) into two initially empty copies with the normal event indexes wrote 8,263,191 WAL bytes without the extra index and 8,434,443 bytes with it. These are local single-writer measurements.
+
 ## Marketplace sales indexing
+
+The first-purchase repair was measured on PostgreSQL 17.6 with 400,000 synthetic Polygon sales over 365 UTC days, including 80,000 trade bids. One buyer made 240,000 purchases and held 59,400 of the 219,400 distinct first-purchase relationships. On the full set of bid days, the per-relationship public-seller lookup exceeded a 15-second statement timeout. Grouping the raw-seller and payment-beneficiary candidates before resolving their sellers took 4.451 seconds for the same repair, and 0.828 seconds for one day. These are `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` execution times for the first-purchase statement alone. The fixture used the existing indexes and rolled each repair back to the same starting data.
 
 A PostgreSQL 17.6 fixture held 200,000 Polygon event rows, with one accepted bid per 1,000 blocks and a mint in each other block. After `ANALYZE`, the fold's ordered lookup for 96 accepted bids between blocks 20,001 and 150,000 scanned 200,000 rows and read 2,273 local buffers in 9.763 ms. The 16 KiB partial index on accepted bids returned those 96 rows in 0.204 ms with 97 local buffer reads.
 
-A local Polygon refold fixture replayed 288 legacy sales in 288 distinct blocks using PostgreSQL and a loopback RPC with successful receipts. Replacing the NFT cursor epoch forced a complete rebuild. Each rebuild settled all 288 payments and published in three consecutive passes with 36 RPC requests. Three warmed runs took 90, 88 and 85 ms, excluding scheduling delays. Production history size, provider latency, retries and pass scheduling determine deployment recovery time.
+A local Polygon refold fixture replayed 288 legacy sales in 288 distinct blocks using PostgreSQL and a loopback RPC with successful receipts. Replacing the NFT cursor epoch without a boundary forced a complete rebuild. Each rebuild settled all 288 payments and published in three consecutive passes with 36 RPC requests. Three warmed runs took 90, 88 and 85 ms, excluding scheduling delays. Production history size, provider latency, retries and pass scheduling determine deployment recovery time.
 
 The index process increments `catalyst_index_sales_repair_failures_total` by indexer and network when a historical sales repair fails. The error log includes the starting block and requests spent. The cursor keeps its last verified boundary.
+
+### Recovery after an accounting input changes
+
+On PostgreSQL 17.6 a Polygon accounting publication contained 600 settled executions in 558 transaction receipts across 203,256 blocks of event history and six UTC days. Each trial rotated the trade-events input epoch in a fresh copy. The timer started before that commit and stopped when the ordinary sales snapshot reopened at block 15,406,255. Input history was already available. The production fold ran with its 96-sale window and a five-second pause between passes.
+
+| Proven sales retained | First cold | Median of five warm | Passes | Receipts / receipt HTTP batches | All RPC requests | Old sale days affected |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full replay baseline, 0 | 39.862 s | 39.820 s | 7 | 558 / 25 | 99 | 6 |
+| 60 of 600 | 37.126 s | 34.267 s | 6 | 505 / 23 | 89 | 6 |
+| 300 of 600 | 20.150 s | 19.933 s | 4 | 279 / 13 | 54 | 4 |
+| 540 of 600 | 1.480 s | 1.411 s | 1 | 60 / 3 | 14 | 2 |
+| Unexplained epoch change, 0 | 40.880 s | 39.972 s | 7 | 558 / 25 | 99 | 6 |
+
+The early, middle and late changes first affected blocks 15,218,397, 15,304,628 and 15,381,864. All receipts succeeded on the first attempt. Scheduler sleeps accounted for 30.019 s of the full warm median and zero in the late case. Simulated receipt-provider time fell from 7.543 to 1.066 s. The remaining elapsed time includes SQL, local RPC, scheduling and bookkeeping. Cold peak sampled RSS per database backend was 25.8–29.6 MiB, including shared mappings. At this scale PostgreSQL scanned the one-row proof table in 0.027 ms and deleted the late suffix of 60 executions with its cascades in 3.898 ms.
+
+**Calibration.** The December 2, 2026 Polygon Shop sales response reported 307,961 entries. The first 100 contained 61 orders and 39 mints, 79 distinct buyers or sellers and 93 transactions in 93 blocks between 98,303,840 and 98,337,715 across two UTC days. The Polygon finalized reference was block 98,339,043 (`0xcf70659aa1c7e9241958c9187c949e0473eed782cb93c03c4b14cc432b15d6d9`). Six repetitions preserved the observed sale mix, block spacing, wallet reuse and transaction grouping with synthetic identities, one collection and deterministic prices. Four public Polygon receipt batches took 187, 501, 378 and 160 ms. The loopback provider repeated these delays for receipt batches and served headers locally. The timings measure recovery per occurrence on this sample. The index process exports replay frequency through `catalyst_index_sales_full_replays_total{network,reason}`. A fresh installation increments `missing_publication` on its first successful fold.
+
+Each cold trial ran separately after restarting a private server and evicting the clone's relation files (zero resident pages and zero Shop blocks in PostgreSQL shared buffers before the trial). Each warm round ran five independently prewarmed clones concurrently on the shared host. All 30 final publications settled 600 executions and agreed on row digests for executions, assets, payments, payouts, day and account aggregates, first purchases, last sales and covered collections.
 
 ### Ethereum bid history completion
 

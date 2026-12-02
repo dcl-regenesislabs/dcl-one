@@ -532,6 +532,7 @@ impl Settings {
             eth_collections_subgraph_url: self.eth_collections_subgraph_url.clone(),
             matic_collections_subgraph_url: self.matic_collections_subgraph_url.clone(),
             marketplace_subgraph_url: self.marketplace_subgraph_url.clone(),
+            third_party_registry_subgraph_url: self.third_party_registry_subgraph_url.clone(),
             eth_network: self.eth_network.clone(),
         }
     }
@@ -968,6 +969,7 @@ impl MarketplaceState {
     }
 
     pub fn spawn_api_jobs(self: &Arc<Self>, jobs: &Jobs) {
+        catalog::spawn_picks_reload(self, jobs);
         features::spawn_job(self, jobs);
         crate::coupons::spawn_job(self, jobs);
         federation::spawn_job(self, jobs);

@@ -16,7 +16,9 @@
 //! measurement window) never publishes, and neither does one held short by
 //! `MARKETPLACE_INDEX_STOP_BLOCK_*`. Readers trust an index through
 //! [`is_ready`]: `folded_block = last_block` and `folded_at` at most
-//! [`READY_WINDOW`] old at the caller's clock. The `nft` index's readers use
+//! [`READY_WINDOW`] old at the caller's clock. `folded_at` is the database's
+//! clock: one up to [`MAX_CLOCK_SKEW`] ahead of the caller's still counts.
+//! The `nft` index's readers use
 //! the publish marker alone (`owned_items::Rule`): every pass advances
 //! `last_block` before it folds and publishes. Accepting work that waits on
 //! an index (tip claims) uses the liveness view [`is_walked`] instead: ready,
@@ -53,7 +55,7 @@ pub use crate::chain_index::catalogue::INDEXER_COLLECTIONS;
 pub const INDEXER_NFT: &str = "nft";
 pub const INDEXER_SALES: &str = "sales";
 pub const INDEXER_TRADE_EVENTS: &str = "trade_events";
-pub const INDEXER_THIRD_PARTY_REGISTRY: &str = "third_party_registry";
+pub const INDEXER_THIRD_PARTY_REGISTRY: &str = crate::chain_index::third_party_index::INDEXER;
 
 /// The indexers whose projection triggers in `schemas/30_shop.sql` require
 /// writers to lock the cursor before touching the triggered rows.
@@ -903,6 +905,9 @@ pub async fn rewind(
     if updated.rows_affected() != 1 {
         return Err(sqlx::Error::RowNotFound);
     }
+    if super::sale_history::required(indexer) {
+        super::sale_history::record_change(conn, indexer, net, None, to, keep.map(|k| k.0)).await?;
+    }
     sqlx::query(
         "DELETE FROM shop.chain_checkpoint WHERE indexer = $1 AND network = $2 AND block_number > $3",
     )
@@ -999,18 +1004,16 @@ pub async fn mark_folded(
     ix: &dyn ChainIndex,
     owner: &Owner,
     block: i64,
-    now: DateTime<Utc>,
 ) -> anyhow::Result<bool> {
     let mut tx = pool.begin().await?;
     let updated = sqlx::query(
-        "UPDATE shop.chain_cursor SET folded_block = last_block, folded_at = $4 \
+        "UPDATE shop.chain_cursor SET folded_block = last_block, folded_at = timezone('UTC', now()) \
          WHERE indexer = $1 AND network = $2 AND last_block = $3 AND full_history AND last_block_hash IS NOT NULL \
            AND fold_through = $3 AND quarantine_reason IS NULL",
     )
     .bind(owner.indexer)
     .bind(owner.net.db_name())
     .bind(block)
-    .bind(now.naive_utc())
     .execute(&mut *tx)
     .await?;
     let published = updated.rows_affected() == 1;
@@ -1041,7 +1044,8 @@ pub async fn unpublish(pool: &PgPool, owner: &Owner, block: i64) -> anyhow::Resu
 
 /// The readiness rule, at the caller's clock, for a projection read on
 /// chain `chain_id`: a whole history folded through its last block within
-/// [`READY_WINDOW`], bound to that chain and not in quarantine.
+/// [`READY_WINDOW`], bound to that chain and not in quarantine. A fold
+/// stamped up to [`MAX_CLOCK_SKEW`] ahead of the caller's clock counts.
 pub fn is_ready_on(c: &Cursor, chain_id: i64, now: DateTime<Utc>) -> bool {
     fresh_fold_on(c, chain_id, now) == Some(c.last_block)
 }
@@ -1055,7 +1059,7 @@ pub(crate) fn fresh_fold_on(c: &Cursor, chain_id: i64, now: DateTime<Utc>) -> Op
             && *folded <= c.last_block
             && c.chain_id == Some(chain_id)
             && c.quarantined_at.is_none()
-            && age >= ChronoDuration::zero()
+            && age >= -MAX_CLOCK_SKEW
             && age <= READY_WINDOW
     })
 }
@@ -1194,7 +1198,9 @@ pub fn ready_sql_on(alias: &str, now_p: &str, ethereum_chain: i64, matic_chain: 
         "({alias}.full_history AND {alias}.folded_block = {alias}.last_block \
           AND {alias}.chain_id = CASE {alias}.network WHEN 'ethereum' THEN {ethereum_chain}::bigint WHEN 'matic' THEN {matic_chain}::bigint END \
           AND {alias}.quarantined_at IS NULL \
-          AND {alias}.folded_at <= {now_p} AND {alias}.folded_at >= {now_p} - interval '30 minutes')"
+          AND {alias}.folded_at <= {now_p} + interval '{skew} seconds' \
+          AND {alias}.folded_at >= {now_p} - interval '30 minutes')",
+        skew = MAX_CLOCK_SKEW.num_seconds(),
     )
 }
 
@@ -1763,6 +1769,28 @@ async fn rebuild(
         tracing::error!(indexer = owner.indexer, network = owner.net.db_name(), reason = %why, "marketplace index: refused a rebuild; the cursor is in quarantine");
         return Ok(Some(why));
     }
+    // Clearing an input from its own deployment can retain earlier sales
+    // belonging to other inputs. A cursor with unknown provenance cannot.
+    let boundary = if super::sale_history::required(owner.indexer)
+        && full_history
+        && cur.chain_id == Some(owner.net.chain_id())
+        && owner.chain_id == owner.net.chain_id()
+        && start
+            > casts::to_i64(super::nft_index::deployments::Deployments::mainnet(owner.net).start)?
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM shop.sale_publication WHERE network=$1)",
+        )
+        .bind(owner.net.db_name())
+        .fetch_one(pool)
+        .await?
+    {
+        let (hash, spent) =
+            super::sale_history::read_predecessor(source, owner, casts::to_u64(start - 1)?).await?;
+        out.requests += spent;
+        hash
+    } else {
+        None
+    };
     let mut tx = pool.begin().await?;
     // Reject stale owners before planning. The producers' cursors precede
     // the chain cursor, which precedes projection-write locks for the books.
@@ -1804,6 +1832,19 @@ async fn rebuild(
             .await
             .context("the projection's cleanup for its rebuild")?;
     }
+    let old_epoch: Option<uuid::Uuid> = if boundary.is_some() {
+        Some(
+            sqlx::query_scalar(
+                "SELECT sale_input_epoch FROM shop.chain_cursor WHERE indexer=$1 AND network=$2",
+            )
+            .bind(owner.indexer)
+            .bind(owner.net.db_name())
+            .fetch_one(&mut *tx)
+            .await?,
+        )
+    } else {
+        None
+    };
     sqlx::query(
         "UPDATE shop.chain_cursor SET last_block = $3, last_block_hash = NULL, last_block_time = NULL, \
              sale_input_epoch = gen_random_uuid(), sale_repair_upper = NULL, sale_dirty_from = NULL, sale_input_version = NULL, sale_verified_through = NULL, sale_history_revision = sale_history_revision + 1, \
@@ -1820,6 +1861,17 @@ async fn rebuild(
     .bind(owner.chain_id)
     .execute(&mut *tx)
     .await?;
+    if let Some(hash) = boundary {
+        super::sale_history::record_change(
+            &mut tx,
+            owner.indexer,
+            owner.net,
+            old_epoch,
+            to,
+            Some(&hash),
+        )
+        .await?;
+    }
     sqlx::query("DELETE FROM shop.chain_checkpoint WHERE indexer = $1 AND network = $2")
         .bind(owner.indexer)
         .bind(owner.net.db_name())
@@ -2620,7 +2672,7 @@ pub(crate) async fn close(
         && u64::try_from(out.indexed_to)
             .is_ok_and(|b| b <= latest_safe && within_publish_lag(net, latest, b))
     {
-        out.published = mark_folded(pool, ix, owner, out.indexed_to, Utc::now()).await?;
+        out.published = mark_folded(pool, ix, owner, out.indexed_to).await?;
         if out.published {
             ix.published(pool, out.indexed_to).await;
         }
@@ -2877,10 +2929,70 @@ mod tests {
             now
         ));
         assert!(!is_ready(&cursor_row(100, None, None, true), now));
+        assert!(
+            is_ready(
+                &cursor_row(100, Some(100), Some(now + ChronoDuration::minutes(5)), true),
+                now
+            ),
+            "stamped by a database clock ahead of the reader's"
+        );
         assert!(!is_ready(
-            &cursor_row(100, Some(100), Some(now + ChronoDuration::seconds(5)), true),
+            &cursor_row(
+                100,
+                Some(100),
+                Some(now + MAX_CLOCK_SKEW + ChronoDuration::seconds(1)),
+                true
+            ),
             now
         ));
+    }
+
+    /// `mark_folded` stamps `folded_at` on the database clock; a reader
+    /// whose own clock is up to [`MAX_CLOCK_SKEW`] behind it still reads the
+    /// fold as ready, in SQL as in Rust.
+    #[tokio::test]
+    async fn a_fold_stamped_by_the_database_is_ready_to_a_reader_whose_clock_is_behind() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        sqlx::query(
+            "INSERT INTO shop.chain_cursor (indexer, network, start_block, last_block, folded_block, \
+                 fold_through, folded_at, full_history, chain_id) \
+             VALUES ('nft', 'matic', 1, 100, 100, 100, timezone('UTC', now()), true, 137)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let folded_at: chrono::NaiveDateTime = sqlx::query_scalar(
+            "SELECT folded_at FROM shop.chain_cursor WHERE indexer = 'nft' AND network = 'matic'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let ready = |reader_behind: ChronoDuration| {
+            let pool = pool.clone();
+            async move {
+                let now = folded_at.and_utc() - reader_behind;
+                let sql: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                    "SELECT {} FROM shop.chain_cursor c WHERE indexer = 'nft' AND network = 'matic'",
+                    ready_sql("c", "$1")
+                )))
+                .bind(now.naive_utc())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                let rust = cursor(&pool, INDEXER_NFT, ChainNet::Matic)
+                    .await
+                    .unwrap()
+                    .is_some_and(|c| is_ready(&c, now));
+                (sql, rust)
+            }
+        };
+        assert_eq!(ready(ChronoDuration::minutes(5)).await, (true, true));
+        assert_eq!(
+            ready(MAX_CLOCK_SKEW + ChronoDuration::seconds(1)).await,
+            (false, false)
+        );
     }
 
     #[test]

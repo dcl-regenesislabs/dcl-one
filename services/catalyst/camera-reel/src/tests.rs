@@ -1215,6 +1215,7 @@ async fn missing_image_metadata_is_not_found_not_unauthorized() {
     let Some(s) = scratch(Settings::new(API_URL)).await else {
         return;
     };
+    s.state.denylist.bind_authority(s.db().pool().clone());
     let (status, _, body) = send(
         s.app(),
         "GET",
@@ -1225,6 +1226,8 @@ async fn missing_image_metadata_is_not_found_not_unauthorized() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(json_of(&body), json!({ "message": "image not found" }));
+    assert_eq!(s.state.denylist.authority_statement_count(), 1);
+    let before = s.state.denylist.authority_statement_count();
     let (status, _, _) = send(
         s.app(),
         "GET",
@@ -1234,6 +1237,11 @@ async fn missing_image_metadata_is_not_found_not_unauthorized() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        s.state.denylist.authority_statement_count(),
+        before,
+        "malformed metadata ids must be rejected before authority SQL"
+    );
     s.done().await;
 }
 
@@ -2322,9 +2330,8 @@ async fn the_moderator_hides_a_rejected_row_and_its_blobs() {
 }
 
 /// The node as `serve` composes it around the ONE store: the content
-/// server's `/contents/{hash}`, the builder's under `/builder-api` and the
-/// reel under its prefix, the builder and reel states holding the content
-/// state's denylist (`main.rs`).
+/// server's `/contents/{hash}` and the reel under its prefix, the reel state
+/// holding the content state's denylist (`main.rs`).
 async fn node_around(s: &Scratch) -> Router {
     let pool = s.db().pool().clone();
     let storage = s.state.storage.clone();
@@ -2334,31 +2341,17 @@ async fn node_around(s: &Scratch) -> Router {
         storage.clone(),
     );
     content.denylist = s.state.denylist.clone();
-    let builder = Arc::new(
-        crate::builder::State::new(
-            pool,
-            storage,
-            s.state.denylist.clone(),
-            dcl_http::Outbound::for_tests(),
-            None,
-            None,
-            crate::builder::Settings::default(),
-        )
-        .unwrap(),
-    );
     Router::new()
         .merge(crate::content::build_router(Arc::new(content)))
-        .nest("/builder-api", crate::builder::router(builder))
         .nest(PREFIX, router(s.state.clone()))
 }
 
-/// The three routes that can hand out a photo's bytes, as `(status, body)`.
-async fn bytes_everywhere(app: &Router, hash: &str) -> [(StatusCode, bool); 3] {
-    let mut out = [(StatusCode::IM_A_TEAPOT, false); 3];
+/// The two routes that can hand out a photo's bytes, as `(status, body)`.
+async fn bytes_everywhere(app: &Router, hash: &str) -> [(StatusCode, bool); 2] {
+    let mut out = [(StatusCode::IM_A_TEAPOT, false); 2];
     for (i, path) in [
         format!("{PREFIX}/api/files/{hash}"),
         format!("/contents/{hash}"),
-        format!("/builder-api/contents/{hash}"),
     ]
     .iter()
     .enumerate()
@@ -2399,8 +2392,8 @@ async fn a_rejected_or_deleted_photo_is_withheld_on_every_contents_route() {
     let stored_thumbnail = s.db().get_image(&id).await.unwrap().thumbnail_hash;
     let thumb_hash = s.hash(&stored_thumbnail);
     assert_ne!(image_hash, thumb_hash);
-    let served = [(StatusCode::OK, true); 3];
-    let withheld = [(StatusCode::NOT_FOUND, false); 3];
+    let served = [(StatusCode::OK, true); 2];
+    let withheld = [(StatusCode::NOT_FOUND, false); 2];
 
     // private and not rejected: hash-as-capability on every route, as the old reel route
     assert_eq!(bytes_everywhere(&app, &image_hash).await, served);
@@ -3922,9 +3915,15 @@ async fn uploads_and_visibility_changes_record_the_upstream_photo_events() {
     metadata["placeId"] = json!(place);
     metadata["visiblePeople"][0]["isEmoting"] = Value::Null;
     let (body, ct) = multipart(&png(8, 8, 6), "image/png", &metadata, Some(false));
+    let withheld_before = s.db().withheld_revision().await.unwrap();
     let headers = signed_headers(&w, "post", &path, true).await;
     let (status, _, resp) = send(s.app(), "POST", &path, headers, Some((body, &ct))).await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&resp));
+    assert_eq!(
+        s.db().withheld_revision().await.unwrap(),
+        withheld_before,
+        "a normal upload must not invalidate the retained overlay"
+    );
     let id = json_of(&resp)["image"]["id"].as_str().unwrap().to_string();
     let events = events_of(&s, &owner).await;
     assert_eq!(events.len(), 1);
@@ -4144,4 +4143,145 @@ async fn a_dropped_upload_keeps_its_decode_permit_until_the_decode_ends() {
         assert!(Instant::now() < deadline, "the permit came back");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+}
+
+#[tokio::test]
+async fn independent_replica_applies_photo_review_release_and_delete_at_origin() {
+    let Some(mut writer) = isolated_scratch(Settings::new(API_URL)).await else {
+        return;
+    };
+    let reader_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with((*writer.db().pool().connect_options()).clone())
+        .await
+        .unwrap();
+    let reader_storage = Arc::new(Storage::from_config(&writer.dir).await.unwrap());
+    reader_storage
+        .denylist()
+        .bind_authority(reader_pool.clone());
+    let replica = Arc::new(State::new(
+        reader_pool.clone(),
+        reader_storage,
+        Settings::new(API_URL),
+        None,
+    ));
+    let app = Router::new().nest(PREFIX, router(replica.clone()));
+    let owner = writer.owner(&random_address());
+    let bytes = bytes::Bytes::from_static(b"fleet-photo");
+    let thumb = bytes::Bytes::from_static(b"fleet-thumbnail");
+    let hash = writer.hash(&hash_bytes_v1(&bytes));
+    let thumbnail = writer.hash(&hash_bytes_v1(&thumb));
+    writer.state.storage.store(&hash, bytes).await.unwrap();
+    writer.state.storage.store(&thumbnail, thumb).await.unwrap();
+    let photo = image(&owner, &hash, &thumbnail, true, "");
+    writer.db().insert_image(&photo).await.unwrap();
+    let status = |hash: String| {
+        let app = app.clone();
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .uri(format!("{PREFIX}/api/files/{hash}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+        }
+    };
+    for key in [&hash, &thumbnail] {
+        assert_eq!(status(key.clone()).await, StatusCode::OK);
+    }
+    let now = chrono::Utc::now().naive_utc();
+    writer
+        .db()
+        .update_image_review_status(&photo.id.to_string(), "rejected", now)
+        .await
+        .unwrap();
+    for key in [&hash, &thumbnail] {
+        assert_eq!(status(key.clone()).await, StatusCode::NOT_FOUND);
+    }
+    assert!(
+        replica
+            .db
+            .get_user_images_page(&owner, &Page::Offset(0), 10, true)
+            .await
+            .unwrap()
+            .images
+            .is_empty()
+    );
+    writer
+        .db()
+        .update_image_review_status(&photo.id.to_string(), "ok", now)
+        .await
+        .unwrap();
+    for key in [&hash, &thumbnail] {
+        assert_eq!(status(key.clone()).await, StatusCode::OK);
+    }
+    writer
+        .db()
+        .delete_image_owned(&photo.id.to_string(), None, now)
+        .await
+        .unwrap();
+    for key in [&hash, &thumbnail] {
+        assert_eq!(status(key.clone()).await, StatusCode::NOT_FOUND);
+    }
+    reader_pool.close().await;
+    writer.done().await;
+}
+
+#[tokio::test]
+async fn retained_camera_overlay_probes_revision_and_reloads_only_after_change() {
+    let Some(writer) = isolated_scratch(Settings::new(API_URL)).await else {
+        return;
+    };
+    sqlx::query("INSERT INTO camera_reel.withheld_blobs(hash,image_id,reason,withheld_at)
+        SELECT 'bafkrei' || md5(n::text) || repeat('a',20), '11111111-1111-4111-8111-111111111111'::uuid,
+               'deleted', now() FROM generate_series(1,100000) AS n")
+        .execute(writer.db().pool()).await.unwrap();
+    let started = Instant::now();
+    assert_eq!(writer.state.load_withheld().await.unwrap(), 100000);
+    let full = started.elapsed();
+    let mut lock = writer.db().pool().begin().await.unwrap();
+    sqlx::query("LOCK TABLE camera_reel.withheld_blobs IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let started = Instant::now();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), writer.state.load_withheld())
+            .await
+            .expect("unchanged revision must not scan the locked retained overlay")
+            .unwrap(),
+        100000
+    );
+    let unchanged = started.elapsed();
+    lock.rollback().await.unwrap();
+    let hash: String = sqlx::query_scalar("DELETE FROM camera_reel.withheld_blobs WHERE hash=(SELECT min(hash) FROM camera_reel.withheld_blobs) RETURNING hash")
+        .fetch_one(writer.db().pool()).await.unwrap();
+    let started = Instant::now();
+    writer
+        .state
+        .apply_verdict(&BlobVerdict {
+            withheld: vec![],
+            released: vec![hash.clone()],
+        })
+        .await;
+    let local = started.elapsed();
+    assert!(!writer.state.denylist.contains(&hash));
+    assert_eq!(writer.state.denylist.camera_len(), 99999);
+    assert_eq!(writer.state.load_withheld().await.unwrap(), 99999);
+    // A delayed old callback re-reads current SQL instead of reinstalling its old verdict.
+    writer
+        .state
+        .apply_verdict(&BlobVerdict {
+            withheld: vec![hash.clone()],
+            released: vec![],
+        })
+        .await;
+    assert!(!writer.state.denylist.contains(&hash));
+    eprintln!(
+        "camera retained-overlay synthetic workload: 100000 hashes x59 bytes; full reload={full:?}; unchanged scalar probe={unchanged:?}; one-hash post-commit reconciliation={local:?}; payload strings=5900000 bytes plus vector/set allocations"
+    );
+    writer.done().await;
 }

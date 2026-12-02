@@ -23,6 +23,7 @@ import {
   manaWei,
   parseManaInput,
   parseManaWei,
+  splitLeg,
   usdCents,
   wholeCreditsFloor,
   withCapHeadroom,
@@ -113,6 +114,20 @@ describe("rounding matches the pinned upstream vectors (tests/fixtures/shop/roun
     expect(manaUsdRate(0n, 8), "a non-positive answer is no rate").toBeNull();
     expect(manaUsdRate(1n, 37)).toBeNull();
     expect(centsFromCredits(41)).toBe(410);
+  });
+});
+
+describe("splitLeg", () => {
+  it.each([null, undefined, c(-1), c(0), c(9)])("returns null when the balance %s funds no whole credit", (balance) => {
+    expect(splitLeg(balance, c(20))).toBeNull();
+  });
+
+  it("uses only whole credits even when the balance equals the unrounded price", () => {
+    expect(splitLeg(c(19), c(19))).toBe(c(10));
+  });
+
+  it.each([c(20), c(30)])("returns null when whole credits from the balance %s cover the price", (balance) => {
+    expect(splitLeg(balance, c(20))).toBeNull();
   });
 });
 

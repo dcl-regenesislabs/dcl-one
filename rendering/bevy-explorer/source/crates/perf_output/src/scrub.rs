@@ -42,6 +42,12 @@ const QUERY_FIELDS: [&str; 2] = ["access_token", "accesstoken"];
 /// A base64 run shorter than this cannot hold the text of an identity.
 const MIN_BLOB: usize = 24;
 
+/// A field whose value is a credential, by its name in any case: a structured value is redacted
+/// whole, as it carries no name for [`credentials`] to find.
+pub fn is_credential_name(name: &str) -> bool {
+    FIELDS.contains(&name.to_ascii_lowercase().as_str())
+}
+
 /// `text` with the value of every credential replaced; borrowed when it holds none.
 pub fn credentials(text: &str) -> Cow<'_, str> {
     let mut current = Cow::Borrowed(text);

@@ -200,9 +200,21 @@ jobs:
           SENTRY_PROJECT: ${{ vars.BEVY_SENTRY_PROJECT }}
         run: |-
           if [ -z "$SENTRY_AUTH_TOKEN" ]; then exit 0; fi
+          # the release binary, checked against its pinned digest: nothing else runs with the token
+          if [ "$RUNNER_OS" = Windows ]; then
+            asset=sentry-cli-Windows-x86_64.exe
+            digest=50009f23c49d6e9ff7624204c7035855303b49c5e326708ee783c1fdf783ac83
+          else
+            asset=sentry-cli-Linux-x86_64
+            digest=c958865f9d4000183509ea21b1f04925d5390de6d8d87386b9e69f2b305070c3
+          fi
+          cli="./$asset"
+          curl -sSfL -o "$cli" "https://github.com/getsentry/sentry-cli/releases/download/3.8.2/$asset"
+          echo "$digest  $cli" | sha256sum -c -
+          chmod +x "$cli"
           shopt -s nullglob
           files=(target/release/{decentra-bevy,decentra-bevy-cef,dcl_deno_ipc}{,.exe} target/release/{decentra_bevy,decentra_bevy_cef,dcl_deno_ipc}.pdb)
-          npx --yes @sentry/cli@3.8.2 debug-files upload "${files[@]}"
+          "$cli" debug-files upload "${files[@]}"
           if [ "$RUNNER_OS" = Linux ]; then
             for binary in target/release/{decentra-bevy,decentra-bevy-cef,dcl_deno_ipc}; do
               objcopy --strip-debug "$binary"

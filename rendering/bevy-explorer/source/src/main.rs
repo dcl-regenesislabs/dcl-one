@@ -66,7 +66,7 @@ fn main() {
     );
     create_logs_folder();
     create_log_files();
-    analytics::crash::set_session_marker(crash_marker());
+    analytics::crash_sentry::set_session_marker(crash_marker());
 
     let decentraland_app = DecentralandApp::new(LogPlugin {
         filter: "wgpu=error,naga=error,bevy_animation=error,matrix=error,symphonia=warn"
@@ -86,7 +86,7 @@ fn main() {
                 .and_then(PerfLogLayer::new(&BENCHMARK_LOG))
                 .and_then(
                     analytics::crash_sentry::active()
-                        .then(analytics::crash_sentry::breadcrumb_layer),
+                        .then_some(analytics::crash_sentry::BreadcrumbLayer),
                 );
             #[cfg(feature = "performance-profiler")]
             let layer =
@@ -121,8 +121,8 @@ fn main() {
     };
 
     // Graceful exits don't need to have the log sent to the analytics server
-    // so we remove the touch file
-    let _ = std::fs::remove_file(crash_marker());
+    // so we remove the touch file, after any stamp of it still being written
+    analytics::crash_sentry::close_session_marker();
 
     // after the touch file is gone: an early exit would leave it behind and the next run would
     // report the usage error as a crash

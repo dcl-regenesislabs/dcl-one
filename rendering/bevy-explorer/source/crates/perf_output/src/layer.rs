@@ -114,6 +114,18 @@ pub fn panic_block(unix_ms: u64, message: &str) -> String {
     out
 }
 
+/// An event's category (its `log` target for a `log` event) and its message with its other fields
+/// as ` name=value`, string values quoted, as the benchmark log writes them before scrubbing.
+pub fn event_text(event: &Event<'_>) -> (String, String) {
+    let mut fields = Fields::default();
+    event.record(&mut fields);
+    let category = fields
+        .log_target
+        .clone()
+        .unwrap_or_else(|| event.metadata().target().to_owned());
+    (category, fields.message())
+}
+
 /// An event's fields: the message, the other fields as ` name=value` after it (as the console
 /// layer prints them), and the `log` bridge's own.
 #[derive(Default)]

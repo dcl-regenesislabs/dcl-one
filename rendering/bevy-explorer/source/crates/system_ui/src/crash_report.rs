@@ -11,7 +11,7 @@ use std::{
 
 use analytics::{
     data_definition::{SegmentEvent, SegmentEventCommonExplorerFields, SegmentEventExplorerError},
-    segment_system::{SegmentConfig, SegmentMetricsEvents},
+    segment_system::{SegmentConfig, SegmentMetricTimer, SegmentMetricsEvents},
 };
 use bevy::prelude::*;
 use uuid::Uuid;
@@ -59,15 +59,9 @@ enum MarkedSession {
 /// one whose log cannot be read must not be found again on every run.
 fn take_marker(log: &Path) -> Option<MarkedSession> {
     let marker = marker_of(log);
-    let session = std::fs::read_to_string(&marker).ok().and_then(|text| {
-        let text = text.trim();
-        if let Ok(fields) = serde_json::from_str(text) {
-            return Some(MarkedSession::Fields(Box::new(fields)));
-        }
-        Uuid::parse_str(text)
-            .is_ok()
-            .then(|| MarkedSession::Id(text.to_owned()))
-    });
+    let session = std::fs::read_to_string(&marker)
+        .ok()
+        .and_then(|text| marked_session(text.trim()));
     if let Err(e) = std::fs::remove_file(&marker) {
         if e.kind() != ErrorKind::NotFound {
             warn!(
@@ -77,6 +71,22 @@ fn take_marker(log: &Path) -> Option<MarkedSession> {
         }
     }
     session
+}
+
+/// A marker's session: its fields, or only their session id when another version wrote fields
+/// this one cannot read, or the bare id main.rs writes first.
+fn marked_session(text: &str) -> Option<MarkedSession> {
+    if let Ok(fields) = serde_json::from_str::<serde_json::Value>(text) {
+        let session_id = fields.get("session_id").and_then(|id| id.as_str());
+        let session_id = session_id.map(str::to_owned);
+        return match serde_json::from_value(fields) {
+            Ok(fields) => Some(MarkedSession::Fields(Box::new(fields))),
+            Err(_) => session_id.map(MarkedSession::Id),
+        };
+    }
+    Uuid::parse_str(text)
+        .is_ok()
+        .then(|| MarkedSession::Id(text.to_owned()))
 }
 
 /// The report for a crashed run's log: its tail as the error, under the run's own session when
@@ -119,12 +129,15 @@ fn crash_report(
 fn setup(
     report: Res<CrashReport>,
     mut metrics: ResMut<SegmentMetricsEvents>,
+    mut timer: ResMut<SegmentMetricTimer>,
     config: Res<SegmentConfig>,
 ) {
     let Some((error, common)) = crash_report(&report.0, config.common()) else {
         return;
     };
     metrics.add_event(SegmentEvent::ExplorerError(error), &common);
+    // the marker is gone: send now, before this run can crash too
+    timer.send_soon();
     info!("crash report queued");
 }
 
@@ -135,8 +148,9 @@ mod tests {
     // Run A crashed, its marker still there with its session id; this run B has its own marker and
     // no crash: A's log is reported under A's session and A's marker consumed, while B's marker is
     // never taken for a crash. Run D's marker holds its stamped fields, and its report carries
-    // them, not B's. A marker that holds no session, or whose log cannot be read, is consumed
-    // too, so it is not found again on every run.
+    // them, not B's; run E's, written by a version with other fields, still gives its session id.
+    // A marker that holds no session, or whose log cannot be read, is consumed too, so it is not
+    // found again on every run.
     #[test]
     fn an_earlier_crash_is_reported_under_its_own_session_and_its_marker_consumed() {
         let dir = std::env::temp_dir().join(format!("crash_report_test_{}", std::process::id()));
@@ -179,6 +193,14 @@ mod tests {
         assert_eq!(under.realm, "realm-d");
         assert_eq!(under.position, "1,2");
         assert_eq!(under.renderer_version, "0.9");
+        assert_eq!(crashed_log(&dir, &b), None);
+
+        let e = dir.join("e.log");
+        std::fs::write(&e, "e panicked").unwrap();
+        std::fs::write(marker_of(&e), r#"{"session_id":"session-e","realm":"r"}"#).unwrap();
+        let (_, under) = crash_report(&e, &common).unwrap();
+        assert_eq!(under.session_id, "session-e");
+        assert_eq!(under.realm, common.realm);
         assert_eq!(crashed_log(&dir, &b), None);
 
         let gone = dir.join("gone.log");

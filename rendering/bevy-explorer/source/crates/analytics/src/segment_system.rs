@@ -65,6 +65,14 @@ pub struct SegmentConfig {
 #[derive(Resource)]
 pub struct SegmentMetricTimer(Timer);
 
+impl SegmentMetricTimer {
+    /// Sends the queued events on the next frame, through the usual consent and retry checks.
+    pub fn send_soon(&mut self) {
+        let duration = self.0.duration();
+        self.0.set_elapsed(duration);
+    }
+}
+
 /// Inspect the telemetry queue or request a send through the normal consent and retry checks.
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/debug_analytics")]
@@ -85,8 +93,7 @@ fn analytics_debug(
             cmd.reply_failed("Analytics requires accepted terms");
             return;
         }
-        let duration = timer.0.duration();
-        timer.0.set_elapsed(duration);
+        timer.send_soon();
         cmd.reply_ok("Flush requested");
     } else {
         cmd.reply_ok(serde_json::json!({
@@ -213,7 +220,7 @@ fn configured_key(key: Option<&'static str>) -> &'static str {
 
 // Browser ad blockers and DNS filters can block the default Segment host.
 pub(crate) const SEGMENT_BATCH_URL: &str = "https://api.e.decentraland.org/v1/batch";
-const SEGMENT_EVENT_SIZE_LIMIT_BYTES: usize = 32000;
+pub(crate) const SEGMENT_EVENT_SIZE_LIMIT_BYTES: usize = 32000;
 const SEGMENT_BATCH_SIZE_LIMIT_BYTES: usize = 500000;
 
 impl SegmentMetricsEvents {

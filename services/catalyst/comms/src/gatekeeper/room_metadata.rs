@@ -118,7 +118,6 @@ pub(super) async fn observe(
     }
     if before.is_none()
         && !initialize_empty
-        && !super::moderation::maintenance::metadata_room_applicable(room)
         && !observed_metadata(&info)?.contains_key("presenters")
     {
         return Ok(None);
@@ -405,7 +404,10 @@ async fn project_inner(
     room: &str,
     expected_sid: Option<&str>,
 ) -> Result<Option<String>, ApiError> {
-    let Some(sid) = observe(state, room, expected_sid, false).await? else {
+    // Current moderation authority is resolved before adopting an empty room.
+    // Historical/unpublished scenes without presenter facts remain untouched.
+    let moderation = super::moderation::maintenance::owned_fields(state, room).await?;
+    let Some(sid) = observe(state, room, expected_sid, moderation.is_some()).await? else {
         return Ok(None);
     };
     let claim = Uuid::new_v4();
@@ -422,6 +424,7 @@ async fn project_inner(
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
     let result = async {
+        // Refresh after a possible claim wait so roles are not the pre-wait snapshot.
         let mut fields = super::moderation::maintenance::owned_fields(state, room)
             .await?
             .unwrap_or_default();

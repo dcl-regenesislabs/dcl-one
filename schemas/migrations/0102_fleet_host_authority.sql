@@ -1,6 +1,6 @@
 -- Install the authority functions before the canonical object pass adds their trigger.
 -- Scene-host admission reads the retained revision without claiming Comms work.
-CREATE FUNCTION worlds.scene_host_access_revision(world_key text) RETURNS uuid
+CREATE OR REPLACE FUNCTION worlds.scene_host_access_revision(world_key text) RETURNS uuid
 LANGUAGE plpgsql SET lock_timeout = '500ms' AS $$
 DECLARE current_revision uuid;
 BEGIN
@@ -10,7 +10,7 @@ END;
 $$;
 
 -- Direct SQL and mirror changes invalidate secret admissions in the same commit.
-CREATE FUNCTION worlds.queue_host_access_change() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION worlds.queue_host_access_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO social.world_access_rechecks(world_name, changed_at)
         VALUES (NEW.name, timezone('UTC', clock_timestamp()))

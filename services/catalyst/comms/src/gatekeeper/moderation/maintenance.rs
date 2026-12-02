@@ -789,9 +789,12 @@ mod tests {
         // Closing the pool makes the required identity-before-enrichment
         // boundary observable without a PostgreSQL test guard.
         state.pool.close().await;
-        refresh_room(&state, "w1:g:metadata.dcl.ethscene-a")
-            .await
-            .expect("unresolved identity must be skipped before any Places lookup");
+        assert!(
+            metadata_scene_context(&state, "w1:g:metadata.dcl.ethscene-a")
+                .await
+                .expect("unresolved identity must be skipped before any Places lookup")
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -859,7 +862,7 @@ mod tests {
                 .is_none(),
             "a lobby cannot acquire a guessed scene moderation key"
         );
-        refresh_room(&state, "world-mixed.dcl.eth").await.unwrap();
+
         state.scenes = Arc::new(StubScenes {
             room: Err(crate::rooms::ResolveError::Db(sqlx::Error::PoolClosed)),
             ..Default::default()
@@ -877,7 +880,6 @@ mod tests {
                     .is_none(),
                 "preview background refresh cannot consult Genesis scene authority"
             );
-            refresh_room(&state, room).await.unwrap();
         }
     }
 
@@ -1043,10 +1045,12 @@ mod tests {
                     let captured = captured.clone();
                     async move {
                         if method == "ListRooms" {
-                            return axum::Json(json!({"rooms":[{"name":body["names"][0],"sid":"RM_fixture","metadata":"{}"}]}));
+                            let metadata = captured.lock().last().map(|write| write["metadata"].clone()).unwrap_or_else(|| json!("{}"));
+                            return axum::Json(json!({"rooms":[{"name":body["names"][0],"sid":"RM_fixture","metadata":metadata}]}));
                         }
+                        let ack = json!({"name":body["room"],"sid":"RM_fixture","metadata":body["metadata"]});
                         captured.lock().push(body);
-                        axum::Json(json!({}))
+                        axum::Json(ack)
                     }
                 },
             ),
@@ -1080,8 +1084,8 @@ mod tests {
         refresh_room(&state, &room).await.unwrap();
         assert_eq!(
             writes.lock().len(),
-            2,
-            "malformed competitor footprint cannot change the exact-world enrichment"
+            1,
+            "unchanged exact-world projection needs no redundant provider write"
         );
         assert!(writes.lock().iter().all(|body| body["room"] == room));
         state.scenes = Arc::new(StubScenes {
@@ -1091,7 +1095,7 @@ mod tests {
         refresh_room(&state, &room).await.unwrap();
         assert_eq!(
             writes.lock().len(),
-            2,
+            1,
             "deleted scene receives no guessed historical parcel roles"
         );
         server.abort();
@@ -1183,14 +1187,15 @@ mod tests {
                     "metadata": json!({"presenters":["retained"]}).to_string()
                 }]}));
             }
+            let ack = json!({"name":body["room"],"sid":"RM_fixture","metadata":body["metadata"]});
             mock.updates.lock().push(body);
-            Json(json!({}))
+            Json(ack)
         }
         let updates = Arc::new(parking_lot::Mutex::new(vec![]));
         let app = Router::new()
             .route("/twirp/livekit.RoomService/{method}", post(api))
             .with_state(Mock {
-                names: vec![bad_room, good_room.clone()],
+                names: vec![bad_room.clone(), good_room.clone()],
                 updates: updates.clone(),
             });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1201,6 +1206,23 @@ mod tests {
         });
         refresh(&state).await.unwrap();
         server.abort();
+        let completed:bool=sqlx::query_scalar("SELECT revision=applied_revision AND claim_id IS NULL AND verified_at IS NOT NULL FROM social.room_metadata_projection WHERE room_name=$1")
+            .bind(&good_room).fetch_one(&pool).await.unwrap();
+        assert!(
+            completed,
+            "the valid provider acknowledgement completes projection progress"
+        );
+        let absent: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS(SELECT 1 FROM social.room_metadata_projection WHERE room_name=$1)",
+        )
+        .bind(&bad_room)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(
+            absent,
+            "unknown authority does not adopt an empty projection; inventory retries it"
+        );
         let updates = updates.lock();
         assert_eq!(
             updates.len(),

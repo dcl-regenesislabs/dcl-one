@@ -61,6 +61,15 @@ async fn host_tuned(
     tune: impl FnOnce(&mut RawSettings),
 ) -> Option<Host> {
     let pool = crate::db::scratch::pool(4).await?;
+    Some(host_on(pool, js, names, tune).await)
+}
+
+async fn host_on(
+    pool: PgPool,
+    js: bool,
+    names: Option<Arc<crate::chain_index::ChainIndex>>,
+    tune: impl FnOnce(&mut RawSettings),
+) -> Host {
     let tmp = std::env::temp_dir().join(format!("catalyst-scene-host-{}", Uuid::new_v4().simple()));
     let storage = Arc::new(Storage::from_config(&tmp).await.unwrap());
     let policy = Arc::new(
@@ -74,7 +83,7 @@ async fn host_tuned(
     tune(&mut raw);
     let settings = Settings::resolve(raw, &crate::http::Outbound::for_tests()).unwrap();
     let state = Arc::new(SceneHostState::new(pool, storage, policy, settings, None).unwrap());
-    Some(Host { state, _tmp: tmp })
+    Host { state, _tmp: tmp }
 }
 
 fn world_name() -> WorldName {
@@ -1751,4 +1760,122 @@ async fn mandatory_host_authority_recovers_a_remote_allowlist_removal() {
     assert!(closed(&mut client).await);
     jobs.shutdown(Duration::from_secs(2)).await;
     writer.close().await;
+}
+
+/// The policy SELECT is blocked only after the first revision read completed.
+/// A committed change during that barrier must refuse the mixed observation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_admission_rejects_revision_changed_during_policy_read() {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let h = host_on(pool.clone(), false, None, |_| {}).await;
+    let world = world_name();
+    seed_world(&pool, &world, None, AccessType::Unrestricted).await;
+    seed_scene(
+        &h.state,
+        &world,
+        "bafyAdmissionRevision",
+        "",
+        None,
+        "0,0",
+        &["0,0"],
+        false,
+    )
+    .await;
+    h.state.load(&SceneKey::World(world.clone())).await.unwrap();
+    let scene = h.state.scenes.get(world.key()).unwrap();
+    let address = Address::parse(&Wallet::from_hex(VISITOR_KEY).unwrap().address()).unwrap();
+    let mut barrier = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE worlds.worlds IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *barrier)
+        .await
+        .unwrap();
+    let state = h.state.clone();
+    let checked = scene.clone();
+    let admission = tokio::spawn(async move {
+        crate::scene_state::ws::admit_current(
+            &state,
+            &checked.identity,
+            &address,
+            None,
+            None,
+            chrono::Utc::now().naive_utc(),
+        )
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(2),async {
+        loop {
+            let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%FROM worlds.worlds%')")
+                .fetch_one(&pool).await.unwrap();
+            if waiting { break; }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await.expect("the actual policy SELECT reached the revision race barrier");
+    sqlx::query("UPDATE worlds.worlds SET access_nft='urn:test:revision' WHERE name=$1")
+        .bind(world.key())
+        .execute(&mut *barrier)
+        .await
+        .unwrap();
+    barrier.commit().await.unwrap();
+    assert!(
+        matches!(admission.await.unwrap(),Err(crate::scene_state::ws::AdmissionRefused::Undetermined(reason)) if reason=="access changed during admission")
+    );
+}
+
+/// Retained undetermined clients cannot pin the cursor ahead of a refused one.
+/// Timing is emitted for the task report; no one-second complete-pass claim.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_authority_cursor_advances_past_failed_checks_and_reports_full_pass_time() {
+    let Some(h) = host_with_names_down().await else {
+        return;
+    };
+    let owner = Address::parse(&Wallet::from_hex(VISITOR_KEY).unwrap().address()).unwrap();
+    let stranger = Address::parse(&Wallet::from_hex(STRANGER_KEY).unwrap().address()).unwrap();
+    let world = world_name();
+    seed_world(&h.state.pool, &world, Some(&owner), AccessType::AllowList).await;
+    seed_scene(
+        &h.state,
+        &world,
+        "bafyFairAuthority",
+        "",
+        None,
+        "0,0",
+        &["0,0"],
+        false,
+    )
+    .await;
+    h.state.load(&SceneKey::World(world.clone())).await.unwrap();
+    let scene = h.state.scenes.get(world.key()).unwrap();
+    let mut receivers = Vec::new();
+    for _ in 0..128 {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        receivers.push(rx);
+        scene.add_client_admitted(
+            owner.to_string(),
+            tx,
+            Some(crate::policy::AccessGrant::Owner),
+            None,
+        );
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    receivers.push(rx);
+    let (refused, _) = scene.add_client_admitted(stranger.to_string(), tx, None, None);
+    let began = std::time::Instant::now();
+    let first = h.state.recheck_authority().await;
+    let first_elapsed = began.elapsed();
+    assert_eq!((first.kicked, first.errors), (0, 64));
+    assert!(!refused.cancel.is_cancelled());
+    let second = h.state.recheck_authority().await;
+    assert_eq!((second.kicked, second.errors), (0, 64));
+    let third = h.state.recheck_authority().await;
+    assert_eq!((third.kicked, third.errors), (1, 63));
+    assert!(refused.cancel.is_cancelled());
+    assert_eq!(scene.client_count(), 128);
+    eprintln!(
+        "host_authority clients=129 selected_per_pass=64 concurrency=8 first_pass_ms={} complete_pass_ms={}",
+        first_elapsed.as_millis(),
+        began.elapsed().as_millis()
+    );
+    drop(receivers);
 }

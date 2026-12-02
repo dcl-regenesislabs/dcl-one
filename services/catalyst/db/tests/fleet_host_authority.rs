@@ -177,3 +177,60 @@ async fn access_revision_is_transactional_and_a_blocked_read_releases_its_pool_s
     reader.close().await;
     db.close().await;
 }
+
+#[test]
+fn fleet_authority_steps_are_accepted_by_the_actual_migration_linter() {
+    let steps = schema_migrate::parse_steps(MIGRATIONS_SQL);
+    schema_migrate::lint_steps(&steps)
+        .expect("all embedded steps must be executable before any database change");
+    assert!(
+        steps
+            .iter()
+            .any(|step| step.name == "0102_fleet_host_authority")
+    );
+}
+
+#[tokio::test]
+async fn presenter_objects_upgrade_populated_state_and_preserve_authority_on_repeat() {
+    let Some(db) = OwnedDatabase::new().await else {
+        return;
+    };
+    sqlx::raw_sql("INSERT INTO worlds.worlds(name,title) VALUES('presenter-upgrade.dcl.eth','kept');
+        INSERT INTO social.scene_admins(place_id,admin_address,added_by) VALUES('0,0','0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+        DROP TABLE social.room_presenters;
+        DROP TABLE social.room_metadata_projection;")
+        .execute(&db.pool).await.unwrap();
+    schema_migrate::migrate(&db.pool, SCHEMA_SQL, MIGRATIONS_SQL)
+        .await
+        .unwrap();
+    let kept: String = sqlx::query_scalar(
+        "SELECT title FROM worlds.worlds WHERE name='presenter-upgrade.dcl.eth'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, "kept");
+    let admins: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM social.scene_admins WHERE place_id='0,0'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(admins, 1);
+    sqlx::raw_sql("INSERT INTO social.room_metadata_projection(room_name,room_sid) VALUES('scene:upgrade:room','RM_kept');
+        INSERT INTO social.room_presenters(room_name,room_sid,identity,enabled,manual_revision,suppressed_sid,observed_suppressed_sid)
+        VALUES('scene:upgrade:room','RM_kept','presenter',false,3,'PA_admitted','PA_observed');")
+        .execute(&db.pool).await.unwrap();
+    assert!(
+        schema_migrate::migrate(&db.pool, SCHEMA_SQL, MIGRATIONS_SQL)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let preserved:(bool,i64,String,String)=sqlx::query_as("SELECT enabled,manual_revision,suppressed_sid,observed_suppressed_sid FROM social.room_presenters WHERE room_name='scene:upgrade:room'")
+        .fetch_one(&db.pool).await.unwrap();
+    assert_eq!(
+        preserved,
+        (false, 3, "PA_admitted".to_owned(), "PA_observed".to_owned())
+    );
+    db.close().await;
+}

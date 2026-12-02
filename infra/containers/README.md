@@ -49,6 +49,8 @@ are external. Explorer images: pipeline.
   age out, so set `PROFILE_IMAGES_CACHE_MAX_BYTES` where a worker runs (0, the default, keeps every
   picture ever drawn). Several workers on
   one database are safe; each runs up to `PROFILE_IMAGES_RENDER_MAX_CONCURRENT` renderer processes.
+  On a host without a GPU set `PROFILE_IMAGES_RENDER_BATCH=1`: measured under software Vulkan, one avatar to
+  a run draws a backlog 2.4 to 3.6 times faster than the default runs of eight.
   On a stop signal the worker lets running renderers finish for 20 s and then gives their jobs back, so
   allow it at least 30 s before it is killed: a killed worker's jobs wait for their leases, the renderer's
   time limit plus a minute.

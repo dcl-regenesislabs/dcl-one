@@ -104,8 +104,9 @@ event bus and no separate service for social events.
 - Profiles deployed while no worker served the database have no job until
   `catalyst profile-images-backfill` queues them or a reader asks.
 - The worker needs the node's blob store directory and a Vulkan device, hardware or
-  software. Software Vulkan works and is slow: about 5,000 profiles a day on a 16-core host
-  against about 230,000 on a laptop GPU (see "Measured throughput"). The `apis` image does
+  software. Software Vulkan works and is slow: about 10,000 profiles a day on a 16-core host
+  with one avatar to a run (`PROFILE_IMAGES_RENDER_BATCH=1`; about 5,000 with the default of
+  eight), against about 230,000 on a laptop GPU (see "Measured throughput"). The `apis` image does
   not carry `avatar_render`; packaging the renderer with the binary is separate work.
 - The worker loads no content denylist. It can draw a profile the store withholds; `serve`
   still refuses to serve it.
@@ -157,6 +158,22 @@ running:
   (166 a second): the renderer is the limit, not the queue.
 - In a backlog the median profile has its pictures 8 to 16 s after the worker starts on it.
 
+A second run on the same laptop compared runs of at most eight avatars with one avatar to a run
+(`PROFILE_IMAGES_RENDER_BATCH=1`), on 32 other profiles. Its figures are about twice the first run's for
+the same phases, and the cause was not established (a browser was busy on the machine, and the profiles
+differ), so only its two columns, measured back to back, compare:
+
+| Ceiling | Runs side by side | At most 8 to a run | One to a run |
+| --- | --- | --- | --- |
+| 1 | 1 | 44.6 s | 95.9 s |
+| 3 | 2 | 29.9 s | 52.6 s |
+| 5 | 4 | 24.3 s | 30.4 s |
+| 9 | 8 | 25.3 s | 21.8 s |
+
+- With a GPU a run of one avatar takes 3.0 s and a run of eight 11.0 s, 1.4 s an avatar. Batches draw a
+  backlog up to twice as fast while renderer processes are few, and the two are level at eight
+  processes. The default of eight to a run stays.
+
 On a GitHub Actions Linux runner without a GPU (Intel Xeon Platinum 8573C, 16 cores, 62 GB; software
 Vulkan, llvmpipe), drawing the 12 newest profiles:
 
@@ -175,12 +192,27 @@ Vulkan, llvmpipe), drawing the 12 newest profiles:
   the same size, 13 times longer: about 5,000 profiles a day.
 - One profile alone still fits the reader's 25 s budget: 8.4 s with kept engine data, 17.4 s without.
 - An avatar costs more in a batch than alone: one profile alone takes 8.4 s, but a run of eight followed
-  by a run of four took 347 s, 29 s an avatar. On such a host small runs should draw more than large
-  ones; one avatar to a run (`PROFILE_IMAGES_RENDER_BATCH=1`) is not measured yet.
+  by a run of four took 347 s, 29 s an avatar. The second run below measures one avatar to a run.
 - Two runs side by side drew no faster than one after the other: the software rasteriser already uses
   the cores, so more processes add little there.
 - With a stand-in renderer the worker and the stores close 650 jobs a second.
 
-The second set comes from the workflow *Profile images / Benchmark*, which runs the benchmark on such a
+A second run on such a runner (AMD EPYC 9V74, 16 cores; 12 other profiles) compared the two run sizes.
+One profile alone took 14.8 s with empty engine data and 8.1 s with kept data.
+
+| Ceiling | At most 8 to a run (avatars in each run) | One to a run |
+| --- | --- | --- |
+| 1 | 433 s (8, then 4) | 121 s |
+| 3 | 366 s (6 and 6 side by side) | 103 s |
+| 5 | 234 s (3, 3, 3 and 3 side by side) | 99 s |
+
+- Without a GPU one avatar to a run draws a backlog 2.4 to 3.6 times faster than batches do: a run of
+  one takes 10 s, where a run of eight and a run of four took 433 s together, 36 s an avatar.
+- That is 0.10 to 0.12 avatars a second, about 10,000 profiles a day against about 5,000 with batches.
+  Set `PROFILE_IMAGES_RENDER_BATCH=1` on a host without a GPU.
+- More renderer processes add little there: four side by side take 31 s a run against 10 s for one
+  alone, so ceiling 5 drains the backlog 18% sooner than ceiling 1.
+
+The runner's figures come from the workflow *Profile images / Benchmark*, which runs the benchmark on such a
 runner when a pull request gets the label `profile-images-benchmark` and writes its report to the run's
 summary. The two hosts drew different profiles, the newest at the time of each run.

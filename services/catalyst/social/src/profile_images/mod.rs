@@ -115,6 +115,8 @@ pub struct RawSettings {
     /// between 2 and 4): the most renderer processes one worker runs at once.
     pub render_max_concurrent: u64,
     /// `PROFILE_IMAGES_RENDER_BATCH` (8): the most avatars in one renderer run.
+    /// Under software Vulkan 1 draws a backlog faster (the worker's decision
+    /// record has the figures).
     pub render_batch: u64,
     /// `PROFILE_IMAGES_RENDER_WORKDIR` (empty: `<cache dir>/.render-tmp`).
     pub render_workdir: String,

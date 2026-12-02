@@ -15,7 +15,7 @@
     },
     "creator_fund_banner": {
       "title": "Creator Fund: Earn in Decentraland",
-      "description": "Bring players in, keep them playing, get paid.",
+      "description": "Bring players in, keep them playing, get paid in USDC.",
       "cta": "Learn more",
       "close": "Close"
     },
@@ -1894,12 +1894,10 @@
       },
       "filter": {
         "cycle": "Cycle",
-        "all_cycles": "All cycles",
         "current_cycle": "Current cycle"
       },
       "leaderboard": {
         "sentence": "The top 20 places with the highest payouts this cycle",
-        "sentence_all": "The top 20 places with the highest payouts across all cycles",
         "rank": "Rank",
         "place": "Place",
         "earned": "Earned",
@@ -2006,19 +2004,22 @@
           "label": "Payouts",
           "cycle": "Cycle",
           "status": "Status",
-          "paid_places": "Paid Places",
+          "places": "Places",
           "amount": "Amount",
           "transaction": "Transaction",
-          "pending": "Pending",
           "paid": "Paid",
+          "processing": "Processing",
+          "not_eligible": "Not Eligible",
+          "not_eligible_tooltip": "Not enough activity in the cycle to reach the {amount} USDC minimum payout.",
           "usdc": "{amount} USDC",
-          "view_transaction": "View transaction on Etherscan"
+          "view_transaction": "View transaction",
+          "cycle_error": "Couldn't load this cycle."
         },
         "locked": "Payout Wallet setup unlocks November 25th",
         "empty": {
           "title": "Your rewards journey starts here!",
-          "first_payout": "Your first payout is coming after the {cycle} cycle ends.",
-          "body": "Keep building, bring players together, and create experiences they'll want to revisit!"
+          "first_payout": "Your first payout will be made after your first eligible cycle ends.",
+          "processing": "Payouts are being processed and will be paid by {date}."
         },
         "add": {
           "title": "Add payout wallet",

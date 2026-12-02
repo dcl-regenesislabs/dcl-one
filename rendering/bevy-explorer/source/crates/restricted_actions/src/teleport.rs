@@ -990,6 +990,7 @@ mod tests {
                 hot_reload: None,
                 hash: Some("scene".to_owned()),
                 failed: false,
+                flagged: false,
             }],
         });
         let (response, answer) = RpcResultSender::channel();

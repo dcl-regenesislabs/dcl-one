@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { SAME_ORIGIN_FRAMES } from "../lib/play-framing";
 import type { Route } from "./+types/play_.app[.]html";
 
-// The web Explorer's app document (upstream app.html): the React HUD (apps/ui3/src/play) with the
+// The web Explorer's app document (upstream app.html): the React HUD (apps/bevy-explorer/src/play) with the
 // wasm engine's canvas behind it, in this same document. The engine needs SharedArrayBuffer and
 // WebGPU, so this document is cross-origin isolated the way upstream isolates app.html:
 // Document-Isolation-Policy isolate-and-credentialless (scene assets come from catalysts that send
@@ -48,7 +48,7 @@ export default function PlayApp() {
     if (!container) return;
     let unmount: (() => void) | undefined;
     let cancelled = false;
-    void import("@ui/play/mount").then(async (m) => {
+    void import("@play/mount").then(async (m) => {
       if (cancelled) return;
       unmount = await m.mountPlayApp(container);
     });

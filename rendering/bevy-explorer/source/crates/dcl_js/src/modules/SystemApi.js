@@ -549,6 +549,26 @@ module.exports.setItemPurchaseState = function(body) {
     Deno.core.ops.op_set_item_purchase_state(body.id, body.state);
 }
 
+// stream of scene requests to open the Shop on a section: { id, section: 'overview' | 'names' }
+module.exports.getShopRequestStream = async function() {
+  const rid = await Deno.core.ops.op_get_shop_request_stream();
+
+  async function* streamGenerator() {
+    while (true) {
+      const next = await Deno.core.ops.op_read_shop_request_stream(rid);
+      if (next === null) break;
+      yield next;
+    }
+  }
+
+  return streamGenerator();
+}
+
+// reason: 'unavailable' | 'busy'
+module.exports.setShopRequestRefused = function(body) {
+    Deno.core.ops.op_set_shop_request_refused(body.id, body.reason);
+}
+
 module.exports.setSinglePermission = function(body) {
     Deno.core.ops.op_set_single_permission(body.id, body.allow);
 }

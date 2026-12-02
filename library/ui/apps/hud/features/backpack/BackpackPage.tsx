@@ -7,7 +7,7 @@
 import { Button, EmptyState, KeyCap, MaskIcon, Skeleton } from '@dcl/one-ui'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { track } from '@explorer-core/lib/analytics'
-import { Chip, ColorPicker, HintsButton, OptionMenu, Pager, SearchField, Tabs, WearableCard, showConfirm, rarityPanel, rarityTile, type Rarity, type TabItem, NameSeal } from '../../design'
+import { Chip, ColorPicker, HintsButton, OptionMenu, Pager, SearchField, Tabs, WearableCard, showConfirm, preloadRarityPanels, rarityPanel, rarityTile, type Rarity, type TabItem, NameSeal } from '../../design'
 import allIcon from '../../assets/category-icons/all.png'
 import arrowLeftIcon from '../../assets/backpack/icon-arrow-left.webp'
 import emptySearchArt from '../../assets/backpack/empty-search.webp'
@@ -392,6 +392,11 @@ export function BackpackPage({
     return () => window.removeEventListener('keydown', onKey)
   }, [backpack.open, tab, hoveredEmote, equipEmote])
 
+  // The detail panel's art for every rarity, fetched ahead so a picked item's panel shows with its text.
+  useEffect(() => {
+    if (backpack.open) preloadRarityPanels()
+  }, [backpack.open])
+
   // Ignores force render so a slot shown anyway keeps its toggle.
   const hiders = useMemo(() => hiddenBy([...equippedByCat.values()], []), [equippedByCat])
 
@@ -651,7 +656,8 @@ export function BackpackPage({
                           const i = row * 5 + k
                           const slot = backpack.outfits.find((o) => o.slot === i)
                           const saved = slot?.outfit ?? null
-                          const firstEmpty = saved == null && Array.from({ length: 5 }, (_, n) => row * 5 + n).find((n) => !backpack.outfits.some((o) => o.slot === n)) === i
+                          // Only the first slot invites saving, and only while no slot holds an outfit; any empty one does on hover.
+                          const firstEmpty = i === 0 && !backpack.outfits.some((o) => o.outfit != null)
                           return (
                             <OutfitSlotCard
                               key={i}

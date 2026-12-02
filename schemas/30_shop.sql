@@ -25,6 +25,18 @@
 
 CREATE SCHEMA shop;
 
+-- One authority for every replica's broadcast admission. The seed runs only
+-- when the table is created; startup and repeated migration preserve edits.
+CREATE TABLE shop.relayer_control (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    enabled boolean NOT NULL DEFAULT true,
+    signer_preference text NOT NULL DEFAULT 'auto'
+        CHECK (signer_preference IN ('auto', 'oz', 'direct')),
+    revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0),
+    updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now())
+);
+INSERT INTO shop.relayer_control (singleton) VALUES (true);
+
 CREATE TYPE shop.trade_type AS ENUM ('bid', 'public_nft_order', 'public_item_order');
 CREATE TYPE shop.asset_direction_type AS ENUM ('sent', 'received');
 
@@ -16963,6 +16975,15 @@ CREATE INDEX broker_purchases_unsettled_idx
     ON shop.broker_purchases (id) WHERE status IN ('sent', 'bought', 'forwarding');
 
 -- LandilerEscrow lifecycle calls (reclaim before unlock, release at/after).
+-- As on shop.broker_purchases, the signed transaction (`signed_tx`) is
+-- recorded with its hash before it is broadcast, fenced on the claim still
+-- being `pending`, and the reconciler re-sends those bytes. Two looks at
+-- least ten minutes apart (the first kept in `dead_seen_at`) that find it can
+-- never mine release the row to `error`, keeping its hash in
+-- `released_tx_hashes`, unless the transaction was recorded (`recorded_at`)
+-- more than seven days ago; the same statement puts a usage grant marked
+-- `released` by this release back to `active`. A row recorded before these
+-- columns has no `signed_tx` and is settled from its receipt alone.
 CREATE TABLE shop.escrow_actions (
     id bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     action text NOT NULL,
@@ -16976,6 +16997,10 @@ CREATE TABLE shop.escrow_actions (
     chain_id bigint,
     created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
     updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    signed_tx text,
+    dead_seen_at timestamp without time zone,
+    released_tx_hashes text[],
+    recorded_at timestamp without time zone,
     CONSTRAINT escrow_actions_action_known CHECK (action IN ('reclaim', 'release')),
     CONSTRAINT escrow_actions_status_known CHECK (status IN ('pending', 'sent', 'confirmed', 'reverted', 'error'))
 );
@@ -16986,6 +17011,8 @@ CREATE UNIQUE INDEX escrow_actions_idempotency_key_uidx
 CREATE INDEX escrow_actions_unsettled_idx ON shop.escrow_actions (id) WHERE status = 'sent';
 
 -- Relayer-custodied NAME transfers (the manage/release leg of the NAME lease).
+-- `signed_tx`, `dead_seen_at`, `released_tx_hashes` and `recorded_at` follow
+-- shop.escrow_actions.
 CREATE TABLE shop.name_transfers (
     id bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     idempotency_key text NOT NULL UNIQUE,
@@ -16998,6 +17025,10 @@ CREATE TABLE shop.name_transfers (
     status text NOT NULL DEFAULT 'pending',
     created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
     updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    signed_tx text,
+    dead_seen_at timestamp without time zone,
+    released_tx_hashes text[],
+    recorded_at timestamp without time zone,
     CONSTRAINT name_transfers_status_known CHECK (status IN ('pending', 'sent', 'confirmed', 'reverted', 'error'))
 );
 
@@ -17957,9 +17988,12 @@ CREATE INDEX collection_event_replay_idx ON shop.collection_event (network, cont
 -- the curator the gate resolves from it (`tx.from` for a direct
 -- `manageCollection`, else the meta-transaction's signer; NULL when the input
 -- is no committee call). The walk writes the row with the event, carrying the
--- hash of the log it read the event from: a row has no other source, so an
--- event stored before the table, or by a write that kept another event at its
--- position, has none until the collections walk reads it again. The gate finds
+-- hash of the log it read the event from. Its only other source is the repair
+-- of pre-upgrade curations (`shop.curation_attestation`), which writes a row,
+-- resolved, only where the subgraph and the walk's RPC agree. So an event
+-- stored before the table has none until that repair confirms it, and one
+-- stored by a write that kept another event at its position has none until
+-- the collections walk reads it again. The gate finds
 -- the transaction's index in its block (`tx_index`) in the block's logs, reads
 -- the transaction by that position, which needs no transaction-hash index on
 -- the endpoint, and checks its hash; its save requires the row to be the
@@ -17968,6 +18002,19 @@ CREATE INDEX collection_event_replay_idx ON shop.collection_event (network, cont
 -- reads the least tried first, so an unreadable transaction neither holds the
 -- others nor takes the gate's time on every attempt. A rewind removes a row
 -- with its event.
+--
+-- `strict` marks a row resolved under the strict committee rule
+-- (`curations::committee_call`): its NULL curator is a proven transaction
+-- that calls no committee function. The gate's resolver and the repair set
+-- it. A row resolved with a NULL curator before it existed (or by a binary
+-- without it) may hide a committee call the rule could not read, so it
+-- reads as unknown until the gate checks it again by its stored position
+-- (`shop.curation_recheck`): kept and marked if it calls no committee
+-- function, returned to unresolved otherwise. `reason` is why the row's last
+-- read settled nothing (`undecodable`: a committee call naming no curator;
+-- `malformed`: an answer not well-formed; `other_tx`, `no_tx`: its position
+-- holds another transaction, or none; `rpc`: the request failed), cleared
+-- when the row is settled.
 CREATE TABLE shop.collection_event_tx (
     network text NOT NULL,
     block_number bigint NOT NULL,
@@ -17978,6 +18025,9 @@ CREATE TABLE shop.collection_event_tx (
     curator varchar(42),
     attempts integer NOT NULL DEFAULT 0,
     retry_after timestamp without time zone,
+    strict boolean NOT NULL DEFAULT false,
+    reason text CONSTRAINT collection_event_tx_reason
+        CHECK (reason IN ('undecodable', 'malformed', 'other_tx', 'no_tx', 'rpc')),
     PRIMARY KEY (network, block_number, log_index),
     CONSTRAINT collection_event_tx_event FOREIGN KEY (network, block_number, log_index)
         REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE,
@@ -17985,13 +18035,232 @@ CREATE TABLE shop.collection_event_tx (
     CONSTRAINT collection_event_tx_index CHECK (tx_index >= 0),
     CONSTRAINT collection_event_tx_attempts CHECK (attempts >= 0),
     CONSTRAINT collection_event_tx_resolved CHECK (NOT resolved OR tx_index IS NOT NULL),
-    CONSTRAINT collection_event_tx_curator CHECK (curator IS NULL OR (resolved AND curator ~ '^0x[0-9a-f]{40}$'))
+    CONSTRAINT collection_event_tx_curator CHECK (curator IS NULL OR (resolved AND curator ~ '^0x[0-9a-f]{40}$')),
+    CONSTRAINT collection_event_tx_strict CHECK (NOT strict OR resolved)
 );
 CREATE INDEX collection_event_tx_unresolved_idx
     ON shop.collection_event_tx (network, attempts, block_number, log_index) WHERE NOT resolved;
 -- The other unresolved events of a transaction the gate read.
 CREATE INDEX collection_event_tx_hash_idx
     ON shop.collection_event_tx (network, tx_hash) WHERE NOT resolved;
+-- The rows whose last read settled nothing, counted by reason for
+-- `/v1/indexes`.
+CREATE INDEX collection_event_tx_reason_idx
+    ON shop.collection_event_tx (network, reason) WHERE reason IS NOT NULL;
+-- The rows resolved with a NULL curator before the strict rule, which the
+-- gate checks again.
+CREATE INDEX collection_event_tx_unchecked_idx
+    ON shop.collection_event_tx (network, attempts, block_number, log_index)
+    WHERE resolved AND curator IS NULL AND NOT strict;
+
+-- What the gate's check of `shop.collection_event_tx` rows resolved with a
+-- NULL curator before the strict rule has done, cumulative across restarts:
+-- `checked` rows read and classified, `kept` those that call no committee
+-- function (marked strict), `flipped` those returned to unresolved, and
+-- `unclassifiable` the flipped ones whose position gave an answer not well
+-- formed, another transaction or none. Raised in the transaction that writes
+-- the rows.
+CREATE TABLE shop.curation_recheck (
+    network text PRIMARY KEY,
+    checked bigint NOT NULL DEFAULT 0,
+    kept bigint NOT NULL DEFAULT 0,
+    flipped bigint NOT NULL DEFAULT 0,
+    unclassifiable bigint NOT NULL DEFAULT 0,
+    CONSTRAINT curation_recheck_network CHECK (network = 'matic'),
+    CONSTRAINT curation_recheck_counts CHECK (
+        checked = kept + flipped AND unclassifiable BETWEEN 0 AND flipped AND kept >= 0
+    )
+);
+
+-- The repair of pre-upgrade curation history (#2806): the scan of the
+-- collections subgraph that attests the transaction and curator of each
+-- candidate event the walk stored before `shop.collection_event_tx`
+-- existed. `scan_id` names the scan (raised by every pin); `walk_owner` and
+-- `walk_epoch` are the collections walk's owner generation and epoch it was
+-- pinned on (once either moves, a new scan is pinned). Every page is read
+-- at one finalized block the collections walk retained (`block_number`,
+-- `block_hash`), of one deployment (`deployment`); `last_id` is the last
+-- curation id read (a scheduling hint, never a proof of completeness),
+-- `finished_at` when the scan ended, `negatives_at` when the candidates the
+-- subgraph has no curation for were checked, and `retry_after` and
+-- `failures` the repair's own backoff, apart from the walk's (kept even
+-- before a scan is pinned, when the pin columns are NULL; three failures in
+-- a row pin an unfinished scan again). `confirm_chunk` is the size of the
+-- confirmation's rounds, halved after a round a slow endpoint cut with
+-- nothing settled and doubled back, to 100, after a whole one. `pin_below`
+-- is where a pin's search for a checkpoint the subgraph serves goes on:
+-- only checkpoints under it are tried (NULL: from the newest).
+-- `debt_checked_at` is when an attempt's debt check last found nothing to
+-- do: no candidate owed, or a finished scan, its negatives checked, with
+-- every owed candidate accounted for and no staged curation waiting. For a
+-- minute after it, attempts skip the candidates scan, so any debt, however
+-- stored, shows up within that.
+CREATE TABLE shop.curation_attestation (
+    network text PRIMARY KEY,
+    scan_id bigint NOT NULL DEFAULT 0,
+    walk_owner bigint,
+    walk_epoch bigint,
+    deployment text,
+    block_number bigint,
+    block_hash text,
+    last_id text NOT NULL DEFAULT '',
+    finished_at timestamp without time zone,
+    negatives_at timestamp without time zone,
+    retry_after timestamp without time zone,
+    failures integer NOT NULL DEFAULT 0,
+    confirm_chunk integer NOT NULL DEFAULT 100,
+    pin_below bigint,
+    debt_checked_at timestamp without time zone,
+    CONSTRAINT curation_attestation_network CHECK (network = 'matic'),
+    CONSTRAINT curation_attestation_hash CHECK (block_hash ~ '^0x[0-9a-f]{64}$'),
+    CONSTRAINT curation_attestation_pinned CHECK (num_nulls(walk_owner, walk_epoch, deployment, block_number, block_hash) IN (0, 5)),
+    CONSTRAINT curation_attestation_failures CHECK (failures >= 0),
+    CONSTRAINT curation_attestation_chunk CHECK (confirm_chunk > 0)
+);
+
+-- The attestations the current scan of `shop.curation_attestation` read,
+-- staged until the whole pinned view is read: an event with exactly one is
+-- confirmed through the RPC and written; one with more is a disagreement.
+-- `block_time` and `is_approved` are the curation's own: the event must
+-- still match them to be confirmed on it. Cleared when a new scan is
+-- pinned; it goes with its event.
+CREATE TABLE shop.curation_attestation_staged (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    curation_id text NOT NULL,
+    tx_hash text NOT NULL,
+    curator text NOT NULL,
+    block_time bigint NOT NULL,
+    is_approved boolean NOT NULL,
+    PRIMARY KEY (network, block_number, log_index, curation_id),
+    CONSTRAINT curation_attestation_staged_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
+);
+
+-- The block hash the collections subgraph names at a negative's height
+-- (`_meta(block: { number })`), proven for the current scan (its pinned
+-- deployment, no indexing errors, a well-formed hash): kept as soon as it is
+-- read, so an attempt cut after it asks only the RPC again. Cleared when a
+-- new scan is pinned.
+CREATE TABLE shop.curation_attestation_height (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    block_hash text NOT NULL,
+    PRIMARY KEY (network, block_number),
+    CONSTRAINT curation_attestation_height_hash CHECK (block_hash ~ '^0x[0-9a-f]{64}$'),
+    CONSTRAINT curation_attestation_height_scan FOREIGN KEY (network)
+        REFERENCES shop.curation_attestation (network) ON DELETE CASCADE
+);
+
+-- A candidate event's log evidence for the current scan: the transaction
+-- (hash, index in its block) its log at its position gave, once that log
+-- passed every check (the stored event's fields, and the attested hash or
+-- the proven block hash), kept while the transaction is not read yet, so an
+-- attempt cut after the log goes on from it. `event_digest` is the checked
+-- identity of the candidate the log was checked against: a keccak-256
+-- digest of its position and checked fields (block time, kind, collection,
+-- item, flag, content hash, metadata). The evidence is written only while
+-- the stored event is still that candidate, and the statement that writes
+-- a row confirmed from it requires it, as it is then, for the very
+-- candidate confirmed; a refused row drops it, and the log is read again.
+-- A position that no longer holds that transaction is forgotten, and the
+-- log read again. Cleared when a new scan is pinned; it goes with its
+-- event.
+CREATE TABLE shop.curation_attestation_log (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    tx_hash text NOT NULL,
+    tx_index integer NOT NULL,
+    event_digest text NOT NULL,
+    PRIMARY KEY (network, block_number, log_index),
+    CONSTRAINT curation_attestation_log_hash CHECK (tx_hash ~ '^0x[0-9a-f]{64}$'),
+    CONSTRAINT curation_attestation_log_index CHECK (tx_index >= 0),
+    CONSTRAINT curation_attestation_log_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
+);
+
+-- The candidate events the current scan covers: those owed when it was
+-- pinned, at or below its block, each with the checked identity it had
+-- then (`event_digest`, as in `shop.curation_attestation_log`). An attempt
+-- drops the row of each one it does not owe as it was pinned (resolved,
+-- out of the candidates rule for now, changed, or gone) before it reads a
+-- page, so every page of the scan is read while each remaining one is owed
+-- as it was, and the scan stages, confirms and checks as negatives these
+-- alone. Every write the scan makes for an event (its row, a dispute, a
+-- deferral, its staging, its kept log) requires its row here, with the
+-- identity it was judged as, in the same statement: a replaced event's row
+-- went with the old event, and one changed in place is dropped by the next
+-- attempt. An event stored, changed or dropped since the pin may have its
+-- curation on a page read without it, so it waits for the next scan, pinned
+-- once this one is done. Cleared when a new scan is pinned; it goes with
+-- its event.
+CREATE TABLE shop.curation_attestation_covered (
+    network text NOT NULL,
+    scan_id bigint NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    event_digest text NOT NULL,
+    PRIMARY KEY (network, block_number, log_index),
+    CONSTRAINT curation_attestation_covered_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
+);
+
+-- A candidate event of the current scan whose evidence a request did not
+-- give (it failed, or answered without what the check needs): read again
+-- once `retry_after` passes (30 seconds, doubling with `attempts`, at most
+-- an hour), the least tried first, so no event whose evidence is missing
+-- holds back another. Missing evidence is no disagreement: the event stays
+-- unknown. Cleared when a new scan is pinned; it goes with its event.
+CREATE TABLE shop.curation_attestation_retry (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    attempts integer NOT NULL,
+    retry_after timestamp without time zone NOT NULL,
+    PRIMARY KEY (network, block_number, log_index),
+    CONSTRAINT curation_attestation_retry_attempts CHECK (attempts > 0),
+    CONSTRAINT curation_attestation_retry_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
+);
+
+-- A candidate event of the current scan whose block the chain has answered
+-- with no log at all on its last `reads` reads in a row: a read with any
+-- other outcome ends the run, and deletes the row. At ten reads the event is
+-- a `missing:` disagreement (an event not on the chain as stored, or a
+-- backend that lacks the block), not evidence missing. Kept apart from the
+-- deferral's `attempts`, which every missing evidence raises. Cleared when a
+-- new scan is pinned; it goes with its event.
+CREATE TABLE shop.curation_attestation_absent (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    reads integer NOT NULL,
+    PRIMARY KEY (network, block_number, log_index),
+    CONSTRAINT curation_attestation_absent_reads CHECK (reads > 0),
+    CONSTRAINT curation_attestation_absent_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
+);
+
+-- A candidate event on which the subgraph's attestation and the chain, read
+-- through the walk's RPC, disagree, or which they leave ambiguous: no row is
+-- written for it from either alone, so its collection reads as unknown.
+-- `reason` names both observations, or the one missing; `scan_id` is the
+-- scan that last found it. A later scan reads the event again: agreement
+-- writes its row and deletes this one in the same statement, a disagreement
+-- again updates it. It goes with its event.
+CREATE TABLE shop.curation_disagreement (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    reason text NOT NULL,
+    scan_id bigint NOT NULL,
+    seen_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    PRIMARY KEY (network, block_number, log_index),
+    CONSTRAINT curation_disagreement_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE
+);
 
 -- The collections each factory lists (`collections(i)` at index `idx`), read
 -- by the collections index's gate before each attempt: the walk's address

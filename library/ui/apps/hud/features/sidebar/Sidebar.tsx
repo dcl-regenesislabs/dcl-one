@@ -353,6 +353,7 @@ export function Sidebar({
             active={session.friends.open}
             quiet={session.friends.open}
             onClick={session.friends.toggle}
+            data-rail-friends=""
           />
           <IconButton
             icon="camera"

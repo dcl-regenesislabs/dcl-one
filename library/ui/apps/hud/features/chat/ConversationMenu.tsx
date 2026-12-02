@@ -43,10 +43,11 @@ export const ChatMenuOpen = createContext<(open: boolean) => void>(() => {})
 /** A menu anchored to the button that opens it, painted in its own layer (the chat panel clips
  *  what it paints). `anchor` places the menu from the button's rectangle and the HUD's scale; the
  *  open menu follows the button when the window or the HUD's scale changes. A press outside or
- *  Escape closes it. Opened from the keyboard (Enter or Space, a click with `detail` 0), the focus
- *  moves into the menu and closing from inside gives it back to the button; opened with the
- *  pointer, neither the button nor the menu keeps the focus, so a later key press (the game's)
- *  rings nothing. */
+ *  Cancel closes it. Opened from the keyboard or a screen reader (`pressedWith`), the focus moves
+ *  into the menu and closing from inside gives it back to the button, and Tab closes it and moves
+ *  on from the button (the menu's layer is at the end of the page); opened with the pointer,
+ *  neither the button nor the menu keeps the focus, so a later key press (the game's) rings
+ *  nothing. */
 export function useAnchoredMenu(anchor: (button: DOMRect, scale: number) => { left: number; top: number }, onDismiss?: () => void): {
   open: boolean
   at: { left: number; top: number } | null
@@ -105,6 +106,18 @@ export function useAnchoredMenu(anchor: (button: DOMRect, scale: number) => { le
     if (!open || !byKeyboard.current) return
     menu.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus()
   }, [open])
+  // Tab leaves the menu from its button, so the browser's Tab moves on from there
+  useEffect(() => {
+    const layer = menu.current
+    if (!open || layer == null) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Tab') return
+      button.current?.focus()
+      dismiss()
+    }
+    layer.addEventListener('keydown', onKey)
+    return () => layer.removeEventListener('keydown', onKey)
+  }, [open, at, dismiss])
   useEffect(() => {
     if (!open) return
     const onDown = (e: PointerEvent): void => {
@@ -168,7 +181,7 @@ export function ConversationMenu({ channel, entries = [] }: { channel: string; e
       </button>
       {open && at != null && createPortal(
         <div ref={menu} className={styles.menuLayer} style={at} {...{ [MENU_LAYER]: '' }}>
-          <ContextMenu items={items} width={CHAT_MENU_WIDTH} />
+          <ContextMenu items={items} width={CHAT_MENU_WIDTH} onBack={page === 'ping' ? () => setPage('root') : undefined} />
         </div>,
         document.body
       )}

@@ -443,6 +443,32 @@ pub fn op_set_item_purchase_state(
 }
 
 #[wasm_bindgen]
+pub async fn op_get_shop_request_stream(state: &WorkerContext) -> u32 {
+    dcl_js::system_api::op_get_shop_request_stream(state.rc()).await
+}
+
+#[wasm_bindgen]
+pub async fn op_read_shop_request_stream(
+    state: &WorkerContext,
+    rid: u32,
+) -> Result<JsValue, WasmError> {
+    serde_result!(dcl_js::system_api::op_read_shop_request_stream(state.rc(), rid).await)
+}
+
+#[wasm_bindgen]
+pub fn op_set_shop_request_refused(
+    state: &WorkerContext,
+    id: u32,
+    reason: JsValue,
+) -> Result<(), WasmError> {
+    // map_err rather than serde_parse!'s unwrap: an unknown reason throws in JS, as on Deno.
+    let reason = serde_wasm_bindgen::from_value(reason)
+        .map_err(|e| WasmError::from(anyhow::anyhow!("setShopRequestRefused: {e}")))?;
+    dcl_js::system_api::op_set_shop_request_refused(state.rc(), id, reason);
+    Ok(())
+}
+
+#[wasm_bindgen]
 pub fn op_set_single_permission(state: &WorkerContext, id: usize, allow: bool) {
     dcl_js::system_api::op_set_single_permission(state.rc(), id, allow);
 }

@@ -15,7 +15,7 @@ import type { Entity } from '@dcl/ecs'
 import type { Ctx } from '../bridge'
 import type { PassportBackground, PassportPreviewRequest } from '@explorer-core/engine/protocol'
 import { holdPreview, releasePreview } from './avatarPreview'
-import { dragTurn, restingTurn, stepTurn } from './passportTurn'
+import { dragTurn, restingTurn, stepTurn } from '@explorer-core/engine/avatarTurn'
 
 type Open = NonNullable<PassportPreviewRequest['open']>
 
@@ -245,11 +245,19 @@ export function renderPassportPreview(): ReactEcs.JSX.Element | null {
     // It takes the pointer, so nothing behind the passport's column does.
     <UiEntity
       uiTransform={{ positionType: 'absolute', position: { left: rect.x, top: rect.y }, width: rect.width, height: rect.height, overflow: 'hidden' }}
-      uiBackground={{ texture: { src: BACKGROUNDS[background] }, textureMode: 'stretch' }}
       onMouseDown={() => {}}
     >
+      {/* Every tab's background is drawn from the first frame, the tab's own on top: a tab's background
+          loading for the first time would otherwise leave the column see-through, showing the world. */}
+      {(Object.keys(BACKGROUNDS) as PassportBackground[]).map((key) => (
+        <UiEntity
+          key={key}
+          uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: rect.width, height: rect.height, zIndex: key === background ? 1 : 0 }}
+          uiBackground={{ texture: { src: BACKGROUNDS[key] }, textureMode: 'stretch' }}
+        />
+      ))}
       <UiEntity
-        uiTransform={{ positionType: 'absolute', position: { left: 0, top: PICTURE_TOP * scale }, width: rect.width, height: PICTURE_HEIGHT * scale }}
+        uiTransform={{ positionType: 'absolute', position: { left: 0, top: PICTURE_TOP * scale }, width: rect.width, height: PICTURE_HEIGHT * scale, zIndex: 2 }}
         uiBackground={{ videoTexture: { videoPlayerEntity: cameraEntity }, textureMode: 'stretch' }}
       />
     </UiEntity>

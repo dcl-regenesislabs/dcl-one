@@ -1181,7 +1181,8 @@ export function Chat({
 
   // A click anywhere in the panel that isn't a control focuses the input — unless it selected text to copy.
   const focusFromPanel = (e: React.MouseEvent): void => {
-    if (!open || (e.target as HTMLElement).closest('button, a, input, textarea, [role="button"], [role="dialog"]')) return
+    // a press in one of the chat's menus (painted elsewhere, a child here) is the menu's: a switch row is no button
+    if (!open || (e.target as HTMLElement).closest(`button, a, input, textarea, [role="button"], [role="dialog"], [${MENU_LAYER}]`)) return
     if (window.getSelection()?.toString()) return
     inputRef.current?.focus()
   }

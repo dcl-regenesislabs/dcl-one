@@ -55,7 +55,6 @@ use crate::{
         SCENE_JS_SPAWN_TICK,
     },
     ring_parcels,
-    scene_lod::Rings,
     scene_partition::camera_facing,
     update_world::{visibility::VisibilityComponent, ComponentTracker},
     vec3_to_parcel, ContainerEntity, DeletedSceneEntities, MobileUiEmulation, OutOfWorld,
@@ -99,6 +98,7 @@ impl Plugin for SceneLifecyclePlugin {
         app.init_resource::<CurrentImposterScene>();
         app.init_resource::<CurrentSceneLoading>();
         app.init_resource::<LiveScenes>();
+        app.init_resource::<RequiredScenes>();
         app.init_resource::<ScenePointers>();
         app.init_resource::<SceneList>();
         app.init_resource::<PortableScenes>();
@@ -849,6 +849,17 @@ pub struct LiveScenes {
     pub block_new_scenes: bool,
 }
 
+/// The scene hashes the lifecycle loads around the player, as of its last pass: the load distance
+/// and the live ring, banned scenes left out, before it defers the rest to a loading current
+/// scene. A scene a pointer names but this leaves out is not spawned while the player is at
+/// `around`.
+#[derive(Resource, Default, Debug)]
+pub struct RequiredScenes {
+    /// The player's parcel on that pass; `None` before one.
+    pub(crate) around: Option<IVec2>,
+    pub(crate) hashes: HashSet<String>,
+}
+
 pub struct PortableSource {
     pub pid: String,
     pub parent_scene: Option<String>,
@@ -1486,6 +1497,25 @@ fn city_loader_urn(id: &str, scene_server: &str) -> String {
     format!("urn:decentraland:entity:{id}?=&baseUrl={scene_server}/contents/")
 }
 
+/// The parcels still to resolve, farthest first, and what they were listed for: listed again
+/// when the focus parcel or the radius changes.
+#[derive(Default)]
+struct ListedParcels {
+    focus: IVec2,
+    radius: f32,
+    parcels: Vec<(f32, IVec2)>,
+}
+
+impl ListedParcels {
+    /// Nothing listed, for no focus: the next pass lists the parcels again.
+    fn none() -> Self {
+        Self {
+            focus: IVec2::MAX,
+            ..Default::default()
+        }
+    }
+}
+
 fn load_active_entities(
     current_realm: Res<CurrentRealm>,
     player: Query<(Entity, &GlobalTransform), With<PrimaryUser>>,
@@ -1504,7 +1534,7 @@ fn load_active_entities(
     mut consecutive_fetch_fail_count: Local<usize>,
     mut commands: Commands,
     mut fetch_count: Local<usize>,
-    mut stored_parcels: Local<(IVec2, Vec<(f32, IVec2)>)>,
+    mut stored_parcels: Local<ListedParcels>,
     mut teleport_target: ResMut<RealmInitialLocation>,
     mut pending_teleport: Local<bool>,
     mut city_scenes: ResMut<SceneList>,
@@ -1528,7 +1558,7 @@ fn load_active_entities(
         *pointer_request = None;
         *city_scenes = SceneList::default();
         // clear stored parcels
-        *stored_parcels = (IVec2::MAX, Vec::default());
+        *stored_parcels = ListedParcels::none();
 
         // set current realm and clear
         // take map bounds
@@ -1654,7 +1684,8 @@ fn load_active_entities(
 
     let has_scene_urns = current_realm.config.lists_scenes();
     // a run that loads nothing by distance (an orchestrated server) has no use for the whole map
-    let loads_by_distance = range.load.max(range.load_imposter) > 0.0;
+    let resolve_range = range.load.max(range.load_imposter).max(range.ring);
+    let loads_by_distance = resolve_range > 0.0;
     let wants_scene_list = !has_scene_urns && loads_by_distance;
     let not_asked = if has_scene_urns {
         Some("the realm lists its scenes")
@@ -1724,7 +1755,7 @@ fn load_active_entities(
                     }
                     pointers.set_all_scenes_known();
                     // every parcel is known now: drop the range queue
-                    *stored_parcels = (IVec2::MAX, Vec::default());
+                    *stored_parcels = ListedParcels::none();
                 }
                 Some(result) => {
                     let reason = result
@@ -1736,7 +1767,7 @@ fn load_active_entities(
                         took: asked_at.elapsed(),
                     };
                     // widen the queue from the player's parcel to the range
-                    *stored_parcels = (IVec2::MAX, Vec::default());
+                    *stored_parcels = ListedParcels::none();
                 }
             },
             SceneList::Placed { .. } | SceneList::FellBack { .. } => (),
@@ -1753,12 +1784,16 @@ fn load_active_entities(
             .floor()
             .as_ivec2();
 
-        if focus_parcel != stored_parcels.0 {
-            let radius = if awaiting_scene_list {
-                0.0
-            } else {
-                range.load.max(range.load_imposter)
-            };
+        // the widest of the load distance, the imposters and the rings
+        let radius = if awaiting_scene_list {
+            0.0
+        } else {
+            resolve_range
+        };
+
+        // listed again when the radius changes too: a ring setting or the imposters turned off,
+        // with the player standing still
+        if focus_parcel != stored_parcels.focus || radius != stored_parcels.radius {
             let mut required_parcels: Vec<_> =
                 parcels_in_range(focus, radius, pointers.min(), pointers.max())
                     .into_iter()
@@ -1767,13 +1802,17 @@ fn load_active_entities(
                     })
                     .collect();
             required_parcels.sort_by_key(|(distance, _)| FloatOrd(-distance));
-            *stored_parcels = (focus_parcel, required_parcels);
+            *stored_parcels = ListedParcels {
+                focus: focus_parcel,
+                radius,
+                parcels: required_parcels,
+            };
         }
 
         // limit per request
-        let stored_len = stored_parcels.1.len();
+        let stored_len = stored_parcels.parcels.len();
         let required_parcels = stored_parcels
-            .1
+            .parcels
             .split_off(stored_len.saturating_sub(*fetch_count))
             .into_iter()
             .map(|(_, parcel)| parcel)
@@ -1885,7 +1924,7 @@ fn load_active_entities(
                 // re-append the failed batch to the fetch end of the stored list so it is
                 // retried with the reduced fetch_count
                 stored_parcels
-                    .1
+                    .parcels
                     .extend(requested_parcels.into_iter().map(|parcel| (0.0, parcel)));
                 *fetch_count = (*fetch_count / 2).max(100);
                 if *fetch_count == 100 {
@@ -2038,7 +2077,7 @@ pub fn process_scene_lifecycle(
         Or<(With<SceneLoading>, With<RendererSceneContext>)>,
     >,
     range: Res<SceneLoadDistance>,
-    mut live_scenes: ResMut<LiveScenes>,
+    (mut live_scenes, mut required_scenes): (ResMut<LiveScenes>, ResMut<RequiredScenes>),
     mut spawn: EventWriter<LoadSceneEvent>,
     pointers: Res<ScenePointers>,
     imposter_scene: Res<CurrentImposterScene>,
@@ -2049,13 +2088,14 @@ pub fn process_scene_lifecycle(
     time: Res<Time>,
     config: Res<AppConfig>,
 ) {
-    let rings = Rings::from_config(&config);
+    let rings = config.rings();
     let mut required_scene_ids: HashMap<(String, Option<String>), bool> = HashMap::new();
 
     // add nearby scenes to requirements
     let Ok(focus) = focus.single() else {
         return;
     };
+    let player_parcel = vec3_to_parcel(focus.translation());
 
     let mut pointers_iter = pointers.pointers.iter();
     let head = pointers_iter.next();
@@ -2103,11 +2143,10 @@ pub fn process_scene_lifecycle(
 
     // the scenes with a parcel within a ring of the player's parcel. Those of the live ring go
     // live whatever the load distance: a larger load distance widens the live area, a smaller one
-    // does not shrink it below the ring. The ring only adds to what the load distance loads: a
-    // negative one (a headless worker fed scenes by its control channel) loads nothing by
-    // position, the ring included
+    // does not shrink it below the ring. An app that resolves nothing by ring has no ring: a
+    // headless worker fed scenes by its control channel, or a negative load distance
     let focus_parcel = vec3_to_parcel(focus.translation());
-    let ring_on = range.load >= 0.0;
+    let ring_on = range.ring > 0.0;
     let ring_scenes = |ring: i32| {
         let pointers = &pointers;
         ring_parcels(focus_parcel, if ring_on { ring } else { -1 })
@@ -2155,6 +2194,11 @@ pub fn process_scene_lifecycle(
     };
     required_scene_ids.retain(|scene, _| allowed(scene));
     keep_scene_ids.retain(allowed);
+    required_scenes.around = Some(player_parcel);
+    required_scenes.hashes.clear();
+    required_scenes
+        .hashes
+        .extend(required_scene_ids.keys().map(|(hash, _)| hash.clone()));
 
     // record which scene entities we should keep
     let keep_entities: HashMap<_, _> = keep_scene_ids
@@ -2221,12 +2265,12 @@ pub fn process_scene_lifecycle(
 
         // the startup set (system/super-user scenes and startup portables) is highest
         // priority and exempt from the deferrals below; track its load so the world and
-        // imposters wait on it.
+        // imposters wait on it. The flag's global portables load beside the world instead.
         let startup_portable = startup_scenes.as_ref().is_some_and(|startup| {
             startup
                 .scenes
                 .iter()
-                .any(|scene| scene.hash.as_ref() == Some(&scene_hash.0))
+                .any(|scene| !scene.flagged && scene.hash.as_ref() == Some(&scene_hash.0))
         });
         if (is_super || startup_portable) && still_loading {
             startup_loading = true;
@@ -2239,12 +2283,16 @@ pub fn process_scene_lifecycle(
     }
 
     // a startup scene still resolving (a failed one is never coming) or not yet spawned is
-    // loading too
+    // loading too; the flag's global portables don't hold the world
     startup_loading |= startup_scenes.as_ref().is_some_and(|startup| {
-        startup.scenes.iter().any(|scene| match &scene.hash {
-            None => !scene.failed,
-            Some(hash) => portables.contains_key(hash) && !existing_ids.contains(hash),
-        })
+        startup
+            .scenes
+            .iter()
+            .filter(|scene| !scene.flagged)
+            .any(|scene| match &scene.hash {
+                None => !scene.failed,
+                Some(hash) => portables.contains_key(hash) && !existing_ids.contains(hash),
+            })
     });
     // hold the world until the startup set has come up: its requests (a movement
     // controller's animation preloads above all) must be queued ahead of the world's, which

@@ -1,0 +1,26 @@
+/* The Sites document's base rules: dark form controls and scrollbars, the page colour and face every route starts
+   from, and the reduced-motion rule. Tokens and component styles stay out of this file. */
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: #0e0a16; /* the page behind every route; the foundations have no token for it */
+  color: var(--dcl-neutrals-snow);
+  font-family: Inter, system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

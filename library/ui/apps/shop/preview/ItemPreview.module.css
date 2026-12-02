@@ -11,7 +11,11 @@
   place-items: center;
   background: transparent;
 }
-.root canvas {
+/* Soft edges, so the legs and the cast shadow dissolve instead of being cut by the stage's clip: on the web it is the
+   preview iframe that draws them (its canvas is inside it, out of this page's reach), in the Explorer the canvas. On those
+   alone, so the pills and the note stay crisp; intersected linears rather than one radial, which would round the corners. */
+.root canvas,
+.root iframe {
   -webkit-mask-image:
     linear-gradient(to bottom, transparent 0%, #000 3%, #000 92%, transparent 100%),
     linear-gradient(to right, transparent 0%, #000 3%, #000 97%, transparent 100%);

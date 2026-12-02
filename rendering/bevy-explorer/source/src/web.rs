@@ -902,7 +902,6 @@ fn update_url_params(
     let Some(server) = current_realm.about_url.strip_suffix("/about") else {
         return;
     };
-    let launched = LAUNCH_OPTIONS.get().cloned().unwrap_or_default();
     let (system_scene, portables) = if let Some(s) = startup_scenes {
         // the ui scene is the super-user scene inserted at index 0 — when one was given at all
         // (?systemScene=none boots with only regular startup scenes/portables)
@@ -928,6 +927,7 @@ fn update_url_params(
         (None, None)
     };
 
+    let launched = LAUNCH_OPTIONS.get().cloned().unwrap_or_default();
     let options = EngineRunOptions {
         launch: LaunchOptions {
             realm: Some(server.to_owned()),

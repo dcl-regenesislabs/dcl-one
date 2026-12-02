@@ -41,8 +41,8 @@ read from. The export refuses a Git LFS pointer anywhere in the scene outside `n
 
 **Each host supplies the bundled scene as a default, never as a link's portables.** The web pages
 pass it as `bundledPortables`, a host option no entry url sets: /play
-(`apps/ui3/src/play/lib/engineLaunch.ts`) the realm under its own directory, the standalone web app
-(`react-web/src/lib/engineLaunch.ts`) the realm under its versioned base. The native binary looks
+(`apps/bevy-explorer/src/play/lib/engineLaunch.ts`) the realm under its own directory, the
+standalone web app (`react-web/src/lib/engineLaunch.ts`) the realm under its versioned base. The native binary looks
 for `assets/movement-scene/MovementScene` in the roots and order in which it finds the bridge scene
 (`src/main.rs`). The engine runs that scene only when `portables` is absent, and never writes it
 back into the url, so a reload takes the host's default again. Because `portables` stays absent,

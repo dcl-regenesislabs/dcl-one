@@ -164,7 +164,8 @@ def main():
         assert base == sites_url + '/play/bridge-scene/static/', 'Bridge content must resolve under this Sites origin'
         delivered = get(base + entity)
         assert delivered and delivered['sha256'] == play['files']['bridge-scene/static/' + entity], 'Bridge entity is not the compiled bundle'
-        # The engine's default portable on /play (MOVEMENT_SCENE, apps/ui3/src/play/lib/engineLaunch.ts):
+        # The engine's default portable on /play (MOVEMENT_SCENE,
+        # apps/bevy-explorer/src/play/lib/engineLaunch.ts):
         # the realm as built, whose relative content url resolves beside it under /play/.
         movement = 'movement-scene/static/'
         realm = get(sites_url + '/play/' + movement + 'MovementScene/about', body=True)

@@ -1806,10 +1806,6 @@ fn plain_emote_gltf(world: &mut World) -> Gltf {
     gltf
 }
 
-/// The play systems.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-struct Play;
-
 /// The play systems in their frame order, and the player with a body animation player and no
 /// emote yet.
 fn app_with_emote_player() -> (App, Entity, Entity) {
@@ -1818,7 +1814,7 @@ fn app_with_emote_player() -> (App, Entity, Entity) {
         .init_asset::<bevy_kira_audio::AudioSource>()
         .init_resource::<common::structs::SceneDrivenAnimationFeedback>()
         .register_type::<AnimationPlayer>()
-        .add_systems(Update, animate::play_systems().in_set(Play));
+        .add_systems(Update, animate::play_systems());
     let world = app.world_mut();
     let player = spawn_preloading_player(world, &[], TEST_BODY_SHAPE);
     let graph = world
@@ -1857,8 +1853,9 @@ fn play_scene_walk(request: common::structs::SceneDrivenAnimationRequest) -> (Ap
     let walk = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:4").unwrap();
     let case = format!("{request:?}");
     let (mut app, player, body) = app_with_emote_player();
+    // `animate` runs before the play systems, as in the plugin
     app.add_event::<common::structs::EmoteLifecycleEvent>()
-        .add_systems(Update, animate::animate.before(Play));
+        .add_systems(PreUpdate, animate::animate);
     let world = app.world_mut();
     let gltf = plain_emote_gltf(world);
     let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);

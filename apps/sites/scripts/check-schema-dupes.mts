@@ -63,6 +63,7 @@ const SCAN_ROOTS = [
   join(SITES, "scripts"),
   join(SITES, "..", "ui3", "src"),
   join(SITES, "..", "bevy-explorer", "src", "play", "data"),
+  join(SITES, "..", "bevy-explorer", "src", "play", "generated"),
   join(SITES, "..", "..", "library", "web-core"),
 ];
 const BASELINE_PATH = join(SITES, "scripts", "schema-dupes-baseline.json");

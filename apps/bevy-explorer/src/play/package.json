@@ -9,7 +9,10 @@
     "node": ">=24"
   },
   "scripts": {
+    "check:generated": "node scripts/check-generated.mts",
+    "pretypecheck": "node scripts/check-generated.mts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "pretest": "node scripts/check-generated.mts",
     "test": "vitest run --project '!play-browser'",
     "test:browser": "vitest run --project play-browser"
   },

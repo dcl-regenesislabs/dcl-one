@@ -264,7 +264,7 @@
         "@decentraland/web-applications"
       ],
       "paths": [
-        "/apps/ui3/editor-scene/",
+        "/apps/sites/editor-scene/",
         "/apps/creator-hub/",
         "/.github/workflows/creator-hub-*.yml",
         "/.github/actions/creator-hub-*/"

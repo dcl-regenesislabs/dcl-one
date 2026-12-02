@@ -1,5 +1,5 @@
-import type { OverlayPush } from "../../../../../ui3/src/generated/bridge/OverlayPush";
-import type { SignedFetchPayload } from "../../../../../ui3/src/generated/bridge/SignedFetchPayload";
+import type { OverlayPush } from "../../generated/bridge/OverlayPush";
+import type { SignedFetchPayload } from "../../generated/bridge/SignedFetchPayload";
 import { CatalystError, forwardFailure, requestUrl, type SendOpts } from "@web-core/catalyst/client";
 
 export * from "@web-core/catalyst/client";

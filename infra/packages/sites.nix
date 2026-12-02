@@ -59,7 +59,7 @@ let
       (sites + /src) (sites + /scripts)
       (sites + /package.json) (sites + /pnpm-lock.yaml) (sites + /pnpm-workspace.yaml)
       (sites + /vite.config.ts) (sites + /react-router.config.ts) (sites + /tsconfig.json)
-      (ui + /src) (ui + /public)
+      (ui + /src) (sites + /public)
       (ui + /vite.validate.js) (ui + /package.json)
       # The /play web host Sites compiles; its bare imports resolve to Sites' packages (../node_modules below).
       (root + /apps/bevy-explorer/src/play)

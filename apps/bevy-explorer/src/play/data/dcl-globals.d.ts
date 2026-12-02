@@ -1,5 +1,5 @@
 import type { BridgeApi, DeployIdentity } from "./bridge";
-import type { NativeHostMessage } from "../../../../ui3/src/generated/bridge/NativeHostMessage";
+import type { NativeHostMessage } from "../generated/bridge/NativeHostMessage";
 
 declare global {
   type DclGridStep = [label: string, state: "done" | "active" | "waiting" | "warn" | "failed", detail?: string];

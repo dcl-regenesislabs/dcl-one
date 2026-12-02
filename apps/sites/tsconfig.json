@@ -11,7 +11,9 @@
   ],
   "exclude": [
     "node_modules",
-    "build"
+    "build",
+    // The editor scene is an SDK7 project with its own package and compiler profile.
+    "editor-scene"
   ],
   "compilerOptions": {
     "lib": ["DOM", "DOM.Iterable", "ES2022"],

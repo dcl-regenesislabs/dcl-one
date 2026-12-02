@@ -102,7 +102,7 @@ pub async fn default_image() -> axum::response::Response {
         ],
         include_bytes!(concat!(
             env!("DCL_ONE_ROOT"),
-            "/apps/ui3/public/assets/event-default.webp"
+            "/apps/sites/public/assets/event-default.webp"
         ))
         .as_slice(),
     )

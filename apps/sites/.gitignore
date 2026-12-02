@@ -1,6 +1,7 @@
 node_modules
 build
-public
+/public/fonts/
+/public/errors/
 .env
 .react-router
 scripts/drive/out/

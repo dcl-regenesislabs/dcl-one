@@ -19,7 +19,9 @@
 /infra/secrets/
 /infra/reference/deploy/site/
 /infra/reference/deploy/secrets/
-/apps/sites/public/
+# Written by apps/sites/scripts/prepare-public.mts; the rest of public/ is tracked.
+/apps/sites/public/fonts/
+/apps/sites/public/errors/
 /apps/sites/build/
 /apps/sites/.react-router/
 /apps/sites/tsconfig.tsbuildinfo

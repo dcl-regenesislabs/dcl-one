@@ -30,8 +30,8 @@
     "reason": "library/web-core carries the schema tree ui3 and sites share and has no import path into sites' generated-schemas (it never imports an app)."
   },
   {
-    "file": "../ui3/src/generated/bridge-schemas.ts",
+    "file": "../bevy-explorer/src/play/generated/bridge-schemas.ts",
     "duplicates": "NameColorSchema",
-    "reason": "AvatarColor3Schema parses the engine bridge's avatar colour (engine/scripts/gen-bridge-ts.sh types under ui3/src/generated/bridge/); ui3 has no import path into sites' generated-schemas, and the flag is a shape collision with communities' unrelated NameColor, which happens to be {r,g,b} too."
+    "reason": "AvatarColor3Schema parses the engine bridge's avatar colour (engine/scripts/gen-bridge-ts.sh types under bevy-explorer/src/play/generated/bridge/); the /play host has no import path into sites' generated-schemas, and the flag is a shape collision with communities' unrelated NameColor, which happens to be {r,g,b} too."
   }
 ]

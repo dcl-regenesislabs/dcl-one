@@ -9,7 +9,7 @@
 //! `poi` themselves (`derive::creator_categories` drops the tag), and a derive
 //! pass keeps the category a row already holds; this sync is what adds and
 //! removes it. It runs after every full derive pass and once a day
-//! ([`JOB_NAME`]).
+//! ([`JOB_NAME`], first a day after boot).
 
 use std::time::Duration;
 
@@ -17,12 +17,12 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use crate::api::lists::POIS;
 use crate::jobs::{Jobs, PeriodicCfg};
 
 pub const JOB_NAME: &str = "places-poi-category";
 pub const INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 pub const CATEGORY: &str = "poi";
-const LIST: &str = "pois";
 
 /// What one sync changed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -33,25 +33,26 @@ pub struct SyncSummary {
 
 /// The rows the sync owns, in each statement below: enabled, derived,
 /// Genesis places. A listed parcel is matched by one probe per value (`$1`,
-/// one-element jsonb arrays); `@> ANY` is not a GIN operator, so each
-/// statement scans the enabled rows, a few thousand once a pass.
+/// one-element jsonb arrays). ADD finds its rows through
+/// `place_positions_path_gin` (a bitmap index scan on `@> ANY($1)`); REMOVE
+/// asks which rows match no probe, which no index answers, so it scans the
+/// place table once a pass.
 const ADD: &str = "UPDATE explore.place SET categories = array_append(categories, $2)
     WHERE raw->>'source' = 'content' AND disabled IS FALSE AND world IS FALSE
       AND NOT ($2 = ANY(categories)) AND raw->'positions' @> ANY($1::jsonb[])";
 const REMOVE: &str = "UPDATE explore.place SET categories = array_remove(categories, $2)
     WHERE raw->>'source' = 'content' AND disabled IS FALSE AND world IS FALSE
       AND $2 = ANY(categories) AND (raw->'positions' @> ANY($1::jsonb[])) IS NOT TRUE";
-const HELD: &str = "SELECT EXISTS (SELECT 1 FROM explore.place
-    WHERE raw->>'source' = 'content' AND disabled IS FALSE AND world IS FALSE
-      AND $1 = ANY(categories))";
+const MIRRORED: &str = "SELECT EXISTS (SELECT 1 FROM explore_api.lists WHERE list = $1)";
 
 /// Adds `poi` to the owned rows whose parcels are listed and removes it from
-/// the owned rows whose parcels are not, in one transaction. An empty list
-/// removes nothing: an empty list is far more likely a missing or failed
-/// source than a deliberate clearing of every point of interest.
+/// the owned rows whose parcels are not, in one transaction. Nothing is
+/// removed while the mirror holds no `pois` rows (no lists source, or a
+/// mirror that has not filled yet): the operator overlay alone is a few
+/// additions, not the whole list, and must not strip every other place.
 pub async fn sync(pool: &PgPool) -> Result<SyncSummary> {
     let mut tx = pool.begin().await?;
-    let pois = crate::api::lists::values(&mut *tx, LIST).await?;
+    let pois = crate::api::lists::values(&mut *tx, POIS).await?;
     let probes: Vec<Value> = pois.iter().map(|p| json!([p])).collect();
     let added = sqlx::query(ADD)
         .bind(&probes)
@@ -59,16 +60,12 @@ pub async fn sync(pool: &PgPool) -> Result<SyncSummary> {
         .execute(&mut *tx)
         .await?
         .rows_affected();
-    let removed = if pois.is_empty() {
-        let held: bool = sqlx::query_scalar(HELD)
-            .bind(CATEGORY)
-            .fetch_one(&mut *tx)
-            .await?;
-        if held {
-            tracing::warn!(
-                "the points-of-interest list is empty; keeping the poi category of derived places"
-            );
-        }
+    let mirrored: bool = sqlx::query_scalar(MIRRORED)
+        .bind(POIS)
+        .fetch_one(&mut *tx)
+        .await?;
+    let removed = if !mirrored {
+        tracing::debug!("no mirrored points-of-interest list; the poi category is only added");
         0
     } else {
         sqlx::query(REMOVE)
@@ -82,9 +79,12 @@ pub async fn sync(pool: &PgPool) -> Result<SyncSummary> {
     Ok(SyncSummary { added, removed })
 }
 
-/// Registers the daily sync (`places-poi-category`).
+/// Registers the daily sync (`places-poi-category`). Its first run waits a
+/// day: the derive job's first full pass already syncs at boot, and running
+/// beside that pass's upserts could deadlock one of them.
 pub fn spawn_job(jobs: &Jobs, pool: PgPool) {
     let cfg = PeriodicCfg::every(INTERVAL)
+        .after_first_interval()
         .with_jitter(Duration::from_secs(300))
         .with_error_backoff(INTERVAL);
     jobs.spawn_periodic_leased(JOB_NAME, cfg, move |ctx| {
@@ -137,7 +137,7 @@ mod tests {
 
     async fn mirror(pool: &PgPool, values: &[&str]) {
         let values: Vec<String> = values.iter().map(|v| v.to_string()).collect();
-        crate::api::lists::replace(pool, LIST, &values)
+        crate::api::lists::replace(pool, POIS, &values)
             .await
             .unwrap();
     }
@@ -203,13 +203,13 @@ mod tests {
         }
 
         // The operator overlay adds a parcel and hides a mirrored one.
-        crate::api::lists::set_local(&pool, LIST, "10,10", true)
+        crate::api::lists::set_local(&pool, POIS, "10,10", true)
             .await
             .unwrap();
         sync(&pool).await.unwrap();
         assert_eq!(categories(&pool, "derived").await, ["art", "poi"]);
         mirror(&pool, &["99,99", "20,20"]).await;
-        crate::api::lists::set_local(&pool, LIST, "10,10", false)
+        crate::api::lists::set_local(&pool, POIS, "10,10", false)
             .await
             .unwrap();
         assert_eq!(
@@ -223,7 +223,7 @@ mod tests {
         assert_eq!(categories(&pool, "other").await, ["art", "poi"]);
 
         // An empty list removes nothing.
-        crate::api::lists::clear_local(&pool, LIST, "10,10")
+        crate::api::lists::clear_local(&pool, POIS, "10,10")
             .await
             .unwrap();
         sqlx::query("DELETE FROM explore_api.lists")
@@ -232,6 +232,46 @@ mod tests {
             .unwrap();
         assert_eq!(sync(&pool).await.unwrap(), SyncSummary::default());
         assert_eq!(categories(&pool, "other").await, ["art", "poi"]);
+    }
+
+    #[tokio::test]
+    async fn the_overlay_alone_adds_but_never_removes() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        place(&pool, "held", &["20,20"], json!({})).await;
+        place(&pool, "added", &["10,10"], json!({})).await;
+        sqlx::query("UPDATE explore.place SET categories = ARRAY['poi'] WHERE id = 'held'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        // No mirrored list (no lists source, or a mirror not yet filled): one
+        // operator-added parcel gains the category, and no other place loses it.
+        crate::api::lists::set_local(&pool, POIS, "10,10", true)
+            .await
+            .unwrap();
+        assert_eq!(
+            sync(&pool).await.unwrap(),
+            SyncSummary {
+                added: 1,
+                removed: 0
+            }
+        );
+        assert_eq!(categories(&pool, "held").await, ["poi"]);
+        assert_eq!(categories(&pool, "added").await, ["art", "poi"]);
+
+        // Once the mirror holds the list, the merged list decides removals.
+        mirror(&pool, &["30,30"]).await;
+        assert_eq!(
+            sync(&pool).await.unwrap(),
+            SyncSummary {
+                added: 0,
+                removed: 1
+            }
+        );
+        assert!(categories(&pool, "held").await.is_empty());
+        assert_eq!(categories(&pool, "added").await, ["art", "poi"]);
     }
 
     #[tokio::test]

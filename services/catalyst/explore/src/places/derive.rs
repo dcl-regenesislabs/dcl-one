@@ -609,6 +609,20 @@ fn apply_scene_file(place: &mut DerivedPlace, scene: &Value, metadata: &Value) {
     );
 }
 
+/// One full pass as the job runs it: the derive pass, then the
+/// points-of-interest list applied ([`super::poi::sync`]), since a newly
+/// derived row carries no `poi` until then. The sync's outcome is returned
+/// beside the pass: its failure leaves the pass's result standing.
+async fn run_full_pass(
+    pool: &PgPool,
+    scope: DeriveScope,
+    content_public_url: &str,
+    storage: Option<&crate::storage::Storage>,
+) -> Result<(PassSummary, Result<super::poi::SyncSummary>)> {
+    let pass = run_once_with_storage(pool, scope, content_public_url, storage).await?;
+    Ok((pass, super::poi::sync(pool).await))
+}
+
 async fn run_once_with_storage(
     pool: &PgPool,
     scope: DeriveScope,
@@ -927,12 +941,10 @@ pub fn spawn_job(
                     biased;
                     _ = ctx.cancel.cancelled() => return Ok(()),
                     _ = &mut next_full => {
-                        let wait = match run_once_with_storage(&pool, scope, &url, storage.as_deref()).await {
-                            Ok(out) => {
+                        let wait = match run_full_pass(&pool, scope, &url, storage.as_deref()).await {
+                            Ok((out, poi)) => {
                                 failures = 0;
-                                // A new derived row carries no `poi` until the list is applied
-                                // to it; a failed sync leaves the derive pass's result standing.
-                                let poi = match super::poi::sync(&pool).await {
+                                let poi = match poi {
                                     Ok(poi) => format!(", poi category {} added, {} removed", poi.added, poi.removed),
                                     Err(error) => {
                                         tracing::warn!(%error, "poi category sync after the place derive failed");
@@ -1359,6 +1371,72 @@ mod tests {
             2
         );
         tokio::fs::remove_dir_all(root).await.unwrap();
+        db.drop().await;
+    }
+
+    /// A full pass gives a newly derived scene on a listed parcel `poi`, and
+    /// a failing sync still reports the pass and keeps its rows.
+    #[tokio::test]
+    async fn a_full_pass_applies_the_poi_list_and_survives_its_failure() {
+        // Its own database (`catalyst_test_lib_<pid>_derive_poi_*`): a test that
+        // panics or is killed before the drop below leaves it to the next
+        // test process's sweep.
+        let Some(db) = crate::db::scratch::OwnedDatabase::new(
+            "derive_poi",
+            crate::db::scratch::Schema::Full,
+            2,
+        )
+        .await
+        else {
+            return;
+        };
+        let pool = db.pool.clone();
+        let categories = |base: &str| {
+            let (pool, id) = (pool.clone(), super::super::parcel_place_id(base));
+            async move {
+                sqlx::query_scalar::<_, Vec<String>>(
+                    "SELECT categories FROM explore.place WHERE id = $1",
+                )
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        scene(&pool, "bafypoilisted", "70,70", &["70,70", "70,71"], None).await;
+        scene(&pool, "bafypoiother", "72,72", &["72,72"], None).await;
+        crate::api::lists::replace(&pool, crate::api::lists::POIS, &["70,71".to_string()])
+            .await
+            .unwrap();
+
+        let (pass, poi) = run_full_pass(&pool, DeriveScope::All, "/content", None)
+            .await
+            .unwrap();
+        assert_eq!(pass.derived, 2);
+        assert_eq!(
+            poi.unwrap(),
+            super::super::poi::SyncSummary {
+                added: 1,
+                removed: 0
+            }
+        );
+        assert_eq!(categories("70,70").await, ["poi"]);
+        assert!(categories("72,72").await.is_empty());
+
+        // The sync cannot read the list: the pass still succeeds and derives
+        // the new scene; the failure comes back beside it.
+        scene(&pool, "bafypoilate", "74,74", &["74,74"], None).await;
+        sqlx::query("DROP TABLE explore_api.lists_local")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (pass, poi) = run_full_pass(&pool, DeriveScope::All, "/content", None)
+            .await
+            .unwrap();
+        assert_eq!(pass.derived, 3);
+        assert!(poi.is_err());
+        assert!(categories("74,74").await.is_empty());
+        assert_eq!(categories("70,70").await, ["poi"]);
         db.drop().await;
     }
 

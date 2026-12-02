@@ -426,9 +426,11 @@ writer, `places::poi::sync`: after each full derive pass and in the daily leased
 `places-poi-category` job, one transaction appends `poi` to the enabled, non-world
 derived rows whose `raw->'positions'` contain a listed parcel (one
 `@> ANY(jsonb[])` probe per value) and removes it from those that contain none.
-`@> ANY` does not use `place_positions_path_gin`, so each statement scans the
-enabled rows. Both statements match only rows that
-change, so a settled pass writes nothing. An empty list skips the removal. The
+The addition reads `place_positions_path_gin` (a bitmap index scan on
+`@> ANY`); the removal asks for rows that match no probe, which no index
+answers, so it scans the table. Both statements match only rows that
+change, so a settled pass writes nothing. While `explore_api.lists` holds no
+`pois` rows the removal is skipped, so the overlay alone only adds. The
 derive upsert keeps a `poi` a row holds and never takes it from scene tags.
 
 The old `worlds.world_scene_identity` table is a frozen upgrade source only: creating

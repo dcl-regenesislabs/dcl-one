@@ -3,9 +3,11 @@
 //! the same time: broker buys (buy and forward legs), NAME buys and
 //! transfers, escrow releases and reclaims, relayed meta-transactions and
 //! credit revocations. One instance stops in the middle of a recorded send,
-//! and sends are lost before the node takes them. Overlapping reconcile and
-//! revocation passes from both instances, and client retries, then settle
-//! everything.
+//! sends are lost before the node takes them, and answers are lost after it
+//! took them. Overlapping reconcile and revocation passes from both
+//! instances, and client retries, then settle everything: first while the
+//! chains' last blocks are not final and, for one round, while nothing
+//! mines, then on final blocks.
 //!
 //! The fake chains ([`FakeChain`]) decode every transaction they are sent and
 //! report any two different ones for one (sender, nonce). At the end every
@@ -38,6 +40,15 @@ const REVOCATIONS: u64 = 4;
 /// The settle rounds after the concurrent run; each ages dead looks past the
 /// ten minutes a release waits for, so a few rounds settle any dead send.
 const SETTLE_ROUNDS: usize = 12;
+
+/// The first settle rounds run while no block is final, so nothing that
+/// waits for finality may be released; the round [`HELD_ROUND`] also mines
+/// nothing until its passes are done.
+const UNFINAL_ROUNDS: usize = 3;
+const HELD_ROUND: usize = 1;
+
+/// More blocks than the run mines: no block is final while it applies.
+const NO_FINALITY: u64 = 1_000;
 
 /// One simulated process: its own pool, state, signers and revoker.
 #[derive(Clone)]
@@ -332,13 +343,44 @@ fn passes(tasks: &mut JoinSet<()>, a: &Instance, b: &Instance) {
     }
 }
 
+/// For each transaction recorded and never sent: whether its key's row
+/// still holds it, and whether the row released it as dead.
+async fn unsent_states(pool: &PgPool, unsent: &[(&str, &str, String)]) -> Vec<(bool, bool)> {
+    let mut states = Vec::new();
+    for (table, key, hash) in unsent {
+        let (final_hash, released): (Option<String>, Option<Vec<String>>) =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT tx_hash, released_tx_hashes FROM {table} WHERE idempotency_key = $1"
+            )))
+            .bind(key)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        states.push((
+            final_hash.as_deref() == Some(hash.as_str()),
+            released.unwrap_or_default().contains(hash),
+        ));
+    }
+    states
+}
+
+/// The hashes both chains mined.
+fn mined_hashes(polygon: &FakeChain, ethereum: &FakeChain) -> BTreeSet<String> {
+    polygon
+        .mined()
+        .iter()
+        .chain(ethereum.mined().iter())
+        .map(|tx| format!("{:#x}", tx.hash))
+        .collect()
+}
+
 async fn join(mut tasks: JoinSet<()>) {
     while let Some(done) = tasks.join_next().await {
         done.expect("a task of the run panicked");
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_instances_send_every_money_operation_once() {
     let Some(db) = OwnDatabase::create("relayer_instances").await else {
         return;
@@ -354,8 +396,27 @@ async fn two_instances_send_every_money_operation_once() {
         .await;
     let relayer_key = hex::encode(PrivateKeySigner::random().to_bytes());
     let revoker_key = hex::encode(PrivateKeySigner::random().to_bytes());
-    let a = instance(&db, &polygon_url, &ethereum_url, &relayer_key, &revoker_key).await;
-    let b = instance(&db, &polygon_url, &ethereum_url, &relayer_key, &revoker_key).await;
+    // Each instance calls the chains on its own path, so the chains can tell
+    // which one sent what.
+    let a = instance(
+        &db,
+        &format!("{polygon_url}/a"),
+        &format!("{ethereum_url}/a"),
+        &relayer_key,
+        &revoker_key,
+    )
+    .await;
+    let b = instance(
+        &db,
+        &format!("{polygon_url}/b"),
+        &format!("{ethereum_url}/b"),
+        &relayer_key,
+        &revoker_key,
+    )
+    .await;
+    for chain in [&polygon, &ethereum] {
+        chain.lag_finality(NO_FINALITY);
+    }
 
     seed_collection(&db.pool, COLLECTION).await;
     let creator = format!("{:#x}", PrivateKeySigner::random().address());
@@ -448,10 +509,14 @@ async fn two_instances_send_every_money_operation_once() {
     ];
     let mut recorded = Vec::new();
     for (table, key) in unsent {
-        recorded.push(recorded_unsent(&db.pool, table, key).await);
+        recorded.push((table, key, recorded_unsent(&db.pool, table, key).await));
     }
 
     // Both instances take every request at once, beside overlapping passes.
+    // The first two NAME sends the node takes lose their answers (no relay
+    // goes to Ethereum, whose client could not tell a lost answer from a
+    // lost send).
+    ethereum.lose_next_answers(2);
     let mut tasks = JoinSet::new();
     for op in &ops {
         for on in [&a, &b] {
@@ -469,11 +534,36 @@ async fn two_instances_send_every_money_operation_once() {
 
     // Retries and passes until every row is final; a dead send's second
     // look comes an hour later each round.
+    let mut finality_checked = false;
     for round in 0..SETTLE_ROUNDS {
+        if round == UNFINAL_ROUNDS {
+            // Until now no nonce was final, so no recorded send may have been
+            // released as dead, though two of them hold one nonce of one
+            // wallet and cannot both have mined.
+            let states = unsent_states(&db.pool, &recorded).await;
+            assert!(
+                states.iter().all(|(_, released)| !released),
+                "a send was released before its nonce was final: {states:?}"
+            );
+            assert!(
+                recorded
+                    .iter()
+                    .any(|(.., hash)| !mined_hashes(&polygon, &ethereum).contains(hash)),
+                "no recorded send is left waiting for finality: {states:?}"
+            );
+            for chain in [&polygon, &ethereum] {
+                chain.lag_finality(0);
+            }
+            finality_checked = true;
+        }
         if ledgers(&db.pool, &users).await.unsettled.is_empty() {
             break;
         }
         age_dead_looks(&db.pool).await;
+        let held = round == HELD_ROUND;
+        for chain in [&polygon, &ethereum] {
+            chain.hold_mining(held);
+        }
         let on = if round % 2 == 0 { &a } else { &b };
         let mut tasks = JoinSet::new();
         for op in &ops {
@@ -490,20 +580,40 @@ async fn two_instances_send_every_money_operation_once() {
         }
         passes(&mut tasks, &a, &b);
         join(tasks).await;
+        if held {
+            // The passes now find transactions the node knows but has not mined.
+            let mut tasks = JoinSet::new();
+            passes(&mut tasks, &a, &b);
+            join(tasks).await;
+            for chain in [&polygon, &ethereum] {
+                chain.hold_mining(false);
+            }
+        }
     }
-
-    let ledgers = ledgers(&db.pool, &users).await;
     assert!(
-        ledgers.unsettled.is_empty(),
-        "rows left unsettled: {:#?}",
-        ledgers.unsettled
+        finality_checked,
+        "the run settled before any block was final"
     );
+
     let mut violations = polygon.violations();
     violations.extend(ethereum.violations());
     assert!(
         violations.is_empty(),
         "two transactions sent for one nonce: {violations:#?}"
     );
+    let ledgers = ledgers(&db.pool, &users).await;
+    assert!(
+        ledgers.unsettled.is_empty(),
+        "rows left unsettled: {:#?}",
+        ledgers.unsettled
+    );
+    for caller in ["a", "b"] {
+        assert!(
+            polygon.accepted_from(caller) + ethereum.accepted_from(caller) > 0,
+            "instance {caller} sent nothing the chains took"
+        );
+    }
+    assert_eq!(ethereum.lost(), 2, "two answers were lost");
     let held: Vec<String> = ledgers.hashes.iter().map(|h| h.to_lowercase()).collect();
     let held_set: BTreeSet<String> = held.iter().cloned().collect();
     assert_eq!(
@@ -511,12 +621,7 @@ async fn two_instances_send_every_money_operation_once() {
         held_set.len(),
         "a hash held by two rows: {held:#?}"
     );
-    let mined: BTreeSet<String> = polygon
-        .mined()
-        .iter()
-        .chain(ethereum.mined().iter())
-        .map(|tx| format!("{:#x}", tx.hash))
-        .collect();
+    let mined = mined_hashes(&polygon, &ethereum);
     assert_eq!(
         mined, held_set,
         "the chains mined exactly the transactions the rows hold"
@@ -535,21 +640,11 @@ async fn two_instances_send_every_money_operation_once() {
     );
     // Each transaction recorded but never sent either went out later from
     // its recorded bytes or was released as dead and replaced.
-    for ((table, key), hash) in unsent.into_iter().zip(recorded) {
-        let (final_hash, released_hashes): (Option<String>, Option<Vec<String>>) =
-            sqlx::query_as(sqlx::AssertSqlSafe(format!(
-                "SELECT tx_hash, released_tx_hashes FROM {table} WHERE idempotency_key = $1"
-            )))
-            .bind(key)
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
-        let released_hashes = released_hashes.unwrap_or_default();
-        assert!(
-            final_hash.as_deref() == Some(hash.as_str()) || released_hashes.contains(&hash),
-            "{key}: its recorded {hash} is neither its final transaction nor released"
-        );
-    }
+    let states = unsent_states(&db.pool, &recorded).await;
+    assert!(
+        states.iter().all(|(holds, released)| holds ^ released),
+        "a recorded send is neither its key's final transaction nor released: {states:?}"
+    );
 
     a.state.pool.close().await;
     b.state.pool.close().await;

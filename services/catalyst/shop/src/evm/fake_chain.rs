@@ -1,22 +1,33 @@
 //! A JSON-RPC chain for tests that send real signed transactions: it decodes
 //! every raw transaction to its sender, nonce and hash, keeps each sender's
-//! nonces, mines an accepted transaction as soon as every lower nonce of its
-//! sender is mined, and answers receipts, lookups and transaction counts from
-//! what it mined. Every block is final at once, so `finalized` is `latest`.
+//! nonces, mines an accepted transaction once every lower nonce of its sender
+//! is mined, and answers receipts, lookups and transaction counts from what
+//! it holds. `pending` counts accepted transactions, `latest` mined ones and
+//! `finalized` those mined at least the finality lag below the head.
 //!
 //! It also checks the one rule a relayer must never break: two different
 //! transactions sent for one (sender, nonce). A send that reaches the node
 //! while another accepted transaction holds its nonce is refused as a node
-//! would ("nonce too low", or "replacement transaction underpriced" for a
-//! queued one) and noted in [`FakeChain::violations`].
+//! would ("nonce too low" once that one is mined, "replacement transaction
+//! underpriced" before) and noted in [`FakeChain::violations`].
 //!
-//! Knobs: [`FakeChain::drop_next_sends`] loses sends before the node takes
-//! them (the caller sees a timeout), [`FakeChain::stall_next_sends`] never
-//! answers them (the caller is stopped mid-send), and
-//! [`FakeChain::lag_pending`] answers an older `pending` count for a number
-//! of reads, as a load-balanced endpoint whose backends lag one another can.
+//! Knobs:
+//! - [`FakeChain::drop_next_sends`] loses sends before the node takes them;
+//!   the caller sees a timeout.
+//! - [`FakeChain::lose_next_answers`] takes sends and then answers a timeout.
+//! - [`FakeChain::stall_next_sends`] never answers sends and never takes
+//!   them, so a test can stop the caller mid-send.
+//! - [`FakeChain::hold_mining`] keeps accepted transactions pending (`pending`
+//!   ahead of `latest`) until it is turned off.
+//! - [`FakeChain::lag_finality`] keeps the last blocks from being final
+//!   (`latest` ahead of `finalized`).
+//! - [`FakeChain::lag_pending`] answers an older `pending` count for a number
+//!   of reads, as a load-balanced endpoint whose backends lag one another can.
+//!
 //! Methods it does not model (`eth_call`, `eth_getCode`, ...) go to the
-//! handler given to [`FakeChain::with_calls`].
+//! handler given to [`FakeChain::with_calls`]. The chain answers on `/` and
+//! on `/{caller}`, and counts accepted sends per caller path
+//! ([`FakeChain::accepted_from`]), so tests can tell their clients apart.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -26,6 +37,7 @@ use alloy_consensus::{SignableTransaction, Transaction as _, TxEnvelope};
 use alloy_eips::eip2718::Decodable2718;
 use alloy_primitives::{Address, B256, Signature};
 use axum::Json;
+use axum::extract::{Path, State};
 use axum::routing::post;
 use serde_json::{Value, json};
 
@@ -36,7 +48,7 @@ pub(crate) struct ChainTx {
     pub from: Address,
     pub nonce: u64,
     pub to: Option<Address>,
-    /// The block it was mined in; `None` while a lower nonce is missing.
+    /// The block it was mined in; `None` while it is pending.
     pub block: Option<u64>,
 }
 
@@ -56,16 +68,56 @@ struct Ledger {
     /// Hashes in mining order: block `n` holds `mined[n - 1]`.
     mined: Vec<B256>,
     violations: Vec<String>,
+    /// Accepted sends per caller path.
+    accepted_from: HashMap<String, u32>,
+    hold_mining: bool,
+    finality_lag: u64,
     /// The `pending` counts [`FakeChain::lag_pending`] answers, and how many
     /// reads still get them.
     lag: Option<(HashMap<Address, u64>, u32)>,
 }
 
 impl Ledger {
-    /// Mines `from`'s accepted transactions from its next nonce up.
+    fn mined_count(&self, from: Address) -> u64 {
+        self.mined_count.get(&from).copied().unwrap_or(0)
+    }
+
+    /// Mined plus the accepted transactions right above them.
+    fn pending_count(&self, from: Address) -> u64 {
+        let mut count = self.mined_count(from);
+        while self.held.contains_key(&(from, count)) {
+            count += 1;
+        }
+        count
+    }
+
+    /// The sender's transactions mined at least `finality_lag` blocks below
+    /// the head.
+    fn finalized_count(&self, from: Address) -> u64 {
+        let head = self.mined.len() as u64;
+        let last_final = head.saturating_sub(self.finality_lag);
+        let mut count = 0;
+        while let Some(tx) = self
+            .held
+            .get(&(from, count))
+            .and_then(|hash| self.txs.get(hash))
+        {
+            if tx.block.is_none_or(|block| block > last_final) {
+                break;
+            }
+            count += 1;
+        }
+        count
+    }
+
+    /// Mines `from`'s accepted transactions from its next nonce up, unless
+    /// mining is held.
     fn mine(&mut self, from: Address) {
+        if self.hold_mining {
+            return;
+        }
         loop {
-            let next = self.mined_count.get(&from).copied().unwrap_or(0);
+            let next = self.mined_count(from);
             let Some(hash) = self.held.get(&(from, next)).copied() else {
                 return;
             };
@@ -83,6 +135,8 @@ pub(crate) struct FakeChain {
     chain_id: u64,
     ledger: Mutex<Ledger>,
     drop_sends: AtomicU32,
+    lose_answers: AtomicU32,
+    lost: AtomicU32,
     stall_sends: AtomicU32,
     stalled: AtomicU32,
     calls: CallHandler,
@@ -95,6 +149,8 @@ impl FakeChain {
             chain_id,
             ledger: Mutex::default(),
             drop_sends: AtomicU32::new(0),
+            lose_answers: AtomicU32::new(0),
+            lost: AtomicU32::new(0),
             stall_sends: AtomicU32::new(0),
             stalled: AtomicU32::new(0),
             calls: Box::new(|_, _| None),
@@ -126,6 +182,7 @@ impl FakeChain {
         let chain = Arc::new(self);
         let app = axum::Router::new()
             .route("/", post(handle))
+            .route("/{caller}", post(handle_caller))
             .with_state(chain.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -143,6 +200,17 @@ impl FakeChain {
         self.drop_sends.store(n, Ordering::SeqCst);
     }
 
+    /// The next `n` sends the node takes are answered with a timeout, as when
+    /// the answer is lost on its way back.
+    pub(crate) fn lose_next_answers(&self, n: u32) {
+        self.lose_answers.store(n, Ordering::SeqCst);
+    }
+
+    /// How many answers were lost ([`Self::lose_next_answers`]).
+    pub(crate) fn lost(&self) -> u32 {
+        self.lost.load(Ordering::SeqCst)
+    }
+
     /// The next `n` sends are never answered and never taken: their callers
     /// hang until they are stopped.
     pub(crate) fn stall_next_sends(&self, n: u32) {
@@ -154,12 +222,39 @@ impl FakeChain {
         self.stalled.load(Ordering::SeqCst)
     }
 
+    /// While on, accepted transactions stay pending: known to lookups and
+    /// counted by `pending`, with no receipt. Turning it off mines them.
+    pub(crate) fn hold_mining(&self, hold: bool) {
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.hold_mining = hold;
+        if !hold {
+            let senders: Vec<Address> = ledger.held.keys().map(|(from, _)| *from).collect();
+            for from in senders {
+                ledger.mine(from);
+            }
+        }
+    }
+
+    /// The last `blocks` blocks are not final: `finalized` counts only the
+    /// transactions mined below them.
+    pub(crate) fn lag_finality(&self, blocks: u64) {
+        self.ledger.lock().unwrap().finality_lag = blocks;
+    }
+
     /// The next `reads` `pending` transaction counts (of any sender) answer
     /// each sender's count as it is now, however many transactions are
     /// accepted meanwhile.
     pub(crate) fn lag_pending(&self, reads: u32) {
         let mut ledger = self.ledger.lock().unwrap();
-        let counts = ledger.mined_count.clone();
+        if reads == 0 {
+            ledger.lag = None;
+            return;
+        }
+        let counts = ledger
+            .held
+            .keys()
+            .map(|(from, _)| (*from, ledger.pending_count(*from)))
+            .collect();
         ledger.lag = Some((counts, reads));
     }
 
@@ -173,13 +268,19 @@ impl FakeChain {
             .collect()
     }
 
+    /// How many sends the node accepted through `/{caller}`.
+    pub(crate) fn accepted_from(&self, caller: &str) -> u32 {
+        let ledger = self.ledger.lock().unwrap();
+        ledger.accepted_from.get(caller).copied().unwrap_or(0)
+    }
+
     /// Two different transactions sent for one (sender, nonce), as the node
     /// saw them.
     pub(crate) fn violations(&self) -> Vec<String> {
         self.ledger.lock().unwrap().violations.clone()
     }
 
-    async fn send(&self, raw_hex: &str) -> Result<Value, String> {
+    async fn send(&self, raw_hex: &str, caller: &str) -> Result<Value, String> {
         let bytes = hex::decode(raw_hex.trim().trim_start_matches("0x"))
             .map_err(|_| "invalid raw transaction hex".to_string())?;
         let hash = alloy_primitives::keccak256(&bytes);
@@ -212,9 +313,8 @@ impl FakeChain {
                 "replacement transaction underpriced".into()
             });
         }
-        if nonce < ledger.mined_count.get(&from).copied().unwrap_or(0) {
-            return Err("nonce too low".into());
-        }
+        // Every mined nonce is held, so the check above refused any lower one.
+        debug_assert!(nonce >= ledger.mined_count(from));
         ledger.txs.insert(
             hash,
             ChainTx {
@@ -226,7 +326,13 @@ impl FakeChain {
             },
         );
         ledger.held.insert((from, nonce), hash);
+        *ledger.accepted_from.entry(caller.to_string()).or_default() += 1;
         ledger.mine(from);
+        drop(ledger);
+        if take(&self.lose_answers) {
+            self.lost.fetch_add(1, Ordering::SeqCst);
+            return Err("upstream request timeout".into());
+        }
         Ok(json!(format!("{hash:#x}")))
     }
 
@@ -236,16 +342,21 @@ impl FakeChain {
             .and_then(|a| a.parse().ok())
             .ok_or("invalid address")?;
         let mut ledger = self.ledger.lock().unwrap();
-        let mut count = ledger.mined_count.get(&from).copied().unwrap_or(0);
-        if params[1] == "pending"
-            && let Some((counts, reads)) = ledger.lag.as_mut()
-        {
-            count = counts.get(&from).copied().unwrap_or(0);
-            *reads -= 1;
-            if *reads == 0 {
-                ledger.lag = None;
-            }
-        }
+        let count = match params[1].as_str() {
+            Some("pending") => match ledger.lag.as_mut() {
+                Some((counts, reads)) => {
+                    let count = counts.get(&from).copied().unwrap_or(0);
+                    *reads -= 1;
+                    if *reads == 0 {
+                        ledger.lag = None;
+                    }
+                    count
+                }
+                None => ledger.pending_count(from),
+            },
+            Some("finalized" | "safe") => ledger.finalized_count(from),
+            _ => ledger.mined_count(from),
+        };
         Ok(json!(format!("{count:#x}")))
     }
 
@@ -289,10 +400,19 @@ fn take(counter: &AtomicU32) -> bool {
         .is_ok()
 }
 
-async fn handle(
-    axum::extract::State(chain): axum::extract::State<Arc<FakeChain>>,
+async fn handle(State(chain): State<Arc<FakeChain>>, Json(req): Json<Value>) -> Json<Value> {
+    answer(&chain, "", req).await
+}
+
+async fn handle_caller(
+    State(chain): State<Arc<FakeChain>>,
+    Path(caller): Path<String>,
     Json(req): Json<Value>,
 ) -> Json<Value> {
+    answer(&chain, &caller, req).await
+}
+
+async fn answer(chain: &FakeChain, caller: &str, req: Value) -> Json<Value> {
     let id = req.get("id").cloned().unwrap_or(json!(1));
     let params = req.get("params").cloned().unwrap_or(json!([]));
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
@@ -309,7 +429,7 @@ async fn handle(
         "eth_maxPriorityFeePerGas" => Ok(json!("0x59682f00")),
         "eth_getTransactionCount" => chain.transaction_count(&params).map_err(|e| (-32602, e)),
         "eth_sendRawTransaction" => match params[0].as_str() {
-            Some(raw) => chain.send(raw).await.map_err(|e| (-32000, e)),
+            Some(raw) => chain.send(raw, caller).await.map_err(|e| (-32000, e)),
             None => Err((-32602, "missing raw transaction".into())),
         },
         "eth_getTransactionByHash" => Ok(match chain.lookup(&params) {
@@ -336,7 +456,6 @@ async fn handle(
     })
 }
 
-#[cfg(test)]
 mod tests {
     use std::time::Duration;
 
@@ -347,19 +466,14 @@ mod tests {
     use crate::evm::chain::ChainComponent;
     use crate::evm::signer::DirectSigner;
 
-    /// The check can fail: a `pending` count that lags by one transaction
-    /// makes a signer sign its next send at a nonce already mined, and the
-    /// chain refuses it and reports the reuse.
-    #[tokio::test]
-    async fn a_lagging_pending_count_is_reported_as_a_reused_nonce() {
-        let (chain, url) = FakeChain::new(137).spawn().await;
+    fn signer_over(url: &str) -> DirectSigner {
         let rpc = Arc::new(ChainComponent::new(
             crate::http::Outbound::for_tests(),
-            &url,
+            url,
             Duration::from_secs(5),
         ));
         let key = hex::encode(PrivateKeySigner::random().to_bytes());
-        let signer = DirectSigner::new(
+        DirectSigner::new(
             rpc,
             &key,
             137,
@@ -367,9 +481,19 @@ mod tests {
             Duration::from_millis(10),
             Duration::from_millis(200),
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    /// The check can fail: a `pending` count that lags by one transaction
+    /// makes a signer sign its next send at a nonce already mined, and the
+    /// chain refuses it and reports the reuse.
+    #[tokio::test]
+    async fn a_lagging_pending_count_is_reported_as_a_reused_nonce() {
+        let (chain, url) = FakeChain::new(137).spawn().await;
+        let signer = signer_over(&url);
         let to = Address::repeat_byte(0x11);
 
+        chain.lag_pending(0);
         chain.lag_pending(2);
         let first = signer.send_direct_call(to, Bytes::from_static(&[1])).await;
         assert!(first.is_ok(), "{first:?}");
@@ -389,5 +513,45 @@ mod tests {
             "one transaction per nonce"
         );
         assert_eq!(chain.violations().len(), 1);
+    }
+
+    /// Held mining puts `pending` ahead of `latest`, and a finality lag puts
+    /// `latest` ahead of `finalized`.
+    #[tokio::test]
+    async fn pending_latest_and_finalized_counts_can_differ() {
+        let (chain, url) = FakeChain::new(137).spawn().await;
+        let signer = signer_over(&url);
+        let relayer = signer.relayer_address();
+        let to = Address::repeat_byte(0x11);
+        let count = |tag: &str| {
+            let chain = chain.clone();
+            let params = json!([format!("{relayer:#x}"), tag]);
+            move || {
+                let hex = chain.transaction_count(&params).unwrap();
+                u64::from_str_radix(hex.as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
+            }
+        };
+        let (pending, latest, finalized) = (count("pending"), count("latest"), count("finalized"));
+
+        chain.lag_finality(1);
+        signer
+            .send_direct_call(to, Bytes::from_static(&[1]))
+            .await
+            .unwrap();
+        chain.hold_mining(true);
+        let held = signer
+            .send_direct_call(to, Bytes::from_static(&[2]))
+            .await
+            .unwrap();
+        assert_eq!((pending(), latest(), finalized()), (2, 1, 0));
+        assert_eq!(
+            signer.fetch_receipt_once(&held).await.unwrap().0,
+            crate::evm::signer::ReceiptOutcome::Pending
+        );
+
+        chain.hold_mining(false);
+        assert_eq!((pending(), latest(), finalized()), (2, 2, 1));
+        chain.lag_finality(0);
+        assert_eq!(finalized(), 2);
     }
 }

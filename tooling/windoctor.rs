@@ -114,7 +114,7 @@ failed, 2 usage or manifest error.";
     // The manifest
 
     struct HostDependenciesManifest {
-        areas: Vec<(String, String)>,
+        areas: Vec<HostDependencyArea>,
         host_dependencies: Vec<HostDependency>,
     }
 
@@ -124,6 +124,12 @@ failed, 2 usage or manifest error.";
         // Tables, not maps, so the areas and tools keep the file's order.
         areas: toml::Table,
         tools: toml::Table,
+    }
+
+    /// One `[areas]` entry: a part of the repository and what it covers.
+    struct HostDependencyArea {
+        name: String,
+        description: String,
     }
 
     #[derive(Deserialize)]
@@ -202,9 +208,11 @@ failed, 2 usage or manifest error.";
             let areas = file
                 .areas
                 .into_iter()
-                .map(|(area, description)| match description {
-                    toml::Value::String(description) => Ok((area, description)),
-                    _ => Err(anyhow!("[areas] {area} must be a string")),
+                .map(|(name, description)| match description {
+                    toml::Value::String(description) => {
+                        Ok(HostDependencyArea { name, description })
+                    }
+                    _ => Err(anyhow!("[areas] {name} must be a string")),
                 })
                 .collect::<Result<_>>()?;
             let host_dependencies = file
@@ -225,7 +233,7 @@ failed, 2 usage or manifest error.";
         }
 
         fn is_area(&self, name: &str) -> bool {
-            self.areas.iter().any(|(area, _)| area == name)
+            self.areas.iter().any(|area| area.name == name)
         }
     }
 
@@ -388,7 +396,15 @@ failed, 2 usage or manifest error.";
                     .iter()
                     .any(|host_dependency| &host_dependency.name == *name)
         }) {
-            bail!("`{name}` is neither an area nor a tool; see `tooling\\windoctor.ps1 help`");
+            let areas: Vec<String> = manifest
+                .areas
+                .iter()
+                .map(|area| format!("  {:<14} {}", area.name, area.description))
+                .collect();
+            bail!(
+                "`{name}` is neither an area nor a tool. Areas:\n{}",
+                areas.join("\n")
+            );
         }
         let selected = |host_dependency: &HostDependency| {
             selection.is_empty()
@@ -986,7 +1002,11 @@ failed, 2 usage or manifest error.";
         fn parses_the_manifest() {
             let text = "[areas]\ncore = \"every area\"\nweb = \"the web\"\n\n[tools.b]\nareas = [\"core\"]\nversion = \"1.2\"\nmatch = \"major\"\n\n[tools.a]\nareas = [\"web\"]\nversion = \"any\"\n";
             let manifest = HostDependenciesManifest::parse(text).unwrap();
-            let areas: Vec<&str> = manifest.areas.iter().map(|(a, _)| a.as_str()).collect();
+            let areas: Vec<&str> = manifest
+                .areas
+                .iter()
+                .map(|area| area.name.as_str())
+                .collect();
             let tools: Vec<&str> = manifest
                 .host_dependencies
                 .iter()

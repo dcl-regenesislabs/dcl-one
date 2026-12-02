@@ -48,6 +48,9 @@ pub struct ConnectivitySnapshot {
     pub probing: bool,
     pub ever_connected: bool,
     pub suppressed: bool,
+    /// Another sign-in of this account ended the session, and `alfa-stop-on-duplicate-identity`
+    /// turns the Session Ended dialog on.
+    pub session_ended: bool,
     pub rooms: Vec<ConnectivityRoomStatus>,
 }
 

@@ -45,6 +45,7 @@ pub(super) fn session_with_link(role: PulseRole) -> (PulseSession, PulseDriverCh
         // the jitter.
         policy: ReconnectPolicy::exact(),
         accepted: false,
+        taken_over: false,
         initial_realm: None,
         teleport_owed: false,
         placed_realm: None,
@@ -597,10 +598,13 @@ fn a_duplicate_session_ends_the_island_connection() {
     let mut harness = Harness::established(1.0);
     let [realm_room, island, scene_room] = realm_rooms(&mut harness.world);
 
+    assert!(harness.session().is_player());
     harness.report(PulseStatus::Disconnected(PulseDisconnect::DuplicateSession));
     harness.pump_at(2.0);
 
     assert!(matches!(harness.session().state, Connection::Dead));
+    // the HUD's Session Ended reads this for the rest of the session
+    assert!(harness.session().taken_over());
     for room in [realm_room, island] {
         assert_eq!(
             room_failure(&harness.world, room),
@@ -628,6 +632,7 @@ fn a_rate_limit_disconnect_leaves_the_island_connection() {
     harness.pump_at(2.0);
 
     assert!(matches!(harness.session().state, Connection::Dead));
+    assert!(!harness.session().taken_over());
     for room in rooms {
         assert_eq!(room_failure(&harness.world, room), None);
     }
@@ -638,11 +643,14 @@ fn a_rate_limit_disconnect_leaves_the_island_connection() {
 fn a_duplicate_session_on_a_listener_ends_only_pulse() {
     let (mut harness, _scenes) = Harness::listener([IVec2::ZERO]);
     let rooms = realm_rooms(&mut harness.world);
+    // a scene server carries no avatar: the HUD's Multiplayer status lists no Pulse row for it
+    assert!(!harness.session().is_player());
 
     harness.report(PulseStatus::Disconnected(PulseDisconnect::DuplicateSession));
     harness.pump_at(2.0);
 
     assert!(matches!(harness.session().state, Connection::Dead));
+    assert!(!harness.session().taken_over());
     for room in rooms {
         assert_eq!(room_failure(&harness.world, room), None);
     }

@@ -79,6 +79,9 @@ export function browserPage(
       server = await createServer({
         configFile: false,
         root,
+        // Vitest runs the browser test files in parallel, each with its own dependency optimizer and its own
+        // prebundle list: in one shared cache folder they replace each other's bundles under a loading page.
+        cacheDir: `node_modules/.vite/browser/${entry.replace(/^\/|\.tsx?$/g, "").replace(/\W+/g, "-")}`,
         appType: "custom",
         logLevel: "error",
         resolve: { alias: ui3?.config.resolve?.alias, dedupe: ["react", "react-dom", ...dedupe] },

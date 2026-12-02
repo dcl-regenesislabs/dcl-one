@@ -2897,6 +2897,8 @@ Sales publication version 4 sums gross volume from positively priced NFT assets.
 
 The fold upgrades prior publications in the same fenced transaction as the new marker. It clears unsupported or unproved trade prices, replaces the affected UTC-day aggregates, recomputes wallet totals and first purchases, and refreshes the latest-sale rows for tokens whose MANA price was withdrawn. It preserves valid prices, execution and receipt evidence, and sale IDs from versions that already use stable IDs. Versions 1 and 2 also require their allocation rollup repairs.
 
+A wearable or emote filter on `/v1/sales` requires a published items source. The page and its total include sales whose item proves a requested category. A sale without category evidence remains in unfiltered history. In mirror mode, a newly created item can appear after a later items pass. Wearable requests that include Ethereum also require its collections source. Ethereum v1 resales use the token's latest Issue at or before execution and the published v1 collection and wearable item to classify the sale.
+
 A wallet-filtered sale with an unresolved seller withholds a response only when indexed evidence ties that wallet to the sale. Candidates come from the asset, the consideration beneficiary for its line, the item or collection creator, collection seeds and published creatorship transfers. An unresolved sale without a candidate stays out of address lookups. An unfiltered sales page that contains it returns HTTP 503. The fold logs a warning with the count of sales without a candidate on the days it recomputed.
 
 `/v1/sales/royalties` reads a creator's published, priced resales and settled royalty legs in one snapshot. The route sums the proven payouts in wei and returns a collector address when one address received a positive royalty. Zero-royalty sales and payments split across several recipients carry a null collector. The sales ledger excludes bundles without an attributable per-asset price from the public sale set. An unresolved settlement in the requested window makes the whole read unavailable. The total sale count and royalty sum cover the window regardless of pagination.
@@ -3563,29 +3565,43 @@ cursor, one archive window of the two topics per published pass with spare
 log budget, from deployment block 7,270,906 (marketplace-squid-core
 85c6832e96e5459b37f0f315b8e384693684e12d, `start-blocks.ts`) up to the first
 window the upgraded walk read. The forward walk and its folds go on
-meanwhile; sales accounting never reads the repair. A repaired creation sits
-below every forward fold's `since`, so the window that reaches the ceiling
-refolds every Ethereum bid from its whole history in its own transaction.
-Until then the Ethereum bid book is incomplete, and a reader takes it only
-while the marker reads complete and explains the cursor (block, hash and
-rewind count; `ethereum_bid_history::complete_on`). A marker that does not
-explain the cursor (an earlier binary advanced it) reopens the whole range.
-A rewind keeps a prefix the marker explains and clears the fold marker, so
-the next fold rebuilds every bid. The range is about 15 million blocks in
-windows of at most 10,000. Completion:
-SELECT position, ceiling FROM shop.worker_progress
-WHERE worker = 'ethereum_bid_history' AND scope = 1;
+meanwhile. Sales accounting reads independently of the repair. A repaired
+creation sits below every forward fold's `since`.
+The last archive window therefore commits its events and a private
+`shop.ethereum_bid_refold` checkpoint together. It leaves the public
+`ethereum_bid_history` position below its ceiling. An empty non-mint
+history can complete immediately.
 
-The completing refold runs inline after publication and holds the Ethereum
-sales cursor through commit. The supervisor runs one task per projection
-at a time. Completion therefore extends this close once and delays the
-start of the next pass. At 24,875 Ethereum bid keys on PostgreSQL 17.6,
-the refold took 3.405 s cold and a median 5.454 s warm (maximum 8.271 s).
-A process taking over the lease needs the same cursor lock to claim its
-generation and can hit the claim's 1.5 s lock timeout. Resumable bid-key
-batches could bound both the close extension and the lock hold, at the
-cost of keeping the bid book gated across more passes.
-See the [completion measurement](METRICS.md#ethereum-bid-history-completion).
+After publication, the worker spends up to a 2 s budget on key pages. Each
+transaction locks the Ethereum sales cursor, checks the published height,
+owner, repair marker and rewind count, and reads current history for up to
+256 (NFT contract, numeric token ID, bidder) keys. The bidder index orders
+the pages through an upper key frozen when the last window arrived. The
+upsert uses the forward fold's bid status, fingerprint and seller rules.
+Committing releases the cursor and saves the last examined key, including
+an acceptance-only key with no creation to project. On a full-page timeout
+the worker halves the durable page size and retries from the same key.
+If one key still times out, the worker increments
+`catalyst_index_sales_repair_failures_total` for Ethereum sales and logs
+the failure. Inspect the active checkpoint and the next key's query plan
+for lock or index pressure. The next pass retries that key after recovery.
+Normal forward folds continue to handle new events and competing bidders.
+
+The last page raises the archive position to its ceiling and deletes the
+private checkpoint in the same commit as its book writes. Readers require
+that marker to explain the sales cursor and require publication of the
+bid rows. An intervening same-height publication acknowledges rows but
+cannot complete a partial history. A new owner resumes the saved page on
+the canonical history. A sales rewind invalidates the page checkpoint
+and the ordinary rewind fold restores the surviving bids before publication.
+
+Operators can read `pages`, `page_size` and the last key from
+`shop.ethereum_bid_refold` while completion is pending. The archive marker
+is in `shop.worker_progress` under worker `ethereum_bid_history`, scope 1.
+The supervisor serializes each projection's tasks. A batch adds time to
+that pass's close. A lease-generation claim needs the same cursor lock
+and a writer queued there can acquire it between pages. See the
+[bid history completion measurement](METRICS.md#ethereum-bid-history-completion).
 
 With `INDEX_METRICS_BIND` set, each index process reads these bounded cursor
 tables once per minute. It samples the height, stored history mode, fold

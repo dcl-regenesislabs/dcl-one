@@ -68,6 +68,8 @@ import { SurfaceBoundary } from './features/error/SurfaceBoundary'
 import { CrashModal } from './features/error/CrashModal'
 import { openRealmError } from './features/error/RealmErrorModal'
 import { ConnectivityFeedback } from './features/error/ConnectivityFeedback'
+import { LoadingFailure } from './features/error/LoadingFailure'
+import { loadingScreenShown } from '@explorer-core/features/session/loadingFailure'
 import { DIALOG_TITLE, isDialogSource } from '@explorer-core/features/error/fatalError'
 import { openEntryParamsDialog } from './features/gate/EntryParamsDialog'
 import { EDITOR_BUILD, editorOffered, FEATURES_PARAM } from '@explorer-core/features/editorHost/config'
@@ -461,6 +463,7 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
   // photo mode shows only its own overlay (and the reticle) over the world; the HideUi key hides
   // the chrome and the reticle and keeps the scene's own UI
   const chrome = !pageOpen && editorMode === 'off' && !session.photoMode.active && !session.hudHidden
+  const loadingShown = loadingScreenShown({ phase: session.phase, editorMode, createOpen: session.create.open })
   // the Auto Graphics message shows only in the world with the chrome up and no popup over it (its
   // Settings action cannot open beneath a modal), and is dropped otherwise
   const popupOpen = useSyncExternalStore(subscribePopups, hasOpenPopup)
@@ -506,7 +509,7 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
           {discoveryPages}
         </>
       )}
-      {session.phase === 'entering' && editorMode === 'off' && !session.create.open && (
+      {loadingShown && (
         <SceneLoadingOverlay scene={session.sceneLoading} progress={session.loadingProgress} travellingTo={session.travellingTo} />
       )}
       {session.phase === 'world' && !session.menuOpen && (
@@ -598,6 +601,7 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
       <PopupHost />
       <ToastHost />
       <ConnectivityFeedback state={session.connectivity.state} retry={session.connectivity.retry} exit={session.logout} />
+      <LoadingFailure loading={loadingShown} advances={session.loadingAdvances} state={session.connectivity.state} />
       <NotificationToastHost notifications={session.notifications} friends={session.friends} voiceChat={session.voiceChat} chat={session.chat} />
       <VoiceChatToasts />
       <NearbyVoiceRefusals />

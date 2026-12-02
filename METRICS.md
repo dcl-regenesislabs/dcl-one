@@ -10,6 +10,8 @@ The index process increments `catalyst_index_sales_repair_failures_total` by ind
 
 ### Ethereum bid history completion
 
+#### Single-transaction baseline
+
 The Ethereum sales repair reached its last archive window on PostgreSQL 17.6. The production supervisor schedules a single task per sales projection. This refold extends the completing close and pushes back the next pass once. To measure contention on the cursor separately, the benchmark started a second connection that ran an empty forward sales window through `commit_window` as soon as the completing `fold_in(None)` began its forced `ANALYZE shop.sale_event`. Both windows committed. PostgreSQL identified the repair backend as the forward writer's blocker in every contended run. The repair marker read complete and the book contained 24,875 keys after each commit.
 
 | Pre-completion book | Refold | Cursor lock held through commit | Forward commit | Uncontended forward commit | Added time on second connection |
@@ -35,6 +37,27 @@ The scratch load preserved the logs' positions, keys and payloads, with syntheti
 The shared tables included 1M synthetic Polygon mints and 66,000 synthetic Polygon bid creations with their book rows. These are background load assumptions. A read-only count and copy of the catalogue workload fixture supplied 217,358 Ethereum and 5,281,595 Polygon NFT transfers. One additional synthetic transfer before the first bid on each of the 11,332 Ethereum tokens exercised seller resolution. Before completion, `sale_event` held 1,109,789 rows.
 
 **Resources.** Apple M5 Pro, 48 GiB RAM, 128 MiB shared buffers, 4 MiB `work_mem`, default planner costs and the shipped 3,600 s statement timeout. Sampling the repair backend's resident set during the refold gave a cold peak of 96.0 MiB (85.4 MiB above baseline) and warm peaks of 88.5–102.8 MiB for the partial book. The already-current control peaked at 118.2 MiB. RSS includes shared mappings. No parallel worker appeared in the samples. A separate `EXPLAIN (ANALYZE, BUFFERS, WAL)` of the writing statement found 24,875 backward bidder-index probes, 22,631 seller lookups, 1,566 temporary blocks written and 18.1 MiB of WAL.
+
+#### Batched completion
+
+On the same PostgreSQL 17.6 workload, completion reconciled 24,875 Ethereum bid keys in 98 separate transactions. A two-second pass budget allowed multiple pages of up to 256 keys between supervisor pauses. The first, middle and last page lookups used the existing bidder index with both key bounds.
+
+| Competing forward commit | Elapsed | Added over uncontended commit |
+| --- | ---: | ---: |
+| First page after cold restart | 44.1 ms | 37.2 ms |
+| Warm p95, 490 commits | 22.9 ms | 22.5 ms |
+| Warm maximum | 66.0 ms | 65.5 ms |
+| Maximum across all 588 commits | 98.6 ms | 98.1 ms |
+
+A page notified an available competing writer after acquiring the cursor. The page continued immediately. PostgreSQL identified the repair PID as the blocker on 490 of 490 warm forward commits and 98 of 98 commits in the cold-start run. Each forward commit was followed by the ordinary incremental fold and publication. The cold comparison used the first cold uncontended commit (6.9 ms). Subsequent pages use the median of 50 uncontended warm commits (0.5 ms) as their baseline. The warm p95 pools five complete repairs. A separate generation claim queued behind one page completed in 9.0 ms.
+
+| Cadence and cache | Final window to complete archive marker | Final window to published bid rows |
+| --- | ---: | ---: |
+| 5 s, first cold run | 6.841 s | 11.924 s |
+| 5 s, warm median of five | 0.586 s | 5.650 s |
+| 30 s mirror, one warm run | 1.190 s | 31.224 s |
+
+These gate runs used a local archive response, no competing writer, and real cadence sleeps and publication commits. Timing started at the final archive window. Earlier archive catch-up time depends on provider history and the walk's spare budget. The last page completed the archive marker. The next ordinary publication acknowledged the book writes. Cold runs evicted the private database files and began with zero Shop shared buffers.
 
 ## Marketplace legacy book publication
 
@@ -305,6 +328,8 @@ returned identical rows and counts to the baseline. These are local SQL
 timings, with no schema or writer changes.
 
 ## Published sales reads
+
+`catalyst_shop_activity_partial_sales_total{reason}` counts each activity response that omitted sales once. The reasons are `busy` for an exhausted seller permit, `snapshot` for a failed publication read, `read` for a failed role query, and `disabled` when the process does not serve the sales index. Both roles share one publication.
 
 A PostgreSQL 17 fixture held one million synthetic sales across Ethereum and Polygon, plus 32,000 sales for a single seller. The account plan used 40,004 published account totals and the creator plan included 9,900 mints. Timings are SQL execution times from local `EXPLAIN (ANALYZE, BUFFERS)`, measured with the publication present. The request statement budget is 10 seconds.
 

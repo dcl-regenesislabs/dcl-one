@@ -809,14 +809,18 @@ pub fn unified_trades_cte(now_p: &str, since_p: &str) -> String {
 /// trades that sell from those contracts, as a semi-join that stays hashed
 /// whatever the array's length.
 pub fn unified_trades_cte_of(now_p: &str, since_p: &str, contracts_p: Option<&str>) -> String {
-    unified_trades_cte_for_listing(now_p, since_p, contracts_p, None)
+    unified_trades_cte_for_listing(now_p, since_p, contracts_p, None, None)
 }
 
+/// [`unified_trades_cte_of`] for a read of `listing_type` that takes only the rows `reads`
+/// accepts: a predicate over the trade `t` and its received asset `recv`. Every other
+/// row is left out before it is verified.
 pub(super) fn unified_trades_cte_for_listing(
     now_p: &str,
     since_p: &str,
     contracts_p: Option<&str>,
     listing_type: Option<super::shop::ShopListingType>,
+    reads: Option<&str>,
 ) -> String {
     use super::shop::ShopListingType;
 
@@ -855,7 +859,7 @@ pub(super) fn unified_trades_cte_for_listing(
            JOIN shop.trade_assets recv ON recv.trade_id = t.id AND recv.direction = 'received' AND recv.asset_type IN (1, 2) \
            JOIN shop.trade_assets_erc20 recv_erc20 ON recv_erc20.asset_id = recv.id \
            WHERE {trade_kind} \
-             AND t.expires_at > {now_p} AND t.effective_since <= {now_p} \
+             AND t.expires_at > {now_p} AND t.effective_since <= {now_p}{reads} \
              AND NOT EXISTS (SELECT 1 FROM shop.trade_cancellations c WHERE c.target_hashed_signature = t.hashed_signature) \
              AND {listable} \
              AND {counted} \
@@ -879,7 +883,8 @@ pub(super) fn unified_trades_cte_for_listing(
         shift = ITEM_ID_SHIFT,
         listable = super::trade_events::listable_on_chain_sql("t", now_p),
         backed = nft_trade_backed_sql(now_p, &token_num, eth, matic),
-        counted = super::trades::counted_sql("t.", since_p)
+        counted = super::trades::counted_sql("t.", since_p),
+        reads = reads.map(|p| format!(" AND {p}")).unwrap_or_default(),
     )
 }
 

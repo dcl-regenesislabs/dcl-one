@@ -21,20 +21,120 @@ impl Drop for Broker {
 }
 impl Broker {
     fn start() -> (Self, String) {
-        let binary =
-            std::env::var("PULSE_NATS_SERVER_BIN").unwrap_or_else(|_| "nats-server".to_string());
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
+        (Self::on_port(port), format!("nats://127.0.0.1:{port}"))
+    }
+    fn on_port(port: u16) -> Self {
+        let binary =
+            std::env::var("PULSE_NATS_SERVER_BIN").unwrap_or_else(|_| "nats-server".to_owned());
         let child = std::process::Command::new(binary)
             .args(["-a", "127.0.0.1", "-p", &port.to_string()])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        (Self(child), format!("nats://127.0.0.1:{port}"))
+        Self(child)
     }
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restarting_a_real_broker_recovers_a_ring_without_reconnecting_the_callee() {
+    let Some(database) =
+        OwnedDatabase::new("ring_broker", crate::db::scratch::Schema::Full, 6).await
+    else {
+        return;
+    };
+    let (broker, url) = Broker::start();
+    let port = url.rsplit_once(':').unwrap().1.parse().unwrap();
+    let caller_node = replica(&database.pool);
+    let receiver = spawn_server(Some(database.pool.clone()), 5).await;
+    let jobs = Jobs::new();
+    let publisher = Arc::new(BrokerBus::new(Some(url.clone()), "ring-publisher"));
+    let subscriber = Arc::new(BrokerBus::new(Some(url), "ring-subscriber"));
+    caller_node.start_fanout(&jobs, publisher.clone());
+    receiver
+        .state
+        .start_fanout(&receiver.jobs, subscriber.clone());
+    publisher.connect();
+    subscriber.connect();
+    let wait = async |ready: bool| {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while publisher.is_ready() != ready || subscriber.is_ready() != ready {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("both links observe broker state");
+    };
+    wait(true).await;
+    // Social's cold-start admission observes the first ready link asynchronously.
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !receiver.state.initial_fanout_ready() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let (callee, _client, social) = super::startup::rpc_ready(&receiver).await;
+    let mut rpc: Generator<PrivateVoiceChatUpdate> = social
+        .module
+        .call_server_streams_procedure("SubscribeToPrivateVoiceChatUpdates", ())
+        .await
+        .unwrap();
+    assert!(
+        crate::shared::test_wait::until(async || receiver
+            .state
+            .ctx
+            .pubsub()
+            .subscriber_count(&callee)
+            == 1)
+        .await
+    );
+    drop(broker);
+    wait(false).await;
+    let caller = addr("real-broker-caller");
+    let response = SocialServiceImpl
+        .start_private_voice_chat(
+            StartPrivateVoiceChatPayload {
+                callee: Some(User {
+                    address: callee.clone(),
+                }),
+            },
+            procedure_ctx(&caller_node.ctx, &caller, 131),
+        )
+        .await
+        .unwrap()
+        .response
+        .unwrap();
+    let start_private_voice_chat_response::Response::Ok(ok) = response else {
+        panic!("call refused")
+    };
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), rpc.next())
+            .await
+            .is_err()
+    );
+    let _restarted = Broker::on_port(port);
+    wait(true).await;
+    let ring = tokio::time::timeout(Duration::from_secs(8), rpc.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ring.call_id, ok.call_id);
+    assert_eq!(ring.caller.unwrap().address, caller);
+    assert!(ring.credentials.is_none());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(1200), rpc.next())
+            .await
+            .is_err()
+    );
+    jobs.shutdown(Duration::from_secs(2)).await;
+    drop((rpc, social, _client));
+    receiver.jobs.shutdown(Duration::from_secs(2)).await;
+    database.drop().await;
+}
+
 fn replica(pool: &PgPool) -> Arc<State> {
     Arc::new(State::with_context(
         Settings::default(),

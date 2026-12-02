@@ -272,6 +272,10 @@ impl AxumWsTransport {
 
 #[async_trait::async_trait]
 impl Transport for AxumWsTransport {
+    async fn wait_closed(&self) {
+        self.close.ended().await;
+    }
+
     async fn receive(&self) -> Result<TransportMessage, TransportError> {
         if self.closed.load(Ordering::Acquire) {
             return Err(TransportError::Closed);
@@ -472,6 +476,17 @@ where
     S: futures::Sink<Message> + Unpin,
 {
     futures::future::poll_fn(|cx| std::pin::Pin::new(&mut *sink).poll_ready(cx)).await?;
+    write_ready_binary(sink, bytes, social_metrics).await
+}
+
+async fn write_ready_binary<S>(
+    sink: &mut S,
+    bytes: Vec<u8>,
+    social_metrics: bool,
+) -> Result<(), S::Error>
+where
+    S: futures::Sink<Message> + Unpin,
+{
     let size = bytes.len();
     std::pin::Pin::new(&mut *sink).start_send(Message::Binary(bytes.into()))?;
     if social_metrics {
@@ -501,6 +516,18 @@ where
         let _ = completion.send(Err(TransportError::Resync));
         return true;
     }
+    // A buffered sink can stall before start_send. Recheck eligibility only
+    // after that wait, immediately before admitting the frame to the sink.
+    let ready = futures::future::poll_fn(|cx| std::pin::Pin::new(&mut *sink).poll_ready(cx));
+    let ready = tokio::select! {
+        _ = close.ended() => false,
+        _ = delivery.cancel.cancelled() => false,
+        result = tokio::time::timeout_at(delivery.expires_at, ready) => matches!(result, Ok(Ok(()))),
+    };
+    if !ready {
+        let _ = completion.send(Err(TransportError::Closed));
+        return false;
+    }
     let eligibility = tokio::select! {
         _ = close.ended() => None,
         _ = delivery.cancel.cancelled() => None,
@@ -520,7 +547,7 @@ where
     }
     // This is the irrevocable application handoff. A concurrent change after it cannot
     // revoke bytes already given to the sink/network. Any interrupted write retires it.
-    let write = write_binary(sink, bytes, social_metrics);
+    let write = write_ready_binary(sink, bytes, social_metrics);
     let sent = tokio::select! {
         _ = close.ended() => false,
         _ = delivery.cancel.cancelled() => false,
@@ -555,6 +582,7 @@ mod guarded_tests {
     };
 
     struct SinkState {
+        ready: AtomicBool,
         flush: AtomicBool,
         reject: AtomicBool,
         frames: std::sync::Mutex<Vec<Vec<u8>>>,
@@ -565,6 +593,7 @@ mod guarded_tests {
     impl SinkState {
         fn new(flush: bool) -> Arc<Self> {
             Arc::new(Self {
+                ready: AtomicBool::new(true),
                 flush: AtomicBool::new(flush),
                 reject: AtomicBool::new(false),
                 frames: std::sync::Mutex::new(Vec::new()),
@@ -581,8 +610,13 @@ mod guarded_tests {
     struct TestSink(Arc<SinkState>);
     impl futures::Sink<Message> for TestSink {
         type Error = std::io::Error;
-        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-            Poll::Ready(Ok(()))
+        fn poll_ready(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            self.0.wake.register(cx.waker());
+            if self.0.ready.load(Ordering::SeqCst) {
+                Poll::Ready(Ok(()))
+            } else {
+                Poll::Pending
+            }
         }
         fn start_send(self: Pin<&mut Self>, item: Message) -> Result<(), Self::Error> {
             if self.0.reject.load(Ordering::SeqCst) {
@@ -729,6 +763,40 @@ mod guarded_tests {
             );
             assert_eq!(state.frames.lock().unwrap().len(), usize::from(!reject));
         }
+    }
+
+    #[tokio::test]
+    async fn eligibility_is_rechecked_after_a_stalled_sink_accepts_another_frame() {
+        let state = SinkState::new(true);
+        state.ready.store(false, Ordering::SeqCst);
+        let current = Arc::new(AtomicBool::new(true));
+        let checked = current.clone();
+        let (completion, result) = tokio::sync::oneshot::channel();
+        let envelope = GuardedOutbound {
+            bytes: vec![1],
+            completion,
+            _permit: None,
+            social_metrics: false,
+            delivery: GuardedDelivery {
+                max_frame_bytes: 256,
+                guard: Arc::new(move || {
+                    let allowed = checked.load(Ordering::SeqCst);
+                    Box::pin(async move { Ok(allowed) })
+                }),
+                expires_at: tokio::time::Instant::now() + Duration::from_secs(2),
+                cancel: CancellationToken::new(),
+            },
+        };
+        let mut sink = TestSink(state.clone());
+        let close = SocketClose::default();
+        let mut write = std::pin::pin!(write_guarded(&mut sink, envelope, &close));
+        assert!(futures::poll!(&mut write).is_pending());
+        current.store(false, Ordering::SeqCst);
+        state.ready.store(true, Ordering::SeqCst);
+        state.wake.wake();
+        assert!(write.await);
+        assert!(matches!(result.await.unwrap(), Ok(GuardedSend::Suppressed)));
+        assert!(state.frames.lock().unwrap().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

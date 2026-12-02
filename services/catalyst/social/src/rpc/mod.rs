@@ -50,6 +50,7 @@ mod metrics;
 pub(crate) fn metrics_builder() -> anyhow::Result<dcl_metrics::PrometheusBuilder> {
     dcl_metrics::Registry::new(&[FAMILIES])?.builder(dcl_metrics::PrometheusBuilder::new())
 }
+mod private_rings;
 pub mod profiles;
 pub mod proto;
 pub mod pubsub;

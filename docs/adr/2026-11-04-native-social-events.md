@@ -70,7 +70,7 @@ The runtime needs no SQS queue, SNS topic or AWS credentials for Social events.
 Existing HTTP/RPC contracts remain; the owned client uses an additive login
 endpoint. An unchanged third-party client that does not report native logins
 needs its own producer integration before referral-login coverage can be claimed.
-Existing NATS subjects and delivery guarantees are unchanged.
+Existing NATS subjects retain transient delivery. The [private-ring decision](2026-12-02-pending-private-call-rings.md) covers recovery of unanswered calls from PostgreSQL.
 
 Run `catalyst schema migrate` before rolling out the new server; bootstrap
 requires the login receipt relation. Remove `AWS_SQS_ENDPOINT`,

@@ -2,6 +2,7 @@
 //! every replica independently derives Pulse connectivity and never republishes it.
 
 mod queue;
+pub use queue::RingClaim;
 pub(crate) use queue::{OverflowPolicy, StreamKind};
 
 use crate::rpc::proto::v2::{
@@ -65,6 +66,8 @@ pub enum SocialEvent {
     TopologyFriendConnectivity(FriendConnectivityUpdate, u64),
     Block(BlockUpdate),
     PrivateVoice(PrivateVoiceChatUpdate),
+    /// A brokered request awaiting final confirmation for one private subscription.
+    PendingPrivateRing(PrivateVoiceChatUpdate, Arc<RingClaim>),
     CommunityVoice(CommunityVoiceChatUpdate),
     CommunityMember(CommunityMemberConnectivityUpdate),
     TopologyCommunityMember(CommunityMemberConnectivityUpdate, u64),
@@ -78,10 +81,20 @@ pub enum SocialEvent {
 pub struct PubSub {
     channels: Arc<DashMap<String, broadcast::Sender<Arc<SocialEvent>>>>,
     streams: Arc<queue::Registry>,
+    ring_budget: Arc<std::sync::OnceLock<tokio::sync::Semaphore>>,
+    private_streams: Arc<parking_lot::Mutex<queue::PrivateStreams>>,
     outbound: Arc<std::sync::OnceLock<tokio::sync::mpsc::Sender<super::fanout::Event>>>,
 }
 
 impl PubSub {
+    pub(super) fn enable_ring_recovery(&self, pool_size: u32) {
+        self.ring_budget
+            .get_or_init(|| tokio::sync::Semaphore::new((pool_size / 2).clamp(1, 4) as usize));
+    }
+    pub(super) fn ring_budget(&self) -> Option<&tokio::sync::Semaphore> {
+        self.ring_budget.get()
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

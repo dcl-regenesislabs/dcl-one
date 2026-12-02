@@ -405,6 +405,11 @@ impl State {
         if admission.is_some() {
             return;
         }
+        if bus.is_enabled() {
+            self.ctx
+                .pubsub()
+                .enable_ring_recovery(self.ctx.db().pool().options().get_max_connections());
+        }
         let (outbound, mut outgoing) = mpsc::channel::<Event>(OUTBOUND_QUEUE);
         self.ctx.pubsub().attach_outbound(outbound);
         let (incoming, inbound) = mpsc::channel::<Event>(INBOUND_QUEUE);
@@ -469,7 +474,13 @@ impl State {
                     }
                 }
             });
-            tokio::select! { _ = job.cancel.cancelled() => {}, _ = publish => {}, _ = deliver => {}, _ = initial_readiness => {} }
+            tokio::select! {
+                _ = job.cancel.cancelled() => {},
+                _ = publish => {},
+                _ = deliver => {},
+                _ = initial_readiness => {},
+                _ = super::private_rings::reconcile(&context, bus.as_ref()) => {},
+            }
             Ok(())
         });
     }

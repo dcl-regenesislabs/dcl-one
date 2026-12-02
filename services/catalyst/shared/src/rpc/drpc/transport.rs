@@ -54,6 +54,10 @@ pub trait Transport: Send + Sync {
     ) -> Result<GuardedSend, TransportError> {
         Ok(GuardedSend::Unsupported)
     }
+    /// Resolves on physical disconnect when the transport exposes a close signal.
+    async fn wait_closed(&self) {
+        std::future::pending::<()>().await;
+    }
     async fn close(&self);
 }
 
@@ -136,6 +140,9 @@ pub mod memory {
                 _ = delivery.cancel.cancelled() => Ok(super::GuardedSend::Suppressed),
                 result = tokio::time::timeout_at(delivery.expires_at, send) => result.unwrap_or(Err(TransportError::Resync)),
             }
+        }
+        async fn wait_closed(&self) {
+            self.sender.closed().await;
         }
         async fn close(&self) {
             self.receiver.lock().await.close();

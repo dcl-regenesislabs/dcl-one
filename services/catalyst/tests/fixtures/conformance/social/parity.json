@@ -7819,7 +7819,7 @@
     {
       "id": "cross-replica-social-events",
       "status": "unverified",
-      "description": "Mutation fanout uses the existing core NATS link. Awaited publisher enqueue, synchronous targeted delivery and a 1,000-entry community work queue with at most min(4,pool size) SQL tasks deliver actual 1,000-update targeted/community bursts locally. Control traffic remains live; large public snapshots, process-local context restart and cache expiry are covered. Delivery remains transient and at most once. Deployed replica/consumer behavior, traffic beyond these measured bounds and outage/reconnect equivalence remain unverified.",
+      "description": "Mutation fanout uses the existing core NATS link. Awaited publisher enqueue, synchronous targeted delivery and a 1,000-entry community work queue with at most min(4,pool size) SQL tasks deliver actual 1,000-update targeted/community bursts locally. Control traffic remains live; large public snapshots, process-local context restart and cache expiry are covered. Broker publication is transient and at most once. A ready recipient also reconciles unanswered private calls in SQL. Local tests recover a ring over an open RPC socket after a NATS restart and over open RPC and JSON subscriptions after publisher-only loss. Deployment behavior and production recovery latency remain unverified.",
       "operations": [
         "json_stream:SUBSCRIBE:block_updates",
         "json_stream:SUBSCRIBE:community_member_connectivity_updates",

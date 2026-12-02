@@ -295,25 +295,53 @@ impl SocialServiceImpl {
         cancellation: tokio_util::sync::CancellationToken,
     ) -> Result<ServerStreamResponse<PrivateVoiceChatUpdate>, SocialError> {
         let me = Self::caller(&context)?;
-        // Upstream `parseEmittedUpdateToPrivateVoiceChatUpdate`
-        // (`subscribe-to-private-voice-chat-updates.ts:36-41`): the caller only
-        // on REQUESTED, never the callee.
-        Ok(stream_for(
-            context.server_context.pubsub(),
-            &me,
-            |e| match e {
-                SocialEvent::PrivateVoice(u) => Some(PrivateVoiceChatUpdate {
-                    caller: u
-                        .caller
-                        .clone()
-                        .filter(|_| u.status == PrivateVoiceChatStatus::VoiceChatRequested as i32),
-                    callee: None,
-                    ..u.clone()
-                }),
-                _ => None,
-            },
-            cancellation,
-        ))
+        let ctx = context.server_context.clone();
+        let mut rx = ctx
+            .pubsub()
+            .subscribe_updates::<PrivateVoiceChatUpdate>(&me);
+        let (generator, yielder) = Generator::create();
+        let closed = yielder.clone();
+        let updates = async move {
+            while let Ok(event) = rx.recv().await {
+                let result = match &*event {
+                    SocialEvent::PendingPrivateRing(update, claim) => {
+                        let guard =
+                            crate::rpc::private_rings::delivery_guard(&ctx, &me, update, claim);
+                        yielder
+                            .yield_guarded_for(
+                                update.clone(),
+                                guard,
+                                std::time::Duration::from_secs(60),
+                            )
+                            .await
+                    }
+                    SocialEvent::PrivateVoice(update) => {
+                        yielder
+                            .r#yield(PrivateVoiceChatUpdate {
+                                caller: update.caller.clone().filter(|_| {
+                                    update.status
+                                        == PrivateVoiceChatStatus::VoiceChatRequested as i32
+                                }),
+                                callee: None,
+                                ..update.clone()
+                            })
+                            .await
+                    }
+                    _ => continue,
+                };
+                if result.is_err() {
+                    break;
+                }
+            }
+        };
+        crate::shared::task::spawn(async move {
+            tokio::select! {
+                _ = cancellation.cancelled() => {},
+                _ = closed.closed() => {},
+                _ = updates => {},
+            }
+        });
+        Ok(generator)
     }
 
     pub(crate) async fn subscribe_to_community_voice_chat_updates(

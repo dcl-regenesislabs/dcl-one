@@ -6,7 +6,7 @@ import { encodeFunctionData, parseAbi, parseUnits } from 'viem'
 import { MANA_TOKEN } from '@shop/market/lib/contracts'
 import { metaTransactionTypedData } from '../../../../sites/src/features/shop/market/lib/metaTx'
 import { signTypedData } from '../../../../sites/src/features/shop/market/lib/tx'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { DONATE_PROTOCOL, isDonateEvent, parseDonateCapabilities, parseDonateRequest } from '../lib/donateProtocol'
 import { guardedDonationProvider, type DonationIntent } from '../shell/donate/guard'
 

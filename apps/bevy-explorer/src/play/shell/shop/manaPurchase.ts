@@ -25,7 +25,7 @@
 // purchase is closed (the buyer cancelled), nothing more goes, an approve included.
 
 import { encodeAbiParameters, keccak256, type Hex } from 'viem'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import type { CartGroup } from '@shop/cart/partition'
 import { refusedBeforeBroadcast } from '@ui/shop/checkout/chain/metatx'
 import { purchaseTargetFor, toUnits, type ResolvedLine } from '@ui/shop/checkout/purchase/cart'

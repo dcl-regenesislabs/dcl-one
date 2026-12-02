@@ -9,7 +9,7 @@ import { fetchTransport, identitySigner, shopApiMode } from "@web-core/auth/shop
 import { getDocumentShopClient, setShopClient } from "@shop/api/document-client";
 
 export { fetchTransport, identitySigner, setShopClient, shopApiMode };
-import { catalystBase, signedFetch } from "../../data/catalyst/client";
+import { catalystBase, signedFetch } from "../../../../bevy-explorer/src/play/data/catalyst/client";
 export { shopPeers } from "@web-core/shop-content";
 import type { ShopApiOptions } from "@shop/api/client";
 import { createShopClient, type ShopClient } from "@shop/api/shop";
@@ -33,8 +33,8 @@ export function hostApiOptions(opts: HostApiOptions = {}): ShopApiOptions {
  */
 export async function storedIdentitySigner(now: () => number = Date.now): Promise<ShopSigner | null> {
   const [{ loadStoredIdentity }, { identitySigner: storedSigner }] = await Promise.all([
-    import("../../data/auth/signedFetchLocal"),
-    import("../../data/auth/engineLogin"),
+    import("../../../../bevy-explorer/src/play/data/auth/signedFetchLocal"),
+    import("../../../../bevy-explorer/src/play/data/auth/engineLogin"),
   ]);
   const stored = loadStoredIdentity(now());
   const address = stored ? storedSigner(stored) : null;

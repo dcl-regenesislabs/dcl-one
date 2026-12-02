@@ -5,9 +5,9 @@ import { useEffect, useState } from "react";
 import { PreviewSurface, WebItemPreview } from "@dcl/one-ui/apps/shop/preview";
 
 import { fetchProfile } from "@web-core/catalyst/profile";
-import type { AvatarStatus } from "../../../../../../ui3/src/wearable-preview/avatar";
-import WearablePreview from "../../../../../../ui3/src/wearable-preview/WearablePreview";
-import type { OutfitData } from "../../../../../../ui3/src/wearable-preview/outfit";
+import type { AvatarStatus } from "@/features/wearable-preview/avatar";
+import WearablePreview from "@/features/wearable-preview/WearablePreview";
+import type { OutfitData } from "@/features/wearable-preview/outfit";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { avatarShape as profileShape, BASE_MALE, itemShapes, type BodyShapeUrn } from "@shop/detail/lib/bodyShape";

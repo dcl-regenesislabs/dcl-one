@@ -78,7 +78,7 @@ let
       # The preview pages' shared sheets (src/start/chrome.rs).
       (root + /apps/ui3/src/atoms/primitives.css)
       (root + /apps/ui3/src/atoms/button.css)
-      (root + /apps/ui3/src/components/surface.css)
+      (root + /apps/sites/src/features/components/chrome/surface.css)
       (root + /.cargo/config.toml)
     ];
   };

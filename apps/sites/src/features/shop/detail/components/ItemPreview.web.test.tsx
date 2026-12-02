@@ -43,7 +43,7 @@ vi.mock("@web-core/connection-speed", () => ({
 vi.mock("@web-core/catalyst/profile", () => ({
   fetchProfile: () => new Promise((resolve) => (env.profile = resolve)),
 }));
-vi.mock("../../../../../../ui3/src/wearable-preview/WearablePreview", () => ({
+vi.mock("@/features/wearable-preview/WearablePreview", () => ({
   default: () => {
     throw new Error("the web page must not draw the three.js scene");
   },

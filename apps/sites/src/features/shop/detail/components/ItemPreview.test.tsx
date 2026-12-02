@@ -7,7 +7,7 @@ import "../../test-setup";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { AvatarStatus } from "../../../../../../ui3/src/wearable-preview/avatar";
+import type { AvatarStatus } from "@/features/wearable-preview/avatar";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import ItemPreview from "./ItemPreview";
@@ -16,7 +16,7 @@ type PreviewProps = { base?: string; outfit?: { wearables?: string[] }; outfitPe
 const previews = vi.hoisted(() => ({ props: [] as PreviewProps[], mounts: 0 }));
 const reads = vi.hoisted(() => ({ profile: null as null | ((profile: unknown) => void), rules: null as null | ((rules: unknown[]) => void), rulesBase: undefined as string | undefined }));
 
-vi.mock("../../../../../../ui3/src/wearable-preview/WearablePreview", async () => {
+vi.mock("@/features/wearable-preview/WearablePreview", async () => {
   const { useEffect } = await import("react");
   return {
     default: (props: PreviewProps) => {

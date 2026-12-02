@@ -7,8 +7,7 @@
     "**/.client/**/*.ts",
     "**/.client/**/*.tsx",
     ".react-router/types/**/*",
-    "../ui3/src/overlay/dcl-globals.d.ts",
-    "../ui3/src/wearable-preview/three-shim.d.ts"
+    "../bevy-explorer/src/play/data/dcl-globals.d.ts"
   ],
   "exclude": [
     "node_modules",

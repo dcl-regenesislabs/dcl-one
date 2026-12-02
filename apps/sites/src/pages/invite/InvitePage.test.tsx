@@ -23,7 +23,7 @@ vi.mock("@/features/components/chrome/SitesLayout", () => ({
     return <>{children}</>;
   },
 }));
-vi.mock("@ui/wearable-preview/WearablePreview", () => ({
+vi.mock("@/features/wearable-preview/WearablePreview", () => ({
   default: ({ profile, controls }: { profile: string; controls?: boolean }) => (
     <canvas data-testid="avatar" data-profile={profile} data-controls={String(controls)} />
   ),
@@ -37,7 +37,7 @@ const ADDRESS = "0xAbCdEf0123456789aBcDeF0123456789AbCdEf01";
 
 // Loaded once up front, so a page that asks for the renderer gets it within a tick in every test.
 beforeAll(async () => {
-  await import("@ui/wearable-preview/WearablePreview");
+  await import("@/features/wearable-preview/WearablePreview");
 });
 
 afterEach(() => {

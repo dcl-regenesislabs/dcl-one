@@ -15,7 +15,7 @@ const read = (file: string) =>
 const css = [
   read("library/ui/foundations/colors/colors.css"),
   read("apps/ui3/src/atoms/surface-tokens.css"),
-  read("apps/ui3/src/components/surface.css").replace(/^@import .*$/m, ""),
+  read("apps/sites/src/features/components/chrome/surface.css").replace(/^@import .*$/m, ""),
   read("library/ui/components/InputField/InputField.module.css"),
   read("library/ui/components/PlaceCard/PlaceCard.module.css"),
 ].join("\n");

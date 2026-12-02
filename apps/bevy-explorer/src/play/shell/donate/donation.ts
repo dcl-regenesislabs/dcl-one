@@ -12,8 +12,8 @@
 // Donate is offered to a web3 wallet sign-in only (AGENTS.md: MANA is shown to logged-in web3 wallets), and that is
 // checked again here on every open, not only in the capabilities the HUD reads.
 
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
-import { catalystBase, forwardFailure, getJSON } from '@ui/data/catalyst/client'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
+import { catalystBase, forwardFailure, getJSON } from '../../data/catalyst/client'
 import { fetchProfile, mapProfile, profileFaceUrl } from '@web-core/catalyst/profile'
 import { encodeManaTransfer, fetchTipTarget, manaToWei, TIP_DELIVERY_WINDOW_MS, TIP_FORWARD_PATH, type TipTarget } from './manaTip'
 import { settlementChainId } from '@ui/shop/checkout/chain/config'

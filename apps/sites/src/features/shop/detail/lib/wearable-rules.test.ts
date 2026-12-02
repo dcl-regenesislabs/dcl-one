@@ -4,7 +4,7 @@ import "../../test-setup";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 
-import { fetchEntities } from "../../../../../../ui3/src/wearable-preview/outfit"
+import { fetchEntities } from "@/features/wearable-preview/outfit"
 import { keepEquipped, faceOnly, hiddenBy, type WearableRule } from "@shop/detail/lib/wearableRules";
 import { fetchWearableRules, fetchVrmExportBlocked, sharedEntityBase } from "./wearable-rules";
 

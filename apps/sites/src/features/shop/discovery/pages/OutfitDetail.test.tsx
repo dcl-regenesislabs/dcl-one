@@ -38,7 +38,7 @@ vi.mock("@/features/shop/detail/lib/emoteBase64", async (importOriginal) => ({
       if (preview.stall) signal?.addEventListener("abort", () => ((preview.aborted = true), resolve(null)));
     }),
 }));
-vi.mock("@ui/wearable-preview/WearablePreview", () => ({
+vi.mock("@/features/wearable-preview/WearablePreview", () => ({
   default: () => {
     throw new Error("the outfit page must not draw the three.js scene");
   },

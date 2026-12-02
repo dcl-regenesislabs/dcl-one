@@ -15,7 +15,7 @@
 // picker leaves it out until the owned catalog shows it gone (gift.pending).
 
 import { encodeFunctionData } from 'viem'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { fetchProfile, mapProfile, profileFaceUrl } from '@web-core/catalyst/profile'
 import { settlementChainId } from '@ui/shop/checkout/chain/config'
 import { readRemoteFlags } from '@dcl/one-ui/apps/shop/remote-flags'

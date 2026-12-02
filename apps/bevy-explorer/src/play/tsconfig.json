@@ -60,7 +60,6 @@
     "noUnusedParameters": true,
     "allowUnreachableCode": true
   },
-  // The Shop's data and payment modules it reuses read ui3's window globals.
-  "include": [".", "../../../ui3/src/overlay/dcl-globals.d.ts"],
+  "include": ["."],
   "exclude": ["node_modules"]
 }

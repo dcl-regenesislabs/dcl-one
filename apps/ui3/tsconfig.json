@@ -69,5 +69,5 @@
   // library/shop's and library/web-core's tests, which ui3 runs (their sources come in through their imports; each
   // library's own profile is its tsconfig.json). The web Shop preview's iframe tests run under library/ui's Vitest, whose
   // bound tsconfig.json leaves out apps/; they are checked here, with the preview ui3 imports.
-  "include": ["src", "../../library/shop/**/*.test.ts", "../../library/web-core/**/*.test.ts", "../../library/ui/apps/shop/preview/*.test.tsx"]
+  "include": ["src", "../bevy-explorer/src/play/data/dcl-globals.d.ts", "../sites/src/features/wearable-preview/three-shim.d.ts", "../../library/shop/**/*.test.ts", "../../library/web-core/**/*.test.ts", "../../library/ui/apps/shop/preview/*.test.tsx"]
 }

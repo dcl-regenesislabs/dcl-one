@@ -63,6 +63,12 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockRea
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
+/// `joinblock` advertises the `/world/…` mirror only when this holds: the
+/// mirror answers 501 otherwise.
+pub fn world_base_configured() -> bool {
+    proxy::world_base().is_some()
+}
+
 pub struct StartOptions {
     pub dir: PathBuf,
     /// None picks 8000, or the next free port when 8000 is taken.

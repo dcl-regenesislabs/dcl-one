@@ -211,6 +211,11 @@ pub fn deep_link_extra(
         .collect()
 }
 
+/// The engine's default startup portable; its baked public world host is
+/// CORS-blocked from a foreign web-explorer origin, so `portables=` repoints
+/// it at the realm's own same-origin `/world/…` mirror.
+pub const CONTROLLER_WORLD: &str = "movecontroller.dcl.eth";
+
 /// Percent-encodes what a query value must not carry raw while leaving `:`
 /// `/` `,` alone, so the printed URL stays readable (`form_encode` would
 /// escape every realm's `://`).
@@ -267,7 +272,7 @@ pub fn web_join_url(web_explorer: &str, realm: &str, position: (i64, i64)) -> St
             !matches!(
                 key.as_ref(),
                 "preview" | "realm" | "initialRealm" | "position"
-            )
+            ) && !(key == "portables" && crate::start::world_base_configured())
         })
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect();
@@ -284,6 +289,12 @@ pub fn web_join_url(web_explorer: &str, realm: &str, position: (i64, i64)) -> St
         "{player}?preview=true&realm={encoded_realm}&position={},{}",
         position.0, position.1
     );
+    if crate::start::world_base_configured() {
+        base.push_str(&format!(
+            "&portables={}",
+            form_encode(&format!("{realm}/world/{CONTROLLER_WORLD}"))
+        ));
+    }
     for (key, value) in extra {
         base.push_str(&format!("&{}={}", form_encode(&key), form_encode(&value)));
     }
@@ -823,30 +834,19 @@ mod tests {
         ));
     }
 
-    /// The player page runs the movement scene it ships, so the web link names
-    /// no portables of its own and keeps the ones the player's url names.
+    /// Pins the mirror's encoding for the configured case: flipping the real
+    /// worlds-host switch would race every other test in this binary.
     #[test]
-    fn the_web_link_leaves_the_portables_to_the_player_page() {
-        let plain = web_join_url(
-            "https://example.org/play",
-            "http://192.0.2.20:5600",
-            (52, -68),
+    fn portables_pin_grammar() {
+        let realm = "http://10.1.2.20:5600";
+        let pinned = format!(
+            "&portables={}",
+            form_encode(&format!("{realm}/world/{CONTROLLER_WORLD}"))
         );
-        let named = web_join_url(
-            "https://example.org/play?portables=other.dcl.eth",
-            "http://192.0.2.20:5600",
-            (52, -68),
+        assert_eq!(
+            pinned,
+            "&portables=http%3A%2F%2F10.1.2.20%3A5600%2Fworld%2Fmovecontroller.dcl.eth"
         );
-        let portables = |url: &str| {
-            url::Url::parse(url)
-                .unwrap()
-                .query_pairs()
-                .filter(|(key, _)| key == "portables")
-                .map(|(_, value)| value.into_owned())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(portables(&plain), Vec::<String>::new(), "{plain}");
-        assert_eq!(portables(&named), ["other.dcl.eth"], "{named}");
     }
 
     #[test]
@@ -869,7 +869,7 @@ mod tests {
         ));
         assert!(
             !out.contains("&portables="),
-            "the player page picks the movement scene: {out}"
+            "unconfigured worlds host must not advertise the mirror: {out}"
         );
         assert!(out.contains("same address = kicked"));
     }

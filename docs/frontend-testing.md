@@ -50,7 +50,7 @@ Normative standards for tests of UI code in every current and future app under `
 
 ## Stores
 
-- A store (`useSyncExternalStore` or other) is unit tested as a plain module: its state transitions, its scoping to the account (and reset on sign-out when it has one), and its subscription cleanup. Current example of testing a store as a plain module: `apps/ui3/src/shop/cart/store.test.ts`, which covers the per-account carts; it has no reset or subscription-cleanup test.
+- A store (`useSyncExternalStore` or other) is unit tested as a plain module: its state transitions, its scoping to the account (and reset on sign-out when it has one), and its subscription cleanup. Current example of testing a store as a plain module: `apps/sites/src/features/shop/cart/store.test.ts`, which covers the per-account carts; it has no reset or subscription-cleanup test.
 - Test the hook that reads the store through `renderHook` when it adds behavior of its own.
 - No coverage threshold is set; no decision yet.
 

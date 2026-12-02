@@ -6660,8 +6660,16 @@
           "kind": "regular"
         },
         {
+          "name": "checkout",
+          "kind": "directory"
+        },
+        {
           "name": "checkout-services.tsx",
           "kind": "regular"
+        },
+        {
+          "name": "credits",
+          "kind": "directory"
         },
         {
           "name": "creditsProtocol.ts",
@@ -6698,6 +6706,10 @@
         {
           "name": "itemLinks.ts",
           "kind": "regular"
+        },
+        {
+          "name": "land",
+          "kind": "directory"
         },
         {
           "name": "namesQuery.ts",

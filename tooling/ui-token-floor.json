@@ -423,6 +423,14 @@
     "primitives": 0,
     "tokens": 14
   },
+  "apps/sites/src/features/shop/checkout/components/authorizestep.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "apps/sites/src/features/shop/checkout/components/checkoutgroups.css": {
+    "primitives": 0,
+    "tokens": 7
+  },
   "apps/sites/src/features/shop/detail/itemdetail.css": {
     "primitives": 0,
     "tokens": 5

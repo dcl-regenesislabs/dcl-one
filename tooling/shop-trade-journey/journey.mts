@@ -34,7 +34,7 @@ const OUT = fileURLToPath(new URL("../../state/shop-trade-journey/", import.meta
 const AMOY_TRADE_CONTRACTS = [
   AMOY_MANA,
   // The off-chain marketplaces V3, V2 and V1 (MarketplaceV5, V4 and V3 in that list), as the Shop names
-  // them in apps/ui3/src/shop/checkout/chain/contracts.ts.
+  // them in library/ui/apps/shop/checkout/chain/contracts.ts.
   "0x36fd1434a6c4b8ade80c9847c1d15033ce34488c",
   "0x1b67d0e31eeb6b52d8eeed71d3616c2f5b33b8e7",
   "0x6ab20ae56673ed65f520b7be332aeb61b3ed727d",

@@ -395,7 +395,7 @@ describe("the other pages", () => {
   });
 
   it("the Marketplace's public pages (LAND, an account, the rankings) read nothing and are never indexed", async () => {
-    // Drawn only for a web3 session with the rollout on (ui3 market/access.tsx), which the server can't know.
+    // Drawn only for a web3 session with the rollout on (src/features/shop/market/access.tsx), which the server can't know.
     const { asked, client } = node([{ path: "/shop-api/v1/nfts", body: { data: [], total: 0 } }]);
     for (const [page, path] of [["lands", "/shop/lands"], ["account", "/shop/accounts/0x1"], ["rankings", "/shop/rankings"]] as const) {
       const res = await loadShopPage(page, { request: request(path), params: { address: "0x1" }, client, now, env: {} });

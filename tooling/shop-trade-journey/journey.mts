@@ -48,13 +48,13 @@ const AMOY_COUPON_MANAGER = "0x6c956587d9fe70032781edcdc626310648575382";
 const CREDITS_SIGNER_ROLE = keccak256(toHex("CREDITS_SIGNER_ROLE"));
 const COLLECTION_ABI = parseAbi(["function creator() view returns (address)", "function name() view returns (string)", "function balanceOf(address) view returns (uint256)"]);
 const ROLES_ABI = parseAbi(["function hasRole(bytes32, address) view returns (bool)"]);
-// Creator sales follow decentraland.org's `dapps-shop-creator-sales` rollout flag (apps/ui3 discovery/flags.ts),
+// Creator sales follow decentraland.org's `dapps-shop-creator-sales` rollout flag (library/ui/apps/shop/flags.ts),
 // which is off; the primary loop turns them on the way a host does, through window.__SHOP_FLAGS__.
 const CREATOR_SALES_ON = "window.__SHOP_FLAGS__ = { ...(window.__SHOP_FLAGS__ || {}), creatorSales: true };";
-// Resales, bids and listing are the Marketplace's (`dapps-shop-marketplace-features`, apps/ui3 market/access.tsx),
+// Resales, bids and listing are the Marketplace's (`dapps-shop-marketplace-features`, apps/sites/src/features/shop/market/access.tsx),
 // shown to a web3 session only while that rollout is on: both loops' wallets are web3 and turn it on the same way.
 const MARKETPLACE_ON = "window.__SHOP_FLAGS__ = { ...(window.__SHOP_FLAGS__ || {}), marketplaceFeatures: true };";
-// My Store follows decentraland.org's `dapps-shop-my-store` rollout flag (apps/ui3 seller/lib/featureFlags.ts), which
+// My Store follows decentraland.org's `dapps-shop-my-store` rollout flag (apps/sites/src/features/shop/seller/lib/featureFlags.ts), which
 // is off and would send the seller to the overview; the primary loop starts its discount there, so it turns it on too.
 const MY_STORE_ON = "window.__SHOP_FLAGS__ = { ...(window.__SHOP_FLAGS__ || {}), myStore: true };";
 

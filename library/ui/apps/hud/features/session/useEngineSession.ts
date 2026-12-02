@@ -5275,7 +5275,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     settleHudLogin(new Error(fatalError.message))
   }, [fatalError, settleHudLogin, restoreHudSignIn])
 
-  // The shell's question before the page goes (apps/ui3 shell/mount.ts) is for a session (the
+  // The shell's question before the page goes (apps/bevy-explorer/src/play shell/mount.ts) is for a session (the
   // start screen has none to lose), and only for a player who turned it on in Settings.
   const askBeforeLeaving = useAskBeforeLeaving()
   const sessionLive = phase !== 'login' && askBeforeLeaving

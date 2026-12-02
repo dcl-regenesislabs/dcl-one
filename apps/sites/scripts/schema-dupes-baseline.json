@@ -7,27 +7,27 @@
   {
     "file": "../../library/web-core/catalyst/schemas/events.ts",
     "duplicates": "EventAttendeeRecordSchema",
-    "reason": "library/web-core carries the schema tree ui3 and sites share and has no import path into sites' generated-schemas (it never imports an app)."
+    "reason": "library/web-core carries the schema tree the /play web host and sites share and has no import path into sites' generated-schemas (it never imports an app)."
   },
   {
     "file": "../../library/web-core/catalyst/schemas/places.ts",
     "duplicates": "ApiDataTotalSchema",
-    "reason": "library/web-core carries the schema tree ui3 and sites share and has no import path into sites' generated-schemas (it never imports an app)."
+    "reason": "library/web-core carries the schema tree the /play web host and sites share and has no import path into sites' generated-schemas (it never imports an app)."
   },
   {
     "file": "../../library/web-core/catalyst/schemas/places.ts",
     "duplicates": "CategoryOutSchema",
-    "reason": "library/web-core carries the schema tree ui3 and sites share and has no import path into sites' generated-schemas (it never imports an app)."
+    "reason": "library/web-core carries the schema tree the /play web host and sites share and has no import path into sites' generated-schemas (it never imports an app)."
   },
   {
     "file": "../../library/web-core/catalyst/schemas/profile.ts",
     "duplicates": "NameColorSchema",
-    "reason": "library/web-core carries the schema tree ui3 and sites share and has no import path into sites' generated-schemas (it never imports an app)."
+    "reason": "library/web-core carries the schema tree the /play web host and sites share and has no import path into sites' generated-schemas (it never imports an app)."
   },
   {
     "file": "../../library/web-core/catalyst/schemas/profile.ts",
     "duplicates": "GalleryImageSchema",
-    "reason": "library/web-core carries the schema tree ui3 and sites share and has no import path into sites' generated-schemas (it never imports an app)."
+    "reason": "library/web-core carries the schema tree the /play web host and sites share and has no import path into sites' generated-schemas (it never imports an app)."
   },
   {
     "file": "../bevy-explorer/src/play/generated/bridge-schemas.ts",

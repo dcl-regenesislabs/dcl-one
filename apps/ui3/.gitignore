@@ -1,9 +1,0 @@
-node_modules/
-dist/
-dist-perf-check/
-static/
-*.log
-reference
-coverage/
-# scripts/gen-schema-stubs.mts output, written by the perf build
-src/**/*.stub.ts

@@ -1,5 +1,5 @@
 // Typed functions per endpoint family over the one client. Area modules (lib/api.ts and the pages)
-// adapt upstream's `app/src/lib/api.ts` mappers on top of these; nothing else in ui3/src/shop builds a
+// adapt upstream's `app/src/lib/api.ts` mappers on top of these; nothing else in the Shop builds a
 // Shop URL. Response types are the frozen generated v2 types where v2 serves the route today, the
 // pinned fixture shapes in ./types for the credits routes, and `unknown` where neither pins one yet.
 

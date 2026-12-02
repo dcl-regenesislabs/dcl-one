@@ -1,6 +1,6 @@
 // from: shop@94584a5c:app/src/lib/buy.ts (sendUseCredits), app/src/lib/trade-encoding.ts (amoyGasOverrides),
 //       app/src/lib/network.ts (requireChain before a gas-paying leg)
-// The buyer-submitted rail over ui3's EIP-1193 seam: the wallet broadcasts and pays gas, so it must
+// The buyer-submitted rail over the web Shop's EIP-1193 seam: the wallet broadcasts and pays gas, so it must
 // already be on the settlement chain (checked, never switched: wallet/chain requireChain), and the
 // receipt is then read over our own RPC. `onBroadcast` fires with the hash before the receipt is
 // awaited: from that moment the call may be consumed on chain whatever happens next.

@@ -14,7 +14,6 @@ let
   # Built here rather than passed in, so wiring it changes no Explorer input (infra/packages/default.nix).
   uiGallery = import ./ui-gallery.nix { inherit lib stdenv fetchPnpmDeps pnpmConfigHook pnpm nodejs-slim_24; };
   sites = root + /apps/sites;
-  ui = root + /apps/ui3;
   version = (builtins.fromJSON (builtins.readFile (sites + /package.json))).version;
   depsSrc = lib.fileset.toSource {
     root = sites;
@@ -59,8 +58,7 @@ let
       (sites + /src) (sites + /scripts)
       (sites + /package.json) (sites + /pnpm-lock.yaml) (sites + /pnpm-workspace.yaml)
       (sites + /vite.config.ts) (sites + /react-router.config.ts) (sites + /tsconfig.json)
-      (ui + /src) (sites + /public)
-      (ui + /vite.validate.js) (ui + /package.json)
+      (sites + /public)
       # The /play web host Sites compiles; its bare imports resolve to Sites' packages (../node_modules below).
       (root + /apps/bevy-explorer/src/play)
       (root + /library/catalyst-api) (root + /library/shop) (root + /library/hashing/src) (root + /library/web-core)
@@ -80,7 +78,7 @@ let
     ];
   };
   # A build whose Shop settles credits on one chain through one CreditsManager: the two VITE_*
-  # the Shop reads at build time (apps/ui3/src/shop/checkout/chain/config.ts), which apply only to
+  # the Shop reads at build time (library/web-core/shop-chain-env.ts), which apply only to
   # the chain named here. Null is the plain build, unchanged.
   settlement =
     if shopSettlement == null then null

@@ -3,7 +3,7 @@
 // `dapps.json`, so turning one on turns it on in both Shops), and how a host's own declarations combine with it. A
 // flag is off until the file says `true`. Reading the file goes through the transport a host passes; holding the
 // answer (its age, the retry and backoff, a primed answer, late answers, the hooks) is the host's
-// (ui3: discovery/lib/remoteFlags.ts).
+// (library/ui/apps/shop/remote-flags.ts).
 
 export const FLAGS_SERVICE = "https://feature-flags.decentraland.org";
 export const FLAGS_APP = "dapps";

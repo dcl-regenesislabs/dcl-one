@@ -2,7 +2,7 @@
 // Detail-page route builders. An item page (/shop/item/:contract/:itemId) sells a collection item; a
 // token page (/shop/token/:contract/:tokenId) is one existing copy. Every link that opens a detail page
 // goes through detailRouteFor, so a token never lands on the item route. Paths are absolute under
-// /shop (upstream ran under a `/shop` basename; ui3 mounts the table as children of /shop).
+// /shop (upstream ran under a `/shop` basename; Sites mounts the table as children of /shop).
 
 import { SHOP_BASE } from "../../route-aliases";
 

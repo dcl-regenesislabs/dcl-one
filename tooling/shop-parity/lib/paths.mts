@@ -11,7 +11,6 @@ export const RECORDINGS = join(STATE, "recordings");
 export const GATE_FILE = join(STATE, "gate.json");
 /** The navigation walk's reports, one directory per run. */
 export const NAV = join(STATE, "nav");
-export const UI3 = join(ROOT, "apps", "ui3");
 export const SITES = join(ROOT, "apps", "sites");
 
 export type ReferencePin = {

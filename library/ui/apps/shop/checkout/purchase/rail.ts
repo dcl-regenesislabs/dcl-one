@@ -1,4 +1,4 @@
-// The context every purchase rail runs in: who is buying, the wallet that signs (ui3's EIP-1193 seam),
+// The context every purchase rail runs in: who is buying, the wallet that signs (the web Shop's EIP-1193 seam),
 // the read-only chain access, the one Shop client, and how the relay is reached. Upstream threaded an
 // ethers Signer and read the session from a zustand store; here it is one explicit value, so a rail
 // can run in the Explorer, in sites, or against fakes in a test with the same code.

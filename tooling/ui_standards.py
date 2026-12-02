@@ -567,8 +567,7 @@ def tokens_report(paths, lengths=None):
 FLOOR_FILE = ROOT / 'tooling' / 'ui-token-floor.json'
 PRIMITIVES_CSS = ROOT / 'library' / 'ui' / 'apps' / 'sites' / 'primitives.css'
 # The parity pages, their chrome and the shared components: surfaces that have moved onto library/ui.
-FLOOR_PATHS = ('apps/sites/src/features', 'apps/sites/src/pages', 'apps/ui3/src/web', 'apps/ui3/src/explorer/pages',
-               'apps/ui3/src/landings', 'library/ui/components', 'library/ui/apps/sites/profile',
+FLOOR_PATHS = ('apps/sites/src/features', 'apps/sites/src/pages', 'library/ui/components', 'library/ui/apps/sites/profile',
                'library/ui/apps/sites/CopyAddress.module.css', 'library/ui/apps/sites/cast',
                'library/ui/apps/sites/social', 'library/ui/apps/sites/invite')
 PROPERTY_DEFINITION = re.compile(r'(?<![\w-])(--[\w-]+)\s*:')
@@ -618,7 +617,7 @@ KIT_FILE = 'tooling/ui-kit-ceiling.json'
 # App-owned component kits that library/ui/components replaces, and whose consumers can already import
 # @dcl/one-ui. The Creator Hub atoms, the Explorer HUD's kit and the inspector's join when the surfaces that
 # build from them can (docs/adr/2026-11-24-library-ui-single-source.md).
-KIT_PATHS = ('apps/ui3/src/components', 'library/ui/apps/sites/shared')
+KIT_PATHS = ('library/ui/apps/sites/shared',)
 KIT_TEST = re.compile(r'\.(?:test|spec|stories)\.[jt]sx$')
 
 

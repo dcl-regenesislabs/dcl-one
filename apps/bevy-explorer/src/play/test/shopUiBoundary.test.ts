@@ -71,7 +71,7 @@ const allSpecifiers = (source: string): string[] => [
 
 /** Whether a specifier, written in `fromDir`, leaves library/: a relative path out of it, or the `@ui` alias. */
 const leavesLibrary = (fromDir: string) => (specifier: string): boolean =>
-  specifier.startsWith('.') ? relative(LIBRARY, resolve(fromDir, specifier)).startsWith('..') : /^@ui\//.test(specifier)
+  specifier.startsWith('.') ? relative(LIBRARY, resolve(fromDir, specifier)).startsWith('..') : /^@(?:play)?\//.test(specifier)
 
 describe('the in-world Shop, every module', () => {
   const files = sources(SHOP).map((path) => relative(SHOP, path))
@@ -87,12 +87,13 @@ describe('the in-world Shop, every module', () => {
 
   it('catches a relative import into an app and the apps\' alias, static or dynamic', () => {
     const offending = [
-      "import { shopClient } from '../../../../apps/ui3/src/shop/api/host'",
-      "import { x } from '@ui/shop/api/host'",
-      "const m = import('../../../../apps/ui3/src/shop/api/host')"
+      "import { shopReads } from '../../../../apps/sites/src/features/shop/discovery/reads'",
+      "import { x } from '@/features/shop/discovery/reads'",
+      "import { shopClient } from '@play/shop/api/host'",
+      "const m = import('../../../../apps/bevy-explorer/src/play/shop/api/host')"
     ].join('\n')
     const found = allSpecifiers(offending).filter(leavesLibrary(SHOP))
-    expect(found).toHaveLength(3)
+    expect(found).toHaveLength(4)
   })
 })
 

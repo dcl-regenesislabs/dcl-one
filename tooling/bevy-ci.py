@@ -88,7 +88,6 @@ IMAGES_INPUTS = (
     ':(exclude)library/js-sdk-toolchain',
     '.cargo/**',
     'apps/sites/**',
-    'apps/ui3/**',
     PLAY_HOST + '**',
     'apps/creator-hub/packages/zip-extract/**',
     'tooling/image-*',

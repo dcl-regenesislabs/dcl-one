@@ -69,12 +69,12 @@ class UiStandardsTest(unittest.TestCase):
             'apps/sites/src/features/shop/discovery/components/LivePromo.tsx':
                 f'const A = lazy(() => import("{ui_standards.LAZY_ANIMATED_BACKGROUND}"))\n',
             'apps/sites/src/features/shop/discovery/components/LivePromo.test.tsx': deep,
-            'apps/ui3/src/Other.tsx': f'const A = lazy(() => import("{ui_standards.LAZY_ANIMATED_BACKGROUND}"))\n',
+            'apps/sites/src/Other.tsx': f'const A = lazy(() => import("{ui_standards.LAZY_ANIMATED_BACKGROUND}"))\n',
         }
         issues = ui_standards.shared_import_issues(sources, sources.__getitem__)
         self.assertEqual([issue.split(':')[0] for issue in issues],
-                         ['apps/sites/scripts/check.mts', 'apps/sites/src/Page.tsx',
-                          'apps/sites/src/features/shop/discovery/components/LivePromo.test.tsx', 'apps/ui3/src/Other.tsx',
+                         ['apps/sites/scripts/check.mts', 'apps/sites/src/Other.tsx', 'apps/sites/src/Page.tsx',
+                          'apps/sites/src/features/shop/discovery/components/LivePromo.test.tsx',
                           'library/shop/cart.ts', 'tooling/shop-parity/page.mts'])
         self.assertIn("from '@dcl/one-ui' instead", issues[0])
 
@@ -128,7 +128,7 @@ class UiStandardsTest(unittest.TestCase):
                                  '../../../library/ui'])
 
     def test_relative_shared_imports_allow_stylesheets_tooling_fixtures_and_other_paths(self):
-        self.assertEqual(ui_standards.relative_shared_imports('apps/ui3/src/web/pages/Example.browser.test.ts', (
+        self.assertEqual(ui_standards.relative_shared_imports('apps/sites/src/web/pages/Example.browser.test.ts', (
             'import styles from "../../../../../library/ui/components/Button/Button.module.css"\n'
             'import css from "../../../../../library/ui/components/Button/Button.module.css?inline"\n'
             'import { openSession } from "../../../../../library/ui/figma/review/scripts/capture-browser.mjs"\n'
@@ -378,7 +378,7 @@ class UiStandardsIntegrationTest(unittest.TestCase):
         for name in components:
             (kit / name).write_text('')
         if ceiling is not None:
-            self.write_ceiling({ui_standards.KIT_PATHS[0]: ceiling, ui_standards.KIT_PATHS[1]: 0})
+            self.write_ceiling({**dict.fromkeys(ui_standards.KIT_PATHS, 0), ui_standards.KIT_PATHS[0]: ceiling})
         self.git('add', '-A')
         self.commit('kit')
         return kit
@@ -399,7 +399,7 @@ class UiStandardsIntegrationTest(unittest.TestCase):
         kit = self.kit('Button.tsx', ceiling=1)
         (kit / 'Added.tsx').write_text('')
         self.git('add', '-A')
-        self.write_ceiling({ui_standards.KIT_PATHS[0]: 2, ui_standards.KIT_PATHS[1]: 0})
+        self.write_ceiling({**dict.fromkeys(ui_standards.KIT_PATHS, 0), ui_standards.KIT_PATHS[0]: 2})
         self.assertEqual(ui_standards.kit_ceiling('HEAD'), [
             f'{ui_standards.KIT_PATHS[0]}: 2 is above the recorded ceiling of 1; a ceiling is never raised',
             f'{ui_standards.KIT_PATHS[0]}: 2 component files, the base revision has 1; a kit only shrinks'])
@@ -446,7 +446,7 @@ class UiStandardsIntegrationTest(unittest.TestCase):
         self.kit('Button.tsx')
         with self.assertRaises(ValueError):
             ui_standards.kit_ceiling('HEAD')
-        self.write_ceiling({ui_standards.KIT_PATHS[0]: 1, ui_standards.KIT_PATHS[1]: 0})
+        self.write_ceiling({**dict.fromkeys(ui_standards.KIT_PATHS, 0), ui_standards.KIT_PATHS[0]: 1})
         self.assertEqual(ui_standards.kit_ceiling('HEAD'), [])
 
     def test_untracked_unicode_styles_fail_then_module_passes(self):

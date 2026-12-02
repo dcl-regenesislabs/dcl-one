@@ -91,7 +91,6 @@
 
 # web
 /apps/sites/ @decentraland/web-applications
-/apps/ui3/ @decentraland/web-applications
 /library/ui/ @decentraland/web-applications
 /library/web-core/ @decentraland/web-applications
 /tooling/creators-e2e/ @decentraland/web-applications
@@ -102,7 +101,7 @@
 /library/async/ @decentraland/web-applications @decentraland/apis
 
 # shop-ui
-/apps/ui3/src/shop/ @decentraland/web-applications
+/apps/sites/src/features/shop/ @decentraland/web-applications
 /library/shop/ @decentraland/web-applications
 /library/ui/apps/shop/ @decentraland/web-applications
 /apps/sites/src/routes/shop/ @decentraland/web-applications
@@ -110,7 +109,7 @@
 /tooling/shop-trade-journey/ @decentraland/web-applications
 
 # explore-ui
-/apps/ui3/src/explorer/ @decentraland/web-applications
+/apps/sites/src/features/explorer/ @decentraland/web-applications
 
 # creator-ui
 /apps/sites/editor-scene/ @decentraland/web-applications

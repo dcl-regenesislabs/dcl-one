@@ -2,7 +2,7 @@
 // reaches for no network or identity of its own; this module gives it each of them:
 // - where the API is: the configured mode and base, in their precedence, the base normalized (data/catalyst);
 // - how a request travels: fetch, or the Explorer's engine bridge;
-// - who signs: a web identity, the identity ui3 keeps in localStorage, or the engine (the bridge pair);
+// - who signs: a web identity, the identity /play keeps in localStorage, or the engine (the bridge pair);
 // - the document's client, signed with the stored identity, which a host that owns the session replaces.
 
 import { fetchTransport, identitySigner, shopApiMode } from "@web-core/auth/shopRequest";
@@ -28,7 +28,7 @@ export function hostApiOptions(opts: HostApiOptions = {}): ShopApiOptions {
 }
 
 /**
- * Signs with the identity ui3 keeps in localStorage (the Explorer's engine login). Loaded lazily: the
+ * Signs with the identity /play keeps in localStorage (the Explorer's engine login). Loaded lazily: the
  * reader validates through the engine bridge's schemas, which a web page does not need up front.
  */
 export async function storedIdentitySigner(now: () => number = Date.now): Promise<ShopSigner | null> {

@@ -28,14 +28,13 @@
       "react/*": ["./node_modules/@types/react/*"],
       "react-dom": ["./node_modules/@types/react-dom"],
       "react-dom/*": ["./node_modules/@types/react-dom/*"],
-      "@ui/*": ["../ui3/src/*"],
       "@dcl/one-ui": ["../../library/ui/index.ts"],
       "@dcl/one-ui/*": ["../../library/ui/*"],
       "react-dom": ["./node_modules/@types/react-dom/index.d.ts"],
       "react-dom/*": ["./node_modules/@types/react-dom/*"],
-      // The catalyst server's DTO shapes and OpenAPI documents, shared with ui3.
+      // The catalyst server's DTO shapes and OpenAPI documents, shared with the /play web host.
       "@catalyst-api/*": ["../../library/catalyst-api/*"],
-      // The Shop's portable core (model, prices, rules), shared with ui3.
+      // The Shop's portable core (model, prices, rules), shared with the /play web host.
       "@shop/*": ["../../library/shop/*"],
       // Decentraland's content hashes, imported as source.
       "@dcl/hashing": ["../../library/hashing/src/index.ts"],
@@ -57,7 +56,7 @@
       "@noble/*": ["./node_modules/@noble/*"],
       // library/shop has no node_modules of its own: its packages resolve to this app's copy.
       "viem": ["./node_modules/viem"],
-      // The browser logic shared with ui3: the validation seam, auth signing, profile and notification views.
+      // The browser logic shared with the /play web host: the validation seam, auth signing, profile and notification views.
       "@web-core/*": ["../../library/web-core/*"],
       // library/web-core has no node_modules of its own: its packages resolve to this app's copy.
       "viem/*": ["./node_modules/viem/*"],

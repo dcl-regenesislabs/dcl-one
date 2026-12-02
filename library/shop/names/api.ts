@@ -3,7 +3,7 @@
 // Copyright 2020 Metaverse Holdings Ltd. Licensed under the Apache License, Version 2.0.
 // NAME reads: the DAO's banned-names list (explore's `/dcl-lists/banned-names`, not a Shop route),
 // NAMEs on resale (`/shop-api/v1/nfts?category=ens`, MANA only) and a NAME's credits quote. The host gives the node's
-// base, the transport and the Shop client (ui3: names/reads.ts).
+// base, the transport and the Shop client (Sites: src/features/shop/names/reads.ts).
 
 import type { NftResult } from "@catalyst-api/market/NftResult";
 import type { NftsResponseBody } from "@catalyst-api/market/NftsResponseBody";

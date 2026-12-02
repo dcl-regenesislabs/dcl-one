@@ -1211,8 +1211,7 @@ def task(name):
     elif name == 'database-ready':
         sql(config, 'SELECT 1', 'postgres')
     elif name == 'web-install':
-        # The /play web host's package resolves the apps/ui3 modules it imports from apps/ui3's packages.
-        for package in ('apps/ui3', 'apps/bevy-explorer/src/play', 'apps/sites'):
+        for package in ('apps/bevy-explorer/src/play', 'apps/sites'):
             run(['pnpm', '--dir', ROOT / package, 'install', '--frozen-lockfile'])
         # Our built Explorer, verified against the source/toolchain/packaging inputs.
         run([sys.executable, ROOT / 'tooling/fetch-play.py'])

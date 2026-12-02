@@ -10,7 +10,7 @@ import { deflateSync } from "node:zlib";
 import { assertFreshBuild, buildSites, dclOneIdentity, isCommitted, localEnvFiles, stampFile } from "./build.mts";
 import type { Collected, Node } from "./collect.mts";
 import { foreignRequest, guardLoopback } from "./guard.mts";
-import { referencePin, SITES, UI3 } from "./paths.mts";
+import { referencePin, SITES } from "./paths.mts";
 import { decodePng, encodePng, imageSize, pasteTile, placeholderPng, type Rgba } from "./png.mts";
 import { pixelDiff } from "./pixeldiff.mts";
 import { entryKey, fillMisses, learnable, Recording, savingAfter } from "./recording.mts";

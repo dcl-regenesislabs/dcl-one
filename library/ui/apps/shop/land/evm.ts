@@ -1,7 +1,7 @@
 // from: marketplace@f3956826:webapp/src/modules/rental/contract.ts, webapp/src/modules/rental/utils.ts (the
 // nonce reads), catalyrst-v2 sites/src/data/lib/catalyst/marketplace/name-claim.ts (transaction + receipt)
 // Copyright 2020 Metaverse Holdings Ltd. Licensed under the Apache License, Version 2.0.
-// Contract reads and writes for the LAND and NAME flows on ui3's EIP-1193 seam, with viem for the ABI
+// Contract reads and writes for the LAND and NAME flows on the web Shop's EIP-1193 seam, with viem for the ABI
 // (no ethers Web3Provider, no decentraland-dapps sendTransaction). Reads that need no wallet go to the
 // node's read-only JSON-RPC relay (`/rpc/{network}`); writes always go through the buyer's wallet,
 // only on the chain the caller names, and never switch it (the buyer does, from a click).

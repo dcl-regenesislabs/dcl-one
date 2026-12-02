@@ -1,4 +1,4 @@
-// The small pieces every seller and marketplace page shares, on ui3's atoms and the Shop's wallet seam:
+// The small pieces every seller and marketplace page shares, on the shared atoms and the Shop's wallet seam:
 // a query client when the host has none, the connected wallet's EIP-1193 provider, the sign-in gate,
 // exact MANA amounts, the outage explanation for a route whose index has not caught up, the wrong-network
 // notice (switching only on the owner's click), and the progress of a wallet write.
@@ -15,7 +15,7 @@ import { formatMana, type ManaWei } from "@shop/model/money";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { isWrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import { dataUnavailable } from "@shop/market/lib/api";
-import { declined, isTxPending, isTxReverted } from "@/features/shop/market/lib/tx";
+import { declined, isTxPending, isTxReverted } from "../lib/tx";
 import "../market.css";
 
 let fallbackClient: QueryClient | null = null;

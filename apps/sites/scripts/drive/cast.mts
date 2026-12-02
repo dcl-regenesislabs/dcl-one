@@ -20,7 +20,7 @@
 // run checks the `presentation:state` and `presentation:stopped` broadcasts and the slide colour
 // the watcher shows.
 //
-// Needs: this app's dependencies installed (and apps/ui3's); `CATALYST_TEST_DATABASE_URL`, a
+// Needs: this app's dependencies installed; `CATALYST_TEST_DATABASE_URL`, a
 // PostgreSQL the run creates (and drops) a scratch database on; the `catalyst` binary
 // (CATALYST_BIN, else services/catalyst/target/debug/catalyst) and `cast-bot` (CAST_BOT_BIN, else
 // services/catalyst/cast-bot/target/debug/cast-bot); `livekit-server` and `valkey-server`

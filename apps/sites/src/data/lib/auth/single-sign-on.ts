@@ -1,6 +1,6 @@
 // Matches the storage format of @dcl/single-sign-on-client@0.1.0 (localStorageStoreIdentity, localStorageGetIdentity,
 // localStorageClearIdentity: `single-sign-on-<lowercased address>`, JSON, dropped once expired) and @dcl/crypto's
-// AuthIdentity (`ephemeralIdentity` with its public key), read as ui3's play/features/auth/sso.ts does (the freshest
+// AuthIdentity (`ephemeralIdentity` with its public key), read as library/explorer-core/features/auth/sso.ts does (the freshest
 // unexpired entry is the signed-in account).
 // The session as every decentraland.org dapp keeps it, so a sign-in here is one there and the reverse. This site's
 // own record (`dcl:auth:identity:v1`) stays its source of truth: this one mirrors it, and the freshest entry is

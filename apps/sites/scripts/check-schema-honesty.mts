@@ -356,7 +356,7 @@ function scan(file: string): Violation[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const found: Violation[] = [];
   const seen = new Set<number>();
-  // ui3 owns its own fetch idioms and swallows errors on purpose in places the
+  // The web modules outside src/data own their own fetch idioms and swallows errors on purpose in places the
   // server tree cannot; the catch rule is only claimed over src/data.
   const inDataTree = !relative(DATA_ROOT, file).startsWith("..");
 

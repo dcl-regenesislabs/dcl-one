@@ -1,5 +1,5 @@
 // The parcel map's age label on the Explorer's map page. The Shop's LAND pages read the same age
-// through TanStack Query (ui3's `MapGridAge`); both use explorer-core's `gridAge`.
+// through TanStack Query (Sites' `MapGridAge`); both use explorer-core's `gridAge`.
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { fetchMapGridAge, mapGridAgeLabel, MAP_GRID_AGE_POLL_MS, type MapGridAge } from '@explorer-core/features/map/gridAge'

@@ -1,5 +1,5 @@
 // from: shop@94584a5c:app/src/lib/tx-confirm.ts, app/src/lib/buy.ts (the direct, wallet-broadcast legs)
-// Wallet writes on ui3's EIP-1193 seam instead of an ethers signer. The wallet broadcasts, so it must
+// Wallet writes on the Shop's EIP-1193 seam instead of an ethers signer. The wallet broadcasts, so it must
 // already be on the transaction's chain: this only CHECKS (`requireChain`), moving the wallet is the
 // seller's own click (the network notice's switch button), never a side effect of the action. A receipt
 // is read from the target chain's RPC; a mined revert is final, a missing receipt is "pending", never a

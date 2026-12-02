@@ -1,6 +1,5 @@
 // The in-world Shop's host (`@shop-host`, typed by library/ui/apps/shop/hostContract.ts): what it takes from
-// this page, the web Shop's own client, reads, switches, LAND/NAME chain and credits mark. It stays in ui3
-// with the web Shop modules it names, until the /play HUD leaves ui3.
+// this page, the web Shop's own client, reads, switches, LAND/NAME chain and credits mark.
 
 import type { ShopHostContract } from '@dcl/one-ui/apps/shop/hostContract'
 import type { ShopWalletKind } from '@dcl/one-ui/apps/shop/shopProtocol'

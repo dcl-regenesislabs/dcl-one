@@ -1,4 +1,4 @@
-// One /shop route = one ui3 Shop page plus the SSR data sites adds: the document head and the public
+// One /shop route = one Shop page plus the SSR data sites adds: the document head and the public
 // reads the server primed into the page's query cache. The server's data is used for the first paint
 // and hydration only; after that the page reads for itself (client navigations skip the server loader),
 // so a price on screen is always the page's own current read, never a stale server copy.
@@ -38,7 +38,7 @@ const NOINDEX: ReadonlySet<ShopPageId> = new Set<ShopPageId>(["event"]);
 
 /**
  * The document title as upstream Shop's useSeo writes it (shop@2d3bf62 app/src/hooks/useSeo.ts):
- * `<title> | Decentraland Shop`, the Overview as its default title. Same text as ui3's client-side
+ * `<title> | Decentraland Shop`, the Overview as its default title. Same text as the page's client-side
  * useSeo (discovery/hooks.ts shopDocumentTitle), so hydration never changes the tab title.
  */
 export function shopTitle(page: ShopPageId, title: string): string {
@@ -98,7 +98,7 @@ export function shopHeaders({ loaderHeaders, parentHeaders }: { loaderHeaders: H
 }
 
 /**
- * Client navigations never wait on the server: the ui3 page fetches its own data. They do wait (briefly, once per
+ * Client navigations never wait on the server: the Shop page fetches its own data. They do wait (briefly, once per
  * document) for the rollout flags a server render would have carried, so a Shop reached by a link takes the same
  * branches as one loaded directly.
  */

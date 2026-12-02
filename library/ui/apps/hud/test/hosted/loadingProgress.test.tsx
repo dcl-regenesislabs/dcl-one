@@ -31,6 +31,27 @@ describe('loading progress', () => {
     expect(steps.at(-1)).toBeLessThan(100)
   })
 
+  it('counts each step forward, even while the shown value holds', () => {
+    const p = createLoadingProgress()
+    // the player is ready before the scene's models: the shown value holds at its highest
+    p.next(input({ scene: scene(null, false), playerReady: true }))
+    const held = p.next(input({ scene: scene(30), playerReady: true }))
+    const before = p.advances()
+    expect(p.next(input({ scene: scene(20), playerReady: true }))).toBe(held)
+    expect(p.advances()).toBe(before + 1)
+  })
+
+  it('does not count a loading that is not moving, nor a new batch of models', () => {
+    const p = createLoadingProgress()
+    p.next(input({ scene: scene(10) }))
+    const start = p.advances()
+    p.next(input({ scene: scene(10) }))
+    p.next(input({ scene: scene(40) }))
+    expect(p.advances()).toBe(start)
+    p.next(input({ scene: scene(30) }))
+    expect(p.advances()).toBe(start + 1)
+  })
+
   it('starts over for the next loader', () => {
     const p = createLoadingProgress()
     p.next(input({ scene: scene(null, false), playerReady: true }))

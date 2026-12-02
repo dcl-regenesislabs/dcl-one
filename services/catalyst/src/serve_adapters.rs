@@ -71,6 +71,18 @@ impl explore::places::live::Participants for CommsParticipants {
     }
 }
 
+/// Shop's refusal as the map's.
+fn land_market_error(
+    e: shop::market::land_map::LandMarketError,
+) -> explore::api::map::LandMarketError {
+    use explore::api::map::LandMarketError as Map;
+    use shop::market::land_map::LandMarketError as Shop;
+    match e {
+        Shop::Unready(source, why) => Map::Unready(source, why),
+        Shop::Failed(e) => Map::Failed(e),
+    }
+}
+
 /// Shop's LAND and Estate orders, trades, names and rentals as the map
 /// grid's [`explore::api::map::LandMarket`].
 pub(super) struct ShopLandMarket(pub(super) Arc<shop::market::MarketplaceState>);
@@ -92,12 +104,7 @@ impl explore::api::map::LandMarket for ShopLandMarket {
         Box::pin(async move {
             let m = land_map::land_market(&self.0, conn, chain_id, land, estate, now)
                 .await
-                .map_err(|e| match e {
-                    land_map::LandMarketError::Unready(source, why) => {
-                        build::LandMarketError::Unready(source, why)
-                    }
-                    land_map::LandMarketError::Failed(e) => build::LandMarketError::Failed(e),
-                })?;
+                .map_err(land_market_error)?;
             // Every field named on both sides: one added to either fails to build.
             let land_map::LandMarket {
                 orders,
@@ -209,13 +216,32 @@ impl explore::api::map::LandMarket for ShopLandMarket {
             let land_map::LandMarketMarks { ready, marks } =
                 land_map::land_market_marks(&self.0, conn, chain_id, land, estate, now)
                     .await
-                    .map_err(|e| match e {
-                        land_map::LandMarketError::Unready(source, why) => {
-                            build::LandMarketError::Unready(source, why)
-                        }
-                        land_map::LandMarketError::Failed(e) => build::LandMarketError::Failed(e),
-                    })?;
+                    .map_err(land_market_error)?;
             Ok(build::Marks { ready, marks })
+        })
+    }
+
+    fn parcel_data<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        chain_id: i64,
+        land: &'a str,
+        token_id: &'a str,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<
+        'a,
+        Result<Option<explore::api::map::ParcelData>, explore::api::map::LandMarketError>,
+    > {
+        use explore::api::map::build;
+        use shop::market::land_map;
+        Box::pin(async move {
+            let data = land_map::parcel_data(conn, chain_id, land, token_id, now)
+                .await
+                .map_err(land_market_error)?;
+            Ok(data.map(|d| {
+                let land_map::ParcelData { name, description } = d;
+                build::ParcelData { name, description }
+            }))
         })
     }
 }

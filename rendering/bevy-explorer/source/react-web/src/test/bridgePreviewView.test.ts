@@ -1,7 +1,7 @@
 // The avatar preview's view arithmetic (bridge-scene/src/domains/previewView): the Shop's framings, checked against
 // the design by where they draw the avatar in the preview's window, and how far a zoomed view moves.
 import { describe, expect, it } from 'vitest'
-import { SHOP_FRAMING, SHOP_NAMES_FRAMING, SHOP_NAMETAG_SCALE, shiftWithin, type Framing } from '../../bridge-scene/src/domains/previewView'
+import { BACKPACK_FOV, SHOP_FRAMING, SHOP_NAMES_FRAMING, SHOP_NAMETAG_SCALE, fovForRange, panned, rangeForFov, recentreShare, recentred, scrolledFov, shiftWithin, type Framing } from '../../bridge-scene/src/domains/previewView'
 
 const PITCH = 12
 const ASPECT = 573 / 942
@@ -59,5 +59,69 @@ describe("the Shop's avatar preview view", () => {
     const tagUnits = 18 * 1.21 + 5 + 5
     const shareOfView = (0.15 * 0.01) / 2
     expect(tagUnits * shareOfView * SHOP_NAMETAG_SCALE * 942).toBeCloseTo(54.066, 0)
+  })
+})
+
+describe("the Backpack's camera", () => {
+  const BODY = 6.25
+
+  it('reads a field of view as the height of the view, and back', () => {
+    expect(rangeForFov(BACKPACK_FOV.body, BODY)).toBeCloseTo(BODY, 9)
+    expect(rangeForFov(BACKPACK_FOV.widest, BODY)).toBeCloseTo(6.37, 2)
+    expect(rangeForFov(BACKPACK_FOV.tightest, BODY)).toBeCloseTo(1.86, 2)
+    for (const fov of [8, 10, 18, 26.5, 27]) expect(fovForRange(rangeForFov(fov, BODY), BODY)).toBeCloseTo(fov, 9)
+  })
+
+  it('zooms about 3.5 degrees a notch, the same for a turn in one amount or in many, and in the direction of the wheel', () => {
+    expect(scrolledFov(26.5, 6)).toBeCloseTo(26.5 - Math.pow(6, 0.7), 9)
+    expect(scrolledFov(20, -6)).toBeCloseTo(20 + Math.pow(6, 0.7), 9)
+    expect(scrolledFov(26.5, 12)).toBeCloseTo(scrolledFov(scrolledFov(26.5, 6), 6), 9)
+    let fine = 26.5
+    for (let i = 0; i < 25; i++) fine = scrolledFov(fine, 0.24)
+    expect(fine).toBeCloseTo(scrolledFov(26.5, 6), 9)
+    expect(scrolledFov(20, 0)).toBe(20)
+    expect(scrolledFov(20, Number.NaN)).toBe(20)
+  })
+
+  it('stops at the tightest and the widest view, whatever the view it started from', () => {
+    expect(scrolledFov(9, 6)).toBe(BACKPACK_FOV.tightest)
+    expect(scrolledFov(26.5, -6)).toBe(BACKPACK_FOV.widest)
+    let fov = BACKPACK_FOV.body
+    let notches = 0
+    while (fov > BACKPACK_FOV.tightest) {
+      fov = scrolledFov(fov, 6)
+      notches++
+    }
+    expect(notches).toBe(6)
+  })
+
+  it('brings the view back to the whole body as it zooms out, and leaves it alone as it zooms in', () => {
+    expect(recentred(3.1, 2.54, 12, 9)).toBe(3.1)
+    expect(recentred(3.1, 2.54, 8, 10)).toBe(3.1)
+    const partly = recentred(3.1, 2.54, 12, 16)
+    expect(partly).toBeLessThan(3.1)
+    expect(partly).toBeGreaterThan(2.54)
+    expect(recentred(3.1, 2.54, 20, BACKPACK_FOV.widest)).toBeCloseTo(2.54, 9)
+    expect(recentred(0.35, 2.54, 20, BACKPACK_FOV.widest)).toBeCloseTo(2.54, 9)
+  })
+
+  it('brings none of the way back zooming in or while still tight, and all of it at the widest view', () => {
+    expect(recentreShare(12, 9)).toBe(0)
+    expect(recentreShare(8, 10)).toBe(0)
+    expect(recentreShare(20, BACKPACK_FOV.widest)).toBe(1)
+    const partly = recentreShare(12, 16)
+    expect(partly).toBeGreaterThan(0)
+    expect(partly).toBeLessThan(1)
+    expect(recentred(3.1, 2.54, 12, 16)).toBeCloseTo(3.1 + (2.54 - 3.1) * partly, 12)
+  })
+
+  it('moves the view with a drag only while zoomed in, between its bounds', () => {
+    const bounds = { min: 0.17, max: 3.1 }
+    expect(panned(2, 50, BACKPACK_FOV.pan, bounds)).toBe(2)
+    expect(panned(2, 50, 26.5, bounds)).toBe(2)
+    expect(panned(2, 50, 12, bounds)).toBeCloseTo(2.5, 9)
+    expect(panned(2, -50, 12, bounds)).toBeCloseTo(1.5, 9)
+    expect(panned(2, 1000, 12, bounds)).toBe(3.1)
+    expect(panned(2, -1000, 12, bounds)).toBe(0.17)
   })
 })

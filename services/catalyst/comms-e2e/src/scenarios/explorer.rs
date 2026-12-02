@@ -766,7 +766,14 @@ async fn stale_socket(ctx: Ctx) -> Result<()> {
                 ));
             }
             let state = subject.explorer.poll("/transport_state").await?;
-            let rooms = connectivity["rooms"].as_array().cloned().unwrap_or_default();
+            // the rooms alone: the `pulse` row is the avatar connection, which this does not judge
+            let rooms: Vec<_> = connectivity["rooms"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|room| room["scope"] != "pulse")
+                .cloned()
+                .collect();
             let all_connected =
                 !rooms.is_empty() && rooms.iter().all(|room| room["state"] == "connected");
             (state["total"].as_u64().unwrap_or(0) > 0 && all_connected)

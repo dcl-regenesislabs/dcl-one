@@ -13,11 +13,11 @@ const noop = (): void => {}
 const backpack = (failed: boolean): BackpackState => ({
   list: [], total: 0, loading: false, failed, query: noop, retry: noop, equipped: [], setColor: noop, open: true, toggle: noop,
   equip: noop, saveError: null, retrySave: noop, revertSave: noop, preview: noop, focus: noop, stage: noop, nametag: noop,
-  emote: noop, rotate: noop, zoom: noop, outfitsLoaded: true, outfitOperation: null, outfitEquipping: null, forceRender: [],
+  emote: noop, rotate: noop, zoom: noop, scroll: noop, pan: noop, outfitsLoaded: true, outfitOperation: null, outfitEquipping: null, forceRender: [],
   setForceRender: noop, outfits: [], outfitSlots: 5, warnAboutClearingExtraOutfits: false, saveOutfit: noop,
   deleteOutfit: noop, outfitError: null, dismissOutfitError: noop, equipOutfit: noop, previewOutfit: noop,
-  restoreOutfitPreview: noop, outfitHistory: { canUndo: false, canRedo: false, rolling: false }, randomizeOutfit: noop,
-  undoOutfit: noop, redoOutfit: noop
+  restoreOutfitPreview: noop, showOutfits: noop, outfitHistory: { canUndo: false, canRedo: false, rolling: false },
+  randomizeOutfit: noop, undoOutfit: noop, redoOutfit: noop
 })
 const emotes: EmotesState = { list: [], open: false, toggle: noop, play: noop, equip: noop }
 const profile: ProfileState = {

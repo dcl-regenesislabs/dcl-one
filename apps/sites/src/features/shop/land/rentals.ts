@@ -16,6 +16,7 @@ import {
   type RentalStatus,
 } from "@shop/land/rentalTerms";
 import { unwrapRentalResponse } from "@shop/land/rentalListings";
+import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import { parseAbi, parseUnits, type Hex } from "viem";
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
@@ -144,6 +145,8 @@ export type UpsertRentalInput = {
   expiresAt: number;
   client?: ShopClient;
   reader?: ChainReader;
+  /** The confirmation the listing is signed for (`@shop/model/review`): read before the wallet is asked and before posting. */
+  review: ReviewToken;
 };
 
 export class RentalInputError extends Error {
@@ -175,8 +178,11 @@ export async function upsertRental(input: UpsertRentalInput): Promise<RentalList
   const reader = input.reader ?? walletReader(provider, asset.chainId);
   const nonces = await readRentalNonces(reader, asset, input.account);
   const typed = rentalTypedData(asset.chainId, { signer: input.account, contractAddress: asset.contractAddress, tokenId: asset.tokenId, expiration: input.expiresAt, nonces, periods });
+  assertReviewLive(input.review);
   const raw = await provider.request({ method: "eth_signTypedData_v4", params: [input.account, JSON.stringify(typed)] });
   if (typeof raw !== "string" || !raw.startsWith("0x")) throw new Error("The wallet returned no signature.");
+  // The wallet's wait: the confirmation may have ended while it asked.
+  assertReviewLive(input.review);
   const creation: RentalListingCreation = {
     network: "ETHEREUM",
     chainId: asset.chainId,
@@ -197,6 +203,8 @@ export type RentalTxStage = ApprovalStage | "awaiting-confirmation" | "confirmin
 
 type TxInput = {
   provider: Eip1193Provider;
+  /** The confirmation this is for (`@shop/model/review`): read right before each wallet action. */
+  review: ReviewToken;
   account: string;
   asset: RentalAssetRef;
   client?: ShopClient;
@@ -236,7 +244,7 @@ export class RentalIndexLagError extends Error {
 async function send(input: TxInput, data: Hex): Promise<string> {
   const rentals = landNetwork(input.asset.chainId).rentals;
   input.onStage?.("awaiting-confirmation");
-  const hash = await sendTransaction(input.provider, { chainId: input.asset.chainId, from: input.account, to: rentals, data });
+  const hash = await sendTransaction(input.provider, { chainId: input.asset.chainId, from: input.account, to: rentals, data, review: input.review });
   input.onSubmitted?.(hash);
   input.onStage?.("confirming", hash);
   await waitForReceipt(input.provider, hash, input.wait);
@@ -314,6 +322,7 @@ export async function acceptRentalListing(input: AcceptRentalInput): Promise<{ t
     reader: input.reader,
     onStage: input.onStage,
     wait: input.wait,
+    review: input.review,
   });
   const fingerprint =
     category.category === "estate"

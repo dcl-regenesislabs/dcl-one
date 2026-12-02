@@ -28,7 +28,8 @@ const entryUrl = location.href
 
 let frame: HTMLIFrameElement | null = null
 let mounting = false
-// Set by the app's sign-out: the old app's URL sync must not write its place back before the reload.
+// Set by the app's sign-out and its return to the lobby: the old app's URL sync must not write its
+// place back before the reload.
 let signedOut = false
 function mount(): void {
   if (mounting) return
@@ -134,6 +135,13 @@ addEventListener('message', async (e: MessageEvent) => {
         f.contentWindow?.postMessage({ type: 'bevy-shell:sign-out-failed' }, location.origin)
         break
       }
+      dropDestination()
+      reloadPage()
+      break
+    // Connection Error's Continue (library/ui/apps/hud/features/gate/returnToLobby.ts): the place in
+    // the address bar goes and the page loads again with the stored sign-in, on the lobby
+    case 'bevy-shell:lobby':
+      signedOut = true
       dropDestination()
       reloadPage()
       break

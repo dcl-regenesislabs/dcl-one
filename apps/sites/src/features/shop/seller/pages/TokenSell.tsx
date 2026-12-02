@@ -79,7 +79,7 @@ export function SellForm({ token, now = Date.now }: { token: TokenRecord; now?: 
 
   const submit = () => {
     if (!amount || invalidDate) return;
-    void write.run("Preparing your listing…", "Listed.", async (progress) => {
+    void write.run("Preparing your listing…", "Listed.", async (progress, review) => {
       const go = (s: Step) => {
         setStep(s);
         progress(`${STEP_TEXT[s]}…`);
@@ -88,18 +88,19 @@ export function SellForm({ token, now = Date.now }: { token: TokenRecord; now?: 
         go("cancel");
         if (token.listing?.tradeId) {
           const old = await fetchTrade(token.listing.tradeId);
-          await cancelTrade({ provider: provider!, trade: old });
+          await cancelTrade({ provider: provider!, review, trade: old });
           markListingCancelled(qc, old.id);
         } else {
           const [order] = await fetchLegacyOrders(shopClient(), { contractAddress: token.contractAddress, tokenId: token.tokenId, owner: token.owner });
-          if (order) await cancelLegacyOrder({ provider: provider!, order });
+          if (order) await cancelLegacyOrder({ provider: provider!, review, order });
         }
       }
       go("approve");
-      await ensureApproval({ provider: provider!, contractAddress: token.contractAddress, chainId: token.chainId as ChainId });
+      await ensureApproval({ provider: provider!, review, contractAddress: token.contractAddress, chainId: token.chainId as ChainId });
       go("sign");
       const trade = await createManaListing({
         provider: provider!,
+        review,
         nft: { contractAddress: token.contractAddress, tokenId: token.tokenId, chainId: token.chainId as ChainId },
         priceWei: amount,
         expiresAtMs,

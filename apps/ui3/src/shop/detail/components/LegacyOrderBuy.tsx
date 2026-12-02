@@ -9,6 +9,7 @@
 // marketplace, then `executeOrder` at the order's exact price. A price that moved since the page's
 // quote is shown and must be accepted; a broadcast that has not confirmed is pending, never re-sent.
 
+import { useReviewAttempts } from "../../checkout/useReviewAttempts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { Hex } from "viem";
@@ -41,6 +42,8 @@ export type LegacyOrderBuyProps = {
   wait?: WaitOptions;
   /** Reads the Estate registry (defaults to the node's read relay for the order's chain). */
   reader?: ChainReader;
+  /** The page moved to another asset or listing since this dialog opened: it asks for review again instead of buying. */
+  changed?: boolean;
 };
 
 type Phase = { kind: "review" } | { kind: "working"; step: OrderPhase } | { kind: "success"; txHash: string } | PurchaseFailure;
@@ -51,11 +54,14 @@ const STEP_TEXT: Record<OrderPhase, string> = {
   pending: "Waiting for the transaction to confirm…",
 };
 
-export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, quoted, onClose, onDone, onPending, wait, reader }: LegacyOrderBuyProps) {
+export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, quoted, onClose, onDone, onPending, wait, reader, changed = false }: LegacyOrderBuyProps) {
   const wallet = useShopWallet();
   const qc = useQueryClient();
   const [phase, setPhase] = useState<Phase>({ kind: "review" });
   const [accepted, setAccepted] = useState(false);
+  // Each Buy press is a confirmation with a review token of its own (`@shop/model/review`): revoked for good on the first
+  // change of the listing, and when the dialog goes. The approval and the sale each read it right before the wallet is asked.
+  const attempts = useReviewAttempts(changed);
   // An Estate is bought bound to the composition reviewed now: its registry fingerprint, read on open.
   const estate = landCategoryOf(contractAddress)?.category === "estate";
   const [fingerprint, setFingerprint] = useState<{ value: Hex | null; failed: boolean }>({ value: null, failed: false });
@@ -90,7 +96,7 @@ export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, 
         : estate && !fingerprint.value
           ? "Reading this Estate's parcels…"
           : null;
-  const ready = !blocked && !wrongNetwork && wallet.chainId === chainId && (!moved || accepted);
+  const ready = !changed && !blocked && !wrongNetwork && wallet.chainId === chainId && (!moved || accepted);
   const busy = phase.kind === "working";
   const title = `Buy ${name}`;
 
@@ -101,6 +107,7 @@ export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, 
     try {
       const hash = await executeLegacyOrder({
         provider,
+        review: attempts.begin(),
         order: { contractAddress, tokenId, price: order.price, chainId: order.chainId, marketplaceAddress: order.marketplaceAddress },
         ...(estate && fingerprint.value ? { fingerprint: fingerprint.value } : {}),
         onPhase: (step) => setPhase({ kind: "working", step }),
@@ -155,6 +162,11 @@ export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, 
                 <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} disabled={busy} />
                 The price changed from {formatMana(quoted!, { group: true })} MANA to {formatMana(price, { group: true })} MANA. Buy at the new price.
               </label>
+            ) : null}
+            {changed && phase.kind === "review" ? (
+              <p className="shop-orderbuy__note" role="status" data-testid="purchase-changed">
+                This listing changed. Close and review it again.
+              </p>
             ) : null}
             {blocked ? <p className="shop-orderbuy__note" role="status">{blocked}</p> : null}
             {!blocked && wrongNetwork ? (

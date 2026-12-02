@@ -3,11 +3,15 @@ import { useQuery } from '@tanstack/react-query'
 import { fetchCreditsBalance } from '@/data/lib/creators/credits'
 import { config } from '@/data/lib/creators/config'
 
-export function useCreditsBalance(address: string | undefined) {
+/**
+ * The wallet's shop-credit balance.
+ * @param enabled whether credits are offered here at all; a page that hides them asks the node for nothing
+ */
+export function useCreditsBalance(address: string | undefined, enabled = true) {
   return useQuery({
     queryKey: privateKey(address, 'credits-balance'),
     queryFn: () => fetchCreditsBalance(address!),
-    enabled: !!address,
+    enabled: !!address && enabled,
     staleTime: 30_000
   })
 }

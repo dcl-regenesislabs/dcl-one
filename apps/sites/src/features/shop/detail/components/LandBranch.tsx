@@ -365,12 +365,15 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
   const brokenListing = isEstateListingAffectedByUpgrade(land.kind === "estate" ? land.size : 0, order?.createdAt);
   const maxPrice = rental ? maxPriceOfPeriods(rental) : null;
   const [view, setView] = useState<"sale" | "rent">(!!order || !rentalOpen ? "sale" : "rent");
-  const [buying, setBuying] = useState(false);
+  // The order the buyer opened Buy on: its network, LAND, listing and price. The dialog it opened buys only that one; when
+  // the page shows another (a replaced trade, a new price), the dialog is told (`changed`) and its token is revoked.
+  const [buyingFor, setBuyingFor] = useState<string | null>(null);
+  const buying = buyingFor !== null;
   // A sale that went out (confirmed, or still confirming) has this LAND and its order read again once its dialog
   // closes, or this box unmounts, not while it shows (refetch drops the token and would take the dialog with it).
   const { arm: readAgainOnClose, fire: readIfBought } = useReadOnClose(onChanged);
   const closeBuy = () => {
-    setBuying(false);
+    setBuyingFor(null);
     readIfBought();
   };
   const [period, setPeriod] = useState<number | null>(null);
@@ -382,6 +385,8 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
   const assetType = land.kind === "estate" ? "estate" : "parcel";
   const priceWei = order ? parseManaWei(order.price) : null;
   const buyable = !!order && !!priceWei && !brokenListing;
+  const orderReviewKey = order ? [nft.chainId, nft.contractAddress.toLowerCase(), nft.tokenId, order.tradeId ?? "", order.id, order.price].join("|") : null;
+  const buyChanged = buying && buyingFor !== orderReviewKey;
 
   return (
     <div className="shop-landtoken__sale" data-testid="land-sale-box">
@@ -462,7 +467,7 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
                 ) : null}
                 <div className="shop-landtoken__sale-buttons">
                   {buyable ? (
-                    <button type="button" className="shop-landtoken__primary" onClick={() => (account ? setBuying(true) : onSignIn?.())} data-testid="land-buy">
+                    <button type="button" className="shop-landtoken__primary" onClick={() => (account ? setBuyingFor(orderReviewKey) : onSignIn?.())} data-testid="land-buy">
                       <ShopManaMark size={16} network="ethereum" />
                       <span>Buy with MANA</span>
                     </button>
@@ -500,6 +505,7 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
           tradeId={order.tradeId}
           quoted={priceWei as ManaWei}
           land={{ contractAddress: nft.contractAddress.toLowerCase(), tokenId: nft.tokenId }}
+          changed={buyChanged}
           onClose={closeBuy}
           onDone={readAgainOnClose}
           onPending={readAgainOnClose}
@@ -512,6 +518,7 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
           tokenId={nft.tokenId}
           order={{ id: order.id, marketplaceAddress: order.marketplaceAddress, price: order.price, chainId: order.chainId }}
           quoted={priceWei as ManaWei}
+          changed={buyChanged}
           onClose={closeBuy}
           onDone={readAgainOnClose}
           onPending={readAgainOnClose}

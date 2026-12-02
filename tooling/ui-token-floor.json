@@ -396,8 +396,8 @@
     "tokens": 5
   },
   "apps/sites/src/features/docs/docs.css": {
-    "primitives": 11,
-    "tokens": 0
+    "primitives": 4,
+    "tokens": 3
   },
   "apps/sites/src/features/download/CreatorHubDownload.module.css": {
     "primitives": 0,
@@ -475,10 +475,6 @@
     "primitives": 0,
     "tokens": 11
   },
-  "apps/sites/src/features/social/submit-hangout/FeaturedAssetPicker.module.css": {
-    "primitives": 2,
-    "tokens": 0
-  },
   "apps/sites/src/features/social/submit-hangout/SubmitHangout.module.css": {
     "primitives": 0,
     "tokens": 43
@@ -545,7 +541,7 @@
   },
   "library/ui/apps/sites/cast/stcaststreamer.css": {
     "primitives": 0,
-    "tokens": 9
+    "tokens": 12
   },
   "library/ui/apps/sites/cast/stcastwatcher.css": {
     "primitives": 0,
@@ -893,7 +889,7 @@
   },
   "library/ui/components/Tooltip/Tooltip.module.css": {
     "primitives": 5,
-    "tokens": 0
+    "tokens": 2
   },
   "library/ui/components/WearableCard/WearableCard.module.css": {
     "primitives": 0,

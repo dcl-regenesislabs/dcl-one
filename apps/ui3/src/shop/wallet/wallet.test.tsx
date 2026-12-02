@@ -68,6 +68,21 @@ describe("the session seam", () => {
 });
 
 describe("the network, read and changed only on request", () => {
+  it("a provider's disconnect reaches onDisconnect until unsubscribed, and only a subscriber that asks for it listens", () => {
+    const provider = fakeProvider({ chainId: CHAIN.POLYGON, account: BOOK.buyer });
+    const onDisconnect = vi.fn();
+    const off = subscribeWallet(provider, { onDisconnect });
+    const onAccountsChanged = vi.fn();
+    const offAccounts = subscribeWallet(provider, { onAccountsChanged });
+    provider.emit("disconnect", { code: 1011, message: "Disconnected" });
+    expect(onDisconnect).toHaveBeenCalledTimes(1);
+    off();
+    provider.emit("disconnect", { code: 1011, message: "Disconnected" });
+    expect(onDisconnect).toHaveBeenCalledTimes(1);
+    offAccounts();
+    expect(onAccountsChanged).not.toHaveBeenCalled();
+  });
+
   describe("when an injected wallet proxy cannot expose its event methods", () => {
     let target: ReturnType<typeof fakeProvider>;
     let provider: Eip1193Provider;

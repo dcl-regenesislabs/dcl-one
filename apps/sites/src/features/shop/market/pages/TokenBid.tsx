@@ -96,9 +96,10 @@ export function BidForm({ subject, now = Date.now }: { subject: BidSubject; now?
 
   const submit = () => {
     if (!amount) return;
-    void write.run("Preparing your bid…", "Bid placed.", async (progress) => {
+    void write.run("Preparing your bid…", "Bid placed.", async (progress, review) => {
       const trade = await placeBid({
         provider: provider!,
+        review,
         target: subject.target,
         priceWei: amount,
         expiresAtMs,

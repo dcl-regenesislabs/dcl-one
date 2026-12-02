@@ -78,3 +78,32 @@ it('reuses fresh entries after refetching a different key', async () => {
   expect(result.current.data).toBe('cached B')
   expect(reads).toEqual(['A', 'A'])
 })
+
+describe("useShopQuery's fetching state", () => {
+  it('a cached answer the mount reads again is fetching from the first render, until this read answers', async () => {
+    prefetchShopQuery(['token'], async () => null)
+    await settle()
+    expect(peekShopQuery(['token'])).toBeNull()
+    const next = deferred<string | null>()
+    const seen: boolean[] = []
+    const { result } = renderHook(() => {
+      const q = useShopQuery(['token'], () => next.promise, { staleMs: 0 })
+      seen.push(q.isFetching)
+      return q
+    })
+    expect(seen[0]).toBe(true)
+    expect(result.current.data).toBeNull()
+    await act(async () => {
+      next.resolve('found')
+      await settle()
+    })
+    expect(result.current).toMatchObject({ data: 'found', isFetching: false })
+  })
+
+  it('a cached answer still fresh is not read again, and not fetching', async () => {
+    prefetchShopQuery(['fresh'], async () => 'kept')
+    await settle()
+    const { result } = renderHook(() => useShopQuery(['fresh'], async () => 'again', { staleMs: 60_000 }))
+    expect(result.current).toMatchObject({ data: 'kept', isFetching: false })
+  })
+})

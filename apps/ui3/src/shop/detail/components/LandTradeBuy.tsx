@@ -2,6 +2,7 @@
 //       webapp/src/modules/order/sagas.ts (EXECUTE_ORDER for an order with a tradeId: accept the signed trade)
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 
+import { useReviewAttempts } from "../../checkout/useReviewAttempts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
@@ -27,6 +28,11 @@ type LandTradeBuyProps = {
    loadTrade?: (tradeId: string) => Promise<Trade>;
   /** The LAND on sale, as its page's queries key it: a purchase reads that token again, not every token. */
   land?: { contractAddress: string; tokenId: string };
+  /**
+   * The page has moved from the order the buyer opened this on (another trade, price, network or token): Buy stays off
+   * and the press's token (`@shop/model/review`) is revoked for good. Buying it takes closing and confirming again.
+   */
+  changed?: boolean;
 };
 
 type Phase = { kind: "review" } | { kind: "working"; step: OrderPhase } | { kind: "success"; txHash: string } | PurchaseFailure;
@@ -42,11 +48,14 @@ export function tradeManaPrice(trade: Trade): ManaWei | null {
   return leg && "amount" in leg ? (BigInt(leg.amount) as ManaWei) : null;
 }
 
-export default function LandTradeBuy({ name, tradeId, quoted, onClose, onDone, onPending, loadTrade = fetchTrade, land }: LandTradeBuyProps) {
+export default function LandTradeBuy({ name, tradeId, quoted, onClose, onDone, onPending, loadTrade = fetchTrade, land, changed = false }: LandTradeBuyProps) {
   const wallet = useShopWallet();
   const qc = useQueryClient();
   const [phase, setPhase] = useState<Phase>({ kind: "review" });
   const [accepted, setAccepted] = useState(false);
+  // Each Buy press is a confirmation with a review token of its own (`@shop/model/review`): revoked for good on the first
+  // change of the order on the page, and when the dialog goes.
+  const attempts = useReviewAttempts(changed);
   const [trade, setTrade] = useState<{ value: Trade | null; failed: boolean }>({ value: null, failed: false });
   useEffect(() => {
     let live = true;
@@ -59,15 +68,17 @@ export default function LandTradeBuy({ name, tradeId, quoted, onClose, onDone, o
     };
   }, [tradeId, loadTrade]);
 
-  const price = trade.value ? tradeManaPrice(trade.value) : null;
-  const chainId = (trade.value?.chainId ?? 1) as ChainId;
+  // Only the trade this dialog shows: one loaded for an earlier order (the page replaced it meanwhile) is never bought.
+  const current = trade.value && trade.value.id === tradeId ? trade.value : null;
+  const price = current ? tradeManaPrice(current) : null;
+  const chainId = (current?.chainId ?? 1) as ChainId;
   const network = chainLabel(chainId);
   const moved = price !== null && price !== quoted;
   const provider = wallet.session.kind === "web3" ? (wallet.host?.provider?.() ?? null) : null;
   const wrongNetwork = !!provider && wallet.chainId !== null && wallet.chainId !== chainId;
   const blocked = trade.failed
     ? "This listing could not be read. It may have been sold or cancelled."
-    : !trade.value
+    : !current
       ? "Reading the listing…"
       : price === null
         ? "This listing is not priced in MANA and cannot be bought here."
@@ -76,19 +87,20 @@ export default function LandTradeBuy({ name, tradeId, quoted, onClose, onDone, o
           : wallet.accountMismatch
             ? "Your wallet is on another account than the one you're signed in with. Switch it back, or sign in with it."
             : null;
-  const ready = !blocked && !wrongNetwork && wallet.chainId === chainId && (!moved || accepted);
+  const ready = !changed && !blocked && !wrongNetwork && wallet.chainId === chainId && (!moved || accepted);
   const busy = phase.kind === "working";
   const title = `Buy ${name}`;
   const shown = price ?? quoted;
 
   async function buy() {
-    if (!ready || !provider || busy || !trade.value) return;
+    if (!ready || !provider || busy || !current) return;
     setPhase({ kind: "working", step: "approving" });
     let sent: string | null = null;
     try {
       const hash = await buyTradeWithMana({
         provider,
-        trade: trade.value,
+        review: attempts.begin(),
+        trade: current,
         onPhase: (step) => setPhase({ kind: "working", step }),
         onSubmitted: (h) => {
           sent = h;
@@ -140,6 +152,11 @@ export default function LandTradeBuy({ name, tradeId, quoted, onClose, onDone, o
                 <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} disabled={busy} />
                 The price changed from {formatMana(quoted, { group: true })} MANA to {formatMana(price!, { group: true })} MANA. Buy at the new price.
               </label>
+            ) : null}
+            {changed ? (
+              <p className="shop-orderbuy__note" role="status" data-testid="purchase-changed">
+                This listing changed. Close and review it again.
+              </p>
             ) : null}
             {blocked ? (
               <p className="shop-orderbuy__note" role="status">

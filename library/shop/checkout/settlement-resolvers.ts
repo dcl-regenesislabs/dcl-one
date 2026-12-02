@@ -18,11 +18,11 @@ export function itemIdOf(line: CartLine): string | null {
 /** The live resolvers over the one client. */
 export function liveResolvers(client: ShopClient): SettlementResolvers {
   return {
-    trade: (line) => resolveLiveTrade({ tradeId: line.listing.tradeId, contractAddress: line.asset.contract, itemId: itemIdOf(line) }, client),
+    trade: (line) => resolveLiveTrade({ tradeId: line.listing.tradeId, contractAddress: line.asset.contract, itemId: itemIdOf(line), chainId: line.asset.chainId }, client),
     store: async (line) => {
       const itemId = itemIdOf(line);
-      return itemId ? fetchStoreMintState(line.asset.contract, itemId, client) : null;
+      return itemId ? fetchStoreMintState(line.asset.contract, itemId, line.asset.chainId, client) : null;
     },
-    coupon: (line) => resolveLiveCoupon({ contractAddress: line.asset.contract, itemId: itemIdOf(line) }, client),
+    coupon: (line) => resolveLiveCoupon({ contractAddress: line.asset.contract, itemId: itemIdOf(line), chainId: line.asset.chainId, tradeId: line.listing.tradeId }, client),
   };
 }

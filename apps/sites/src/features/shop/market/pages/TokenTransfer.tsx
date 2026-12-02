@@ -51,8 +51,8 @@ export function TransferForm({ token, blocked = null }: { token: TokenRecord; bl
 
   const submit = () => {
     setConfirming(false);
-    void write.run(collection ? "Confirm in your wallet (no gas needed)…" : "Confirm the transaction in your wallet…", "Transferred.", async () => {
-      const hash = await transferItem({ provider: provider!, contractAddress: token.contractAddress, chainId: token.chainId, tokenId: token.tokenId, to, collection });
+    void write.run(collection ? "Confirm in your wallet (no gas needed)…" : "Confirm the transaction in your wallet…", "Transferred.", async (_progress, review) => {
+      const hash = await transferItem({ provider: provider!, review, contractAddress: token.contractAddress, chainId: token.chainId, tokenId: token.tokenId, to, collection });
       patchManageCaches(qc, { address: account ?? undefined, contractAddress: token.contractAddress, tokenId: token.tokenId }, { kind: "gone" });
       await qc.invalidateQueries({ queryKey: ["token", token.contractAddress, token.tokenId] });
       return hash;

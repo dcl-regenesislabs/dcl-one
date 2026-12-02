@@ -787,9 +787,11 @@ fn lookup_local_realm(
     let about = std::fs::read(realm_dir.join("about")).map_err(|e| e.to_string())?;
     let about = serde_json::from_slice::<ServerAbout>(&about).map_err(|e| e.to_string())?;
 
-    let urn = about
-        .configurations
-        .and_then(|config| config.scenes_urn.and_then(|scenes| scenes.first().cloned()))
+    let config = about.configurations.unwrap_or_default();
+    let realm_name = config.realm_name;
+    let urn = config
+        .scenes_urn
+        .and_then(|scenes| scenes.first().cloned())
         .ok_or("no scenesUrn in local about")?;
     let hacked_urn = urn.replace('?', "?=&").replace("?=&=&", "?=&");
     let ipfs_path = IpfsPath::new_from_urn::<EntityDefinition>(&hacked_urn)
@@ -811,7 +813,10 @@ fn lookup_local_realm(
 
     Ok((
         hash,
-        PortableSource::new(file_urn, parent_scene, None, super_user),
+        PortableSource {
+            realm_name,
+            ..PortableSource::new(file_urn, parent_scene, None, super_user)
+        },
     ))
 }
 
@@ -840,6 +845,7 @@ pub async fn lookup_portable(
         return Err("No configurations on server/about".to_owned());
     };
 
+    let realm_name = config.realm_name;
     let mut first_scene = config.scenes_urn.and_then(|scenes| scenes.first().cloned());
 
     if first_scene.is_none() {
@@ -871,7 +877,10 @@ pub async fn lookup_portable(
     let (hash, pid) = resolve_portable_urn(&urn, &url)?;
     Ok((
         hash,
-        PortableSource::new(pid, parent_scene, None, super_user),
+        PortableSource {
+            realm_name,
+            ..PortableSource::new(pid, parent_scene, None, super_user)
+        },
     ))
 }
 
@@ -3281,6 +3290,47 @@ mod scene_message_tests {
 #[cfg(test)]
 mod portable_urn_tests {
     use super::resolve_portable_urn;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_local_realm_carries_its_name_to_the_portable() {
+        let export = std::env::temp_dir().join(format!(
+            "dcl-local-realm-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let lookup = |realm: &str, configurations: serde_json::Value| {
+            let dir = export.join(realm);
+            std::fs::create_dir_all(&dir).unwrap();
+            let about = serde_json::json!({ "configurations": configurations });
+            std::fs::write(dir.join("about"), about.to_string()).unwrap();
+            let ipfs = ipfs::IpfsIo::new(
+                false,
+                Box::new(bevy::asset::io::memory::MemoryAssetReader {
+                    root: Default::default(),
+                }),
+                None,
+                Default::default(),
+                1,
+                tokio::sync::mpsc::unbounded_channel().0,
+            );
+            super::lookup_local_realm(None, dir.to_str().unwrap(), true, &ipfs).unwrap()
+        };
+        let scenes = ["urn:decentraland:entity:bafkreiexample?=&baseUrl=../"];
+
+        let (hash, named) = lookup(
+            "BevyExplorerUI",
+            serde_json::json!({ "scenesUrn": scenes, "realmName": "BevyExplorerUI" }),
+        );
+        assert_eq!(hash, "bafkreiexample");
+        assert_eq!(named.realm_name.as_deref(), Some("BevyExplorerUI"));
+        assert!(named.super_user);
+
+        let (_, unnamed) = lookup("unnamed", serde_json::json!({ "scenesUrn": scenes }));
+        assert_eq!(unnamed.realm_name, None);
+
+        std::fs::remove_dir_all(&export).unwrap();
+    }
 
     #[test]
     fn relative_content_urls_follow_the_served_realm_at_any_gateway_path() {

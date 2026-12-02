@@ -37,7 +37,7 @@ html[data-docs-theme="dark"] html[data-docs-theme="dark"] .dcl-docs .search inpu
 @media(max-width:1150px){.dcl-docs .layout{grid-template-columns:240px minmax(0,1fr);column-gap:32px;padding:0 24px}.dcl-docs .page-toc{display:none}.dcl-docs .sidebar-credit{left:14px;width:226px}}
 @media(max-width:760px){.dcl-docs .menu-toggle,.dcl-docs .mobile-search{display:inline-flex}.dcl-docs .spacebar>.search{display:none}.dcl-docs .mobile-search{align-items:center;justify-content:center;width:38px;height:38px;background:rgba(255,255,255,.12);border:1px solid rgba(72,43,47,.22);border-radius:10px;cursor:pointer}.dcl-docs .mobile-search .icon{width:18px;height:18px}.dcl-docs .search.mobile-open{display:flex;position:absolute;left:16px;right:52px;top:6px;z-index:32}.dcl-docs .search.mobile-open input{background:#efb6bc}.dcl-docs .search.mobile-open .search-panel{position:fixed;top:var(--header-h);left:8px;right:8px;width:auto;max-height:calc(100vh - 76px)}.dcl-docs .search.mobile-open~.mobile-search{z-index:33}.dcl-docs .search-shortcut{display:none}.dcl-docs .spacebar{gap:8px;padding:0 16px}.dcl-docs .language{position:sticky;right:-1px;padding-left:12px}.dcl-docs .language summary{min-width:31px}.dcl-docs .language-label{display:none}.dcl-docs .language-menu{right:10px}.dcl-docs .layout{display:block;padding:0}.dcl-docs .sidebar{display:none;position:fixed;z-index:25;left:0;top:var(--header-h);width:min(88vw,320px);height:calc(100vh - var(--header-h));background:var(--surface);box-shadow:12px 0 32px var(--shadow);padding:24px 16px}.dcl-docs .sidebar.open{display:block}.dcl-docs .drawer-scrim.open{display:block}.dcl-docs .content{width:auto;margin:0 16px;padding:32px 0}.dcl-docs .breadcrumb{width:calc(100% - 145px);white-space:normal;overflow:visible;flex-wrap:wrap;column-gap:6px;row-gap:0}.dcl-docs .page-head:has(.breadcrumb>:nth-child(5)){height:39.5px}.dcl-docs .page-tools{right:0}.dcl-docs .tool{height:28px}.dcl-docs .toc-toggle{display:inline-flex;margin-left:7px;border-left:1px solid var(--line-strong)!important;border-radius:9px!important}.dcl-docs .content h1{font-size:30px;line-height:37.5px;gap:15px}.dcl-docs .heading-icon{width:30px;height:30px}.dcl-docs .content h2{min-height:54px;padding-top:22px;font-size:24px;line-height:32px}.dcl-docs .content h3{min-height:42.5px;padding-top:14.5px;font-size:20px;line-height:28px}.dcl-docs .content tbody tr{height:80px}.dcl-docs .content tbody tr:first-child{height:79px}.dcl-docs .page-toc{display:none}.dcl-docs .page-toc.open{display:block;position:fixed;z-index:26;right:12px;top:calc(var(--header-h) + 15px);width:min(84vw,280px);height:auto;max-height:65vh;background:var(--surface);border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 12px 34px var(--shadow);padding:16px}.dcl-docs .page-toc.open .toc-links{margin-left:0;border:0;padding:0}.dcl-docs .page-toc.open a{padding:7px 0}.dcl-docs .sidebar-credit,.dcl-docs .theme-switcher{display:none}.dcl-docs .page-nav{grid-template-columns:1fr}.dcl-docs .page-nav-next{grid-column:1}}
 /* The shared site top bar sits above the docs chrome; the search lives in the spaces bar. */
-.docs-topbar{position:sticky;top:0;z-index:31;height:var(--site-header-h);font-family:var(--font-sans)}
+.docs-topbar{position:sticky;top:0;z-index:31;height:var(--site-header-h);font-family:Inter,system-ui,sans-serif}
 @media(max-width:991px){.dcl-docs{--top-h:64px}}
 .dcl-docs .spacebar>.search{flex:0 1 320px;min-width:200px}
 .dcl-docs .spacebar .search>.icon{left:11px;width:15px;height:15px;color:var(--muted)}
@@ -53,18 +53,18 @@ html[data-docs-theme="dark"] html[data-docs-theme="dark"] .dcl-docs .search inpu
 .dcl-docs{--nav-bg:var(--surface-soft);--nav-line:var(--line);--nav-ink:var(--subtle);--nav-active:var(--ink);--nav-hover:rgba(22,21,24,.05);--nav-current:rgba(22,21,24,.07)}
 html[data-docs-theme="dark"] .dcl-docs{--nav-bg:#101014;--nav-line:rgba(255,255,255,.1);--nav-ink:rgba(255,255,255,.7);--nav-active:#fff;--nav-hover:rgba(255,255,255,.06);--nav-current:rgba(255,255,255,.08)}
 .dcl-docs .layout{grid-template-columns:280px minmax(0,768px) 224px;padding-left:0}
-.dcl-docs .sidebar{padding:24px 16px 72px;background:var(--nav-bg);border-right:1px solid var(--nav-line);font:500 14px/20px var(--font-sans)}
+.dcl-docs .sidebar{padding:24px 16px 72px;background:var(--nav-bg);border-right:1px solid var(--nav-line);font:500 14px/20px Inter,system-ui,sans-serif}
 .dcl-docs .sidebar ul ul ul{padding-left:12px}
-.dcl-docs .sidebar a,.dcl-docs .sidebar li>span{gap:12px;min-height:40px;padding:10px 12px;border-radius:var(--r-control);color:var(--nav-ink);transition:background .12s ease,color .12s ease}
+.dcl-docs .sidebar a,.dcl-docs .sidebar li>span{gap:12px;min-height:40px;padding:10px 12px;border-radius:10px;color:var(--nav-ink);transition:background .12s ease,color .12s ease}
 .dcl-docs .sidebar li>span{color:var(--nav-ink);opacity:.75}
 .dcl-docs .sidebar a:hover{background:var(--nav-hover);color:var(--nav-active)}
-.dcl-docs .sidebar a:focus-visible{outline:2px solid var(--brand,#ff2d55);outline-offset:-2px}
+.dcl-docs .sidebar a:focus-visible{outline:2px solid var(--dcl-brand-ruby);outline-offset:-2px}
 .dcl-docs .sidebar a.active{background:var(--nav-current);color:var(--nav-active);font-weight:600}
-.dcl-docs .sidebar a.active:before{left:0;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--brand,#ff2d55)}
-.dcl-docs .sidebar a.active .nav-icon{color:var(--brand,#ff2d55)}
+.dcl-docs .sidebar a.active:before{left:0;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--dcl-brand-ruby)}
+.dcl-docs .sidebar a.active .nav-icon{color:var(--dcl-brand-ruby)}
 .dcl-docs .sidebar .nav-section{margin-top:16px;padding-top:16px;border-top:1px solid var(--nav-line)}
 .dcl-docs .sidebar>ul>.nav-section:first-child{margin-top:0;padding-top:0;border-top:0}
-.dcl-docs .sidebar .nav-section>button,.dcl-docs .sidebar>ul>.nav-section:first-child>button{margin:0 0 4px;padding:0 12px;min-height:28px;color:var(--nav-ink);font:600 13px/20px var(--font-sans);letter-spacing:0;text-transform:none}
+.dcl-docs .sidebar .nav-section>button,.dcl-docs .sidebar>ul>.nav-section:first-child>button{margin:0 0 4px;padding:0 12px;min-height:28px;color:var(--nav-ink);font:600 13px/20px Inter,system-ui,sans-serif;letter-spacing:0;text-transform:none}
 .dcl-docs .sidebar .nav-section>button:hover{color:var(--nav-active)}
 @media(max-width:1150px){.dcl-docs .layout{grid-template-columns:260px minmax(0,1fr);padding:0 24px 0 0}}
 @media(max-width:760px){.dcl-docs .layout{padding:0}.dcl-docs .sidebar{background:var(--nav-bg);padding:16px 12px 48px}}

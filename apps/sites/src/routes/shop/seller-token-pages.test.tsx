@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "@/features/shop/test-setup";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { reviewAttempt } from "@shop/model/review";
 import { decodeFunctionData, type Hex } from "viem";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -72,7 +73,7 @@ describe("List a token for sale: a resale, MANA only", () => {
 
   it("repricing takes the old signed listing down first", async () => {
     const wallet = fakeWallet();
-    const old = await createManaListing({ provider: wallet, nft: { contractAddress: BOOK.collection, tokenId: "105312", chainId: CHAIN.POLYGON }, priceWei: 1n, expiresAtMs: Date.now() + 1000 });
+    const old = await createManaListing({ review: reviewAttempt(), provider: wallet, nft: { contractAddress: BOOK.collection, tokenId: "105312", chainId: CHAIN.POLYGON }, priceWei: 1n, expiresAtMs: Date.now() + 1000 });
     mountShop({
       path: `/shop/token/${BOOK.collection}/105312/sell`,
       who: "web3",
@@ -108,7 +109,7 @@ describe("List a token for sale: a resale, MANA only", () => {
 describe("Remove from sale", () => {
   it("asks before paying gas when the free cancellation fails, then cancels from that click", async () => {
     const wallet = fakeWallet();
-    const old = await createManaListing({ provider: wallet, nft: { contractAddress: BOOK.collection, tokenId: "105312", chainId: CHAIN.POLYGON }, priceWei: 1n, expiresAtMs: Date.now() + 1000 });
+    const old = await createManaListing({ review: reviewAttempt(), provider: wallet, nft: { contractAddress: BOOK.collection, tokenId: "105312", chainId: CHAIN.POLYGON }, priceWei: 1n, expiresAtMs: Date.now() + 1000 });
     relayOk = false;
     mountShop({
       path: `/shop/token/${BOOK.collection}/105312/cancel`,

@@ -42,10 +42,11 @@ export function useShopQuery<T>(
   const gen = useSyncExternalStore(subscribeShopQueries, shopQueryGeneration, shopQueryGeneration)
   const fetcherRef = useRef(fetcher)
   fetcherRef.current = fetcher
-  const [state, setState] = useState<{ id: string | null; error: unknown; fetching: boolean }>({
-    id,
-    error: null,
-    fetching: false
+  // Fetching from the first render when the effect below will read again: a cached answer it is about to replace is
+  // never this mount's own settled one.
+  const [state, setState] = useState<{ id: string | null; error: unknown; fetching: boolean }>(() => {
+    const cached = id ? shopQueryEntry(id) : undefined
+    return { id, error: null, fetching: !!id && !(cached && Date.now() - cached.at < staleMs) }
   })
   const [tick, setTick] = useState(0)
   const previous = useRef<{ data: T | undefined }>({ data: undefined })

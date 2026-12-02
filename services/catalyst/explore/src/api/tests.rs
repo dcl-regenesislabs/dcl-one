@@ -651,8 +651,8 @@ async fn denylist_reload_timeout_retains_last_snapshot_and_recovers_after_sql_un
 }
 
 #[test]
-fn production_denylist_reload_has_thirty_second_interval_and_five_second_budget() {
-    assert_eq!(denylist::RELOAD_INTERVAL, Duration::from_secs(30));
+fn production_denylist_reload_has_five_second_interval_and_budget() {
+    assert_eq!(denylist::RELOAD_INTERVAL, Duration::from_secs(5));
     assert_eq!(denylist::RELOAD_TIMEOUT, Duration::from_secs(5));
 }
 
@@ -4280,10 +4280,13 @@ async fn spawn_jobs_registers_every_explorer_job_and_stops_with_the_registry() {
             "explorer-denylist-mirror",
             "explorer-denylist-reload",
             "explorer-flags-mirror",
+            "explorer-flags-reload",
             "explorer-lists-mirror",
+            "explorer-manifest-reload",
             "explorer-map-grid",
             "explorer-map-grid-reload",
             "explorer-satellite-mirror",
+            "explorer-satellite-reload",
             "explorer-world-manifest-mirror",
             "opensea-cache-expiry",
         ]
@@ -5035,5 +5038,316 @@ async fn registry_denylist_reads_local_rows_without_a_source_and_reuses_them() {
     let (status, _, body) = call(&app, "HEAD", path, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.is_empty());
+    db.teardown().await;
+}
+
+#[tokio::test]
+async fn replica_projection_jobs_follow_committed_sql_without_mirrors_or_notifications() {
+    let Some(db) = scratch_database().await else {
+        return;
+    };
+    let reader = PgPoolOptions::new()
+        .max_connections(3)
+        .connect_with((*db.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let mut settings = Settings::for_tests(Sources::defaults());
+    settings.mirrors_enabled = false;
+    let replica = node_with_db(settings, reader).await;
+    let jobs = Jobs::new();
+    replica
+        .state
+        .spawn_projection_reload(&jobs, Duration::from_millis(20));
+    feature_flags::set_local_flag(&db.pool, "explorer", "fleet-test", true)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO explore.satellite_region(cx, cy, variant, blob_cid, byte_size, width, height, fetched_at, checked_at) VALUES (0,0,'full','region-one',1,1,1,now(),now())")
+        .execute(&db.pool).await.unwrap();
+    let body = bytes::Bytes::from_static(b"{\"occupied\":[[0,0]],\"roads\":[],\"empty\":[]}");
+    let cid = crate::auth::hash::hash_bytes_v1(&body);
+    replica
+        .state
+        .content
+        .storage
+        .store(&cid, body.clone())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO explore.world_manifest(id, blob_cid, byte_size, occupied_count, roads_count, empty_count, fetched_at, checked_at) VALUES (1,$1,$2,1,0,0,now(),now())")
+        .bind(&cid).bind(i64::try_from(body.len()).unwrap()).execute(&db.pool).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if replica.state.flags.document()["flags"]["fleet-test"] == true
+                && replica.state.satellite.region_count() == 1
+                && replica
+                    .state
+                    .world_manifest
+                    .snapshot()
+                    .is_some_and(|held| held.cid == cid)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("all local jobs follow SQL even without a mirror lease");
+    let generation = replica.state.satellite.generation();
+    feature_flags::set_local_flag(&db.pool, "explorer", "fleet-test", false)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE explore.satellite_region SET blob_cid='region-two'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let missing_body = bytes::Bytes::from_static(b"{\"occupied\":[[1,1]]}");
+    let missing = crate::auth::hash::hash_bytes_v1(&missing_body);
+    sqlx::query("UPDATE explore.world_manifest SET blob_cid=$1, fetched_at=now()")
+        .bind(&missing)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if replica.state.flags.document()["flags"]["fleet-test"] == false
+                && replica.state.satellite.generation() > generation
+                && replica.state.world_manifest.snapshot().is_none()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("missing replacement bytes must not leave a falsely current manifest");
+    replica
+        .state
+        .content
+        .storage
+        .store(&missing, missing_body)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !replica
+            .state
+            .world_manifest
+            .snapshot()
+            .is_some_and(|held| held.cid == missing)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a failed load retries without another write or wakeup");
+    jobs.shutdown(Duration::from_secs(2)).await;
+    replica.state.pool.close().await;
+    drop(replica);
+    db.teardown().await;
+}
+
+#[tokio::test]
+async fn manifest_startup_tolerates_missing_and_withheld_bytes() {
+    let Some(db) = scratch_database().await else {
+        return;
+    };
+    let body = bytes::Bytes::from_static(br#"{"occupied":[[0,0]]}"#);
+    let cid = crate::auth::hash::hash_bytes_v1(&body);
+    sqlx::query("INSERT INTO explore.world_manifest(id,blob_cid,byte_size,occupied_count,roads_count,empty_count,fetched_at,checked_at) VALUES(1,$1,$2,1,0,0,now(),now())")
+        .bind(&cid).bind(i64::try_from(body.len()).unwrap()).execute(&db.pool).await.unwrap();
+    for withheld in [false, true] {
+        let (content, _tmp) = content_state(db.pool.clone()).await;
+        if withheld {
+            content.storage.store(&cid, body.clone()).await.unwrap();
+            content.storage.denylist().add(&cid);
+        }
+        let node = State::new(
+            Settings::for_tests(Sources::defaults()),
+            db.pool.clone(),
+            crate::http::Outbound::for_tests(),
+            content.clone(),
+        )
+        .await
+        .expect("unavailable manifest bytes must not prevent startup");
+        let app = router(node.clone());
+        assert_eq!(
+            call(&app, "GET", "/world-manifest.json", None).await.0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert!(
+            node.world_manifest
+                .load(&db.pool, &content.storage)
+                .await
+                .is_err()
+        );
+        content.storage.denylist().remove(&cid);
+        content.storage.store(&cid, body.clone()).await.unwrap();
+        node.world_manifest
+            .load(&db.pool, &content.storage)
+            .await
+            .unwrap();
+        let (status, headers, served) = call(&app, "GET", "/world-manifest.json", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(served, body);
+        assert_eq!(headers[header::ETAG], format!("\"{cid}\""));
+    }
+    db.teardown().await;
+}
+
+#[tokio::test]
+async fn manifest_swaps_without_a_gap_and_reuses_identical_bytes() {
+    let Some(db) = scratch_database().await else {
+        return;
+    };
+    let replica = node_with_db(Settings::for_tests(Sources::defaults()), db.pool.clone()).await;
+    let state = replica.state.clone();
+    let storage = &state.content.storage;
+    let first = bytes::Bytes::from_static(br#"{"occupied":[[0,0]]}"#);
+    let second = bytes::Bytes::from_static(br#"{"occupied":[[1,1]]}"#);
+    let first_id = crate::auth::hash::hash_bytes_v1(&first);
+    let second_id = crate::auth::hash::hash_bytes_v1(&second);
+    storage.store(&first_id, first.clone()).await.unwrap();
+    storage.store(&second_id, second.clone()).await.unwrap();
+    sqlx::query("INSERT INTO explore.world_manifest(id,blob_cid,byte_size,occupied_count,roads_count,empty_count,fetched_at,checked_at) VALUES(1,$1,$2,1,0,0,now(),now())")
+        .bind(&first_id).bind(i64::try_from(first.len()).unwrap()).execute(&db.pool).await.unwrap();
+    state.world_manifest.load(&db.pool, storage).await.unwrap();
+    let authority = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*db.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&authority)
+        .await
+        .unwrap();
+    storage.denylist().bind_authority(authority.clone());
+    let app = router(state.clone());
+    for (cid, cancel) in [(&second_id, false), (&first_id, true)] {
+        sqlx::query("UPDATE explore.world_manifest SET blob_cid=$1, fetched_at=now() WHERE id=1")
+            .bind(cid)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        let mut blocker = db.pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE content.denylist IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *blocker)
+            .await
+            .unwrap();
+        let loading = state.clone();
+        let task = tokio::spawn(async move {
+            loading
+                .world_manifest
+                .load(&loading.pool, &loading.content.storage)
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND wait_event_type='Lock')")
+                    .bind(pid).fetch_one(&db.pool).await.unwrap();
+                if waiting { break; }
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("replacement must reach its blocked authority read");
+        let (status, _, served) = call(&app, "GET", "/world-manifest.json", None).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "pending replacements keep the held document available"
+        );
+        assert_eq!(
+            served.as_slice(),
+            if cancel { &second[..] } else { &first[..] }
+        );
+        if cancel {
+            task.abort();
+            assert!(task.await.unwrap_err().is_cancelled());
+            assert_eq!(
+                call(&app, "GET", "/world-manifest.json", None).await.0,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+            blocker.rollback().await.unwrap();
+        } else {
+            blocker.rollback().await.unwrap();
+            task.await.unwrap().unwrap();
+            let held = state.world_manifest.snapshot().unwrap();
+            assert_eq!(held.body, second);
+            let path = storage.file_path(&second_id).await.unwrap().unwrap();
+            tokio::fs::remove_file(&path).await.unwrap();
+            tokio::fs::create_dir(&path).await.unwrap();
+            sqlx::query("UPDATE explore.world_manifest SET fetched_at=fetched_at + interval '1 second' WHERE id=1")
+                .execute(&db.pool).await.unwrap();
+            state.world_manifest.load(&db.pool, storage).await.unwrap();
+            let refreshed = state.world_manifest.snapshot().unwrap();
+            assert!(refreshed.fetched_at > held.fetched_at);
+            assert_eq!(
+                refreshed.body.as_ptr(),
+                held.body.as_ptr(),
+                "metadata changes reuse the immutable bytes"
+            );
+            let (status, headers, served) = call(&app, "GET", "/world-manifest.json", None).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(served, second);
+            assert_eq!(headers[header::ETAG], format!("\"{second_id}\""));
+        }
+    }
+    authority.close().await;
+    db.teardown().await;
+}
+
+#[tokio::test]
+async fn changed_manifest_discards_old_bytes_on_read_errors_and_recovers_without_sql_edit() {
+    let Some(db) = scratch_database().await else {
+        return;
+    };
+    let mut settings = Settings::for_tests(Sources::defaults());
+    settings.mirrors_enabled = false;
+    let replica = node_with_db(settings, db.pool.clone()).await;
+    let storage = &replica.state.content.storage;
+    let manifest = &replica.state.world_manifest;
+    let first = bytes::Bytes::from_static(b"{\"occupied\":[[0,0]]}");
+    let second = bytes::Bytes::from_static(b"{\"occupied\":[[1,1]]}");
+    let first_id = crate::auth::hash::hash_bytes_v1(&first);
+    let second_id = crate::auth::hash::hash_bytes_v1(&second);
+    storage.store(&first_id, first).await.unwrap();
+    storage.store(&second_id, second.clone()).await.unwrap();
+    sqlx::query("INSERT INTO explore.world_manifest(id,blob_cid,byte_size,occupied_count,roads_count,empty_count,fetched_at,checked_at) VALUES(1,$1,1,1,0,0,now(),now())")
+        .bind(&first_id).execute(&db.pool).await.unwrap();
+    manifest.load(&db.pool, storage).await.unwrap();
+    assert_eq!(manifest.snapshot().unwrap().cid, first_id);
+    let path = storage.file_path(&second_id).await.unwrap().unwrap();
+    tokio::fs::remove_file(&path).await.unwrap();
+    tokio::fs::create_dir(&path).await.unwrap();
+    sqlx::query("UPDATE explore.world_manifest SET blob_cid=$1,fetched_at=now() WHERE id=1")
+        .bind(&second_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(manifest.load(&db.pool, storage).await.is_err());
+    assert!(manifest.snapshot().is_none());
+    tokio::fs::remove_dir(&path).await.unwrap();
+    storage.store(&second_id, second).await.unwrap();
+    manifest.load(&db.pool, storage).await.unwrap();
+    assert_eq!(manifest.snapshot().unwrap().cid, second_id);
+    let unavailable = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*db.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    unavailable.close().await;
+    assert!(manifest.load(&unavailable, storage).await.is_err());
+    assert_eq!(
+        manifest.snapshot().unwrap().cid,
+        second_id,
+        "failed SQL cannot establish a replacement"
+    );
+    storage.denylist().bind_authority(unavailable);
+    sqlx::query("UPDATE explore.world_manifest SET blob_cid=$1,fetched_at=now() WHERE id=1")
+        .bind(&first_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(manifest.load(&db.pool, storage).await.is_err());
+    assert!(
+        manifest.snapshot().is_none(),
+        "known replacement with failed authority cannot retain the old document"
+    );
     db.teardown().await;
 }

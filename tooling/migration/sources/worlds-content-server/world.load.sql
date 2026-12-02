@@ -1,3 +1,5 @@
+-- Nonempty changed target projections advance worlds.index_revision in this transaction;
+-- replicas discover imports through the same marker as API and mirror writes.
 -- Imported worlds are local (mirror_source NULL). Columns upstream lacks
 -- (blocked_since, realm_name_override, preview_wearable_urns) are untouched.
 

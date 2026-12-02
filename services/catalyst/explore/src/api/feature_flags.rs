@@ -38,20 +38,33 @@ pub fn embedded_document() -> Value {
 /// The mirrored row for `app` (the embedded asset when there is none yet)
 /// with every local override applied to `flags`, into `snapshot`.
 pub async fn reload(snapshot: &Snapshot, pool: &PgPool, app: &str) -> sqlx::Result<()> {
-    let row: Option<(Value,)> =
-        sqlx::query_as("SELECT document FROM explore_api.feature_flags WHERE app = $1")
-            .bind(app)
-            .fetch_optional(pool)
-            .await?;
+    let _reload = snapshot.lock_reload().await;
+    let (row, overrides): (Option<Value>, Value) = sqlx::query_as(
+        "SELECT (SELECT document FROM explore_api.feature_flags WHERE app = $1),
+                COALESCE((SELECT jsonb_object_agg(name, value)
+                          FROM explore_api.feature_flags_local WHERE app = $1), '{}'::jsonb)",
+    )
+    .bind(app)
+    .fetch_one(pool)
+    .await?;
     let sourced = row.is_some();
-    let doc = row.map(|(d,)| d).unwrap_or_else(|| {
+    let mut doc = row.unwrap_or_else(|| {
         if app == "explorer" {
             embedded_document()
         } else {
             json!({"flags": {}, "variants": {}})
         }
     });
-    let doc = with_local_overrides(pool, app, doc).await?;
+    if let (Some(flags), Some(overrides)) = (
+        doc.get_mut("flags").and_then(Value::as_object_mut),
+        overrides.as_object(),
+    ) {
+        flags.extend(
+            overrides
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone())),
+        );
+    }
     snapshot.replace_sourced(doc, sourced);
     Ok(())
 }

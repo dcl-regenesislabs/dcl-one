@@ -674,10 +674,13 @@ impl<'a> Pins<'a> {
 
 /// The small reference documents read whole: the global scenes the
 /// configuration names (their entity file and its content list).
-pub async fn fixed_references(pins: Pins<'_>) -> Result<HashSet<String>, GcError> {
+pub async fn fixed_references(
+    conn: &mut sqlx::PgConnection,
+    pins: Pins<'_>,
+) -> Result<HashSet<String>, GcError> {
     let mut keys = HashSet::new();
     for entity_id in global_scene_entity_ids(pins.global_scenes_urn) {
-        if let Some(bytes) = pins.storage.retrieve(&entity_id).await? {
+        if let Some(bytes) = pins.storage.retrieve_on(&mut *conn, &entity_id).await? {
             let entity: Value = serde_json::from_slice(&bytes).map_err(|e| {
                 GcError::Unreadable(format!(
                     "global scene entity {entity_id} does not parse: {e}"
@@ -764,7 +767,7 @@ async fn referenced_since(
     let current: i64 = sqlx::query_scalar("SELECT pg_current_xact_id()::text::bigint")
         .fetch_one(&mut *conn)
         .await?;
-    let fixed = fixed_references(pins).await?;
+    let fixed = fixed_references(conn, pins).await?;
     let mut found = rows_among(conn, keys, true, (current - fence).max(0)).await?;
     found.extend(keys.iter().filter(|k| fixed.contains(*k)).cloned());
     Ok(found)
@@ -809,7 +812,7 @@ async fn references_among(
     if keys.is_empty() {
         return Ok(HashSet::new());
     }
-    let fixed = fixed_references(pins).await?;
+    let fixed = fixed_references(conn, pins).await?;
     let mut found = rows_among(conn, keys, pending, ALL_ROWS).await?;
     found.extend(keys.iter().filter(|k| fixed.contains(*k)).cloned());
     Ok(found)
@@ -957,7 +960,10 @@ pub async fn collect(
 ) -> Result<GcReport, GcError> {
     check_json_sources(pool).await?;
     let pins = Pins::new(storage, global_scenes_urn);
-    let fixed = fixed_references(pins).await?;
+    let fixed = {
+        let mut conn = pool.acquire().await?;
+        fixed_references(&mut conn, pins).await?
+    };
     let refuse_empty =
         !options.allow_empty_reference_set && fixed.is_empty() && !any_reference(pool).await?;
     let now = SystemTime::now();
@@ -1067,6 +1073,32 @@ mod tests {
     use super::*;
     use bytes::Bytes;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn fixed_references_reuses_the_only_held_connection_for_authority() {
+        let Some(pool) = crate::db::scratch::isolated_pool(1).await else {
+            return;
+        };
+        let directory = std::env::temp_dir().join(format!("gc-authority-{}", uuid::Uuid::new_v4()));
+        let storage = Storage::from_config(&directory).await.unwrap();
+        storage.denylist().bind_authority(pool.clone());
+        let body = Bytes::from_static(br#"{"content":[]}"#);
+        let hash = dcl_auth::hash_bytes_v1(&body);
+        storage.store(&hash, body).await.unwrap();
+        let urns = [format!("urn:decentraland:entity:{hash}")];
+        let mut conn = pool.acquire().await.unwrap();
+        let references = tokio::time::timeout(
+            Duration::from_secs(2),
+            fixed_references(&mut conn, Pins::new(&storage, &urns)),
+        )
+        .await
+        .expect("the reference reader must reuse the held connection")
+        .unwrap();
+        assert!(references.contains(&hash));
+        assert_eq!(storage.denylist().authority_statement_count(), 1);
+        drop(conn);
+        tokio::fs::remove_dir_all(directory).await.unwrap();
+    }
 
     #[test]
     fn the_floor_is_at_least_an_hour_and_the_upload_window() {

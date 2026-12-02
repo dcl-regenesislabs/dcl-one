@@ -1,3 +1,5 @@
+-- Nonempty changed target projections advance shop.picks_revision in this transaction;
+-- replicas discover imports through the same marker as API and mirror writes.
 -- Only into lists the target holds (a skipped list's picks are skipped).
 DO $$
 DECLARE skipped bigint;

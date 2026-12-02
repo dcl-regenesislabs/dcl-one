@@ -516,16 +516,13 @@ introduced.
 
 Preserve the reviewed method, path, scope and query authorization contract for scene-host storage requests. Handle security acceptance through the private review workflow.
 
-Single world and player storage values (never env values or listings) are
-read through a per-process LRU, as upstream: on unless `STORAGE_CACHE_ENABLED`
-is exactly `false`, at most `STORAGE_CACHE_MAX` entries (8000, least recently
-used evicted first), each fresh for `STORAGE_CACHE_TTL_SECONDS` (60) after it
-was cached, values over `STORAGE_CACHE_MAX_VALUE_BYTES` (32768) never cached,
-misses never cached. Invalidation is local to the process that wrote: with
-several storage-serving processes, a read may return a value up to the TTL
-old after another process's write or delete, as on upstream's replicas.
-`FLEET_JOBS_ENABLED` does not make that cache coherent. A deployment needing
-immediate cross-process freshness sets `STORAGE_CACHE_ENABLED=false`.
+Single world and player storage values read their scoped primary-key row on every
+request. An acknowledged write, delete, namespace clear or player clear is visible
+on a subsequent read through any replica using the shared database. Missing values
+are not retained. SQL errors remain errors, including after a successful prior
+read. The `STORAGE_CACHE_*` configuration keys remain accepted for rolling
+configuration compatibility but do not enable a value cache. Environment values,
+listings and scope authorization retain their own existing SQL contracts.
 
 Permission-source outages deliberately return 503 instead of upstream's 401,
 without granting access. Transient permission/RPC outages carry
@@ -2734,8 +2731,9 @@ Alias downloads extract the UUID and use the existing primary key to resolve the
 shared image or thumbnail hash. The nullable column adds no index or backfill:
 existing rows retain their hash URLs. Migration `0045_camera_reel_original_filename`
 adds the column without replacing rows or blob bytes. Local `/api/files` downloads
-apply the camera row's review state and the shared blob denylist. Image redirects
-preserve the requested filename without querying the database. After storing both
+apply the camera row's current SQL review state and the shared blob authority.
+UUID filename redirects resolve the live non-rejected photo in SQL before returning
+the requested filename; deleted or rejected aliases return 404. After storing both
 blobs, a new upload releases previous deletion withholding for those hashes only
 when a live non-rejected photo references them and no rejected photo does. It
 retains moderation rejections and operator or remote denials. Configure
@@ -9067,3 +9065,111 @@ The capped total of every open order reads each open order's owner until it
 counts 5,000 open ones; in the synthetic data 98% of the open orders' tokens
 had moved or had no owner row, so it read all 130,050. Production row counts are
 unmeasured.
+
+
+## Replica display projections and blob authority
+
+Every `serve`, including replicas with `FLEET_JOBS_ENABLED=false` and disabled
+mirrors, runs the display followers. Explorer flags, satellite regions and the
+world manifest reload every 5 seconds. Read and installation share a domain
+mutex with startup and manual reload. Flags and local overrides come from one
+SQL statement. A missing manifest row clears the current document. Startup logs
+an unavailable manifest and continues so background jobs can retry. A changed
+manifest is read before its bytes replace the held document atomically; a failed
+or cancelled replacement read clears the previous document. Metadata changes
+for the same CID reuse the held bytes. The follower retries missing bytes even
+when the SQL row is unchanged. An absent held document makes the mirror fetch
+unconditionally, allowing a lost blob to be restored. Replicas require access
+to the shared blob store for the referenced document.
+
+The world index and anonymous Shop pick counts retain their bounded page memos.
+Each has a singleton owner revision: `worlds.index_revision` covers index fields
+in `worlds.worlds` and `worlds.world_scenes`; `shop.picks_revision` covers
+`shop.picks`. `credits.packs_revision` covers `credits.packs`, and Camera's
+`camera_reel.withheld_revision` covers the retained `camera_reel.withheld_blobs`
+overlay. Transition-table triggers skip empty INSERT/DELETE sets and unchanged
+UPDATE projections before taking the singleton lock. World comparisons include
+`worlds.name`, `worlds.blocked_since` and scene `world_name`, `entity_id`, `entity`,
+`parcels` and `created_at`; mirror bookkeeping and permission/settings changes
+alone do not alter index output. Other owners compare affected complete rows.
+TRUNCATE conservatively advances the revision. Application, operator, mirror and
+import writers share these triggers in their transaction. The singleton UPSERT
+orders actual revision changes; rollback publishes nothing. Imports never copy
+source revision numbers.
+
+Migration `0104_display_cache_revisions` retains its immutable receipt.
+`0105_display_revision_changes` replaces its existing function bodies;
+the schema object pass adds the transition-table and TRUNCATE triggers. Existing
+no-argument triggers become inert. Steps and object installation commit in one
+transaction, so concurrent writers cannot observe partially installed triggers.
+Existing rows and revisions are preserved.
+
+Each replica probes these four scalar revisions every 5 seconds. Unchanged
+revisions cause no catalogue/page scans. A changed world-index or pick revision
+makes existing pages eligible for request-driven refill; retained pages provide
+an outage fallback. In-flight fills retain the generation they started with and
+cannot become current after a later observed revision. Active packs reload their
+small complete row set only after a revision change; reload and local invalidation
+share a mutex. Camera reloads the complete retained overlay only at startup or
+changed revision; local moderation/deletion callbacks re-read their touched hashes
+under the same reload gate, and do not acknowledge the full-set revision. SQL
+errors do not acknowledge a revision or destroy an existing
+display value. Cached hits do not acquire a SQL connection. Catalogue publication
+and order-book keys continue to govern the other catalogue page inputs.
+
+The healthy convergence interval is the 5-second probe interval plus successful
+query and requested-page refill time. Probes have a 5-second timeout; this is a
+work budget, not a freshness guarantee under SQL outage or pool exhaustion.
+World-index and pick refills coalesce requests for the same key; unrelated keys
+can fill concurrently through the existing pool. Their memos retain a bounded
+number of inactive entries and release excess entries after active fills settle
+or are cancelled. Active packs retain their domain reload gate. All three have
+a 5-second total wait/refill budget and a transaction-local SQL statement budget
+capped at 2.5 seconds, preserving a shorter configured budget. Existing job state reports follower errors. Public metadata projections can serve
+retained data during an outage. Content and Explore denylist projections reload
+at 5-second intervals; remote denylist sources keep their independent schedules.
+
+Blob reads have a separate authority boundary. Root `serve` attaches its existing
+pool to `storage::Denylist` before serving. Storage reads exactly
+`content.denylist.id` and `camera_reel.withheld_blobs.hash` by indexed existence
+checks in one statement; it writes neither domain. Content owns operator entries
+and Camera owns rejection/deletion withholding. Remote source sets remain
+independent: release by one source cannot lift another source's denial. Storage
+keeps no SQL moderation verdict cache. Each authority check has a 5-second total
+budget and caps the server statement at 2 seconds, preserving a shorter caller
+statement timeout. A pooled read opens one transaction to scope that setting;
+a caller already in a SQLx transaction reuses it and restores the previous setting
+after success. Outside a transaction, a passed connection opens one outer
+transaction on itself. Errors abort and propagate for the caller to roll back;
+a cancelled statement finishes within its server budget before the connection
+returns to the pool. The separate timeout setup precedes the authority statement
+so PostgreSQL enforces its deadline. Canonical content responses and stored poster
+hits establish one authority boundary and reuse a borrowed checked-read handle
+tied to that Storage instance and hash; the handle is not a moderation cache.
+Conditional responses, HEAD, ranges and redirects pass this boundary before
+returning. Entity image and thumbnail routes check entity ids, file hashes and
+case-insensitive operator pointer denials together in one statement. Pointer
+lookups use the expression index on `content.denylist(lower(id))`; ordinary
+content reads use the primary key. Invalid content identifiers are rejected before
+SQL. Authority failures return a server error with `Cache-Control: no-store`
+(503 on byte routes); missing or denied content remains 404. Camera photo lists
+and original/thumbnail alias resolution also read current SQL state. Legacy
+Camera redirects encode the object name as one URL path segment and reject
+actual separators, controls and dot segments. Reserved characters in legitimate
+filenames remain literal object-name characters after URL decoding.
+Social's cached conversions check authority before returning original or derived
+bytes for recognized content hashes; arbitrary remote media URLs retain their
+existing policy. Poster read-through responses check the resulting CID before
+returning downloaded bytes.
+The authority statement is the read boundary; it cannot retract bytes already
+sent or an external origin's own cached copies.
+
+Callers that already hold a connection pass it to Storage's `retrieve_on`,
+`file_info_on`, `file_path_on` or `read_range_on`: partial-world staging and reclaim,
+world publication thumbnail validation, content history
+pruning and corrupt-file eviction, GC pin reads and Social uploaded community content. This preserves the
+existing transaction snapshot and avoids a nested checkout, including a pool of
+one. Ordinary request paths use the attached pool. Separate standalone Storage
+instances without an attached authority retain their explicitly supplied local
+source sets; root `serve` always attaches authority. Referral eligibility reads
+Explore's local-over-mirror deny decision directly through Explore's owner query.

@@ -13,7 +13,15 @@ async fn referral_and_privacy_errors_match_executed_source_handler_boundaries() 
     let pool = database.pool.clone();
     // An owned database avoids changing shared relations or cache facts. The
     // views raise the same server error for actual SQLx route dependency reads.
-    sqlx::raw_sql("CREATE SCHEMA social;
+    // Empty authority tables let referral admission reach the deliberate handler failure.
+    sqlx::raw_sql("CREATE SCHEMA explore_api;
+        CREATE TABLE explore_api.denylist_users (
+          wallet text PRIMARY KEY, wallet_raw text NOT NULL,
+          first_seen_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()));
+        CREATE TABLE explore_api.denylist_users_local (
+          wallet text PRIMARY KEY, present boolean NOT NULL,
+          updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()));
+        CREATE SCHEMA social;
         CREATE FUNCTION social.handler_failure() RETURNS text LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'source dependency failure'; END $$;
         CREATE VIEW social.referral_progress AS SELECT social.handler_failure() AS referrer,
           social.handler_failure() AS invited_user, ''::text AS invited_user_ip,

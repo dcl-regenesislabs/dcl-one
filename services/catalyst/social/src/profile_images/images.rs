@@ -28,15 +28,35 @@ async fn serve(state: &SharedState, entity: &str, kind: ImageKind) -> Response {
     if !is_canonical_cid(entity) {
         return (StatusCode::BAD_REQUEST, "invalid entity id").into_response();
     }
-    if state.storage.withholds(entity) {
-        return (StatusCode::NOT_FOUND, "image not available").into_response();
+    match state
+        .storage
+        .denylist()
+        .contains_authoritative(entity)
+        .await
+    {
+        Ok(true) => return (StatusCode::NOT_FOUND, "image not available").into_response(),
+        Err(_) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [
+                    (header::CACHE_CONTROL, "no-store"),
+                    (header::RETRY_AFTER, "5"),
+                ],
+                "profile image temporarily unavailable",
+            )
+                .into_response();
+        }
+        Ok(false) => {}
     }
     match state.image(entity, kind).await {
         Answer::Image(bytes) => png_response(bytes),
         Answer::NotFound => (StatusCode::NOT_FOUND, "image not available").into_response(),
         Answer::Unavailable => (
             StatusCode::SERVICE_UNAVAILABLE,
-            [(header::RETRY_AFTER, HeaderValue::from_static("5"))],
+            [
+                (header::RETRY_AFTER, HeaderValue::from_static("5")),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
             "profile image temporarily unavailable",
         )
             .into_response(),

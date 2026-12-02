@@ -71,7 +71,14 @@ impl AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, message) = self.status_and_message();
-        json_error(status, &message)
+        let mut response = json_error(status, &message);
+        if status.is_server_error() {
+            response.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("no-store"),
+            );
+        }
+        response
     }
 }
 
@@ -102,7 +109,13 @@ impl From<sqlx::Error> for AppError {
 
 impl From<crate::storage::StorageError> for AppError {
     fn from(e: crate::storage::StorageError) -> Self {
-        AppError::Internal(e.to_string())
+        match e {
+            crate::storage::StorageError::Authority(error) => {
+                tracing::warn!(%error, "blob authority unavailable");
+                AppError::ServiceUnavailable("Content authority temporarily unavailable".into())
+            }
+            other => AppError::Internal(other.to_string()),
+        }
     }
 }
 

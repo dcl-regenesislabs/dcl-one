@@ -238,6 +238,9 @@ CREATE TABLE content.denylist (
     CONSTRAINT denylist_id_check CHECK (id <> '' AND octet_length(id) <= 512)
 );
 
+-- Case-insensitive pointer checks use the same indexed authority as exact ids.
+CREATE INDEX content_denylist_lower_id_idx ON content.denylist (lower(id));
+
 -- The upstream forwarding outbox (src/content/forward.rs): one row per local
 -- deploy (`POST /entities`) this node sends on, unchanged, to
 -- CONTENT_FORWARD_UPSTREAM_URL. The deploy statement inserts it beside the

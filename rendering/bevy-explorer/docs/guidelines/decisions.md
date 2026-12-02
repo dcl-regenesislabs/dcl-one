@@ -1504,12 +1504,19 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   unity-explorer's error popup with its connection-lost icon.
 - **Rich text draws part of TextMeshPro's tags.** `TextShape` and `UiText` draw `<b>`, `<i>`,
   `<s>`, `<u>`, `<mark>`, `<color>` (every form TextMeshPro reads, `<#RRGGBB>` and its ten names
-  included), `<size>` and `<link>`; `TextShape` adds `lineSpacing` in hundredths of its font size,
-  as TextMeshPro does (`update_world/rich_text.rs`). Like TextMeshPro, a tag it doesn't know, or
-  a value it refuses, stays in the text as written. The other tags TextMeshPro knows (`<align>`,
-  `<sup>`, `<sprite>` and the rest) hide without an effect, and their values are not checked,
-  where TextMeshPro would show one with a value it refuses. An absolute `<size>` on an auto-sized
-  `TextShape` is taken against its `fontSize`, not the size the fit chose.
+  included), `<alpha>`, `<size>`, `<link>`, `<uppercase>`/`<allcaps>`, `<lowercase>`,
+  `<smallcaps>` (capitals at 80%), `<nobr>` and `<noparse>`, and replace `<br>`, `<nbsp>`,
+  `<zwsp>`, `<zwj>` and `<shy>` with their characters; `TextShape` adds `lineSpacing` in
+  hundredths of its font size, as TextMeshPro does (`update_world/rich_text.rs`). Like
+  TextMeshPro, a tag it doesn't know, a closing tag it doesn't read (`</page>`, `</alpha>`), or a
+  value it refuses stays in the text as written, and a colour is never more opaque than the
+  text's own. `<font-weight>` hides with no effect: unity-explorer's three `TextShape` fonts have
+  no weight variants, so TextMeshPro draws it the same. `<cr>` is stripped with every carriage
+  return, where TextMeshPro returns to the line's start and draws over it. The other tags
+  TextMeshPro knows (`<align>`, `<sup>`, `<sprite>` and the rest) hide without an effect, and
+  their values are not checked, where TextMeshPro would show one with a value it refuses. An
+  absolute `<size>` on an auto-sized `TextShape` is taken against its `fontSize`, not the size
+  the fit chose.
 
 ## Deliberate choices that look like mistakes
 

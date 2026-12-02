@@ -35,8 +35,9 @@ import { setupVisualTest } from './visual-test-setup'
  *   y≈2.4  textColor        · 5 cells incl. alpha
  *   y≈3.3  font             · F_SANS_SERIF / F_SERIF / F_MONOSPACE
  *   y≈4.1..5.1  textAlign   · 3×3 TAM_ matrix on visible bounding rectangles
- *               rich text   · beside the grid: <color>, <size>, text that is
- *                             not a tag, tags not drawn yet
+ *               rich text   · beside the grid: <color> and <alpha>, <size>,
+ *                             case tags, text that is not a tag, tags not
+ *                             drawn, <br>
  *   y≈5.8  shadow           · shadowBlur × shadowOffset × shadowColor
  *   y≈6.5  outline          · outlineWidth × outlineColor
  *   y≈7.2  padding & line   · paddingLeft/Right vs lineSpacing on multi-line
@@ -199,40 +200,52 @@ export function main() {
     })
   }
 
-  // ── rich text (y=4.1..5.1, beside the align grid) ────────────────────────
-  // TextMeshPro's markup, read in the text itself. Left: colour forms and
-  // sizes. Right: text that is not a tag stays as written, and tags the
-  // explorer doesn't draw yet hide without their effect. Each sits on a light
-  // backdrop, so the dark text and every colour read against the same plain
-  // ground instead of the trees behind the scene.
-  const richHigh = 5.05
-  const richLow = 4.15
+  // ── rich text (y=3.7..5.5, beside the align grid) ────────────────────────
+  // TextMeshPro's markup, read in the text itself. Left: colour forms with
+  // alpha, sizes, and the case tags. Right: text that is not a tag stays as
+  // written (noparse and a closing tag TextMeshPro doesn't read included),
+  // tags the explorer doesn't draw hide without their effect, and <br> breaks
+  // the line. Each sits on a light backdrop, so the dark text and every colour
+  // read against the same plain ground instead of the trees behind the scene.
+  const richRows = [5.2, 4.6, 4.0]
   const richPanelWidth = 5.2
-  const richPanelHeight = 0.8
+  const richPanelHeight = 0.55
   const richTexts: { x: number; y: number; text: string; hint: string }[] = [
     {
       x: 3.65,
-      y: richHigh,
-      text: '<color=red>red</color> <#00A000>green</color> <color=#00F8>blue</color> <color="orange">orange</color>',
-      hint: 'rich text · <color> name, <#RRGGBB>, #RGBA (half alpha), quoted name',
+      y: richRows[0],
+      text: '<color=red>red</color> <#00A000>green</color> <color=#00F8>blue</color> <color="orange">orange</color> <alpha=#40>faded',
+      hint: 'rich text · <color> name, <#RRGGBB>, #RGBA (half alpha), quoted name, <alpha>',
     },
     {
       x: 3.65,
-      y: richLow,
+      y: richRows[1],
       text: 'base <size=2em>2em</size> <size=50%>half</size> <size=+1>+1</size>',
       hint: 'rich text · <size> in em, % and +n',
     },
     {
+      x: 3.65,
+      y: richRows[2],
+      text: '<uppercase>upper</uppercase> <lowercase>LOWER</lowercase> <smallcaps>Small Caps</smallcaps>',
+      hint: 'rich text · <uppercase>, <lowercase>, <smallcaps>',
+    },
+    {
       x: 12.35,
-      y: richHigh,
-      text: 'I <3 DCL <foo> <color=pink>x</color>',
+      y: richRows[0],
+      text: 'I <3 <color=pink>x</color> </page> <noparse><b>raw</b></noparse>',
       hint: 'rich text · not tags: shown as written',
     },
     {
       x: 12.35,
-      y: richLow,
-      text: 'hidden <align=center>align</align> <sup>2</sup>',
-      hint: 'rich text · tags not drawn yet: hidden, no effect',
+      y: richRows[1],
+      text: 'hidden <align=center>align</align> <sup>2</sup> <font-weight=700>weight</font-weight>',
+      hint: 'rich text · tags not drawn: hidden, no effect',
+    },
+    {
+      x: 12.35,
+      y: richRows[2],
+      text: 'first line<br>second line',
+      hint: 'rich text · <br>',
     },
   ]
   for (const r of richTexts) {

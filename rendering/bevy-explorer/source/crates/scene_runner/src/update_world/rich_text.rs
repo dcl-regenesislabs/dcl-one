@@ -1,8 +1,9 @@
 //! The rich text tags of `TextShape` and `UiText`, read as unity-explorer's TextMeshPro reads
 //! them. A tag TextMeshPro knows hides; one that it doesn't, or one whose value it refuses,
 //! stays in the text as written (`a <3 b` keeps its `<3`). Of the tags TextMeshPro knows, the
-//! explorer draws bold, italic, strikethrough, underline, mark, color, size and link; the
-//! others hide without an effect.
+//! explorer draws bold, italic, strikethrough, underline, mark, color, alpha, size, link, the
+//! case tags, nobr and noparse, and the characters `<br>`, `<nbsp>`, `<zwsp>`, `<zwj>` and
+//! `<shy>` stand for; the others hide without an effect.
 
 use bevy::color::{Color, Srgba};
 
@@ -26,9 +27,30 @@ pub enum Markup {
     /// `<link=label>`, None when it has no label
     Link(Option<String>),
     EndLink,
+    /// `<alpha=#80>`: the opacity of the text's current colour, until the colour changes
+    Alpha(f32),
+    /// `<uppercase>` (or `<allcaps>`), `<lowercase>` and `<smallcaps>`, opening or closing
+    Case(Case, bool),
+    /// `<nobr>` and `</nobr>`: spaces between them don't break the line
+    NoBreak(bool),
+    /// `<noparse>`: the text up to `</noparse>` is drawn as written, tags included
+    NoParse,
+    EndNoParse,
     /// a tag TextMeshPro knows that the explorer doesn't draw: hidden, without an effect
     Unsupported(String),
 }
+
+/// A case tag. When several are open, uppercase wins over lowercase, and lowercase over small caps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Case {
+    Upper,
+    Lower,
+    /// lowercase letters drawn as capitals at 80% of the size
+    SmallCaps,
+}
+
+/// TextMeshPro draws a small capital at this share of the text's size.
+pub const SMALL_CAPS_SCALE: f32 = 0.8;
 
 /// A `<size>` value, in the text's own font size units.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,24 +124,70 @@ pub fn parse_tag(raw: &str) -> Option<Markup> {
         "/size" => Markup::EndSize,
         "link" => Markup::Link(value.map(|label| label.trim_matches('"').to_owned())),
         "/link" => Markup::EndLink,
-        other if KNOWN_UNSUPPORTED.contains(&other.trim_start_matches('/')) => {
+        "alpha" => Markup::Alpha(alpha_value(value?)?),
+        "uppercase" | "allcaps" => Markup::Case(Case::Upper, true),
+        "/uppercase" | "/allcaps" => Markup::Case(Case::Upper, false),
+        "lowercase" => Markup::Case(Case::Lower, true),
+        "/lowercase" => Markup::Case(Case::Lower, false),
+        "smallcaps" => Markup::Case(Case::SmallCaps, true),
+        "/smallcaps" => Markup::Case(Case::SmallCaps, false),
+        "nobr" => Markup::NoBreak(true),
+        "/nobr" => Markup::NoBreak(false),
+        "noparse" => Markup::NoParse,
+        "/noparse" => Markup::EndNoParse,
+        // TextMeshPro has no weight variants of the explorer's fonts: a weight draws nothing,
+        // but it needs a number
+        "font-weight" => {
+            value?.trim().parse::<f32>().ok()?;
+            Markup::Unsupported("font-weight".to_owned())
+        }
+        other if KNOWN_UNSUPPORTED.contains(&other) => Markup::Unsupported(other.to_owned()),
+        other
+            if other
+                .strip_prefix('/')
+                .is_some_and(|tag| KNOWN_UNSUPPORTED_CLOSING.contains(&tag)) =>
+        {
             Markup::Unsupported(other.to_owned())
         }
         _ => return None,
     })
 }
 
-/// The other tags TextMeshPro reads, and the characters it replaces:
-/// hidden here, drawn by neither the explorer nor as text.
+/// The other tags TextMeshPro reads: hidden here, drawn by neither the explorer nor as text.
 const KNOWN_UNSUPPORTED: &[&str] = &[
     "a",
     "action",
     "align",
-    "allcaps",
-    "alpha",
-    "br",
-    "class",
-    "cr",
+    "cspace",
+    "font",
+    "gradient",
+    "indent",
+    "line-height",
+    "line-indent",
+    "margin",
+    "margin-left",
+    "margin-right",
+    "material",
+    "mspace",
+    "page",
+    "pos",
+    "rotate",
+    "scale",
+    "space",
+    "sprite",
+    "style",
+    "sub",
+    "sup",
+    "voffset",
+    "width",
+];
+
+/// Those of them TextMeshPro also reads closed (`</align>`); a closing tag it doesn't read, like
+/// `</page>` or `</alpha>`, stays in the text.
+const KNOWN_UNSUPPORTED_CLOSING: &[&str] = &[
+    "a",
+    "action",
+    "align",
     "cspace",
     "font",
     "font-weight",
@@ -127,31 +195,115 @@ const KNOWN_UNSUPPORTED: &[&str] = &[
     "indent",
     "line-height",
     "line-indent",
-    "lowercase",
     "margin",
-    "margin-left",
-    "margin-right",
     "material",
     "mspace",
-    "nbsp",
-    "nobr",
-    "noparse",
-    "page",
     "pos",
     "rotate",
     "scale",
-    "smallcaps",
-    "space",
-    "sprite",
     "style",
     "sub",
     "sup",
-    "uppercase",
     "voffset",
     "width",
-    "zwj",
-    "zwsp",
 ];
+
+/// The tags TextMeshPro replaces with a character before it reads the others, and that
+/// character. As there, the tag must be written exactly (in any case), and `<noparse>` keeps them.
+const CHARACTER_TAGS: &[(&str, char)] = &[
+    ("<br>", '\n'),
+    ("<cr>", '\r'),
+    ("<nbsp>", '\u{A0}'),
+    ("<zwsp>", '\u{200B}'),
+    ("<zwj>", '\u{200D}'),
+    ("<shy>", '\u{AD}'),
+];
+
+/// `text` with `<br>`, `<cr>`, `<nbsp>`, `<zwsp>`, `<zwj>` and `<shy>` replaced by the characters
+/// they stand for, outside `<noparse>`, as TextMeshPro does before reading the other tags.
+pub fn replace_character_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut no_parse = false;
+    let mut rest = text;
+    while let Some(ix) = rest.find('<') {
+        out.push_str(&rest[..ix]);
+        rest = &rest[ix..];
+        let name = tag_name(rest);
+        if name.eq_ignore_ascii_case("noparse") {
+            no_parse = true;
+        } else if name.eq_ignore_ascii_case("/noparse") {
+            no_parse = false;
+        } else if !no_parse {
+            let replaced = CHARACTER_TAGS.iter().find(|(tag, _)| {
+                rest.get(..tag.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(tag))
+            });
+            if let Some((tag, c)) = replaced {
+                out.push(*c);
+                rest = &rest[tag.len()..];
+                continue;
+            }
+        }
+        out.push('<');
+        rest = &rest[1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The name of the tag `text` starts with (after its `<`), up to a `>`, `=` or space.
+fn tag_name(text: &str) -> &str {
+    let body = &text[1..];
+    let end = body.find(['>', '=', ' ']).unwrap_or(body.len());
+    &body[..end]
+}
+
+/// `text` as the open case tags draw it, in pieces of normal and small-capital size (true).
+pub fn apply_case(text: &str, upper: bool, lower: bool, small_caps: bool) -> Vec<(String, bool)> {
+    // a letter changes only where it has a one-letter counterpart, as in C#
+    let to_upper = |c: char| {
+        let mut up = c.to_uppercase();
+        match (up.next(), up.next()) {
+            (Some(u), None) => u,
+            _ => c,
+        }
+    };
+    let to_lower = |c: char| {
+        let mut low = c.to_lowercase();
+        match (low.next(), low.next()) {
+            (Some(l), None) => l,
+            _ => c,
+        }
+    };
+    let mut pieces: Vec<(String, bool)> = Vec::new();
+    for c in text.chars() {
+        let (c, small) = if upper {
+            (if c.is_lowercase() { to_upper(c) } else { c }, false)
+        } else if lower {
+            (if c.is_uppercase() { to_lower(c) } else { c }, false)
+        } else if small_caps && c.is_lowercase() {
+            (to_upper(c), true)
+        } else {
+            (c, false)
+        };
+        match pieces.last_mut() {
+            Some((piece, piece_small)) if *piece_small == small => piece.push(c),
+            _ => pieces.push((c.to_string(), small)),
+        }
+    }
+    pieces
+}
+
+/// An `<alpha=…>` value: three characters, the last two hex digits (`#80`). As in TextMeshPro,
+/// the first isn't checked and a digit that isn't hex counts as F.
+fn alpha_value(value: &str) -> Option<f32> {
+    let chars: Vec<char> = value.chars().collect();
+    if chars.len() != 3 {
+        return None;
+    }
+    let hex = |c: char| c.to_digit(16).unwrap_or(15);
+    Some((hex(chars[1]) * 16 + hex(chars[2])) as f32 / 255.0)
+}
 
 /// A `<color=…>` value: `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`, or one of TextMeshPro's
 /// names, which may be quoted. A quoted hex value is refused, as TextMeshPro refuses it.
@@ -325,6 +477,98 @@ mod tests {
         assert_eq!(
             parse_tag("sprite name=\"x\""),
             Some(Markup::Unsupported("sprite".into()))
+        );
+    }
+
+    #[test]
+    fn reads_alpha_case_nobr_and_noparse() {
+        assert_eq!(parse_tag("alpha=#80"), Some(Markup::Alpha(128.0 / 255.0)));
+        assert_eq!(parse_tag("alpha=#FF"), Some(Markup::Alpha(1.0)));
+        // the first character isn't checked, and a digit that isn't hex counts as F
+        assert_eq!(parse_tag("alpha=x0Z"), Some(Markup::Alpha(15.0 / 255.0)));
+        assert_eq!(parse_tag("alpha=#8"), None);
+        assert_eq!(parse_tag("alpha=#8080"), None);
+        assert_eq!(parse_tag("ALLCAPS"), Some(Markup::Case(Case::Upper, true)));
+        assert_eq!(
+            parse_tag("/uppercase"),
+            Some(Markup::Case(Case::Upper, false))
+        );
+        assert_eq!(
+            parse_tag("smallcaps"),
+            Some(Markup::Case(Case::SmallCaps, true))
+        );
+        assert_eq!(
+            parse_tag("/lowercase"),
+            Some(Markup::Case(Case::Lower, false))
+        );
+        assert_eq!(parse_tag("nobr"), Some(Markup::NoBreak(true)));
+        assert_eq!(parse_tag("noparse"), Some(Markup::NoParse));
+        assert_eq!(parse_tag("/noparse"), Some(Markup::EndNoParse));
+    }
+
+    #[test]
+    fn a_weight_needs_a_number_and_draws_nothing() {
+        assert_eq!(
+            parse_tag("font-weight=700"),
+            Some(Markup::Unsupported("font-weight".into()))
+        );
+        assert_eq!(parse_tag("font-weight=bold"), None);
+        assert_eq!(parse_tag("font-weight"), None);
+        assert_eq!(
+            parse_tag("/font-weight"),
+            Some(Markup::Unsupported("/font-weight".into()))
+        );
+    }
+
+    #[test]
+    fn closes_only_what_textmeshpro_closes() {
+        assert_eq!(
+            parse_tag("/align"),
+            Some(Markup::Unsupported("/align".into()))
+        );
+        assert_eq!(parse_tag("/alpha"), None);
+        assert_eq!(parse_tag("/page"), None);
+        assert_eq!(parse_tag("/br"), None);
+        assert_eq!(parse_tag("/margin-left"), None);
+        // read by TextMeshPro and refused
+        assert_eq!(parse_tag("class=x"), None);
+        assert_eq!(parse_tag("table"), None);
+    }
+
+    #[test]
+    fn replaces_the_character_tags() {
+        assert_eq!(replace_character_tags("a<br>b<BR>c"), "a\nb\nc");
+        assert_eq!(
+            replace_character_tags("<nbsp><zwsp><zwj><shy><cr>"),
+            "\u{A0}\u{200B}\u{200D}\u{AD}\r"
+        );
+        // only the exact tag
+        assert_eq!(replace_character_tags("<br/> <br =1>"), "<br/> <br =1>");
+        // kept inside noparse, which itself stays for the tag reader
+        assert_eq!(
+            replace_character_tags("<noparse><br></noparse><br>"),
+            "<noparse><br></noparse>\n"
+        );
+    }
+
+    #[test]
+    fn applies_the_case_tags() {
+        assert_eq!(
+            apply_case("Hello ß", true, false, false),
+            vec![("HELLO ß".to_owned(), false)]
+        );
+        assert_eq!(
+            apply_case("Hello", false, true, false),
+            vec![("hello".to_owned(), false)]
+        );
+        assert_eq!(
+            apply_case("Hello", false, false, true),
+            vec![("H".to_owned(), false), ("ELLO".to_owned(), true)]
+        );
+        // uppercase wins
+        assert_eq!(
+            apply_case("Hi", true, true, true),
+            vec![("HI".to_owned(), false)]
         );
     }
 

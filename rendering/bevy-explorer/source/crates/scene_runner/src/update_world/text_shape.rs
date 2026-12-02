@@ -147,7 +147,7 @@ use crate::{renderer_context::RendererSceneContext, ContainingScene, SceneEntity
 use super::{
     fonts::{FamilyKey, SceneFontServer, TextFontFamily},
     glyph_sdf::sdf_from_mask,
-    rich_text::{read_tag, Markup},
+    rich_text::{apply_case, read_tag, replace_character_tags, Case, Markup, SMALL_CAPS_SCALE},
     AddCrdtInterfaceExt,
 };
 
@@ -2404,7 +2404,9 @@ fn build_text_spans(
     // line start, LF advances a line) which we can't reproduce; strip CRs so
     // CRLF renders as a single line break and a lone CR collapses onto one line
     // (the realistic cases). A lone LF is left as a normal line break.
-    let text = text.replace("\\n", "\n").replace('\r', "");
+    // `<br>` and the other character tags become their characters first, as in TextMeshPro, so a
+    // `<cr>` is stripped with the rest.
+    let text = replace_character_tags(&text.replace("\\n", "\n")).replace('\r', "");
 
     // `font_size` is what the spans are drawn at for a text whose own font size is `base_size`:
     // a `<size>` value is in the text's units.
@@ -2421,13 +2423,19 @@ fn build_text_spans(
     let mut sizes = Vec::<f32>::default();
     let mut section_start = 0usize;
     let mut link_data = Vec::<String>::default();
+    let mut alpha = None::<f32>;
+    let (mut upper_count, mut lower_count, mut small_caps_count) = (0usize, 0usize, 0usize);
+    let mut no_break = false;
+    let mut no_parse = false;
 
-    let mut spans = Vec::default();
-    let mut span_index = 0;
+    let mut spans: Vec<TextSpanData> = Vec::default();
 
     while section_start < text.len() {
-        // read the tags here; one TextMeshPro wouldn't read stays in the text
-        while let Some((markup, len)) = read_tag(&text[section_start..]) {
+        // read the tags here; one TextMeshPro wouldn't read stays in the text, and inside
+        // `<noparse>` every tag but `</noparse>` does
+        while let Some((markup, len)) = read_tag(&text[section_start..])
+            .filter(|(markup, _)| !no_parse || *markup == Markup::EndNoParse)
+        {
             match markup {
                 Markup::Bold(true) => b_count += 1,
                 Markup::Bold(false) => b_count = b_count.saturating_sub(1),
@@ -2445,10 +2453,30 @@ fn build_text_spans(
                 Markup::EndMark => {
                     marks.pop();
                 }
-                Markup::Color(color) => override_colors.push(color),
+                Markup::Color(color) => {
+                    override_colors.push(color);
+                    alpha = None;
+                }
                 Markup::EndColor => {
                     override_colors.pop();
+                    alpha = None;
                 }
+                Markup::Alpha(value) => alpha = Some(value),
+                Markup::Case(case, open) => {
+                    let count = match case {
+                        Case::Upper => &mut upper_count,
+                        Case::Lower => &mut lower_count,
+                        Case::SmallCaps => &mut small_caps_count,
+                    };
+                    *count = if open {
+                        *count + 1
+                    } else {
+                        count.saturating_sub(1)
+                    };
+                }
+                Markup::NoBreak(open) => no_break = open,
+                Markup::NoParse => no_parse = true,
+                Markup::EndNoParse => no_parse = false,
                 Markup::Size(size) => sizes.push(size.resolve(base_size)),
                 Markup::EndSize => {
                     sizes.pop();
@@ -2500,7 +2528,14 @@ fn build_text_spans(
             ..Default::default()
         };
 
-        let color = TextColor(override_colors.last().copied().unwrap_or(color));
+        // the colour a tag set, with `<alpha>`'s opacity; as TextMeshPro, never more opaque
+        // than the text's own colour
+        let mut span_color = override_colors.last().copied().unwrap_or(color);
+        if let Some(alpha) = alpha {
+            span_color.set_alpha(alpha);
+        }
+        span_color.set_alpha(span_color.alpha().min(color.alpha()));
+        let color = TextColor(span_color);
 
         let section_end = text[section_start..]
             .char_indices()
@@ -2508,55 +2543,65 @@ fn build_text_spans(
             .map(|(ix, _)| section_start + ix.max(1))
             .unwrap_or(text.len());
 
-        // gather emoji ranges
-        let mut span_start = section_start;
-        let mut emoji_span = None;
+        let mut section = text[section_start..section_end].to_owned();
+        if no_break {
+            section = section.replace(' ', "\u{A0}");
+        }
+        let link = link_data.last().cloned();
 
-        for (char_index, grapheme) in text[section_start..section_end].grapheme_indices(true) {
-            let char_is_emoji = emojis::get(grapheme).is_some();
-
-            match emoji_span {
-                Some(span_is_emoji) if span_is_emoji == char_is_emoji => continue,
-                None => {
-                    emoji_span = Some(char_is_emoji);
-                    continue;
+        let mut pieces = apply_case(
+            &section,
+            upper_count > 0,
+            lower_count > 0,
+            small_caps_count > 0,
+        );
+        // a section of tags alone still gets its (empty) span
+        if pieces.is_empty() {
+            pieces.push((String::new(), false));
+        }
+        for (piece, small) in pieces {
+            let mut piece_font = font.clone();
+            if small {
+                piece_font.font_size *= SMALL_CAPS_SCALE;
+            }
+            // emoji draw in their own colours, in spans of their own
+            let mut run_start = 0;
+            let mut run_is_emoji = None;
+            let mut push_run = |spans: &mut Vec<TextSpanData>, run: &str, is_emoji: bool| {
+                if let Some(link) = link.as_ref() {
+                    links.push((spans.len(), link.clone()));
                 }
-                Some(span_is_emoji) => {
-                    let use_color = match span_is_emoji {
-                        true => TextColor(Color::WHITE),
-                        _ => color,
-                    };
-
-                    spans.push((
-                        TextSpan::new(&text[span_start..section_start + char_index]),
-                        font.clone(),
-                        use_color,
-                        maybe_extras,
-                    ));
-                    span_start = section_start + char_index;
-                    emoji_span = Some(char_is_emoji);
+                spans.push((
+                    TextSpan::new(run),
+                    piece_font.clone(),
+                    if is_emoji {
+                        TextColor(Color::WHITE)
+                    } else {
+                        color
+                    },
+                    maybe_extras,
+                ));
+            };
+            for (char_index, grapheme) in piece.grapheme_indices(true) {
+                let is_emoji = emojis::get(grapheme).is_some();
+                match run_is_emoji {
+                    Some(run_emoji) if run_emoji != is_emoji => {
+                        push_run(&mut spans, &piece[run_start..char_index], run_emoji);
+                        run_start = char_index;
+                        run_is_emoji = Some(is_emoji);
+                    }
+                    None => run_is_emoji = Some(is_emoji),
+                    _ => (),
                 }
             }
-        }
-
-        // add last range
-        let last_color = match emoji_span {
-            Some(true) => TextColor(Color::WHITE),
-            _ => color,
-        };
-        spans.push((
-            TextSpan::new(&text[span_start..section_end]),
-            font,
-            last_color,
-            maybe_extras,
-        ));
-
-        if let Some(link) = link_data.last().cloned() {
-            links.push((span_index, link));
+            push_run(
+                &mut spans,
+                &piece[run_start..],
+                run_is_emoji.unwrap_or(false),
+            );
         }
 
         section_start = section_end;
-        span_index += 1;
     }
 
     (spans, links)

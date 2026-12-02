@@ -31,6 +31,8 @@
         coalesce(sum(amount) FILTER (WHERE role='store_fee'),0),
         coalesce(sum(amount) FILTER (WHERE role='burn' AND NOT (kind='name_fee' AND venue=$3)),0),0,0
     FROM payout p GROUP BY day,currency
+    UNION ALL
+    SELECT day,currency,0,0,0,0,0,0,0,0,executions FROM unallocated_by_day
 ), write_analytics AS (
     INSERT INTO shop.sale_analytics_day AS d (network,day,currency,sales,volume,name_fees,creator_earnings,venue_fees,store_fees,burn_fees,unknown_splits,unallocated_executions)
     SELECT $1,day,currency,sum(sales),sum(volume),sum(names),sum(creator),sum(venue),sum(store),sum(burn),sum(unknowns),sum(unallocated)

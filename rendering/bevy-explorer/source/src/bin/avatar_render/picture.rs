@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+use bevy::color::Srgba;
 use image::{imageops::FilterType, Rgba32FImage};
 
 /// The size of a body picture when the payload names none, as the Godot client's
@@ -15,6 +16,8 @@ use image::{imageops::FilterType, Rgba32FImage};
 pub const DEFAULT_BODY_SIZE: (u32, u32) = (2048, 2048);
 /// The size of a face picture when the payload names none.
 pub const DEFAULT_FACE_SIZE: (u32, u32) = (256, 256);
+/// The height in metres of the head frame when the payload names none.
+pub const DEFAULT_FACE_ZOOM: f32 = 0.55;
 /// The largest side of a picture, and of a render. It bounds the memory of the conversion
 /// ([`picture_from_render`] holds about 49 bytes per pixel of the render beside the render
 /// itself: 0.8 GB for a render of 4096 x 4096) and the render target, and is within every
@@ -49,22 +52,29 @@ pub fn png_path(path: &Path) -> PathBuf {
 }
 
 fn srgb_to_linear(value: u8) -> f32 {
-    let c = f32::from(value) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
+    Srgba::gamma_function(f32::from(value) / 255.0)
 }
 
 fn linear_to_srgb(linear: f32) -> u8 {
-    let c = linear.clamp(0.0, 1.0);
-    let encoded = if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    };
-    (encoded * 255.0 + 0.5) as u8
+    (Srgba::gamma_function_inverse(linear.clamp(0.0, 1.0)) * 255.0 + 0.5) as u8
+}
+
+/// Writes `picture` (RGBA8, `size`) as a PNG at `path` through a temporary file beside it that is
+/// renamed into place: a write that is cut short leaves no partial picture at `path`, and no
+/// temporary file either.
+pub fn save_png(picture: image::RgbaImage, path: &Path) -> Result<(), String> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".part");
+    let temporary = PathBuf::from(name);
+    let result = picture
+        .save_with_format(&temporary, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())
+        .and_then(|()| std::fs::rename(&temporary, path).map_err(|e| e.to_string()));
+    if result.is_err() {
+        // best effort: the error that matters is the one being returned
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
 }
 
 /// The picture from a render: straight-alpha RGBA8 (sRGB colour) of `size`, from a premultiplied
@@ -247,6 +257,31 @@ mod tests {
             let f = supersample_factor(w, h);
             assert!(w * f <= MAX_SIDE && h * f <= MAX_SIDE, "{w} x {h} at {f}");
         }
+    }
+
+    #[test]
+    fn a_picture_is_saved_whole_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("avatar_render_save_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let picture = || image::RgbaImage::from_pixel(3, 2, image::Rgba([1, 2, 3, 4]));
+
+        let path = dir.join("a.png");
+        save_png(picture(), &path).unwrap();
+        assert_eq!(image::open(&path).unwrap().to_rgba8(), picture());
+        assert!(!dir.join("a.png.part").exists());
+
+        // a destination that cannot be written: an error, nothing at it, no temporary file
+        let blocked = dir.join("missing").join("b.png");
+        assert!(save_png(picture(), &blocked).is_err());
+        assert!(!blocked.exists());
+        assert!(!dir.join("missing").join("b.png.part").exists());
+        // a rename that fails: the destination is a directory
+        let directory = dir.join("c.png");
+        std::fs::create_dir(&directory).unwrap();
+        assert!(save_png(picture(), &directory).is_err());
+        assert!(!dir.join("c.png.part").exists());
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

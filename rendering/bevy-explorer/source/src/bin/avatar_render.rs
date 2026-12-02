@@ -52,8 +52,9 @@
 //! failed to load: the default body takes the place of a body whose model failed, a wearable
 //! whose fetch or model failed is left out, and a face or a material is drawn without a texture
 //! or a mask that failed. Each of these is a failure here, for a wearable of the profile and
-//! for a default wearable alike, for a texture of a mesh the avatar shows (a mesh another
-//! wearable hides is not looked at). It is one also when a second run would pass, and when
+//! for a default wearable alike, for a texture of a mesh the avatar shows (the textures of a
+//! mesh another wearable hides are not looked at; the face's textures and masks, those of the
+//! eyes, eyebrows and mouth, are, even when a wearable hides the head). It is one also when a second run would pass, and when
 //! another wearable would hide the failed one or take its category (a profile wearable whose
 //! fetch failed does not give its category, and defaults are fetched before the merge). A
 //! wearable that the content server does not hold, or that has no model for the body, is left
@@ -61,18 +62,38 @@
 //!
 //! The pictures are taken `--settle-frames` frames after the first frame at which every
 //! avatar is built, a build being done once its models and the textures of their materials
-//! have loaded. `--max-frames` caps the whole wait. Exits 0 once every file is written, and:
-//! - 1, writing no file, on a failure (stderr names the entity and what failed), when the
-//!   avatars never finish loading within `--max-frames`, or when the standing idle clip cannot
-//!   be loaded. The run ends at once, before a screenshot is requested, and it ends for every
-//!   entry: one failed avatar in a batch payload leaves the whole batch without pictures. The
-//!   node sends one entity to a process, so it is not affected.
-//! - 1 also when a picture cannot be saved. The other shots were requested together and are
-//!   written by then, so their files stay on disk beside the failure.
-//! - 2 on bad arguments.
+//! have loaded. `--max-frames` caps the whole wait, and the wait for the pictures after it
+//! starts (the later of `--max-frames` and 30 frames after the pictures were requested). Exits
+//! 0 once every file is written, and:
+//! - 3 ([`EXIT_INCOMPLETE_AVATAR`]), writing no file, when an avatar could not be drawn
+//!   complete: a failure listed above (stderr names the entity and what failed). The run ends
+//!   at once, before a screenshot is requested, and it ends for every entry: one failed avatar
+//!   in a batch payload leaves the whole batch without pictures. The node sends one entity to
+//!   a process, so it is not affected. This is the only exit that says the avatar, not the
+//!   run, is the problem.
+//! - 1 ([`EXIT_FAILED`]) when the avatars never finish loading within `--max-frames` (no file
+//!   is written), when the standing idle clip cannot be loaded (no file is written: the build
+//!   is at fault, not the avatar), when the pictures were not all read back in time (stderr
+//!   names the missing ones), and when a picture cannot be saved. The other shots were
+//!   requested together and are written by then, so their files stay on disk beside the
+//!   failure; a picture is written through a temporary file and renamed, so none is partial.
+//! - 2 ([`EXIT_BAD_ARGUMENTS`]) on bad arguments.
 
 #[path = "avatar_render/picture.rs"]
 mod picture;
+
+/// The exit code of a run that ends because an avatar could not be drawn complete (see the
+/// module doc). The node reads it: do not renumber.
+const EXIT_INCOMPLETE_AVATAR: u8 = 3;
+/// The exit code of every other failure of a run: avatars that never finish loading, a clip
+/// that cannot be loaded, pictures not read back, a picture that cannot be saved.
+const EXIT_FAILED: u8 = 1;
+/// The exit code of bad arguments.
+const EXIT_BAD_ARGUMENTS: u8 = 2;
+
+/// The frames the pictures may take to come back once they are requested, if `--max-frames` has
+/// passed by then.
+const READBACK_FRAMES: u32 = 30;
 
 use common::sync::MutexExt;
 use std::{
@@ -177,6 +198,8 @@ struct LiveBooth {
 struct RenderState {
     ready_at: Option<u32>,
     captured: bool,
+    /// the frame the pictures were requested at
+    captured_at: u32,
     written: Arc<Mutex<Vec<Result<PathBuf, String>>>>,
 }
 
@@ -283,7 +306,7 @@ fn target_image(images: &mut Assets<Image>, width: u32, height: u32) -> Handle<I
 
 fn usage(message: &str) -> AppExit {
     eprintln!("avatar_render: {message}");
-    AppExit::from_code(2)
+    AppExit::from_code(EXIT_BAD_ARGUMENTS)
 }
 
 fn main() -> AppExit {
@@ -394,7 +417,7 @@ fn main() -> AppExit {
                     Ok(size) => size,
                     Err(e) => return usage(&e),
                 };
-                let zoom = entry.face_zoom.unwrap_or(0.55);
+                let zoom = entry.face_zoom.unwrap_or(picture::DEFAULT_FACE_ZOOM);
                 if !(zoom.is_finite() && zoom > 0.0) {
                     return usage(&format!("{entity}: faceZoom must be above 0, not {zoom}"));
                 }
@@ -456,7 +479,7 @@ fn end_on_frozen_pose_failure(
 ) {
     if let Some(avatar::animate::FrozenPoseFailed(reason)) = failed.iter().next() {
         eprintln!("avatar_render: no standing pose: {reason}; refusing to render a T-pose");
-        exit.write(AppExit::from_code(1));
+        exit.write(AppExit::from_code(EXIT_FAILED));
     }
 }
 
@@ -527,6 +550,29 @@ fn drive_capture(
     if state.captured {
         let written = state.written.lock_ignore_poison();
         if written.len() < expected {
+            // a readback that never comes would hold the run until the caller gives up
+            if frame.0 >= jobs.max_frames.max(state.captured_at + READBACK_FRAMES) {
+                let done: Vec<String> = written
+                    .iter()
+                    .map(|result| match result {
+                        Ok(path) => path.display().to_string(),
+                        Err(e) => e.clone(),
+                    })
+                    .collect();
+                let missing: Vec<String> = jobs
+                    .jobs
+                    .iter()
+                    .flat_map(|job| &job.shots)
+                    .map(|shot| shot.path.display().to_string())
+                    .filter(|path| !done.iter().any(|d| d.contains(path.as_str())))
+                    .collect();
+                eprintln!(
+                    "avatar_render: pictures not read back after {} frames: {}",
+                    frame.0,
+                    missing.join(", ")
+                );
+                exit.write(AppExit::from_code(EXIT_FAILED));
+            }
             return;
         }
         let mut failed = false;
@@ -540,7 +586,7 @@ fn drive_capture(
             }
         }
         exit.write(if failed {
-            AppExit::from_code(1)
+            AppExit::from_code(EXIT_FAILED)
         } else {
             AppExit::Success
         });
@@ -577,7 +623,7 @@ fn drive_capture(
                 live.entity,
                 failed.join(", ")
             );
-            exit.write(AppExit::from_code(1));
+            exit.write(AppExit::from_code(EXIT_INCOMPLETE_AVATAR));
             return;
         }
         if built {
@@ -591,7 +637,7 @@ fn drive_capture(
             "avatar_render: {entities:?} still loading after {} frames",
             frame.0
         );
-        exit.write(AppExit::from_code(1));
+        exit.write(AppExit::from_code(EXIT_FAILED));
         return;
     }
 
@@ -605,6 +651,7 @@ fn drive_capture(
         return;
     }
     state.captured = true;
+    state.captured_at = frame.0;
 
     for job in jobs.jobs.iter() {
         for shot in job.shots.iter() {
@@ -627,7 +674,7 @@ fn drive_capture(
                         .and_then(|rgba| image::RgbaImage::from_raw(size.0, size.1, rgba))
                         .ok_or_else(|| format!("{}: no image data", path.display()))
                         .and_then(|buf| {
-                            buf.save(&path)
+                            picture::save_png(buf, &path)
                                 .map(|()| path.clone())
                                 .map_err(|e| format!("{}: {e}", path.display()))
                         });

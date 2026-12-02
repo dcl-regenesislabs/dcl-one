@@ -1,7 +1,7 @@
 import { availableParallelism } from 'node:os'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
-import { hudAliases } from './gallery/vite.config'
+import { hudAliases } from './gallery/hudBuild'
 
 export default defineConfig({
   plugins: [react()],

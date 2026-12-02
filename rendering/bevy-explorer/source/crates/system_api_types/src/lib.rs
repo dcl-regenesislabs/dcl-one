@@ -1052,6 +1052,44 @@ pub struct SetItemPurchaseState {
     pub state: ItemPurchaseState,
 }
 
+/// A scene asked to open the Shop on one of its sections. The engine has applied its gates.
+/// A HUD that shows it reports the Shop as its open menu page; one that does not answers with
+/// [`SetShopRequestRefused`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ShopRequest {
+    pub id: u32,
+    pub section: ShopSection,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ShopSection {
+    /// the Shop's home
+    Overview,
+    /// where a NAME is claimed
+    Names,
+}
+
+/// Why a HUD did not open the Shop for a [`ShopRequest`]: `unavailable` (this host has no Shop
+/// with these sections) or `busy` (another HUD surface holds the screen).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ShopRefusal {
+    Unavailable,
+    Busy,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct SetShopRequestRefused {
+    pub id: u32,
+    pub reason: ShopRefusal,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export)]
 pub struct SetSinglePermission {

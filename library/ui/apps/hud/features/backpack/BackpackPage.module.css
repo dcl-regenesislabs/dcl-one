@@ -911,8 +911,11 @@
   font-size: var(--type-16);
   font-weight: var(--fw-bold);
 }
+/* An empty slot shows SAVE OUTFIT under the pointer or the keyboard's focus, the first one also unasked while
+   no outfit is saved. */
 .outfitFirstEmpty,
-.outfitEmpty:hover {
+.outfitEmpty:hover,
+.outfitEmpty:focus-visible {
   border-radius: 30px;
   outline: 3px solid var(--outfit-edge);
   outline-offset: -3px;
@@ -920,11 +923,14 @@
 .outfitFirstEmpty .outfitSilhouette,
 .outfitFirstEmpty .outfitEmptyLabel,
 .outfitEmpty:hover .outfitSilhouette,
-.outfitEmpty:hover .outfitEmptyLabel {
+.outfitEmpty:hover .outfitEmptyLabel,
+.outfitEmpty:focus-visible .outfitSilhouette,
+.outfitEmpty:focus-visible .outfitEmptyLabel {
   display: none;
 }
 .outfitFirstEmpty .outfitSave,
-.outfitEmpty:hover .outfitSave {
+.outfitEmpty:hover .outfitSave,
+.outfitEmpty:focus-visible .outfitSave {
   display: flex;
 }
 .outfitFull:hover,
@@ -1179,6 +1185,14 @@
   font-weight: var(--fw-semibold);
   line-height: 21px;
   text-align: center;
+}
+/* The modal's card has no detail column: it ends 628px past the grid's left edge. */
+.inModal .emptyState {
+  width: 628px;
+}
+.inModal .emptyText {
+  width: 580px;
+  text-wrap: balance;
 }
 .emptyLink {
   color: var(--brand);

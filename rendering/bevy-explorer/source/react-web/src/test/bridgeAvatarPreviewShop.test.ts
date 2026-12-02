@@ -1,6 +1,6 @@
 // The Shop's avatar preview in the bridge (bridge-scene/src/domains/avatarPreview): the camera framed as the Shop's
-// page draws the avatar, eased from one page's framing to another's while the stage stays up, and the engine's own
-// nametag put on the avatar as the page asks. The engine's ECS is a fake that keeps components as plain records.
+// page draws the avatar, eased from one page's framing to another's while the stage stays up, the engine's own
+// nametag put on the avatar as the page asks, and the emote the Shop or the Backpack plays on it. The engine's ECS is a fake that keeps components as plain records.
 import { describe, expect, it, vi } from 'vitest'
 import type { Ctx } from '../../bridge-scene/src/bridge'
 import type { PageToScene } from '@explorer-core/engine/protocol'
@@ -62,7 +62,8 @@ vi.mock('../../bridge-scene/node_modules/@dcl/sdk/math.js', () => {
 })
 vi.mock('../../bridge-scene/node_modules/@dcl/sdk/players/index.js', () => ({ getPlayer: () => null }))
 vi.mock('../../bridge-scene/node_modules/@dcl/react-ecs/dist/index.js', () => ({ default: { createElement: () => null }, UiEntity: () => null }))
-vi.mock('../../bridge-scene/src/domains/avatarDraft', () => ({ currentLook: () => null }))
+const draft = vi.hoisted(() => ({ look: null as Record<string, unknown> | null }))
+vi.mock('../../bridge-scene/src/domains/avatarDraft', () => ({ currentLook: () => draft.look }))
 const { api } = vi.hoisted(() => ({ api: {} as Record<string, unknown> }))
 vi.mock('../../bridge-scene/src/bevy-api', () => ({ BevyApi: api }))
 
@@ -75,6 +76,7 @@ const STAGE = { x: 0, y: 68, width: 1920, height: 1080 }
 async function openShop(framing: 'names' | 'catalog') {
   vi.resetModules()
   ecs.reset()
+  draft.look = null
   const { registerAvatarPreview } = await import('../../bridge-scene/src/domains/avatarPreview')
   const handlers = new Map<string, (msg: PageToScene) => void>()
   const systems: ((dt: number) => void)[] = []
@@ -141,6 +143,43 @@ describe("the Shop's avatar preview", () => {
     expect(shop.camera()).not.toBeCloseTo(SHOP_NAMES_FRAMING.range, 3)
     shop.emit({ kind: 'previewStage', rect: STAGE, framing: 'names' } as PageToScene)
     expect(shop.camera()).toBeCloseTo(SHOP_NAMES_FRAMING.range, 9)
+  })
+})
+
+describe("the preview avatar's emote", () => {
+  const trigger = (): { id: unknown; at: number } => {
+    const shapes = [...ecs.stores.get('AvatarShape')!.values()].filter((shape) => 'expressionTriggerTimestamp' in shape)
+    expect(shapes).toHaveLength(1)
+    return { id: shapes[0].expressionTriggerId, at: shapes[0].expressionTriggerTimestamp as number }
+  }
+
+  it('plays the emote the page asks for, again for every ask, and stops it with an empty trigger', async () => {
+    const preview = await openShop('catalog')
+    // the avatar has no shape until it wears a look, which this message reads again
+    draft.look = { bodyShape: 'urn:decentraland:off-chain:base-avatars:BaseMale', eyes: null, hair: null, skin: null, wearables: [], emotes: [], forceRender: [] }
+    preview.emit({ kind: 'previewAvatar', urns: null } as PageToScene)
+    const wave = 'urn:decentraland:off-chain:base-emotes:wave'
+    preview.emit({ kind: 'previewEmote', urn: wave } as PageToScene)
+    const first = trigger()
+    expect(first.id).toBe(wave)
+
+    preview.emit({ kind: 'previewEmote', urn: wave } as PageToScene)
+    const again = trigger()
+    expect(again.id).toBe(wave)
+    expect(again.at).toBeGreaterThan(first.at)
+
+    preview.emit({ kind: 'previewEmote', urn: null } as PageToScene)
+    const stopped = trigger()
+    expect(stopped.id).toBe('')
+    expect(stopped.at).toBeGreaterThan(again.at)
+  })
+
+  it('asks nothing while no preview is open', async () => {
+    const preview = await openShop('catalog')
+    preview.emit({ kind: 'engineViewport', region: 'avatarPreview', rect: null, dpr: 1 } as PageToScene)
+    for (let i = 0; i < 4; i++) preview.frame()
+    expect(() => preview.emit({ kind: 'previewEmote', urn: 'urn:x' } as PageToScene)).not.toThrow()
+    expect([...ecs.stores.get('AvatarShape')!.values()].filter((shape) => 'expressionTriggerId' in shape)).toEqual([])
   })
 })
 

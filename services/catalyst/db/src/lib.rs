@@ -889,7 +889,10 @@ pub mod scratch {
     /// is only safe when every test process using the cluster shares this
     /// process's pid namespace (as with `tooling/dev-test.sh`); a test run in
     /// another container or host against the same cluster could have its
-    /// database dropped while it is still running.
+    /// database dropped while it is still running. In CI it holds: each job
+    /// that runs these tests (Development environment's Rust shards, through
+    /// `tooling/dev-test.sh`, and Message router LiveKit tests) starts its own
+    /// PostgreSQL on its own runner and runs every test binary there.
     async fn sweep_dead(admin: &PgPool) {
         let names: Vec<String> = sqlx::query_scalar(
             "SELECT datname FROM pg_database WHERE datname LIKE 'catalyst_test_lib_%'",

@@ -137,12 +137,24 @@ class CiLocalTest(unittest.TestCase):
                 self.assertIn('sites unit tests', names({path}))
         self.assertNotIn('sites unit tests', names({'docs/README.md'}))
 
+    def test_play_web_host_edits_run_its_tests_and_the_sites_tests_before_commit(self):
+        names = lambda changed: [step.name for step in ci.pre_commit_steps(changed)]
+        for path in ('apps/bevy-explorer/src/play/App.tsx', 'apps/bevy-explorer/src/play/pnpm-lock.yaml',
+                     'apps/ui3/src/shop/checkout/useCheckout.ts', 'library/explorer-core/hostContract.ts'):
+            with self.subTest(path=path):
+                self.assertIn('/play web host unit tests', names({path}))
+                self.assertIn('sites unit tests', names({path}))
+        for path in ('apps/sites/src/routes/root.tsx', 'apps/bevy-explorer/e2e/specs/chat.test.ts',
+                     'apps/bevy-explorer/src/playground.ts'):
+            with self.subTest(path=path):
+                self.assertNotIn('/play web host unit tests', names({path}))
+
     def test_every_library_ui_module_ui3_imports_selects_the_ui3_tests(self):
         root = Path(__file__).resolve().parents[2]
         # The ui3 Vitest project excludes *.browser.test.ts; *.browser.test.tsx still runs with the unit tests.
         specifier = re.compile(r"""['"](?:@dcl/one-ui|(?:\.\./)+library/ui)(/[^'"?]*)?['"?]""")
         imported = set()
-        for source in (root / 'apps/ui3/src').rglob('*'):
+        for source in (*(root / 'apps/ui3/src').rglob('*'), *(root / 'apps/bevy-explorer/src/play').rglob('*')):
             if source.suffix not in ('.ts', '.tsx') or 'node_modules' in source.parts or source.name.endswith('.browser.test.ts'):
                 continue
             for match in specifier.finditer(source.read_text(encoding='utf-8', errors='ignore')):

@@ -1579,44 +1579,48 @@ async fn sales_delayed_receipt_corrects_checkout_buyer_and_first_purchase_day() 
     // Older folds can leave the same swap queued.
     sqlx::query("UPDATE shop.sale_execution SET receipt_read=false WHERE network='matic' AND block_number=$1")
         .bind(swap_block as i64).execute(&db.pool).await.unwrap();
-    let issue = sales_index::tests::issue_log(DAVE, CHECKOUT, U256::from(123), 3, venue, b, 3);
-    let mut malformed = issue.clone();
-    malformed.address = BOB.into();
-    malformed.data = "0x01".into();
-    malformed.log_index = "0x1".into();
-    let transfer = |to: &str, amount: u64, index| {
-        log_at(
-            mana,
-            vec![
-                nft_index::TOPIC_TRANSFER.into(),
-                topic_addr(BOB),
-                topic_addr(to),
-            ],
-            U256::from(amount).abi_encode(),
-            b,
-            index,
-        )
+    let publish_receipt = |block: u64, token_id: u64| {
+        let issue =
+            sales_index::tests::issue_log(DAVE, CHECKOUT, U256::from(token_id), 3, venue, block, 3);
+        let mut malformed = issue.clone();
+        malformed.address = BOB.into();
+        malformed.data = "0x01".into();
+        malformed.log_index = "0x1".into();
+        let transfer = |to: &str, amount: u64, index| {
+            log_at(
+                mana,
+                vec![
+                    nft_index::TOPIC_TRANSFER.into(),
+                    topic_addr(BOB),
+                    topic_addr(to),
+                ],
+                U256::from(amount).abi_encode(),
+                block,
+                index,
+            )
+        };
+        let receipt = [
+            malformed,
+            issue,
+            transfer(DAVE, 25, 5),
+            transfer(ALICE, 475, 6),
+            traded(block),
+        ]
+        .iter()
+        .map(|l| {
+            let mut v = log_json(l);
+            v["blockHash"] = json!(chain.hash_of(block));
+            v["transactionHash"] = json!(tx_hash(block));
+            v
+        })
+        .collect::<Vec<_>>();
+        chain.receipts.lock().insert(
+            tx_hash(block),
+            json!({"status":"0x1","transactionHash":tx_hash(block),
+        "blockNumber":format!("0x{block:x}"),"blockHash":chain.hash_of(block),"logs":receipt}),
+        );
     };
-    let receipt = [
-        malformed,
-        issue,
-        transfer(DAVE, 25, 5),
-        transfer(ALICE, 475, 6),
-        traded(b),
-    ]
-    .iter()
-    .map(|l| {
-        let mut v = log_json(l);
-        v["blockHash"] = json!(chain.hash_of(b));
-        v["transactionHash"] = json!(tx_hash(b));
-        v
-    })
-    .collect::<Vec<_>>();
-    chain.receipts.lock().insert(
-        tx_hash(b),
-        json!({"status":"0x1","transactionHash":tx_hash(b),
-        "blockNumber":format!("0x{b:x}"),"blockHash":chain.hash_of(b),"logs":receipt}),
-    );
+    publish_receipt(b, 123);
     sqlx::query("UPDATE shop.sale_execution SET receipt_attempted_at=timezone('UTC',now())-interval '6 minutes' WHERE block_number=$1")
         .bind(b as i64).execute(&db.pool).await.unwrap();
     let last_sales = || {
@@ -1671,6 +1675,29 @@ async fn sales_delayed_receipt_corrects_checkout_buyer_and_first_purchase_day() 
     .await
     .unwrap();
     assert_ne!(corrected, generation);
+
+    // The provider's remaining purchase is delivered to the same buyer on
+    // the second day. Refolding it removes the provider's final relationship
+    // and preserves the buyer's earlier first day.
+    sqlx::query(
+        "INSERT INTO shop.nft_event(network,block_number,log_index,block_time,kind,emitter,
+         contract_address,token_id,from_address,to_address)
+         VALUES('matic',$1,10,172800,'transfer',$2,$2,124,$3,$4)",
+    )
+    .bind((b + 1) as i64)
+    .bind(DAVE)
+    .bind(CHECKOUT)
+    .bind(CARL)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    publish_receipt(b + 1, 124);
+    sqlx::query("UPDATE shop.sale_execution SET receipt_attempted_at=timezone('UTC',now())-interval '6 minutes'
+        WHERE network='matic' AND block_number=$1")
+        .bind((b+1) as i64).execute(&db.pool).await.unwrap();
+    sale_fold::pass(&db.pool, &rpc, net).await.unwrap();
+    assert_eq!(firsts().await.unwrap(), [(CARL.into(), 86400)]);
+
     db.drop().await;
 }
 

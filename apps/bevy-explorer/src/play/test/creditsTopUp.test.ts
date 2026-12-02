@@ -7,7 +7,7 @@ import type { StoredLogin } from '@explorer-core/features/auth/sso'
 import { isShellError } from '@explorer-core/lib/shellReply'
 import { CREDITS_BUSY, CREDITS_EVENT, CREDITS_UNAVAILABLE } from '@dcl/one-ui/apps/shop/creditsProtocol'
 import type { CreditsTopUpHandlers, CreditsTopUpView } from '@hud/features/credits/topUpTypes'
-import type { OrderStatus } from '@ui/shop/credits/payments'
+import type { OrderStatus } from '@dcl/one-ui/apps/shop/credits/payments'
 import { createShellTopUp, payable, type ShellTopUpServices } from '../shell/credits/topUp'
 
 const BUYER = '0x' + 'aa'.repeat(20)

@@ -16,10 +16,10 @@ import { outageText, optionStateText } from "@shop/payment/copy";
 import { presentPayment } from "@shop/payment/present";
 import { landChainId } from "@/data/lib/shop/land-chain";
 import { landNetwork } from "@shop/land/contracts";
-import { erc20Abi, readContract, rpcReader, txHref, TxPendingError, type ChainReader } from "@ui/shop/land/evm";
+import { erc20Abi, readContract, rpcReader, txHref, TxPendingError, type ChainReader } from "@dcl/one-ui/apps/shop/land/evm";
 import { useLandWallet } from "../land/useLandWallet";
 import { useResource } from "../land/useResource";
-import { metaTxProviderShim } from "@ui/shop/checkout/lib/authorizations";
+import { metaTxProviderShim } from "@dcl/one-ui/apps/shop/checkout/lib/authorizations";
 import {
   relayedUseCreditsSubmitter,
   walletUseCreditsSubmitter,

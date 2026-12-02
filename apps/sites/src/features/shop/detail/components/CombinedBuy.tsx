@@ -20,9 +20,9 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Modal } from "@dcl/one-ui";
 import { authorizeUsdCredit, cancelUsdIntents } from "@shop/credits/credits";
 import { invalidateAfterPurchase } from "@shop/checkout/lib/after-purchase";
-import { isSignatureDeclined } from "../../../../../../ui3/src/shop/checkout/chain/metatx";
-import { isPendingTxError, isRevertedTxError } from "../../../../../../ui3/src/shop/checkout/chain/wallet";
-import AuthorizeStep from "../../../../../../ui3/src/shop/checkout/components/AuthorizeStep";
+import { isSignatureDeclined } from "@dcl/one-ui/apps/shop/checkout/chain/metatx";
+import { isPendingTxError, isRevertedTxError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
+import AuthorizeStep from "@/features/shop/checkout/components/AuthorizeStep";
 import {
   exactAllowanceReady,
   ExactGrantUnavailableError,
@@ -37,13 +37,13 @@ import {
   needsApprovalStep,
   setAuthorization,
   type ShopAuthorization,
-} from "../../../../../../ui3/src/shop/checkout/lib/authorizations";
+} from "@dcl/one-ui/apps/shop/checkout/lib/authorizations";
 import { friendlyError, isRejection } from "@shop/checkout/lib/errors";
 import { webLock } from "@web-core/web-lock";
-import { isSettlementPending } from "../../../../../../ui3/src/shop/checkout/purchase/gasless";
-import { purchaseTargetFor, resolveLine, tradeManaPrice } from "../../../../../../ui3/src/shop/checkout/purchase/cart";
-import { buyMintWithCreditsAndMana, buyWithCreditsAndMana, manaSpenderFor, SaleCancelledError, splitTerms, type PurchaseTarget, type SplitDispatch } from "../../../../../../ui3/src/shop/checkout/purchase/mana";
-import type { RailContext } from "../../../../../../ui3/src/shop/checkout/purchase/rail";
+import { isSettlementPending } from "@dcl/one-ui/apps/shop/checkout/purchase/gasless";
+import { purchaseTargetFor, resolveLine, tradeManaPrice } from "@dcl/one-ui/apps/shop/checkout/purchase/cart";
+import { buyMintWithCreditsAndMana, buyWithCreditsAndMana, manaSpenderFor, SaleCancelledError, splitTerms, type PurchaseTarget, type SplitDispatch } from "@dcl/one-ui/apps/shop/checkout/purchase/mana";
+import type { RailContext } from "@dcl/one-ui/apps/shop/checkout/purchase/rail";
 import {
   claimSplitHold,
   clearSettledSplitHold,
@@ -63,11 +63,11 @@ import {
   writeSplitHold,
   type SplitHold,
   noteSplitHoldExpiry,
-} from "../../../../../../ui3/src/shop/checkout/purchase/splitHold";
-import { splitEnvelope, type SplitSale } from "../../../../../../ui3/src/shop/checkout/purchase/splitEvidence";
+} from "@dcl/one-ui/apps/shop/checkout/purchase/splitHold";
+import { splitEnvelope, type SplitSale } from "@dcl/one-ui/apps/shop/checkout/purchase/splitEvidence";
 import { createSpendGuard } from "@shop/checkout/purchase/spend-guard";
-import { isMetaTxPending } from "../../../../../../ui3/src/shop/checkout/purchase/tx-confirm";
-import { useShopServices } from "../../../../../../ui3/src/shop/checkout/services";
+import { isMetaTxPending } from "@dcl/one-ui/apps/shop/checkout/purchase/tx-confirm";
+import { useShopServices } from "@dcl/one-ui/apps/shop/checkout/services";
 import type { CartAddInput } from "@shop/cart/store";
 import { parseAssetKey } from "@shop/model/asset";
 import { Link } from "react-router";

@@ -2,7 +2,7 @@
 import "../test-setup";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createFakeShop } from "@ui/shop/checkout/fakes";
+import { createFakeShop } from "@dcl/one-ui/apps/shop/checkout/fakes";
 import { creditsNoun, creditsSrLabel, formatAmount, usdCentsToCredits, usdCentsToCreditsFloor } from "@shop/checkout/lib/currency";
 import {
   cancelUsdIntents,
@@ -17,10 +17,10 @@ import {
 } from "@shop/credits/credits";
 import { nextBalancePoll } from "@shop/credits/balance-query";
 import { CREDIT_PACKS, offerablePacks, packBonus, fetchCreditPacks, creditsForUsd, usdForCredits } from "@shop/credits/packs";
-import { createPackCheckout, pollCreditGrant } from "@ui/shop/credits/payments";
-import { ORDER_NOT_FOUND, pollCreditGrantReal } from "@ui/shop/credits/payments-stripe";
+import { createPackCheckout, pollCreditGrant } from "@dcl/one-ui/apps/shop/credits/payments";
+import { ORDER_NOT_FOUND, pollCreditGrantReal } from "@dcl/one-ui/apps/shop/credits/payments-stripe";
 import { parseSseChunk } from "./program";
-import { RESUME_CART_KEY } from "@ui/shop/checkout/purchase/cart";
+import { RESUME_CART_KEY } from "@dcl/one-ui/apps/shop/checkout/purchase/cart";
 import { stashNameResume } from "../names/resume";
 import { bindBuyNowTopUp, bindTopUpReturn, clearTopUpHandoffs, dropBuyNowTopUp, keepHandoffsOf, stashBuyNowTopUp, stashTopUpReturn, takeBuyNowReturn, takeTopUpReturn } from "./returns";
 

@@ -46,7 +46,7 @@ import { shopPath } from "@shop/route-pages";
 import { useProfile } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { useSeo } from "../../discovery/catalogue-document";
 
-import { useManaRate } from "@ui/shop/credits/hooks";
+import { useManaRate } from "@/features/shop/credits/hooks";
 import { manaWeiToUsdCents } from "@shop/checkout/lib/currency";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import LegacyOrderBuy from "@/features/shop/detail/components/LegacyOrderBuy";

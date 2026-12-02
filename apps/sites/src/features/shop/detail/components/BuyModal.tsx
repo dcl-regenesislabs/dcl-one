@@ -20,7 +20,7 @@ import { useNavigate } from "react-router";
 
 import { cartLineId, type CartAddInput, type CartStorage, type CartStore } from "@shop/cart/store";
 import { createCartStore, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
-import AuthorizeStep from "@ui/shop/checkout/components/AuthorizeStep";
+import AuthorizeStep from "@/features/shop/checkout/components/AuthorizeStep";
 import {
   DialogAsset,
   DialogBody,
@@ -37,7 +37,7 @@ import {
   PendingBody,
   ProcessingBody,
   useDialog,
-} from "@ui/shop/checkout/components/CheckoutDialog";
+} from "@/features/shop/checkout/components/CheckoutDialog";
 import { EnsureQueryClient, ShopServicesProvider, useShopServices } from "../../checkout/services";
 import { useCheckout, type Blocker, type BlockerKind, type PurchasedLine } from "../../checkout/useCheckout";
 import { isIapMode } from "@dcl/one-ui/apps/shop/flags";

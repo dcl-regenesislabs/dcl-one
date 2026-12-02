@@ -17,7 +17,7 @@ vi.hoisted(() => {
 import ShopCreditsChip from "./ShopCreditsChip";
 
 const { balance } = vi.hoisted(() => ({ balance: vi.fn() }));
-vi.mock("@ui/shop/credits/hooks", () => ({ useBalance: balance }));
+vi.mock("@/features/shop/credits/hooks", () => ({ useBalance: balance }));
 vi.mock("@dcl/one-ui/apps/shop/wallet-account", () => ({ useShopWallet: () => ({ account: "account" }) }));
 
 describe("ShopCreditsChip", () => {

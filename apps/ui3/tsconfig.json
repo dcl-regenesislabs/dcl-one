@@ -16,6 +16,9 @@
       "@shop/*": ["../../library/shop/*"],
       // The Explorer HUD UI and its page core, which library/ui/apps/shop imports.
       "@hud/*": ["../../library/ui/apps/hud/*"],
+      // The /play host's Shop wiring, which the moved Shop engine names while the remaining ui3 Shop modules compile here.
+      "@shop-host": ["../bevy-explorer/src/play/shopHost.ts"],
+      "@ui/*": ["./src/*"],
       "@explorer-core/*": ["../../library/explorer-core/*"],
       // library/ui/apps/hud has no node_modules of its own: React resolves to this app's copy.
       "react": ["./node_modules/@types/react"],

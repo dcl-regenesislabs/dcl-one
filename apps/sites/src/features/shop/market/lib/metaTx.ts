@@ -11,8 +11,8 @@ import { encodeFunctionData, parseAbi, recoverTypedDataAddress } from "viem";
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { catalystBase } from "@web-core/catalyst/client";
-import { relayRefusal, type RelayRefusal } from "../../../../../../ui3/src/shop/checkout/chain/metatx";
-import { pageOverride } from "../../../../../../ui3/src/shop/pageOverride";
+import { relayRefusal, type RelayRefusal } from "@dcl/one-ui/apps/shop/checkout/chain/metatx";
+import { pageOverride } from "@web-core/shop-chain-env";
 import type { ContractData } from "@shop/market/lib/contracts";
 import { rpc } from "./rpc";
 import { bounded, chainSalt, signTypedData, walletAccount, WalletAccountChangedError } from "./tx";

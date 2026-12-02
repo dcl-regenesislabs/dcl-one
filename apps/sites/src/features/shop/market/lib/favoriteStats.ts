@@ -3,7 +3,7 @@
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 
 import { readFavoriteStats, type FavoriteStats } from "@shop/market/lib/favorites";
-import { shopClient } from "../../../../../../ui3/src/shop/api/host";
+import { shopClient } from "@play/shop/api";
 
 const STATS_BATCH_MS = 10;
 const STATS_BATCH_SIZE = 50;

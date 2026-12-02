@@ -10,7 +10,7 @@ import { useSyncExternalStore } from "react";
 import { type ShopClient } from "@shop/api/shop";
 import { fetchCatalogByIds, type FavoriteItem } from "@shop/market/lib/catalog";
 import { favoriteKey, fetchFavoriteIds, setFavorite } from "@shop/market/lib/favorites";
-import { shopClient } from "../../../../../../ui3/src/shop/api/host";
+import { shopClient } from "@play/shop/api";
 
 const BASE_KEY = "shop-favorites";
 

@@ -20,7 +20,7 @@ import { decodePurchaseOffer } from "@shop/model/wire";
 import { present, restrictions } from "@shop/payment/rule";
 import { landChainId } from "@/data/lib/shop/land-chain";
 import { landNetwork } from "@shop/land/contracts";
-import { rpcReader, type ChainReader } from "@ui/shop/land/evm";
+import { rpcReader, type ChainReader } from "@dcl/one-ui/apps/shop/land/evm";
 import { quoteNameCredits } from "@shop/names/api";
 import { checkNameAvailability, creditsChainFor, NAME_PRICE_WEI } from "./names";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";

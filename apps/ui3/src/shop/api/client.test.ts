@@ -10,7 +10,7 @@ import { setupServer } from "msw/node";
 import { FIXTURE_BUYER, fixtureTransport, wireHandlers } from "./fixtures";
 import { build, OUTPUT } from "./fixtures/generate.mjs";
 import { createShopClient } from "@shop/api/shop";
-import { hostApiOptions, identitySigner } from "./host";
+import { hostApiOptions, identitySigner } from "../../../../bevy-explorer/src/play/shop/api/host";
 import type { ShopSigner, TransportRequest } from "@shop/api/signer";
 
 const SHOP_UI_ROUTES: readonly [route: string, legacyAliases: string[]][] = [

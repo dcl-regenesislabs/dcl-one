@@ -28,12 +28,12 @@ import {
   getManaSpendingAuthorization,
   setAuthorization,
   type ShopAuthorizationDescriptor,
-} from "@ui/shop/checkout/lib/authorizations";
+} from "@dcl/one-ui/apps/shop/checkout/lib/authorizations";
 import { friendlyError, isRejection } from "@shop/checkout/lib/errors";
 import { isWrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import { showsWalletConfirmations } from "@shop/checkout/lib/wallet-kind";
 import { ShopFlowBanner as FlowBanner } from "@dcl/one-ui";
-import Blockie from "@ui/shop/checkout/settings/Blockie";
+import Blockie from "@/features/shop/checkout/settings/Blockie";
 import { EnsureQueryClient, useShopServices } from "./services";
 import "./settingspage.css";
 

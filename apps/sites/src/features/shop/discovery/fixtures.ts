@@ -14,16 +14,16 @@ import { createShopClient, type ShopClient } from "@shop/api/shop";
 import { shopCart, ShopWalletProvider } from "@dcl/one-ui/apps/shop/wallet-account";
 import { type CartStore } from "@shop/cart/store";
 import type { EvmAddress } from "@shop/model/address";
-import { ShopServicesProvider } from "../../../../../ui3/src/shop/checkout/services";
+import { ShopServicesProvider } from "@dcl/one-ui/apps/shop/checkout/services";
 import { missingOfferRoute, type OfferSource } from "@shop/checkout/offer-source";
-import type { ShopWalletHost } from "../../../../../ui3/src/shop/wallet/session";
+import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";
 import type { ShopTransport, TransportRequest } from "@shop/api/signer";
 import { BOOK, ITEM, TOKEN } from "@shop/payment/fixtures";
 import type { UnifiedListingRaw } from "@shop/discovery/api";
 import { resetShopQueries } from "@shop/discovery/queryCache";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 import type { RawCollectionItem } from "@shop/discovery/lib/catalogItem";
-import { setShopClient } from "../../../../../ui3/src/shop/api/host";
+import { setShopClient } from "../../../../../bevy-explorer/src/play/shop/api";
 
 export type CatalogScenario = "ok" | "empty" | "error" | "outage" | "loading";
 

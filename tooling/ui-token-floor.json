@@ -423,6 +423,14 @@
     "primitives": 0,
     "tokens": 14
   },
+  "apps/sites/src/features/shop/checkout/components/authorizestep.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "apps/sites/src/features/shop/checkout/components/checkoutgroups.css": {
+    "primitives": 0,
+    "tokens": 7
+  },
   "apps/sites/src/features/shop/detail/components/legacyorderbuy.css": {
     "primitives": 0,
     "tokens": 3
@@ -502,46 +510,6 @@
   "apps/sites/src/pages/events/PendingEventsPage.module.css": {
     "primitives": 0,
     "tokens": 3
-  },
-  "apps/ui3/src/explorer/pages/passport.css": {
-    "primitives": 25,
-    "tokens": 0
-  },
-  "apps/ui3/src/explorer/pages/realmmap.css": {
-    "primitives": 14,
-    "tokens": 0
-  },
-  "apps/ui3/src/web/frames/accountmenu.css": {
-    "primitives": 8,
-    "tokens": 11
-  },
-  "apps/ui3/src/web/frames/dcltopbar.css": {
-    "primitives": 25,
-    "tokens": 43
-  },
-  "apps/ui3/src/web/frames/profilenavigation.css": {
-    "primitives": 3,
-    "tokens": 0
-  },
-  "apps/ui3/src/web/frames/profiletablayout.css": {
-    "primitives": 12,
-    "tokens": 0
-  },
-  "apps/ui3/src/web/frames/siteschrome.css": {
-    "primitives": 4,
-    "tokens": 24
-  },
-  "apps/ui3/src/web/pages/siteshome.css": {
-    "primitives": 22,
-    "tokens": 0
-  },
-  "apps/ui3/src/web/pages/stwhatson.css": {
-    "primitives": 0,
-    "tokens": 185
-  },
-  "apps/ui3/src/web/pages/stwhatsoncreateedithangout.css": {
-    "primitives": 13,
-    "tokens": 0
   },
   "library/ui/apps/sites/CopyAddress.module.css": {
     "primitives": 0,

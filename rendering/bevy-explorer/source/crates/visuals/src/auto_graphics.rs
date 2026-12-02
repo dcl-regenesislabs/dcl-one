@@ -17,7 +17,7 @@
 use bevy::prelude::*;
 use bevy_console::ConsoleCommand;
 use common::{
-    perf::{FrameTimeBreakdown, SamplingPause},
+    perf::{FrameTimeBreakdown, SamplingPause, SamplingPausedReason},
     structs::{
         AppConfig, AutoGraphics, BloomSetting, GraphicsSettings, SessionGraphics, ShadowSetting,
         UNCAPPED_FPS,
@@ -549,6 +549,17 @@ fn auto_adjust_graphics(
     mut notices: EventWriter<AutoGraphicsRaised>,
 ) {
     if !config.graphics.auto_graphics || session.render_scale.is_some() {
+        if state.running.is_some() {
+            state.running = None;
+        }
+        if session.auto.is_adjusted() {
+            session.auto = AutoGraphics::default();
+        }
+        return;
+    }
+    if sampling_pause.0 == Some(SamplingPausedReason::NotInWorld) {
+        // signed out, held before the world or without a realm: what shows there (the lobby
+        // stage) has the player's graphics, and the next world starts from them
         if state.running.is_some() {
             state.running = None;
         }

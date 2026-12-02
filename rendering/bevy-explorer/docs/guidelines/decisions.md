@@ -246,8 +246,9 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   becomes the effective target, so a target above the display's is not chased; a frame clearly
   shorter than that period clears it. The descent comes first because a frame on every second
   refresh of a faster display looks the same until a lower rung moves it. The
-  controller pauses, and drops its reading, while the viewport is inactive or the window is
-  unfocused. A kept lower rung with the frame well under its target is left again after 5 seconds
+  controller pauses, and drops its reading, on the loading screen, while the viewport is inactive
+  or while the window is unfocused. Outside the world (signed out, held before it or without a
+  realm) it gives the player's graphics back and starts again from them. A kept lower rung with the frame well under its target is left again after 5 seconds
   instead of 30.
 - **Sun shadows keep bevy's default bias.** Unity's `DepthBias` (1.75 or 1.56 texels, times
   URP's soft kernel radius 2.5) is a depth bias, not a normal bias, and carried over as bevy's

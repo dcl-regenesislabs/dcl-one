@@ -426,7 +426,7 @@ Each new file's header classes its cases as above. The chat helpers the chat spe
 | Wearables | Pagination | `backpack-wearables` | Port |
 | Wearables | Wearable Details Panel | `backpack-catalog` | Gap |
 | Outfits | Outfits Panel, Equip outfit, Save outfit | `backpack-outfits` | Port, Partial |
-| Outfits | Delete outfit | `backpack-outfits` (delete, YES); the prompt's CANCEL in `backpack-outfit-slots` | Port |
+| Outfits | Delete outfit | `backpack-outfits` (delete, YES); the prompt's CANCEL is not covered (in CI the delete after it never emptied the slot, cause unknown) | Port |
 | Outfits | Check outfits | `backpack-outfit-slots` | Partial |
 | Outfits | Outfits shop | `backpack-outfit-slots` | Partial |
 | Outfits | Randomize outfit, Randomize undo / redo | `backpack-randomize` | Partial |
@@ -465,8 +465,8 @@ cases as above.
 | Auth | Login (auto login), Guest login persists (the web driver neither reloads a page nor keeps a browser profile) | `auth` | Gap |
 | General: Settings | Sound, Translate Option | `settings` | Port |
 | General: Settings | Graphics, Controls, Chat | `settings` | Partial |
-| Bevy Only | Untrusted link parameters, Permissions popover, Open Create, Avatar outline, Avatar ghosts, Imposters, Parcel grass | `bevy-only` | Partial |
-| Bevy Only | FPS meter (`aria-hidden`), Cel shading (replaced by Jiggle Bones, #1079), Crash modal (a chat `/world` to a missing world answers in a chat line with no role, #1827) | `bevy-only` | Gap |
+| Bevy Only | Untrusted link parameters, Permissions popover, Open Create, Avatar outline, Avatar ghosts, Parcel grass | `bevy-only` | Partial |
+| Bevy Only | FPS meter (`aria-hidden`), Cel shading (replaced by Jiggle Bones, #1079), Imposters (the Distant Scene Rendering select became a loading ring, #2542), Crash modal (a chat `/world` to a missing world answers in a chat line with no role, #1827) | `bevy-only` | Gap |
 | High End: Communities | Join a community | `communities-membership` | Port |
 | High End: Communities | Create a Community (the form, never submitted), Private community, Join a Private Community, Community interaction | `communities-membership` | Partial |
 | High End: Friends | Open Friends Panel | `friends` | Port |

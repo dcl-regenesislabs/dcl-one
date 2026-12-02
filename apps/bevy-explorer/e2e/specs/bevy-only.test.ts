@@ -13,7 +13,8 @@
 // | Cel shading                   | none: the setting was replaced by Jiggle Bones (#1079)             | Gap     |
 // | Avatar outline                | the switch flips and the engine takes it (`/debug_settings`)       | Partial |
 // | Avatar ghosts                 | the switch flips and the engine takes it                           | Partial |
-// | Imposters                     | Distant Scene Rendering goes to Off and the engine takes it        | Partial |
+// | Imposters                     | none: the Distant Scene Rendering select became a loading ring     | Gap     |
+// |                               | the graphics presets set (#2542)                                   |         |
 // | Parcel grass                  | Empty Parcel Props goes to another density and the engine takes it | Partial |
 // | FPS meter                     | none: the meter is `aria-hidden`                                    | Gap     |
 // | Crash modal                   | none: a chat `/world` to a missing world answers in a chat line     | Gap     |
@@ -196,8 +197,8 @@ async function chooseGraphics(explorer: Explorer, restore: (undo: () => Promise<
   await engineTook(explorer, before, `${name} ${option}`, options.indexOf(option))
 }
 
-scenario('Distant Scene Rendering (imposters) goes to Off and the engine takes it', async ({ explorer, restore }) => {
-  await chooseGraphics(explorer, restore, 'Distant Scene Rendering', (options, shown) => (shown.includes('Off') ? options.find((o) => o !== 'Off')! : 'Off'))
+scenario('Distant Scene Rendering (imposters) goes to Off and the engine takes it', async () => {}, {
+  todo: 'since #2542 the Graphics tab has no Distant Scene Rendering select: the imposters are one loading ring among the scene bands the graphics presets set'
 })
 
 scenario('Empty Parcel Props (grass) changes density and the engine takes it', async ({ explorer, restore }) => {

@@ -146,8 +146,7 @@ scenario('the Graphics and Performance tabs list the graphics settings, and a ch
     select('Depth of Field'),
     toggle('Jiggle Bones'),
     toggle('Avatar Outline'),
-    toggle('Avatar Ghosts'),
-    select('Distant Scene Rendering')
+    toggle('Avatar Ghosts')
   ], 'Graphics tab')
   await stepReachesEngine(explorer, restore, 'Graphics', 'Ambient Brightness', 'increase')
   await showTab(explorer, 'Performance', slider('Render Resolution'))

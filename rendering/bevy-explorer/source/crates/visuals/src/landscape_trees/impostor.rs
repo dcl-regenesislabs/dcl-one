@@ -3,8 +3,9 @@
 //!
 //! The colour atlas holds each view's base colour, premultiplied by its coverage in alpha; the
 //! other holds the surface normal, premultiplied the same way, and in alpha the surface's depth
-//! along the view. Both are plain 8 bit textures with mips, read with the sampler's own filter,
-//! so an impostor keeps its model's colours and thin parts up close to where it takes over.
+//! along the view, at half the colour atlas's texels a side. Both are plain 8 bit textures with
+//! mips, read with the sampler's own filter, so an impostor keeps its model's colours and thin
+//! parts up close to where it takes over. The files are lossless WebP.
 //!
 //! An impostor draws on the box of its model's bounds, in the main pass only: it blends the three
 //! views nearest the camera's, each shifted by its depth, lights the result like the model and
@@ -80,6 +81,7 @@ pub(crate) struct TreeImpostor {
     pub colour: Handle<Image>,
     /// The normal in the model's space premultiplied by coverage (0.5 is none), and the surface's
     /// depth along the view, from the far side of the model's sphere (0) to the near side (1).
+    /// Half the colour atlas's texels a side.
     #[texture(3)]
     pub normal_depth: Handle<Image>,
 }
@@ -139,5 +141,8 @@ pub(crate) fn atlas_settings(srgb: bool) -> impl Fn(&mut ImageLoaderSettings) + 
 
 /// The colour atlas's file name for a model, and the normal and depth atlas's.
 pub(crate) fn atlas_files(asset: &str) -> [String; 2] {
-    [format!("{asset}.colour.png"), format!("{asset}.normal.png")]
+    [
+        format!("{asset}.colour.webp"),
+        format!("{asset}.normal.webp"),
+    ]
 }

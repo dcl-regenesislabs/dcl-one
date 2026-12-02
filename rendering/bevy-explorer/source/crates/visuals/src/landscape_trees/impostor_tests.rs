@@ -20,8 +20,8 @@ use bevy::{
 
 use super::{
     bake::{
-        add_bake_systems, baked_prototypes, check_written, colour_tile, normal_tile, tile_size,
-        ImpostorBake, Stage,
+        add_bake_systems, baked_prototypes, check_written, colour_tile, normal_tile,
+        normal_tile_size, tile_size, ImpostorBake, Stage,
     },
     impostor::{
         atlas_files, frame_radius, grid_position, tree_impostor_plugin, view_axes, view_direction,
@@ -207,7 +207,12 @@ fn shots_average_into_premultiplied_tiles() {
             normal[at..at + 4].copy_from_slice(&[255, 188, 188, 191]);
         }
     }
-    let mask: Vec<u8> = colour.chunks_exact(4).map(|pixel| pixel[3]).collect();
+    let mask: Vec<u8> = colour
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| pixel[3])
+        .collect();
     // one texel for the whole shot: half covered
     let texel = colour_tile(&colour, 1);
     // half of 0.5 in linear light is 0.25, which sRGB stores as 137
@@ -266,7 +271,8 @@ fn wait_loaded(app: &mut App, handles: &[UntypedHandle]) {
     }
 }
 
-/// The embedded atlases load as images of the grid's views at their prototype's tile size.
+/// The embedded atlases load as images of the grid's views at their prototype's tile sizes: the
+/// colour's, and half of it for the normal and depth.
 #[test]
 fn impostor_atlases_load_embedded() {
     let mut app = App::new();
@@ -279,29 +285,36 @@ fn impostor_atlases_load_embedded() {
     app.finish();
     app.cleanup();
     let server = app.world().resource::<AssetServer>().clone();
-    let atlases: Vec<(usize, Handle<Image>)> = baked_prototypes()
+    let atlases: Vec<(usize, u32, Handle<Image>)> = baked_prototypes()
         .flat_map(|prototype| {
-            atlas_files(PROTOTYPES[prototype].asset)
-                .map(|file| (prototype, server.load(format!("{IMPOSTOR_DIR}/{file}"))))
+            let [colour, normal] = atlas_files(PROTOTYPES[prototype].asset);
+            [
+                (colour, tile_size(prototype)),
+                (normal, normal_tile_size(prototype)),
+            ]
+            .map(|(file, tile)| {
+                let atlas = server.load(format!("{IMPOSTOR_DIR}/{file}"));
+                (prototype, tile, atlas)
+            })
         })
         .collect();
     // the three trees and the two bushes, two atlases each
     assert_eq!(
         atlases
             .iter()
-            .map(|(prototype, _)| *prototype)
+            .map(|(prototype, ..)| *prototype)
             .collect::<Vec<_>>(),
         [0, 0, 1, 1, 5, 5, 6, 6, 7, 7]
     );
     let handles: Vec<_> = atlases
         .iter()
-        .map(|(_, handle)| handle.clone().untyped())
+        .map(|(.., handle)| handle.clone().untyped())
         .collect();
     wait_loaded(&mut app, &handles);
     let images = app.world().resource::<Assets<Image>>();
-    for (prototype, handle) in atlases {
+    for (_, tile, handle) in atlases {
         let image = images.get(&handle).unwrap();
-        let side = GRID_SIZE * tile_size(prototype);
+        let side = GRID_SIZE * tile;
         assert_eq!(image.size(), UVec2::splat(side), "{:?}", handle.path());
     }
 }
@@ -574,8 +587,11 @@ fn impostor_materials_hold_their_atlases() {
         for (atlas, srgb) in [(&material.colour, true), (&material.normal_depth, false)] {
             let image = images.get(atlas).unwrap();
             assert_eq!(image.texture_descriptor.format.is_srgb(), srgb);
-            // a tile of 64 or 128 texels has seven or eight levels below the grid's three
-            assert!(image.texture_descriptor.mip_level_count >= 10);
+            // every level, down to one texel for the whole atlas
+            assert_eq!(
+                image.texture_descriptor.mip_level_count,
+                image.width().ilog2() + 1
+            );
         }
     }
 }

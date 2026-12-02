@@ -1342,12 +1342,14 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     instancing profile cross-fades its levels too, over a quarter of a second from the moment
     the level changes.
   - An impostor is two atlases of 8 by 8 views over the upper hemisphere, 8 bits a channel with
-    mips: the base colour with its coverage, and the normal with the depth along the view. A
-    tree's views are 128 texels a side and a bush's 64, each framing the sphere its model's
-    farthest vertex reaches. Unity's hold 16 by 16 views over the whole sphere in atlases of
-    2048. The scene impostors' library, boimp, is not used for them: it stores a colour channel
-    in 16 levels and thins what a texel half covers, which suits a scene seen from afar and
-    not a tree that takes over from its model while it still stands a fifth of the view tall.
+    mips: the base colour with its coverage, and the normal with the depth along the view. In
+    the colour atlas a tree's views are 128 texels a side and a bush's 64, and in the other half
+    as many, since the light and the depth vary more slowly than the outline; each view frames
+    the sphere its model's farthest vertex reaches. Unity's hold 16 by 16 views over the whole
+    sphere in atlases of 2048. The scene impostors' library, boimp, is not used for them: it
+    stores a colour channel in 16 levels and thins what a texel half covers, which suits a scene
+    seen from afar and not a tree that takes over from its model while it still stands a fifth
+    of the view tall.
   - The impostors draw in the main pass only, on the box of their model's bounds, cut out at
     half coverage: the three views nearest the camera's are blended, each read where the view
     ray meets its surface. Out of the prepass, ambient occlusion sees what stands behind an

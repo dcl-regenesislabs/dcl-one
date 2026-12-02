@@ -4,7 +4,8 @@
 //!
 //! Every view is shot twice by one orthographic camera, off screen: a copy of the model that
 //! writes its base colour, then a copy that writes its normal and depth. A shot is several times
-//! the size of its tile and is averaged down into it, so a texel holds its coverage.
+//! the size of its tile and is averaged down into it, so a texel holds its coverage. The normal
+//! and depth atlas holds half the colour atlas's texels a side.
 //!
 //! `/bake_landscape_impostors <out_dir>` runs it in the client; the `bake_landscape_impostors`
 //! test runs it in a renderer with no window, which is how the embedded files are made.
@@ -64,6 +65,12 @@ pub(crate) fn tile_size(prototype: usize) -> u32 {
     } else {
         64
     }
+}
+
+/// The side of a view's tile in the normal and depth atlas: half the colour's. The colour atlas
+/// holds an impostor's outline and its detail; the light on it and its depth vary more slowly.
+pub(crate) fn normal_tile_size(prototype: usize) -> u32 {
+    tile_size(prototype) / 2
 }
 
 /// The prototypes with an impostor, in prototype order.
@@ -236,16 +243,17 @@ impl ImpostorBake {
         let Subject { colour, normal, .. } = &mut self.subjects[subject];
         let tile = tile_size(prototype);
         let height = side_height(colour, tile, frame_radius(prototype));
-        let side = GRID_SIZE * tile;
-        save_png(&colour_path, std::mem::take(colour), side)?;
-        save_png(&normal_path, std::mem::take(normal), side)?;
+        save_atlas(&colour_path, std::mem::take(colour), GRID_SIZE * tile)?;
+        let side = GRID_SIZE * normal_tile_size(prototype);
+        save_atlas(&normal_path, std::mem::take(normal), side)?;
         self.heights.push((prototype, height));
         Ok(())
     }
 }
 
-/// Write `side` by `side` RGBA8 texels as a PNG, as they are: the file holds no colour space.
-fn save_png(path: &Path, texels: Vec<u8>, side: u32) -> Result<(), String> {
+/// Write `side` by `side` RGBA8 texels as a lossless WebP, as they are: the file holds no colour
+/// space.
+fn save_atlas(path: &Path, texels: Vec<u8>, side: u32) -> Result<(), String> {
     let fail = |why: String| format!("{}: {why}", path.display());
     let image = Image::new(
         Extent3d {
@@ -265,7 +273,7 @@ fn save_png(path: &Path, texels: Vec<u8>, side: u32) -> Result<(), String> {
         .map_err(|error| fail(error.to_string()))
 }
 
-/// A PNG file written at or after `since`.
+/// A WebP file written at or after `since`.
 pub(crate) fn check_written(path: &Path, since: SystemTime) -> Result<(), String> {
     let fail = |why: String| format!("{}: {why}", path.display());
     let modified = std::fs::metadata(path)
@@ -275,7 +283,7 @@ pub(crate) fn check_written(path: &Path, since: SystemTime) -> Result<(), String
         return Err(fail("not written by this bake".to_owned()));
     }
     let bytes = std::fs::read(path).map_err(|error| fail(error.to_string()))?;
-    if !bytes.starts_with(b"\x89PNG") {
+    if !(bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP".as_slice())) {
         return Err(fail("not an impostor atlas".to_owned()));
     }
     Ok(())
@@ -298,8 +306,8 @@ pub(crate) fn add_bake_systems(app: &mut App) {
     );
 }
 
-/// Bake the impostors of the landscape's trees and bushes into `<out_dir>/<model>.colour.png`
-/// and `<out_dir>/<model>.normal.png`.
+/// Bake the impostors of the landscape's trees and bushes into `<out_dir>/<model>.colour.webp`
+/// and `<out_dir>/<model>.normal.webp`.
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/bake_landscape_impostors")]
 struct BakeCommand {
@@ -553,12 +561,12 @@ fn drive_bake(
                             ))
                             .id()
                     });
-                    let texels = ((GRID_SIZE * tile_size(prototype)).pow(2) * 4) as usize;
+                    let texels = |tile: u32| ((GRID_SIZE * tile).pow(2) * 4) as usize;
                     Subject {
                         prototype,
                         models,
-                        colour: vec![0; texels],
-                        normal: vec![0; texels],
+                        colour: vec![0; texels(tile_size(prototype))],
+                        normal: vec![0; texels(normal_tile_size(prototype))],
                         masks: vec![Vec::new(); (GRID_SIZE * GRID_SIZE) as usize],
                     }
                 })
@@ -805,6 +813,7 @@ fn drive_bake(
                         .collect();
                 }
                 Pass::Normal => {
+                    let tile = normal_tile_size(baking.prototype);
                     let texels = normal_tile(&shot, &baking.masks[view as usize], tile);
                     place_tile(&mut baking.normal, &texels, view, tile);
                 }

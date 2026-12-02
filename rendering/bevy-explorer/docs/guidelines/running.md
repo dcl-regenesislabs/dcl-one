@@ -563,7 +563,7 @@ State, in every build:
   shows or hides that layer, or switches the impostors, in preview mode only. The debug panel's
   "Landscape" section binds it.
 - `/bake_landscape_impostors <out_dir>` (native, outside preview mode): bakes the trees' and
-  bushes' impostors into `<out_dir>/<model>.colour.png` and `<out_dir>/<model>.normal.png`, as
+  bushes' impostors into `<out_dir>/<model>.colour.webp` and `<out_dir>/<model>.normal.webp`, as
   the embedded ones were made, replacing the old files, and answers with the files written, or
   fails if one was not written, the views changed while they were taken or the bake took over
   300 s. The trees hold still while it runs.

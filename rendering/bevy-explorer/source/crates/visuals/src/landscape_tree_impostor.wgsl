@@ -45,7 +45,8 @@ struct TreeImpostorData {
 // sRGB base colour premultiplied by coverage, and coverage
 @group(2) @binding(1) var colour_texture: texture_2d<f32>;
 @group(2) @binding(2) var atlas_sampler: sampler;
-// the normal premultiplied by coverage (0.5 is none), and the depth along the view
+// the normal premultiplied by coverage (0.5 is none), and the depth along the view; its tiles
+// may hold fewer texels than the colour's
 @group(2) @binding(3) var normal_depth_texture: texture_2d<f32>;
 
 struct ImpostorOutput {
@@ -73,6 +74,21 @@ fn tile_uv(uv: vec2<f32>, cell: vec2<f32>, grid: f32, margin: f32) -> vec2<f32> 
     return (cell + clamp(uv, vec2(margin), vec2(1.0 - margin))) / grid;
 }
 
+// How an atlas is read: the mip whose texels are a pixel wide, down to tiles of 8 texels, and
+// the margin that keeps a read half a texel of that mip off its tile's edge.
+struct AtlasRead {
+    lod: f32,
+    margin: f32,
+}
+
+// `tile` is the texels along a tile's side, `pixel` a pixel's width in tiles.
+fn atlas_read(tile: f32, pixel: f32) -> AtlasRead {
+    var result: AtlasRead;
+    result.lod = clamp(log2(pixel * tile), 0.0, log2(tile) - 3.0);
+    result.margin = 0.5 * exp2(ceil(result.lod)) / tile;
+    return result;
+}
+
 struct ViewSample {
     // base colour premultiplied by coverage, and coverage
     colour: vec4<f32>,
@@ -84,7 +100,7 @@ struct ViewSample {
 
 // What the view at `cell` shows along the ray from `origin` (both in the model's space, in
 // metres from its centre).
-fn sample_view(cell: vec2<f32>, grid: f32, origin: vec3<f32>, ray: vec3<f32>, radius: f32, lod: f32, margin: f32) -> ViewSample {
+fn sample_view(cell: vec2<f32>, grid: f32, origin: vec3<f32>, ray: vec3<f32>, radius: f32, colour_read: AtlasRead, normal_read: AtlasRead) -> ViewSample {
     let direction = view_direction(cell, grid);
     let hint = select(vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, -1.0), abs(direction.y) > 0.9999);
     let right = normalize(cross(hint, direction));
@@ -95,13 +111,12 @@ fn sample_view(cell: vec2<f32>, grid: f32, origin: vec3<f32>, ray: vec3<f32>, ra
     // where the ray meets the plane through the centre, which the view was taken onto
     let on_plane = origin + ray * (-height / towards);
     let plane_uv = vec2(dot(on_plane, right), -dot(on_plane, up)) / (2.0 * radius) + 0.5;
-    let depth = textureSampleLevel(normal_depth_texture, atlas_sampler, tile_uv(plane_uv, cell, grid, margin), lod).a * 2.0 - 1.0;
+    let depth = textureSampleLevel(normal_depth_texture, atlas_sampler, tile_uv(plane_uv, cell, grid, normal_read.margin), normal_read.lod).a * 2.0 - 1.0;
     // then where it meets the plane at the depth the view holds there
     let on_surface = origin + ray * ((depth * radius - height) / towards);
     let uv = vec2(dot(on_surface, right), -dot(on_surface, up)) / (2.0 * radius) + 0.5;
-    let at = tile_uv(uv, cell, grid, margin);
-    let colour = textureSampleLevel(colour_texture, atlas_sampler, at, lod);
-    let normal_depth = textureSampleLevel(normal_depth_texture, atlas_sampler, at, lod);
+    let colour = textureSampleLevel(colour_texture, atlas_sampler, tile_uv(uv, cell, grid, colour_read.margin), colour_read.lod);
+    let normal_depth = textureSampleLevel(normal_depth_texture, atlas_sampler, tile_uv(uv, cell, grid, normal_read.margin), normal_read.lod);
 
     var out: ViewSample;
     if all(uv >= vec2(0.0)) && all(uv <= vec2(1.0)) {
@@ -153,11 +168,11 @@ fn fragment(in: VertexOutput) -> ImpostorOutput {
     // the grid holds no view from below the horizon: hold the horizon's
     let level = normalize(vec3(to_camera.x, max(to_camera.y, 0.0), to_camera.z) + vec3(0.0, 1e-4, 0.0));
 
-    // the mip whose texels are a pixel wide, down to tiles of 8 texels
+    // each atlas at the mip whose texels are a pixel wide
     let grid = impostor.grid.x;
-    let tile = f32(textureDimensions(colour_texture).x) / grid;
-    let lod = clamp(log2(pixel * tile / (2.0 * radius)), 0.0, log2(tile) - 3.0);
-    let margin = 0.5 * exp2(ceil(lod)) / tile;
+    let pixel_in_tiles = pixel / (2.0 * radius);
+    let colour_read = atlas_read(f32(textureDimensions(colour_texture).x) / grid, pixel_in_tiles);
+    let normal_read = atlas_read(f32(textureDimensions(normal_depth_texture).x) / grid, pixel_in_tiles);
 
     // the three views around the camera's direction, and their shares
     let position = grid_position(level, grid);
@@ -165,9 +180,9 @@ fn fragment(in: VertexOutput) -> ImpostorOutput {
     let f = position - cell;
     let second = cell + select(vec2(0.0, 1.0), vec2(1.0, 0.0), f.x > f.y);
     let weights = vec3(1.0 - max(f.x, f.y), abs(f.x - f.y), min(f.x, f.y));
-    let a = sample_view(cell, grid, origin, ray, radius, lod, margin);
-    let b = sample_view(second, grid, origin, ray, radius, lod, margin);
-    let c = sample_view(cell + 1.0, grid, origin, ray, radius, lod, margin);
+    let a = sample_view(cell, grid, origin, ray, radius, colour_read, normal_read);
+    let b = sample_view(second, grid, origin, ray, radius, colour_read, normal_read);
+    let c = sample_view(cell + 1.0, grid, origin, ray, radius, colour_read, normal_read);
 
     let colour = a.colour * weights.x + b.colour * weights.y + c.colour * weights.z;
     if colour.a < CUTOFF {

@@ -175,6 +175,12 @@
     outline: none;
     box-shadow: inset 0 0 0 2px var(--dcl-neutrals-snow);
   }
+  @media (forced-colors: active) {
+    .field.webField:focus-within {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
   .field.webField[data-invalid] {
     box-shadow: inset 0 0 0 2px var(--dcl-feedback-error);
   }

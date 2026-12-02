@@ -584,7 +584,8 @@
     white-space: nowrap;
   }
 
-  .root :focus-visible {
+  /* Slotted components can draw their focus ring on a surrounding field. */
+  :where(.root :focus-visible) {
     outline: 2px solid var(--dcl-text-primary);
     outline-offset: 2px;
   }

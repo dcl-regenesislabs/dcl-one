@@ -1,8 +1,23 @@
 import { createRoot } from 'react-dom/client'
-import { InputWebCreatorTools, WebSelect, WebTextarea } from '@dcl/one-ui'
+import { InputWebCreatorTools, NavBar, WebSelect, WebTextarea } from '@dcl/one-ui'
 import '../../foundations/foundations.css'
 
 function Fixture() {
+  if (new URLSearchParams(window.location.search).has('profile')) {
+    return (
+      <NavBar
+        sections={[]}
+        account={{ address: '0x1234', name: 'Ada' }}
+        accountMenuAppearance="profile"
+        accountMenuNetwork={
+          <WebSelect aria-label="Network" defaultValue="ethereum">
+            <option value="ethereum">Ethereum</option>
+            <option value="polygon">Polygon</option>
+          </WebSelect>
+        }
+      />
+    )
+  }
   return (
     <main
       style={{

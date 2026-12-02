@@ -323,6 +323,40 @@ async fn attempt(
     id
 }
 
+/// An authorization of `wallet` for the publication fee of the collection
+/// `contract`, whose line names no item, token or name.
+async fn publication_attempt(
+    pool: &PgPool,
+    wallet: &str,
+    contract: &str,
+    status: &str,
+    age: chrono::Duration,
+) -> String {
+    let id = salt();
+    sqlx::query(
+        "INSERT INTO credits.authorizations (id, address, usd_cents, amount_wei, status, expires_at, created_at) \
+         VALUES ($1, $2, 500, 1, $3, $4, $5)",
+    )
+    .bind(&id)
+    .bind(wallet)
+    .bind(status)
+    .bind(now() - chrono::Duration::minutes(1))
+    .bind(now() - age)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO credits.authorization_lines (authorization_id, position, quoted_cents, charged_cents, sale_kind, asset_kind, asset_chain_id, asset_contract) \
+         VALUES ($1, 0, 500, 500, 'publication_fee', 'collection', 137, $2)",
+    )
+    .bind(&id)
+    .bind(contract)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
 /// The tick alerts a wallet whose purchases of one item expired three times
 /// within half an hour of the newest: an older attempt, another item and
 /// another wallet do not count, and attempts swept long after they were made
@@ -354,6 +388,11 @@ async fn a_wallet_whose_purchases_of_one_item_keep_expiring_is_alerted() {
     attempt(&pool, &other, &contract, 7, "authorized", minutes(5)).await;
     // A long TTL and a late sweep: all three attempts are older than half an
     // hour when swept, yet created within 25 minutes of one another.
+    let publisher = scratch_wallet().address;
+    let collection = format!("0x{}", "c".repeat(40));
+    publication_attempt(&pool, &publisher, &collection, "expired", minutes(20)).await;
+    publication_attempt(&pool, &publisher, &collection, "released", minutes(10)).await;
+    publication_attempt(&pool, &publisher, &collection, "authorized", minutes(5)).await;
     let slow = scratch_wallet().address;
     attempt(&pool, &slow, &contract, 9, "expired", minutes(60)).await;
     attempt(&pool, &slow, &contract, 9, "released", minutes(45)).await;
@@ -385,6 +424,14 @@ async fn a_wallet_whose_purchases_of_one_item_keep_expiring_is_alerted() {
         "keyed by the newest attempt"
     );
     assert!(of(&other).await.is_empty());
+    let published = of(&publisher).await;
+    assert_eq!(
+        published.len(),
+        1,
+        "a publication fee's line names a collection and nothing else: {published:?}"
+    );
+    assert_eq!(published[0].1["item"], collection);
+    assert_eq!(published[0].1["attempts"], 3);
 
     worker.run_once().await.unwrap();
     assert_eq!(of(&wallet).await.len(), 1);

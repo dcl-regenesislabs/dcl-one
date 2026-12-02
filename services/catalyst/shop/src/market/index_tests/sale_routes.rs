@@ -336,6 +336,7 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
     Arc::get_mut(&mut testnet).unwrap().settings.eth_network = "sepolia".into();
     let (code, disabled) = get_json(&market_router(testnet), "/v1/sales?network=ETHEREUM").await;
     assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{disabled}");
+    assert_eq!(disabled["source"], "sales-index");
     assert_eq!(disabled["message"], "the mainnet sales index is disabled");
     let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
         .fetch_one(&mut *snapshot.transaction)
@@ -431,8 +432,19 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
     sqlx::query("INSERT INTO shop.mirror_state(mirror,network,source_url,last_complete_pass_at)
         SELECT mirror,net,'test',timezone('UTC',now()) FROM unnest(ARRAY['items','collections']) mirror CROSS JOIN unnest(ARRAY['ethereum','matic']) net")
         .execute(&db.pool).await.unwrap();
-    let (code, missing) = get_json(&app, "/v1/volume/all").await;
-    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{missing}");
+    let (code, partial) = get_json(&app, "/v1/volume/all").await;
+    assert_eq!(code, StatusCode::OK, "{partial}");
+    assert_eq!(partial["data"]["sales"], 2);
+    assert_eq!(
+        partial["data"]["volume"],
+        (U256::from(1) << 191usize).to_string()
+    );
+    sqlx::query(
+        "UPDATE shop.sale_publication SET generation=gen_random_uuid() WHERE network='ethereum'",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
     // An indirect fee collector and the store both earn protocol fees.
     // Venue and NAME burns remain in the burn bucket. The original gross
     // still includes the venue burn and never includes NAME registration.
@@ -1043,6 +1055,19 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
         .bind(v1_block).bind(ALICE).bind(DAVE).execute(&db.pool).await.unwrap();
     sqlx::query("UPDATE shop.mirror_state SET last_complete_pass_at=NULL WHERE network='ethereum' AND mirror='collections'")
         .execute(&db.pool).await.unwrap();
+    for network in ["", "&network=ETHEREUM"] {
+        let path = format!("/v1/sales?category=wearable&first=0{network}");
+        let (code, page) = get_json(&app, &path).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{page}");
+        assert_eq!(page["source"], "collections-mirror");
+    }
+    for path in [
+        "/v1/sales?category=emote&network=ETHEREUM&first=0",
+        "/v1/sales?category=wearable&network=MATIC&first=0",
+    ] {
+        let (code, page) = get_json(&app, path).await;
+        assert_eq!(code, StatusCode::OK, "{page}");
+    }
     let (code, incomplete) = get_json(&app, &format!("/v1/sales/summary?seller={CARL}")).await;
     assert_eq!(code, StatusCode::OK, "{incomplete}");
     assert_eq!(incomplete["data"]["royalties"]["royaltiesWei"], Value::Null);
@@ -1253,6 +1278,12 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
         .unwrap();
     // With the catalogue published, a missing Issue still leaves attribution
     // unresolved for an item creator who does not own the collection.
+    let v1_wearables =
+        format!("/v1/sales?network=ETHEREUM&contractAddress={CARL}&tokenId=42&category=wearable");
+    let (code, wearable) = get_json(&app, &v1_wearables).await;
+    assert_eq!(code, StatusCode::OK, "{wearable}");
+    assert_eq!(wearable["total"], 1);
+    assert_eq!(wearable["data"][0]["tokenId"], "42");
     let move_issue = "UPDATE shop.nft_event SET block_number=$1
         WHERE network='ethereum' AND kind='issue_v1' AND contract_address=$2";
     sqlx::query(move_issue)
@@ -1261,6 +1292,9 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
         .execute(&db.pool)
         .await
         .unwrap();
+    let (code, no_issue) = get_json(&app, &v1_wearables).await;
+    assert_eq!(code, StatusCode::OK, "{no_issue}");
+    assert_eq!(no_issue, json!({"data": [], "total": 0}));
     let (code, incomplete) = get_json(&app, &format!("/v1/sales/summary?seller={CARL}")).await;
     assert_eq!(code, StatusCode::OK, "{incomplete}");
     assert_eq!(incomplete["data"]["royalties"]["royaltiesWei"], Value::Null);
@@ -1537,6 +1571,91 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
 }
 
 #[tokio::test]
+async fn sales_category_pages_count_only_classified_rows() {
+    use sale_fold::test_support::{Sale, insert, publish};
+
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let mut settings = index_settings(100, 10);
+    settings.sales_enabled = true;
+    let app = market_router(state_over(
+        db.pool.clone(),
+        "http://127.0.0.1",
+        settings,
+        false,
+    ));
+    let net = ChainNet::Matic;
+    publish(&db.pool, net, 100).await;
+    for id in 1..=3 {
+        insert(
+            &db.pool,
+            &Sale {
+                net,
+                block: 100,
+                log: id,
+                ordinal: 0,
+                time: i64::from(id),
+                execution: "order",
+                kind: "order",
+                contract: DAVE.into(),
+                item_id: Some(id.to_string()),
+                token_id: Some(id.to_string()),
+                price: "10".into(),
+                currency: None,
+                buyer: ALICE.into(),
+                seller: Some(BOB.into()),
+            },
+        )
+        .await;
+    }
+    seed_item(
+        &db.pool,
+        "matic",
+        DAVE,
+        1,
+        "hat",
+        "Hat",
+        "wearable_v2",
+        "hat",
+    )
+    .await;
+    seed_item(
+        &db.pool, "matic", DAVE, 2, "dance", "Dance", "emote_v1", "dance",
+    )
+    .await;
+
+    let base = format!("/v1/sales?network=MATIC&contractAddress={DAVE}&first=1");
+    for (filter, total, item) in [
+        ("&category=wearable", 1, "1"),
+        ("&category=emote", 1, "2"),
+        ("", 3, "3"),
+    ] {
+        let (code, page) = get_json(&app, &format!("{base}{filter}")).await;
+        assert_eq!(code, StatusCode::OK, "{page}");
+        assert_eq!(page["total"], total);
+        assert_eq!(page["data"][0]["itemId"], item);
+    }
+    let (code, count) = get_json(&app, "/v1/sales?network=MATIC&category=emote&first=0").await;
+    assert_eq!(code, StatusCode::OK, "{count}");
+    assert_eq!(count, json!({"data": [], "total": 1}));
+    let path = format!("{base}&category=emote&skip=1");
+    let (code, empty) = get_json(&app, &path).await;
+    assert_eq!(code, StatusCode::OK, "{empty}");
+    assert_eq!(empty, json!({"data": [], "total": 1}));
+
+    seed_item(
+        &db.pool, "matic", DAVE, 3, "wave", "Wave", "emote_v1", "dance",
+    )
+    .await;
+    let (code, page) = get_json(&app, &path).await;
+    assert_eq!(code, StatusCode::OK, "{page}");
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["data"][0]["itemId"], "2");
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn deep_sales_pages_keep_equal_timestamps_in_id_order_across_networks() {
     let Some(db) = ScratchDb::create().await else {
         return;
@@ -1678,7 +1797,8 @@ async fn deep_sales_pages_keep_equal_timestamps_in_id_order_across_networks() {
     // list's 25,000-row paging window on a single network.
     sqlx::query(
         "INSERT INTO shop.mirror_state(mirror,network,source_url,last_complete_pass_at)
-        SELECT 'items',net,'test',timezone('UTC',now()) FROM unnest(ARRAY['ethereum','matic']) net",
+        SELECT mirror,net,'test',timezone('UTC',now()) FROM unnest(ARRAY['items','collections']) mirror
+        CROSS JOIN unnest(ARRAY['ethereum','matic']) net",
     )
     .execute(&db.pool)
     .await
@@ -2132,9 +2252,9 @@ async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() 
     .execute(&db.pool)
     .await
     .unwrap();
-    let day = chrono::Utc::now().timestamp() / 86400 * 86400;
-    let older = day - 10 * 86400;
-    let recent = day - 3600;
+    let recent = chrono::Utc::now().timestamp() / 86400 * 86400;
+    let older = recent - 10 * 86400;
+    let week_only = recent - 2 * 86400;
     sqlx::query(
         "INSERT INTO shop.collection_event(network,block_number,log_index,block_time,kind,
             contract_address,account,previous_account)
@@ -2274,7 +2394,7 @@ async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() 
             ChainNet::Ethereum,
             eth - 1,
             1,
-            recent,
+            week_only,
             "order",
             "order",
             LAND_REGISTRY_MAINNET,
@@ -2287,7 +2407,7 @@ async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() 
             ChainNet::Ethereum,
             eth - 1,
             2,
-            recent,
+            week_only,
             "trade",
             "mint",
             FIRST_COLLECTION,
@@ -2335,6 +2455,12 @@ async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() 
     let count_path = format!("{week}?sortBy=most_sales");
     let alice = json!({"id":ALICE,"sales":4,"earned":"130","uniqueCollectors":2,"collections":3});
     let bob = json!({"id":BOB,"sales":2,"earned":"250","uniqueCollectors":1,"collections":2});
+    // The Ethereum mint falls outside the day. The daily page credits ALICE
+    // and BOB for the Polygon mints, including those CARL signed for them.
+    let (code, daily) = get_json(&app, "/v1/rankings/creators/day?sortBy=most_sales").await;
+    assert_eq!(code, StatusCode::OK, "{daily}");
+    let alice_daily = json!({"id":ALICE,"sales":3,"earned":"120","uniqueCollectors":2,"collections":3});
+    assert_eq!(daily["data"], json!([alice_daily, bob]));
     let (code, counts) = get_json(&app, &count_path).await;
     assert_eq!(code, StatusCode::OK, "{counts}");
     assert_eq!(counts["data"], json!([alice, bob]));
@@ -2412,10 +2538,10 @@ async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() 
     .unwrap();
     {
         let mut conn = db.pool.acquire().await.unwrap();
-        sale_fold::rollups(&mut conn, ChainNet::Matic, &[older, day - 86400])
+        sale_fold::rollups(&mut conn, ChainNet::Matic, &[older, recent])
             .await
             .unwrap();
-        sale_fold::rollups(&mut conn, ChainNet::Ethereum, &[day - 86400])
+        sale_fold::rollups(&mut conn, ChainNet::Ethereum, &[week_only])
             .await
             .unwrap();
     }
@@ -2909,5 +3035,160 @@ async fn activity_reports_busy_and_failed_sales_and_keeps_the_other_role() {
             format!(r#"catalyst_shop_activity_partial_sales_total{{reason="{reason}"}} 1"#);
         assert!(rendered.lines().any(|line| line == series), "{rendered}");
     }
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn mediated_bids_share_the_seller_and_keep_proven_market_totals() {
+    use sale_fold::test_support::{Sale, insert, publish};
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let mut settings = index_settings(100, 20);
+    settings.sales_enabled = true;
+    let app = market_router(state_over(
+        db.pool.clone(),
+        "http://127.0.0.1",
+        settings,
+        false,
+    ));
+    let net = ChainNet::Matic;
+    let block = nft_index::deployments::Deployments::mainnet(net).start as i64 + 20;
+    for network in ChainNet::ALL {
+        publish(&db.pool, network, block).await;
+    }
+    let sale = Sale {
+        net,
+        block,
+        log: 1,
+        ordinal: 0,
+        time: 86400,
+        execution: "trade",
+        kind: "bid",
+        contract: CARL.into(),
+        item_id: None,
+        token_id: Some("42".into()),
+        price: "100".into(),
+        currency: None,
+        buyer: BOB.into(),
+        seller: Some(CARL.into()),
+    };
+    insert(&db.pool, &sale).await;
+    insert(
+        &db.pool,
+        &Sale {
+            log: 2,
+            price: "50".into(),
+            ..sale
+        },
+    )
+    .await;
+    let mana = crate::market::listings::mana_token(137).unwrap();
+    // Wrong currency and non-consideration cannot prove the seller. The first
+    // matching beneficiary can be known before the payment amount is repaired.
+    sqlx::query("INSERT INTO shop.sale_payment(network,block_number,log_index,ordinal,currency,gross,beneficiary,consideration)
+        VALUES ('matic',$1,1,0,'other',80,$4,true),('matic',$1,1,1,$2,100,$4,false),
+               ('matic',$1,1,2,$2,15,$3,true),('matic',$1,1,3,$2,5,$4,true)")
+        .bind(block).bind(mana).bind(ALICE).bind(DAVE).execute(&db.pool).await.unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    sale_fold::rollups(&mut conn, net, &[86400]).await.unwrap();
+    drop(conn);
+    let list = format!("/v1/sales?network=MATIC&seller={ALICE}");
+    let proceeds = format!("/v1/proceeds?network=MATIC&seller={ALICE}");
+    for path in [&list, &proceeds] {
+        let (code, body) = get_json(&app, path).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
+        assert_eq!(body["source"], "items-mirror", "{path}: {body}");
+    }
+    sqlx::query(
+        "INSERT INTO shop.mirror_state(mirror,network,source_url,last_complete_pass_at)
+        SELECT 'items',net,'test',timezone('UTC',now()) FROM unnest(ARRAY['ethereum','matic']) net",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let seller_paths = |seller: &str| {
+        [
+            format!("/v1/sales?network=MATIC&seller={seller}"),
+            format!("/v1/proceeds?network=MATIC&seller={seller}"),
+            format!("/v1/proceeds/summary?network=MATIC&seller={seller}"),
+        ]
+    };
+    for path in seller_paths(DAVE) {
+        let (code, body) = get_json(&app, &path).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
+        assert_eq!(body["source"], "collections-mirror", "{path}: {body}");
+    }
+    // Only the collection links DAVE to the second bid, whose beneficiary is unknown.
+    sqlx::query("INSERT INTO shop.collections(network,contract_address,chain_id,name,creator,owner,urn,
+        is_completed,is_approved,is_editable,created_at,updated_at,reviewed_at,mirrored_at)
+        VALUES('matic',$1,137,'Collection',$2,$2,'test:collection',true,true,false,1,1,1,timezone('UTC',now()))")
+        .bind(CARL).bind(DAVE).execute(&db.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO shop.mirror_state(mirror,network,source_url,last_complete_pass_at,chain_id)
+        VALUES('collections','matic','test',timezone('UTC',now()),137)",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    for path in seller_paths(DAVE) {
+        let (code, body) = get_json(&app, &path).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
+        assert_eq!(body["source"], "sales-index", "{path}: {body}");
+    }
+    for path in seller_paths(BOB).iter().take(2) {
+        let (code, body) = get_json(&app, path).await;
+        assert_eq!(code, StatusCode::OK, "{path}: {body}");
+        assert_eq!(body["total"], 0, "{path}: {body}");
+        assert_eq!(body["data"], json!([]), "{path}: {body}");
+    }
+    let (code, body) = get_json(&app, &list).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["data"][0]["seller"], ALICE);
+    let accounts: Vec<(String, i64, String, i64)> = sqlx::query_as(
+        "SELECT address,sales,gross_sold::text,unknown_proceeds FROM shop.sale_account_day WHERE sales>0")
+        .fetch_all(&db.pool).await.unwrap();
+    assert_eq!(accounts, [(ALICE.into(), 1, "100".into(), 1)]);
+    let firsts: Vec<String> = sqlx::query_scalar("SELECT seller FROM shop.sale_first_purchase")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(firsts, [ALICE]);
+    let (code, collectors) = get_json(&app, "/v1/rankings/collectors/all").await;
+    assert_eq!(code, StatusCode::OK, "{collectors}");
+    assert_eq!(
+        collectors["data"],
+        json!([{"id":BOB,"purchases":2,"spent":"150",
+        "creatorsSupported":1,"uniqueAndMythicItems":0}])
+    );
+    let (code, volume) = get_json(&app, "/v1/volume/all").await;
+    assert_eq!(code, StatusCode::OK, "{volume}");
+    assert_eq!(
+        volume["data"],
+        json!({"sales":2,"volume":"150","creatorsEarnings":"0","daoEarnings":"0"})
+    );
+    let (code, missing_split) = get_json(&app, &proceeds).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{missing_split}");
+    assert_eq!(missing_split["source"], "sales-index");
+    // Refold an obsolete first day with no sales. Only the payment beneficiary
+    // links this wallet to its surviving purchase on a different day.
+    sqlx::query(
+        "UPDATE shop.sale_first_purchase SET first_day=0 WHERE network='matic' AND seller=$1",
+    )
+    .bind(ALICE)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    sale_fold::rollups(&mut conn, net, &[0]).await.unwrap();
+    drop(conn);
+    let repaired: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT seller,first_day FROM shop.sale_first_purchase WHERE network='matic'",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(repaired, [(ALICE.to_owned(), 86400)]);
     db.drop().await;
 }

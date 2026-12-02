@@ -1,6 +1,16 @@
 # Measured query workloads
 
+## Marketplace account inventory by wallet
+
+A request names up to 50 wallets and one or both networks. Inventory includes former transfer holders and recipients of v1 Issues and NAME registrations through each network's published block. The unfiltered inventory also enumerates accounts with no economic totals.
+
+On PostgreSQL 17.6 with 128 MiB of shared buffers and 16 MiB of session work memory, a single-client replay used 5,493,872 transfer events plus 10,000 Issue and NAME receipts for 1,000 recipients. Three successive plans for one absent Polygon wallet took 7.19–10.07 s (median 9.29 s) and read 175,872–175,925 shared blocks when the query enumerated both parties across the network. Probing the requested addresses took 0.53–2.19 ms (median 0.95 ms), with 13 shared reads on the first run and zero on the two repeats. Shared reads may hit the OS cache. Comparison of both queries returned identical totals, availability flags and ordered page payloads for a miss, a holder, a mixed-network offset page, a past-end page and an unfiltered page with 3,570,840 total accounts.
+
+The partial receipt index occupied 872 KiB for 10,000 receipts. A separate single insert of 10,000 synthetic events (90% transfers, 5% Issues, 5% NAME registrations) into two initially empty copies with the normal event indexes wrote 8,263,191 WAL bytes without the extra index and 8,434,443 bytes with it. These are local single-writer measurements.
+
 ## Marketplace sales indexing
+
+The first-purchase repair was measured on PostgreSQL 17.6 with 400,000 synthetic Polygon sales over 365 UTC days, including 80,000 trade bids. One buyer made 240,000 purchases and held 59,400 of the 219,400 distinct first-purchase relationships. On the full set of bid days, the per-relationship public-seller lookup exceeded a 15-second statement timeout. Grouping the raw-seller and payment-beneficiary candidates before resolving their sellers took 4.451 seconds for the same repair, and 0.828 seconds for one day. These are `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` execution times for the first-purchase statement alone. The fixture used the existing indexes and rolled each repair back to the same starting data.
 
 A PostgreSQL 17.6 fixture held 200,000 Polygon event rows, with one accepted bid per 1,000 blocks and a mint in each other block. After `ANALYZE`, the fold's ordered lookup for 96 accepted bids between blocks 20,001 and 150,000 scanned 200,000 rows and read 2,273 local buffers in 9.763 ms. The 16 KiB partial index on accepted bids returned those 96 rows in 0.204 ms with 97 local buffer reads.
 
@@ -9,6 +19,8 @@ A local Polygon refold fixture replayed 288 legacy sales in 288 distinct blocks 
 The index process increments `catalyst_index_sales_repair_failures_total` by indexer and network when a historical sales repair fails. The error log includes the starting block and requests spent. The cursor keeps its last verified boundary.
 
 ### Ethereum bid history completion
+
+#### Single-transaction baseline
 
 The Ethereum sales repair reached its last archive window on PostgreSQL 17.6. The production supervisor schedules a single task per sales projection. This refold extends the completing close and pushes back the next pass once. To measure contention on the cursor separately, the benchmark started a second connection that ran an empty forward sales window through `commit_window` as soon as the completing `fold_in(None)` began its forced `ANALYZE shop.sale_event`. Both windows committed. PostgreSQL identified the repair backend as the forward writer's blocker in every contended run. The repair marker read complete and the book contained 24,875 keys after each commit.
 
@@ -35,6 +47,27 @@ The scratch load preserved the logs' positions, keys and payloads, with syntheti
 The shared tables included 1M synthetic Polygon mints and 66,000 synthetic Polygon bid creations with their book rows. These are background load assumptions. A read-only count and copy of the catalogue workload fixture supplied 217,358 Ethereum and 5,281,595 Polygon NFT transfers. One additional synthetic transfer before the first bid on each of the 11,332 Ethereum tokens exercised seller resolution. Before completion, `sale_event` held 1,109,789 rows.
 
 **Resources.** Apple M5 Pro, 48 GiB RAM, 128 MiB shared buffers, 4 MiB `work_mem`, default planner costs and the shipped 3,600 s statement timeout. Sampling the repair backend's resident set during the refold gave a cold peak of 96.0 MiB (85.4 MiB above baseline) and warm peaks of 88.5–102.8 MiB for the partial book. The already-current control peaked at 118.2 MiB. RSS includes shared mappings. No parallel worker appeared in the samples. A separate `EXPLAIN (ANALYZE, BUFFERS, WAL)` of the writing statement found 24,875 backward bidder-index probes, 22,631 seller lookups, 1,566 temporary blocks written and 18.1 MiB of WAL.
+
+#### Batched completion
+
+On the same PostgreSQL 17.6 workload, completion reconciled 24,875 Ethereum bid keys in 98 separate transactions. A two-second pass budget allowed multiple pages of up to 256 keys between supervisor pauses. The first, middle and last page lookups used the existing bidder index with both key bounds.
+
+| Competing forward commit | Elapsed | Added over uncontended commit |
+| --- | ---: | ---: |
+| First page after cold restart | 44.1 ms | 37.2 ms |
+| Warm p95, 490 commits | 22.9 ms | 22.5 ms |
+| Warm maximum | 66.0 ms | 65.5 ms |
+| Maximum across all 588 commits | 98.6 ms | 98.1 ms |
+
+A page notified an available competing writer after acquiring the cursor. The page continued immediately. PostgreSQL identified the repair PID as the blocker on 490 of 490 warm forward commits and 98 of 98 commits in the cold-start run. Each forward commit was followed by the ordinary incremental fold and publication. The cold comparison used the first cold uncontended commit (6.9 ms). Subsequent pages use the median of 50 uncontended warm commits (0.5 ms) as their baseline. The warm p95 pools five complete repairs. A separate generation claim queued behind one page completed in 9.0 ms.
+
+| Cadence and cache | Final window to complete archive marker | Final window to published bid rows |
+| --- | ---: | ---: |
+| 5 s, first cold run | 6.841 s | 11.924 s |
+| 5 s, warm median of five | 0.586 s | 5.650 s |
+| 30 s mirror, one warm run | 1.190 s | 31.224 s |
+
+These gate runs used a local archive response, no competing writer, and real cadence sleeps and publication commits. Timing started at the final archive window. Earlier archive catch-up time depends on provider history and the walk's spare budget. The last page completed the archive marker. The next ordinary publication acknowledged the book writes. Cold runs evicted the private database files and began with zero Shop shared buffers.
 
 ## Marketplace legacy book publication
 

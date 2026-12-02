@@ -17,6 +17,7 @@ pub(crate) async fn proceeds_page(
     let (first, skip) = readers::deep_page(f.first, f.skip, 24)?;
     let _slot = seller_slot(state).await?;
     let (mut snap, nets) = snapshot(state, f.network).await?;
+    require_wallet_metadata(&mut snap, nets).await?;
     let (total, incomplete, rows): (i64, bool, Value) = sales_query!(
         nets, wallet "$7";
         "settled_sales.sql",
@@ -91,7 +92,7 @@ pub(crate) async fn proceeds_summary(
 ) -> Result<ProceedsSummary, Response> {
     let _slot = seller_slot(state).await?;
     let (mut snap, nets) = snapshot(state, f.network).await?;
-    require_metadata(&mut snap, nets, "items", Source::ItemsMirror).await?;
+    require_wallet_metadata(&mut snap, nets).await?;
     let r: Totals = sales_query!(
         nets, wallet "$7";
         "settled_sales.sql",

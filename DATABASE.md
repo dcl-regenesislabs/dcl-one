@@ -7354,8 +7354,10 @@ At P replicas the observation load is P times those bounds, while SQL claims
 coalesce concurrent projection attempts. Matching fields require no provider
 write. Current moderation fields are resolved before empty adoption and refreshed
 after claiming, since a claim wait may span a role edit. Demotion and successor
-proof add one capability-gated ACTIVE roster read within two seconds, proportional
-to room population under the shared transport response/record bounds. They hold
+proof add one capability-gated roster read within two seconds, proportional to
+room population under the shared transport response/record bounds. Successors
+require ACTIVE; demotion also retains a current JOINED SID solely for suppression.
+They hold
 no SQL checkout during that read; the successor rechecks projection and session
 facts in the subsequent transaction. The implementation uses the existing serve pool and no dedicated
 connection. Production pass-age and query-cost measurements remain required.

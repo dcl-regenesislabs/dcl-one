@@ -53,7 +53,9 @@ room SID.
 
 Manual edits remember the admitted participant session and event under the same
 SQL room lock used by webhook admission. Demotion also retains a positively
-observed ACTIVE provider participant SID. The subsequent SQL edit must still
+observed current provider participant SID, including a JOINED participant that
+has not become ACTIVE yet. That SID is a suppression fact only; successor proof
+still requires ACTIVE. The subsequent SQL edit must still
 match its captured incarnation. This covers a participant whose join webhook has
 not yet arrived; the observation is not atomic with autonomous later provider
 joins. An unfinished original join cannot undo

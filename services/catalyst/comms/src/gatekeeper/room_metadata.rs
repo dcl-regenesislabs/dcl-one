@@ -158,14 +158,19 @@ async fn physical_session(
     state: &CommsState,
     room: &str,
     identity: &str,
+    active_only: bool,
 ) -> Result<Option<String>, ApiError> {
     state.require_live_participant_reads()?;
     tokio::time::timeout(Duration::from_secs(2), async {
-        let participants = state
-            .room_service()
-            .active_participants(room)
-            .await
-            .map_err(|_| unavailable())?;
+        let api = state.room_service();
+        let participants = if active_only {
+            api.active_participants(room).await
+        } else {
+            // A demotion also suppresses a live JOINED participant that has not
+            // become ACTIVE yet. This SID is never positive grant authority.
+            api.occupancy_participants(room).await
+        }
+        .map_err(|_| unavailable())?;
         let key = super::webhook::identity_key(room, identity);
         let mut matching = participants
             .into_iter()
@@ -219,7 +224,7 @@ pub(super) async fn prepare_join(
     if previous_sid == next_sid {
         return Ok(true);
     }
-    if physical_session(state, &proof.room, identity)
+    if physical_session(state, &proof.room, identity, true)
         .await?
         .as_deref()
         != Some(proof.participant_sid.as_str())
@@ -264,7 +269,7 @@ pub(super) async fn edit(
     let physical = if enabled {
         None
     } else {
-        physical_session(state, room, identity).await?
+        physical_session(state, room, identity, false).await?
     };
     let mut tx = durable::begin(&state.pool).await?;
     durable::lock_room(&mut tx, room).await?;

@@ -28,6 +28,7 @@ struct LiveKitFixture {
     metadata_started: tokio::sync::Notify,
     participants_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     participants_started: tokio::sync::Notify,
+    participant_states: Mutex<HashMap<String, Value>>,
     /// Connected participants per room: identity, join time and physical SID.
     participants: Mutex<HashMap<String, Vec<(String, i64, String)>>>,
     removed: Mutex<Vec<String>>,
@@ -203,13 +204,14 @@ impl LiveKitFixture {
                 axum::routing::post(move |Json(body): Json<Value>| {
                     let room = body["room"].as_str().unwrap().to_owned();
                     let failing = f.fail_participants.load(Ordering::SeqCst);
+                    let states = f.participant_states.lock().clone();
                     let listed: Vec<Value> = f
                         .participants
                         .lock()
                         .get(&room)
                         .map(|p| {
                             p.iter()
-                                .map(|(id, at, sid)| json!({"sid": sid, "identity": id, "state":"ACTIVE", "metadata": "", "joinedAt": at.to_string()}))
+                                .map(|(id, at, sid)| json!({"sid": sid, "identity": id, "state":states.get(sid).cloned().unwrap_or_else(|| json!("ACTIVE")), "metadata": "", "joinedAt": at.to_string()}))
                                 .collect()
                         })
                         .unwrap_or_default();
@@ -5237,93 +5239,104 @@ async fn manual_demotion_fences_admitted_and_physically_observed_pending_joins()
     let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
         return;
     };
-    let h = harness(pool.clone(), None, PermissionDecision::Allowed, None).await;
-    let room = format!("scene:preview:{}", tag());
-    let place = format!("presenter-{}", tag());
-    let key = seed_access(&pool, &place, Some(&room), chrono::Duration::days(1)).await;
-    let access: Uuid =
-        sqlx::query_scalar("SELECT id FROM social.scene_stream_access WHERE streaming_key=$1")
-            .bind(key)
-            .fetch_one(&pool)
+    for joining_state in [json!("ACTIVE"), json!("JOINED"), json!(1)] {
+        let h = harness(pool.clone(), None, PermissionDecision::Allowed, None).await;
+        let room = format!("scene:preview:{}", tag());
+        let place = format!("presenter-{}", tag());
+        let key = seed_access(&pool, &place, Some(&room), chrono::Duration::days(1)).await;
+        let access: Uuid =
+            sqlx::query_scalar("SELECT id FROM social.scene_stream_access WHERE streaming_key=$1")
+                .bind(key)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let identity = format!("stream:{place}:{access}:{}", Uuid::new_v4());
+        h.livekit
+            .set_metadata(&room, json!({"presenters":[identity]}));
+        let (a, a_attempt) =
+            presenter_join_receipt(&h.state, &room, &identity, "PA_A", Some("RM_cast"), 100).await;
+        // B connected before the operator's edit, but its webhook has not arrived.
+        h.livekit.join(&room, &identity, 101);
+        h.livekit.join_session(&room, &identity, 101, "PA_B");
+        h.livekit
+            .participant_states
+            .lock()
+            .insert("PA_B".into(), joining_state);
+        metadata::edit(&h.state, &room, &identity, false)
             .await
             .unwrap();
-    let identity = format!("stream:{place}:{access}:{}", Uuid::new_v4());
-    h.livekit
-        .set_metadata(&room, json!({"presenters":[identity]}));
-    let (a, a_attempt) =
-        presenter_join_receipt(&h.state, &room, &identity, "PA_A", Some("RM_cast"), 100).await;
-    // B connected before the operator's edit, but its webhook has not arrived.
-    h.livekit.join(&room, &identity, 101);
-    h.livekit.join_session(&room, &identity, 101, "PA_B");
-    metadata::edit(&h.state, &room, &identity, false)
+        let add = |mut ids: Vec<String>| {
+            ids.push(identity.clone());
+            ids
+        };
+        metadata::rewrite(
+            &h.state,
+            &room,
+            Some((a.session.as_ref().unwrap(), &identity, a_attempt)),
+            add,
+        )
         .await
         .unwrap();
-    let add = |mut ids: Vec<String>| {
-        ids.push(identity.clone());
-        ids
-    };
-    metadata::rewrite(
-        &h.state,
-        &room,
-        Some((a.session.as_ref().unwrap(), &identity, a_attempt)),
-        add,
-    )
-    .await
-    .unwrap();
-    assert!(
-        !metadata::is_presenter(&pool, &room, "RM_cast", &identity)
-            .await
-            .unwrap()
-    );
-    let (b, b_attempt) =
-        presenter_join_receipt(&h.state, &room, &identity, "PA_B", Some("RM_cast"), 101).await;
-    metadata::rewrite(
-        &h.state,
-        &room,
-        Some((b.session.as_ref().unwrap(), &identity, b_attempt)),
-        add,
-    )
-    .await
-    .unwrap();
-    assert!(
-        !metadata::is_presenter(&pool, &room, "RM_cast", &identity)
-            .await
-            .unwrap()
-    );
-    // A fresh signature and event id for B remain a duplicate session and
-    // cannot undo the committed SQL demotion through the real webhook route.
-    let body=json!({"id":Uuid::new_v4().to_string(),"event":"participant_joined","createdAt":101,"room":{"name":room,"sid":"RM_cast"},"participant":{"identity":identity,"sid":"PA_B"}}).to_string();
-    let jwt = crate::gatekeeper::webhook::test_support::webhook_jwt(
-        body.as_bytes(),
-        &h.state.livekit.api_key,
-        &h.state.livekit.api_secret,
-    );
-    assert_eq!(
-        post_webhook(&h.app, Some(&jwt), body.as_bytes()).await,
-        StatusCode::OK
-    );
-    assert!(
-        !metadata::is_presenter(&pool, &room, "RM_cast", &identity)
-            .await
-            .unwrap()
-    );
-    // A genuinely subsequent participant SID can regain the eligible grant.
-    h.livekit.join_session(&room, &identity, 101, "PA_C");
-    let (c, c_attempt) =
-        presenter_join_receipt(&h.state, &room, &identity, "PA_C", Some("RM_cast"), 102).await;
-    metadata::rewrite(
-        &h.state,
-        &room,
-        Some((c.session.as_ref().unwrap(), &identity, c_attempt)),
-        add,
-    )
-    .await
-    .unwrap();
-    assert!(
-        metadata::is_presenter(&pool, &room, "RM_cast", &identity)
-            .await
-            .unwrap()
-    );
+        assert!(
+            !metadata::is_presenter(&pool, &room, "RM_cast", &identity)
+                .await
+                .unwrap()
+        );
+        // The operator saw B before this state transition and its delayed webhook.
+        h.livekit
+            .participant_states
+            .lock()
+            .insert("PA_B".into(), json!("ACTIVE"));
+        let (b, b_attempt) =
+            presenter_join_receipt(&h.state, &room, &identity, "PA_B", Some("RM_cast"), 101).await;
+        metadata::rewrite(
+            &h.state,
+            &room,
+            Some((b.session.as_ref().unwrap(), &identity, b_attempt)),
+            add,
+        )
+        .await
+        .unwrap();
+        assert!(
+            !metadata::is_presenter(&pool, &room, "RM_cast", &identity)
+                .await
+                .unwrap()
+        );
+        // A fresh signature and event id for B remain a duplicate session and
+        // cannot undo the committed SQL demotion through the real webhook route.
+        let body=json!({"id":Uuid::new_v4().to_string(),"event":"participant_joined","createdAt":101,"room":{"name":room,"sid":"RM_cast"},"participant":{"identity":identity,"sid":"PA_B"}}).to_string();
+        let jwt = crate::gatekeeper::webhook::test_support::webhook_jwt(
+            body.as_bytes(),
+            &h.state.livekit.api_key,
+            &h.state.livekit.api_secret,
+        );
+        assert_eq!(
+            post_webhook(&h.app, Some(&jwt), body.as_bytes()).await,
+            StatusCode::OK
+        );
+        assert!(
+            !metadata::is_presenter(&pool, &room, "RM_cast", &identity)
+                .await
+                .unwrap()
+        );
+        // A genuinely subsequent participant SID can regain the eligible grant.
+        h.livekit.join_session(&room, &identity, 101, "PA_C");
+        let (c, c_attempt) =
+            presenter_join_receipt(&h.state, &room, &identity, "PA_C", Some("RM_cast"), 102).await;
+        metadata::rewrite(
+            &h.state,
+            &room,
+            Some((c.session.as_ref().unwrap(), &identity, c_attempt)),
+            add,
+        )
+        .await
+        .unwrap();
+        assert!(
+            metadata::is_presenter(&pool, &room, "RM_cast", &identity)
+                .await
+                .unwrap()
+        );
+    }
 }
 
 #[tokio::test]
@@ -5621,6 +5634,30 @@ async fn stored_room_absence_or_changed_sid_cannot_erase_presenter_authority() {
     let (old, _) =
         presenter_join_receipt(&h.state, &room, &identity, "PA_A", Some("RM_A"), 100).await;
     let initialize = crate::gatekeeper::moderation::maintenance::initialize_room;
+    assert_eq!(
+        initialize(
+            &h.state,
+            &room,
+            Some("RM_A"),
+            Some((old.session.as_ref().unwrap(), &identity))
+        )
+        .await
+        .unwrap_err()
+        .code,
+        503
+    );
+    assert!(
+        metadata::is_presenter(&pool, &room, "RM_B", "retained")
+            .await
+            .unwrap()
+    );
+
+    // JOINED suffices only for demotion suppression, never successor proof.
+    h.livekit.join_session(&room, &identity, 101, "PA_A");
+    h.livekit
+        .participant_states
+        .lock()
+        .insert("PA_A".into(), json!("JOINED"));
     assert_eq!(
         initialize(
             &h.state,

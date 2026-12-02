@@ -1429,8 +1429,7 @@ fn ensure_prop(
     }
 }
 
-/// Set up a prop and show it, on the frame its clip starts: its meshes uploaded and glowing as
-/// the wearables' do, reference geometry hidden, and the children of its roots turned half a turn.
+/// Set up a prop and show it.
 fn show_prop(
     commands: &mut Commands,
     params: &mut PlayParams,
@@ -1678,7 +1677,8 @@ fn clip_node(
 
 /// Retire the extras of a clip that stopped: its audio stops now; its prop stays up until the
 /// next clip's is visible (or that clip has none), to avoid a one-frame gap while it loads. An
-/// already-retiring prop goes first, so a rapid run of switches can't pile them up.
+/// already-retiring prop goes first, so a rapid run of switches can't pile them up. A prop never
+/// shown goes at once and leaves the retiring one up.
 fn retire_extras(
     commands: &mut Commands,
     scene_spawner: &mut SceneSpawner,
@@ -1687,7 +1687,12 @@ fn retire_extras(
     extras: SpawnedExtras,
 ) {
     if let Some((wrapper, scene)) = extras.scene {
-        if let Some((old_wrapper, old_scene)) = retiring_extras.insert(avatar, (wrapper, scene)) {
+        let gone = if extras.scene_initialized {
+            retiring_extras.insert(avatar, (wrapper, scene))
+        } else {
+            Some((wrapper, scene))
+        };
+        if let Some((old_wrapper, old_scene)) = gone {
             scene_spawner.despawn_instance(old_scene);
             if let Ok(mut commands) = commands.get_entity(old_wrapper) {
                 commands.despawn();

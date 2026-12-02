@@ -1845,10 +1845,6 @@ fn silent_sound() -> bevy_kira_audio::AudioSource {
     }
 }
 
-/// The play systems.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-struct Play;
-
 /// The play systems in their frame order, and the player with a body animation player and no
 /// emote yet.
 fn app_with_emote_player() -> (App, Entity, Entity) {
@@ -1857,7 +1853,7 @@ fn app_with_emote_player() -> (App, Entity, Entity) {
         .init_asset::<bevy_kira_audio::AudioSource>()
         .init_resource::<common::structs::SceneDrivenAnimationFeedback>()
         .register_type::<AnimationPlayer>()
-        .add_systems(Update, animate::play_systems().in_set(Play));
+        .add_systems(Update, animate::play_systems());
     let world = app.world_mut();
     let player = spawn_preloading_player(world, &[], TEST_BODY_SHAPE);
     let graph = world
@@ -1896,17 +1892,13 @@ fn prop_wrappers(world: &mut World, player: Entity) -> Vec<(Entity, Visibility)>
         .collect()
 }
 
-/// The wrappers of the props that play a clip, and their visibility.
-fn playing_props(world: &mut World, body: Entity) -> Vec<(Entity, Visibility)> {
-    let wrappers: Vec<Entity> = world
+/// The wrappers of the props that play a clip.
+fn playing_props(world: &mut World, body: Entity) -> Vec<Entity> {
+    world
         .query::<(Entity, &AnimationPlayer, &ChildOf)>()
         .iter(world)
         .filter(|(entity, player, _)| *entity != body && player.playing_animations().count() > 0)
         .map(|(_, _, wrapper)| wrapper.parent())
-        .collect();
-    wrappers
-        .into_iter()
-        .map(|wrapper| (wrapper, *world.get::<Visibility>(wrapper).unwrap()))
         .collect()
 }
 
@@ -1922,20 +1914,19 @@ fn body_plays(world: &World, body: Entity, urn: &EmoteUrn) -> bool {
     node.is_some() && main == node
 }
 
-/// a prop whose clip waits for its sound stays hidden until the clip starts, and the prop of the
-/// clip before it goes when it does
-#[test]
-fn a_prop_shows_on_the_frame_its_clip_starts() {
-    let (mut app, player, body) = app_with_emote_player();
-    let world = app.world_mut();
-    let wave = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:2").unwrap();
-    let gltf = prop_emote_gltf(world, "Wave_Avatar");
+/// Register `urn` as an emote whose clip waits for its sound, which is still loading, with a prop
+/// when `prop`; the sound, to load later.
+fn register_emote_held_for_its_sound(
+    world: &mut World,
+    urn: &EmoteUrn,
+    prop: bool,
+) -> Handle<bevy_kira_audio::AudioSource> {
+    let mut gltf = prop_emote_gltf(world, "Held_Avatar");
+    if !prop {
+        // a GLB without meshes has no prop
+        gltf.meshes.clear();
+    }
     let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
-    register_test_emote_gltf(world, wave.as_str(), gltf);
-    let dance = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:3").unwrap();
-    let gltf = prop_emote_gltf(world, "Dance_Avatar");
-    let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
-    // its sound is still loading
     let sound = world
         .resource::<Assets<bevy_kira_audio::AudioSource>>()
         .reserve_handle();
@@ -1944,24 +1935,42 @@ fn a_prop_shows_on_the_frame_its_clip_starts() {
         default_repeat: false,
         sound: vec![(0.0, vec![sound.clone()])],
     };
-    register_test_emote_repr(world, dance.as_str(), emote);
+    register_test_emote_repr(world, urn.as_str(), emote);
+    sound
+}
 
-    request_emote(&mut app, player, &wave);
+/// The player playing an emote with a prop until its prop shows, then asked for `held`, an emote
+/// whose prop waits for its clip's sound, for a few frames; the prop shown, the prop that waits,
+/// and the sound it waits for.
+fn show_a_prop_then_hold_one(
+    app: &mut App,
+    player: Entity,
+    body: Entity,
+    held: &EmoteUrn,
+) -> (Entity, Entity, Handle<bevy_kira_audio::AudioSource>) {
+    let world = app.world_mut();
+    let wave = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:2").unwrap();
+    let gltf = prop_emote_gltf(world, "Wave_Avatar");
+    let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
+    register_test_emote_gltf(world, wave.as_str(), gltf);
+    let sound = register_emote_held_for_its_sound(world, held, true);
+
+    request_emote(app, player, &wave);
     for _ in 0..3 {
         app.update();
     }
-    let wave_prop = playing_props(app.world_mut(), body)[0].0;
+    let wave_prop = playing_props(app.world_mut(), body)[0];
 
-    request_emote(&mut app, player, &dance);
+    request_emote(app, player, held);
     for _ in 0..3 {
         app.update();
     }
     let world = app.world_mut();
     assert!(
-        !body_plays(world, body, &dance),
+        !body_plays(world, body, held),
         "the clip waits for its sound"
     );
-    let (dance_prop, visibility) = prop_wrappers(world, player)
+    let (held_prop, visibility) = prop_wrappers(world, player)
         .into_iter()
         .find(|(wrapper, _)| *wrapper != wave_prop && *wrapper != body)
         .expect("the prop is up");
@@ -1970,8 +1979,22 @@ fn a_prop_shows_on_the_frame_its_clip_starts() {
         Visibility::Hidden,
         "the prop waits for its clip"
     );
+    assert!(
+        world.get_entity(wave_prop).is_ok(),
+        "the prop of the clip before stays while this one waits"
+    );
+    (wave_prop, held_prop, sound)
+}
 
-    world
+/// a prop whose clip waits for its sound stays hidden until the clip starts, and the prop of the
+/// clip before it goes when it does
+#[test]
+fn a_prop_shows_on_the_frame_its_clip_starts() {
+    let (mut app, player, body) = app_with_emote_player();
+    let dance = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:3").unwrap();
+    let (wave_prop, dance_prop, sound) = show_a_prop_then_hold_one(&mut app, player, body, &dance);
+
+    app.world_mut()
         .resource_mut::<Assets<bevy_kira_audio::AudioSource>>()
         .insert(sound.id(), silent_sound());
     app.update();
@@ -1987,4 +2010,67 @@ fn a_prop_shows_on_the_frame_its_clip_starts() {
         world.get_entity(wave_prop).is_err(),
         "the prop of the clip before goes"
     );
+}
+
+/// A switch, while a prop waits for its clip's sound, to `next`, itself waiting for its own sound
+/// and with a prop when `prop`: the prop shown before stays and the one that waited goes; once
+/// `next` starts, only its own prop, if any, is up.
+fn switch_while_a_prop_waits(prop: bool) {
+    let (mut app, player, body) = app_with_emote_player();
+    let dance = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:3").unwrap();
+    let (wave_prop, dance_prop, _) = show_a_prop_then_hold_one(&mut app, player, body, &dance);
+    let next = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:4").unwrap();
+    let sound = register_emote_held_for_its_sound(app.world_mut(), &next, prop);
+
+    request_emote(&mut app, player, &next);
+    for _ in 0..3 {
+        app.update();
+    }
+    let world = app.world_mut();
+    assert!(
+        !body_plays(world, body, &next),
+        "the clip waits for its sound"
+    );
+    assert_eq!(
+        world.get::<Visibility>(wave_prop),
+        Some(&Visibility::Inherited),
+        "the prop shown before stays while the next clip waits"
+    );
+    assert!(
+        world.get_entity(dance_prop).is_err(),
+        "the prop that waited goes"
+    );
+
+    world
+        .resource_mut::<Assets<bevy_kira_audio::AudioSource>>()
+        .insert(sound.id(), silent_sound());
+    app.update();
+
+    let world = app.world_mut();
+    assert!(body_plays(world, body, &next), "the clip starts");
+    let visibilities: Vec<Visibility> = prop_wrappers(world, player)
+        .into_iter()
+        .filter(|(wrapper, _)| *wrapper != body)
+        .map(|(_, visibility)| visibility)
+        .collect();
+    let expected = if prop {
+        vec![Visibility::Inherited]
+    } else {
+        Vec::new()
+    };
+    assert_eq!(visibilities, expected, "only the next clip's prop is up");
+}
+
+/// a third emote with a prop asked for while a prop waits for its clip's sound: the prop shown
+/// before stays until the third emote's prop shows, and the prop that waited goes at once
+#[test]
+fn a_switch_to_another_prop_while_a_prop_waits_keeps_the_prop_shown_before() {
+    switch_while_a_prop_waits(true);
+}
+
+/// a clip without a prop, as an idle, asked for while a prop waits for its clip's sound: the prop
+/// shown before stays until that clip starts, and the prop that waited goes at once
+#[test]
+fn a_switch_to_a_clip_without_a_prop_while_a_prop_waits_keeps_the_prop_shown_before() {
+    switch_while_a_prop_waits(false);
 }

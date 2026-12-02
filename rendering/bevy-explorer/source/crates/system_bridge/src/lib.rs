@@ -224,6 +224,9 @@ pub enum SystemApi {
     /// Scene requests to open the item purchase confirmation, sent as they are accepted.
     GetItemPurchaseRequestStream(RpcStreamSender<ItemPurchaseRequest>),
     SetItemPurchaseState(SetItemPurchaseState),
+    /// Scene requests to open the Shop on a section, sent as they are accepted.
+    GetShopRequestStream(RpcStreamSender<ShopRequest>),
+    SetShopRequestRefused(SetShopRequestRefused),
     SetPermanentPermission(SetPermanentPermission),
     GetPermissionUsedStream(RpcStreamSender<PermissionUsed>),
     GetPermanentPermissions(

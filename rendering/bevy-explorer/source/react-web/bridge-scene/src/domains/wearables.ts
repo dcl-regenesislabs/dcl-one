@@ -14,6 +14,19 @@ import { bodyShapesOf, splitBodyShape } from '@explorer-core/engine/bodyShape'
 import { itemHides, type HideData } from '@explorer-core/engine/avatarHides'
 import { identity } from '../identity'
 
+// An item's shown name: its `i18n` English text when there is one, else `name`. Base wearables need it: their `name` is the item id
+// ("baggy_pullover") and their `i18n` holds "Baggy Pullover".
+function displayName(name: string | undefined, i18n: unknown): string {
+  if (Array.isArray(i18n)) {
+    for (const entry of i18n as unknown[]) {
+      if (entry == null || typeof entry !== 'object') continue
+      const { code, text } = entry as { code?: unknown; text?: unknown }
+      if (code === 'en' && typeof text === 'string') return text
+    }
+  }
+  return name ?? ''
+}
+
 type CatalogElement = {
   urn: string
   name: string
@@ -21,7 +34,7 @@ type CatalogElement = {
   category: string
   // Per-owned-token data; carries the tokenId we need for the deployable URN.
   individualData?: Array<{ id?: string; tokenId?: string }>
-  entity?: { metadata?: { description?: unknown; thumbnail?: string; data?: HideData }; content?: Array<{ file: string; hash: string }> }
+  entity?: { metadata?: { description?: unknown; i18n?: unknown; thumbnail?: string; data?: HideData }; content?: Array<{ file: string; hash: string }> }
 }
 
 // item-urn → deployable token urn (see tokenUrnOf), what the equip handler sends. The map
@@ -100,7 +113,7 @@ export async function fetchWearablesPage(
     const description = el.entity?.metadata?.description
     return {
       urn: el.urn,
-      name: el.name,
+      name: displayName(el.name, el.entity?.metadata?.i18n),
       description: typeof description === 'string' ? description : undefined,
       rarity: el.rarity,
       category: el.category,
@@ -144,7 +157,7 @@ export async function resolveWearables(urns: string[], opts: ResolveOpts = {}): 
     const def = resolved.get(item)
     return {
       urn: item,
-      name: def?.name ?? '',
+      name: displayName(def?.name, def?.i18n),
       rarity: def?.rarity ?? 'base',
       // No def (resolve failure or an urn the lambda doesn't know): keep the item under 'unknown'
       // rather than dropping it — 'unknown' renders in no category slot, but the item stays in the

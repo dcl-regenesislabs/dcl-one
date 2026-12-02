@@ -508,6 +508,11 @@ class DevelopmentWorkflowTest(unittest.TestCase):
             {'id': 34, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-patch-bases-' + 'a' * 64},
             {'id': 35, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-image-linux-arm64-' + 'c' * 40,
              'created_at': '2026-01-03T00:00:00Z'},
+            # The v2 key is a family of its own: its newest generation stays beside v1's newest.
+            {'id': 36, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-v2-' + 'd' * 64,
+             'created_at': '2026-01-04T00:00:00Z'},
+            {'id': 37, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-v2-' + 'e' * 64,
+             'created_at': '2026-01-03T00:00:00Z'},
         ]
         with patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'schedule', 'PR_NUMBER': '',
                                      'GITHUB_REPOSITORY': 'decentraland/dcl-one'}), \
@@ -529,6 +534,7 @@ class DevelopmentWorkflowTest(unittest.TestCase):
             'repos/decentraland/dcl-one/actions/caches/28',
             'repos/decentraland/dcl-one/actions/caches/30',
             'repos/decentraland/dcl-one/actions/caches/33',
+            'repos/decentraland/dcl-one/actions/caches/37',
         ])
         self.assertEqual(sum('graphql' in call.args[0] for call in cli.call_args_list), 1)
 
@@ -687,13 +693,15 @@ class DevelopmentWorkflowTest(unittest.TestCase):
         self.assertIn('app: [sites, ui3]', web)
         steps = re.split(r'^      - ', web, flags=re.M)[1:]
         selected = [step for step in steps if 'needs.changes.outputs.web-units' in step]
-        self.assertEqual(len(selected), 4)
-        for app, command in [('ui3', 'ui3 test'), ('ui3', 'ui3 test:browser'),
+        self.assertEqual(len(selected), 6)
+        for app, command in [('ui3', 'ui3 test'), ('ui3', 'ui3 test:browser'), ('ui3', 'bevy-explorer/src/play test'),
+                             ('ui3', 'bevy-explorer/src/play test:browser'),
                              ('ui3', 'ui3/editor-scene test'), ('sites', 'sites test')]:
             step = next(step for step in selected if f'pnpm --dir apps/{command}\n' in step)
             self.assertIn(f"if: matrix.app == '{app}' && needs.changes.outputs.web-units != 'false'", step)
-        for app in ('ui3', 'sites'):
-            contracts = next(step for step in steps if f'pnpm --dir apps/{app} typecheck\n' in step)
+        # The /play web host's types are checked in the UI3 leg, which installs and tests it.
+        for package, app in (('ui3', 'ui3'), ('bevy-explorer/src/play', 'ui3'), ('sites', 'sites')):
+            contracts = next(step for step in steps if f'pnpm --dir apps/{package} typecheck\n' in step)
             self.assertIn(f"if: matrix.app == '{app}'\n", contracts)
         self.assertIn('typecheck:scripts', contracts)
         self.assertIn('gen:schemas:check', contracts)

@@ -84,7 +84,7 @@ async function stage() {
   vi.resetModules()
   ecs.reset()
   const { registerAvatarPreview } = await import('../../bridge-scene/src/domains/avatarPreview')
-  const { registerPassportPreview } = await import('../../bridge-scene/src/domains/passportPreview')
+  const { registerPassportPreview, renderPassportPreview } = await import('../../bridge-scene/src/domains/passportPreview')
   const handlers = new Map<string, Array<(msg: PageToScene) => void>>()
   const systems: ((dt: number) => void)[] = []
   const sent: SceneToPage[] = []
@@ -114,7 +114,14 @@ async function stage() {
     const [entity] = avatars().at(-1)!
     return (ecs.stores.get('Transform')!.get(entity) as { rotation: { euler: { y: number } } }).rotation.euler.y
   }
-  return { emit, frames, open, avatars, cameras, loaded, states, yaw }
+  /** The column's background layers as drawn: each texture and its zIndex. */
+  type Layer = { props: { uiTransform: { zIndex?: number }; uiBackground?: { texture?: { src: string } }; children?: unknown } }
+  const backgrounds = (): Array<[string, number | undefined]> =>
+    [(renderPassportPreview() as unknown as Layer | null)?.props.children ?? []]
+      .flat(2)
+      .map((c) => c as Layer)
+      .flatMap((c) => (c.props.uiBackground?.texture != null ? [[c.props.uiBackground.texture.src, c.props.uiTransform.zIndex] as [string, number | undefined]] : []))
+  return { emit, frames, open, avatars, cameras, loaded, states, yaw, backgrounds }
 }
 
 describe('when the page opens the passport avatar', () => {
@@ -283,5 +290,33 @@ describe('when the passport opens over another preview', () => {
     expect(layers(s)).toEqual([14])
     s.emit({ kind: 'passportPreview', open: null } as PageToScene)
     expect(layers(s)).toEqual([10])
+  })
+})
+
+describe('when the passport shows a tab', () => {
+  let s: Awaited<ReturnType<typeof stage>>
+  beforeEach(async () => {
+    s = await stage()
+  })
+
+  it("should draw every tab's background from the start, the tab's own on top", () => {
+    s.open(1, { background: 'photos' })
+    expect(s.backgrounds()).toEqual([
+      ['images/passport-overview.png', 0],
+      ['images/passport-photos.png', 1],
+      ['images/passport-creations.png', 0]
+    ])
+  })
+
+  describe('and the page switches to another tab', () => {
+    it("should put that tab's background on top, keeping the others drawn", () => {
+      s.open(1, { background: 'photos' })
+      s.open(1, { background: 'creations' })
+      expect(s.backgrounds()).toEqual([
+        ['images/passport-overview.png', 0],
+        ['images/passport-photos.png', 0],
+        ['images/passport-creations.png', 1]
+      ])
+    })
   })
 })

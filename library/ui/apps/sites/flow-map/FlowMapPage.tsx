@@ -1,6 +1,7 @@
-import { createContext, useContext, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import { Button } from '../../../components/Button/Button'
+import { Tooltip } from '../../../components/Tooltip/Tooltip'
 
 import type {
   FlowEdge,
@@ -9,7 +10,7 @@ import type {
   FlowStats,
   Track
 } from '../../../../web-core/flow-map'
-import './flowmappage.css'
+import styles from './FlowMapPage.module.css'
 
 export type LinkComponentProps = {
   to: string
@@ -46,7 +47,28 @@ function useChain(chains: string[], demo?: boolean) {
   return { lit, handlers }
 }
 
-const itemClass = (base: string, lit: boolean) => `fm-item ${base}${lit ? ' is-lit' : ''}`
+const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ')
+const itemClass = (lit: boolean, ...names: (string | false | undefined)[]) =>
+  cx(styles.item, ...names, lit && styles.lit)
+
+const EDGE_CLASS: Record<FlowEdge['kind'], string | undefined> = {
+  click: styles.edgeClick,
+  load: styles.edgeLoad,
+  auto: styles.edgeAuto,
+  reversible: styles.edgeReversible,
+  step: styles.edgeStep
+}
+const NODE_CLASS: Record<FlowNode['kind'], string | undefined> = {
+  route: styles.nodeRoute,
+  state: styles.nodeState,
+  modal: styles.nodeModal,
+  outcome: styles.nodeOutcome,
+  chip: styles.nodeChip,
+  external: styles.nodeExternal,
+  jump: styles.nodeJump,
+  end: styles.nodeEnd,
+  sep: undefined
+}
 
 export function Hourglass({ className }: { className?: string }) {
   return (
@@ -69,10 +91,10 @@ export function Hourglass({ className }: { className?: string }) {
   )
 }
 
-const Arrow = () => <i className="fm-arrow" aria-hidden="true" />
+const Arrow = () => <i className={styles.arrow} aria-hidden="true" />
 const Seg = ({ dash, long }: { dash?: boolean; long?: boolean }) => (
   <i
-    className={`fm-seg${dash ? ' fm-seg--dash' : ''}${long ? ' fm-seg--long' : ''}`}
+    className={cx(styles.seg, dash && styles.segDash, long && styles.segLong)}
     aria-hidden="true"
   />
 )
@@ -100,7 +122,7 @@ function EdgeView({ edge, chains, demo }: { edge: FlowEdge; chains: string[]; de
 
   return (
     <span
-      className={itemClass(`fm-edge fm-edge--${kind}`, lit)}
+      className={itemClass(lit, styles.edge, EDGE_CLASS[kind])}
       tabIndex={demo ? -1 : 0}
       aria-label={demo ? undefined : edgeAria(edge)}
       aria-hidden={demo || undefined}
@@ -108,18 +130,18 @@ function EdgeView({ edge, chains, demo }: { edge: FlowEdge; chains: string[]; de
     >
       {edge.label &&
         (kind === 'auto' ? (
-          <span className="fm-cond">{edge.label}</span>
+          <span className={styles.cond}>{edge.label}</span>
         ) : kind === 'reversible' ? (
-          <span className="fm-key fm-key--rev">{edge.label}</span>
+          <span className={cx(styles.key, styles.keyReversible)}>{edge.label}</span>
         ) : (
-          <span className="fm-key">{edge.label}</span>
+          <span className={styles.key}>{edge.label}</span>
         ))}
-      <span className="fm-wire" aria-hidden="true">
-        {kind === 'reversible' && <i className="fm-arrow fm-arrow--back" />}
+      <span className={styles.wire} aria-hidden="true">
+        {kind === 'reversible' && <i className={cx(styles.arrow, styles.arrowBack)} />}
         {kind === 'load' ? (
           <>
             <Seg dash />
-            <span className="fm-hg">
+            <span className={styles.hourglass}>
               <Hourglass />
             </span>
             <Seg dash />
@@ -129,7 +151,7 @@ function EdgeView({ edge, chains, demo }: { edge: FlowEdge; chains: string[]; de
         )}
         <Arrow />
       </span>
-      {kind === 'load' && edge.work && <span className="fm-copy">{edge.work}</span>}
+      {kind === 'load' && edge.work && <span className={styles.copy}>{edge.work}</span>}
     </span>
   )
 }
@@ -152,7 +174,7 @@ function NodeView({ node, chains, demo }: { node: FlowNode; chains: string[]; de
 
   if (node.kind === 'sep') {
     return (
-      <span className="fm-item fm-sepdot" aria-hidden="true">
+      <span className={cx(styles.item, styles.sepDot)} aria-hidden="true">
         &#xB7;
       </span>
     )
@@ -160,7 +182,7 @@ function NodeView({ node, chains, demo }: { node: FlowNode; chains: string[]; de
   if (node.kind === 'end') {
     return (
       <span
-        className={itemClass('fm-node fm-node--end', lit)}
+        className={itemClass(lit, styles.node, styles.nodeEnd)}
         aria-label="outcome as in product"
         title="outcome as in product"
         {...handlers}
@@ -171,30 +193,30 @@ function NodeView({ node, chains, demo }: { node: FlowNode; chains: string[]; de
   const aria = `${KIND_NAME[node.kind]}: ${node.label}${
     node.href && node.kind !== 'jump' ? ` \u{2014} opens ${node.href}` : ''
   }`
-  const cls = itemClass(`fm-node fm-node--${node.kind}`, lit)
+  const cls = itemClass(lit, styles.node, NODE_CLASS[node.kind])
   const body = (
     <>
-      <span className="fm-label">
+      <span className={styles.label}>
         {node.busy && (
-          <span className="fm-hg fm-hg--in" aria-hidden="true">
+          <span className={cx(styles.hourglass, styles.hourglassIn)} aria-hidden="true">
             <Hourglass />
           </span>
         )}
         {node.label}
         {node.kind === 'external' && (
-          <span className="fm-ext" aria-hidden="true">
+          <span className={styles.ext} aria-hidden="true">
             {' '}
             &#x2197;
           </span>
         )}
         {node.kind === 'jump' && (
-          <span className="fm-ext" aria-hidden="true">
+          <span className={styles.ext} aria-hidden="true">
             {' '}
             &#xBB;
           </span>
         )}
       </span>
-      {node.sub && <span className="fm-sub">{node.sub}</span>}
+      {node.sub && <span className={styles.sub}>{node.sub}</span>}
     </>
   )
 
@@ -247,8 +269,8 @@ function NodeView({ node, chains, demo }: { node: FlowNode; chains: string[]; de
 
 function TrackView({ track, depth = 0 }: { track: Track; depth?: number }) {
   return (
-    <div className={`fm-trackrow${depth > 0 ? ' fm-trackrow--branch' : ''}`}>
-      <div className={`fm-track${track.chips ? ' fm-track--chips' : ''}`}>
+    <div className={cx(styles.trackRow, depth > 0 && styles.branch)}>
+      <div className={styles.track}>
         {track.items.map((it, i) => {
           const chains = [...(it.chains ?? []), ...(track.chain ? [track.chain] : [])]
           const el =
@@ -259,8 +281,8 @@ function TrackView({ track, depth = 0 }: { track: Track; depth?: number }) {
             )
           if (track.chips && i > 0) {
             return (
-              <span key={i} className="fm-chipcell">
-                <span className="fm-sepdot" aria-hidden="true">
+              <span key={i} className={styles.chipCell}>
+                <span className={styles.sepDot} aria-hidden="true">
                   &#xB7;
                 </span>
                 {el}
@@ -269,10 +291,10 @@ function TrackView({ track, depth = 0 }: { track: Track; depth?: number }) {
           }
           return el
         })}
-        {track.note && <span className="fm-note">&#x2014; {track.note}</span>}
+        {track.note && <span className={styles.note}>&#x2014; {track.note}</span>}
       </div>
       {track.branches && track.branches.length > 0 && (
-        <div className="fm-branches">
+        <div className={styles.branches}>
           {track.branches.map((b, i) => (
             <TrackView key={i} track={b} depth={depth + 1} />
           ))}
@@ -290,25 +312,38 @@ function SectionView({
   machineTitle?: (m: string) => string
 }) {
   return (
-    <section className="fm-section" id={section.id} aria-labelledby={`${section.id}-h`}>
-      <span className="fm-ghostnum" aria-hidden="true">
+    <section className={styles.section} id={section.id} aria-labelledby={`${section.id}-h`}>
+      <span className={styles.ghostNum} aria-hidden="true">
         {section.num}
       </span>
-      <header className="fm-sechead">
-        <span className="fm-secnum">{section.num}</span>
-        <h2 id={`${section.id}-h`}>{section.title}</h2>
+      <header className={styles.secHead}>
+        <span className={styles.secNum}>{section.num}</span>
+        <h2 id={`${section.id}-h`} className={styles.secTitle}>
+          {section.title}
+        </h2>
         {section.machines && (
-          <span className="fm-machines">
+          <span className={styles.machines}>
             {section.machines.map((m) => (
-              <code key={m} title={machineTitle ? machineTitle(m) : m}>
-                {m}
-              </code>
+              <Tooltip
+                key={m}
+                content={
+                  <code className={styles.machineTip}>{machineTitle ? machineTitle(m) : m}</code>
+                }
+                side="bottom"
+                portal
+                keepInViewport
+                maxWidth={420}
+              >
+                <code className={styles.machine} tabIndex={0}>
+                  {m}
+                </code>
+              </Tooltip>
             ))}
           </span>
         )}
       </header>
-      <p className="fm-blurb">{section.blurb}</p>
-      <div className="fm-tracks">
+      <p className={styles.blurb}>{section.blurb}</p>
+      <div className={styles.tracks}>
         {section.tracks.map((t, i) => (
           <TrackView key={i} track={t} />
         ))}
@@ -319,12 +354,12 @@ function SectionView({
 
 function Legend() {
   return (
-    <div className="fm-legend" aria-label="Legend">
-      <div className="fm-legend-item">
+    <div className={styles.legend} aria-label="Legend">
+      <div className={styles.legendItem}>
         <EdgeView edge={{ t: 'edge', kind: 'click', label: 'click' }} chains={[]} demo />
-        <span>one user click</span>
+        <span className={styles.legendText}>one user click</span>
       </div>
-      <div className="fm-legend-item">
+      <div className={styles.legendItem}>
         <EdgeView
           edge={{
             t: 'edge',
@@ -335,34 +370,34 @@ function Legend() {
           chains={[]}
           demo
         />
-        <span>
+        <span className={styles.legendText}>
           click, then <em>&gt;100&thinsp;ms</em> of invoked work &#x2014; the spinner copy shown
           in-product
         </span>
       </div>
-      <div className="fm-legend-item">
+      <div className={styles.legendItem}>
         <EdgeView edge={{ t: 'edge', kind: 'auto', label: 'condition' }} chains={[]} demo />
-        <span>automatic &#x2014; no click</span>
+        <span className={styles.legendText}>automatic &#x2014; no click</span>
       </div>
-      <div className="fm-legend-item">
+      <div className={styles.legendItem}>
         <EdgeView edge={{ t: 'edge', kind: 'reversible', label: 'toggle' }} chains={[]} demo />
-        <span>reversible pair</span>
+        <span className={styles.legendText}>reversible pair</span>
       </div>
-      <div className="fm-legend-item">
+      <div className={styles.legendItem}>
         <NodeView node={{ t: 'node', kind: 'route', label: '/route' }} chains={[]} demo />
-        <span>route &#x2014; click to open it</span>
+        <span className={styles.legendText}>route &#x2014; click to open it</span>
       </div>
-      <div className="fm-legend-item">
+      <div className={styles.legendItem}>
         <NodeView node={{ t: 'node', kind: 'state', label: 'STATE' }} chains={[]} demo />
-        <span>machine state</span>
+        <span className={styles.legendText}>machine state</span>
       </div>
-      <div className="fm-legend-item">
+      <div className={styles.legendItem}>
         <NodeView node={{ t: 'node', kind: 'modal', label: 'MODAL' }} chains={[]} demo />
-        <span>overlay</span>
+        <span className={styles.legendText}>overlay</span>
       </div>
-      <div className="fm-legend-item">
+      <div className={styles.legendItem}>
         <NodeView node={{ t: 'node', kind: 'external', label: 'external' }} chains={[]} demo />
-        <span>external tab</span>
+        <span className={styles.legendText}>external tab</span>
       </div>
     </div>
   )
@@ -382,10 +417,10 @@ function AsciiDetails({ source, label }: { source: string; label: string }) {
     }
   }
   return (
-    <details className="fm-ascii">
+    <details className={styles.ascii}>
       <summary>View as text &#x2014; the ascii original, for copy-paste</summary>
-      <div className="fm-ascii-body">
-        <Button variant="secondary" size="sm" className="fm-copybtn" onClick={copy}>
+      <div className={styles.asciiBody}>
+        <Button variant="secondary" size="sm" className={styles.copyButton} onClick={copy}>
           {copied ? 'Copied \u{2713}' : 'Copy'}
         </Button>
         <pre tabIndex={0} aria-label={label}>
@@ -396,10 +431,49 @@ function AsciiDetails({ source, label }: { source: string; label: string }) {
   )
 }
 
+/** Marks the edges of a sideways scroller that have more content beyond them, for the stylesheet to fade. */
+function useEdgeFades() {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const update = () => {
+      const hidden = el.scrollWidth - el.clientWidth
+      el.toggleAttribute('data-fade-start', el.scrollLeft > 1)
+      el.toggleAttribute('data-fade-end', hidden - el.scrollLeft > 1)
+    }
+    update()
+    el.addEventListener('scroll', update, { passive: true })
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null
+    observer?.observe(el)
+    return () => {
+      el.removeEventListener('scroll', update)
+      observer?.disconnect()
+    }
+  }, [])
+  return ref
+}
+
+function SectionNav({ sections }: { sections: FlowSection[] }) {
+  const scroller = useEdgeFades()
+  return (
+    <nav className={styles.toc} aria-label="Flow families">
+      <div className={styles.tocColumn}>
+        <div className={styles.tocScroll} ref={scroller}>
+          {sections.map((s) => (
+            <Button key={s.id} variant="text" size="sm" href={`#${s.id}`}>
+              <span className={styles.tocNum}>{s.num}</span> {s.title}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </nav>
+  )
+}
+
 type FlowMapCopy = {
   backHref: string
   backLabel: string
-  backPlain?: boolean
   crumb: string
   lede: ReactNode
   machineTitle?: (m: string) => string
@@ -428,34 +502,28 @@ export default function FlowMapPage({
   return (
     <LinkCtx.Provider value={LinkComponent}>
       <ChainCtx.Provider value={ctx}>
-        <div className={`fmp${active ? ' fmp--dim' : ''}`}>
-          <div className="fmp-bg" aria-hidden="true" />
+        <div className={cx(styles.root, active !== null && styles.dim)}>
+          <div className={styles.dots} aria-hidden="true" />
 
-          <header className="fm-hero">
-            <div className="fm-hero-top">
-              {LinkComponent && !copy.backPlain ? (
-                <LinkComponent to={copy.backHref} className="fm-back">
-                  {copy.backLabel}
-                </LinkComponent>
-              ) : (
-                <a href={copy.backHref} className="fm-back">
-                  {copy.backLabel}
-                </a>
-              )}
-              <span className="fm-crumb">{copy.crumb}</span>
+          <header className={styles.hero}>
+            <div className={styles.heroTop}>
+              <Button variant="outline" size="sm" href={copy.backHref}>
+                {copy.backLabel}
+              </Button>
+              <span className={styles.crumb}>{copy.crumb}</span>
             </div>
 
-            <p className="fm-eyebrow">Decentraland &#xB7; interaction topology</p>
-            <h1 className="fm-title">
-              Every <span className="fm-title-click">click</span>. Every{' '}
-              <span className="fm-title-wait">
-                <Hourglass className="fm-title-hg" /> wait
+            <p className={styles.eyebrow}>Decentraland &#xB7; interaction topology</p>
+            <h1 className={styles.title}>
+              Every <span className={styles.titleClick}>click</span>. Every{' '}
+              <span className={styles.titleWait}>
+                <Hourglass className={styles.titleHourglass} /> wait
               </span>
               . One map.
             </h1>
-            <p className="fm-lede">{copy.lede}</p>
+            <p className={styles.lede}>{copy.lede}</p>
 
-            <dl className="fm-stats">
+            <dl className={styles.stats}>
               <div>
                 <dd>{stats.routes}</dd>
                 <dt>route nodes</dt>
@@ -469,9 +537,9 @@ export default function FlowMapPage({
                 <dt>click edges</dt>
               </div>
               <div>
-                <dd className="fm-stat-load">{stats.loads}</dd>
+                <dd className={styles.statLoad}>{stats.loads}</dd>
                 <dt>
-                  <Hourglass className="fm-inline-hg" /> loads &gt;100 ms
+                  <Hourglass className={styles.inlineHourglass} /> loads &gt;100 ms
                 </dt>
               </div>
             </dl>
@@ -479,23 +547,17 @@ export default function FlowMapPage({
             <Legend />
           </header>
 
-          <nav className="fm-toc" aria-label="Flow families">
-            {sections.map((s) => (
-              <a key={s.id} href={`#${s.id}`}>
-                <span>{s.num}</span> {s.title}
-              </a>
-            ))}
-          </nav>
+          <SectionNav sections={sections} />
 
-          <main className="fm-map">
+          <main className={styles.map}>
             {sections.map((s) => (
               <SectionView key={s.id} section={s} machineTitle={copy.machineTitle} />
             ))}
           </main>
 
-          <footer className="fm-foot">
+          <footer className={styles.foot}>
             <AsciiDetails source={ascii} label={copy.asciiLabel} />
-            <p className="fm-honesty">{copy.honesty}</p>
+            <p className={styles.honesty}>{copy.honesty}</p>
           </footer>
         </div>
       </ChainCtx.Provider>

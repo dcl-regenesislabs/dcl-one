@@ -158,7 +158,7 @@ jobs:
                                  r'|^v0-rust-.+?-(Linux|Darwin|Windows_NT)-(x64|arm64)-'
                                  r'|^bevy-native-v1-.+-(Linux|macOS|Windows)-(X64|ARM64)-'
                                  r'|^bevy-web-unopt-v1-(main|pr)-'
-                                 r'|^bevy-explorer-web-(?=[0-9a-f]{64}$)')
+                                 r'|^bevy-explorer-web-(?:v2-)?(?=[0-9a-f]{64}$)')
           image_namespace = re.compile(
               r'images-v2-(main|pr-[1-9][0-9]*)-(catalyst|sites|apis|sites-app|ui-gallery)-(amd64|arm64)-[0-9a-f]{64}')
           pull_refs = {}

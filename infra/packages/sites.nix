@@ -61,6 +61,8 @@ let
       (sites + /vite.config.ts) (sites + /react-router.config.ts) (sites + /tsconfig.json)
       (ui + /src) (ui + /public)
       (ui + /vite.validate.js) (ui + /package.json)
+      # The /play web host Sites compiles; its bare imports resolve to Sites' packages (../node_modules below).
+      (root + /apps/bevy-explorer/src/play)
       (root + /library/catalyst-api) (root + /library/shop) (root + /library/hashing/src) (root + /library/web-core)
       (root + /library/ui/index.ts)
       (root + /library/ui/css-modules.d.ts)

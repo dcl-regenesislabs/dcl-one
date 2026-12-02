@@ -114,6 +114,7 @@ fn intent_idempotency_key(signer: &str, pack: &PackRow, auth_ts: &str) -> String
     format!("landiler-intent-{}", hex::encode(h.finalize()))
 }
 
+/// PaymentIntent and its admitted terms to display before confirmation.
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "credits/"))]
 pub struct PackIntentOut {
@@ -121,6 +122,11 @@ pub struct PackIntentOut {
     client_secret: String,
     #[serde(rename = "paymentIntentId")]
     payment_intent_id: String,
+    #[serde(rename = "priceCents")]
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    price_cents: i64,
+    currency: String,
+    credits: String,
 }
 
 pub async fn create_intent(
@@ -170,6 +176,9 @@ pub async fn create_intent(
     Ok(Json(PackIntentOut {
         client_secret: pi.client_secret,
         payment_intent_id: pi.id,
+        price_cents: pack.price_cents,
+        currency: pack.currency,
+        credits: pack.credits,
     }))
 }
 
@@ -381,10 +390,14 @@ mod tests {
         let out = PackIntentOut {
             client_secret: "pi_3ABC_secret_XYZ".into(),
             payment_intent_id: "pi_3ABC".into(),
+            price_cents: 500,
+            currency: "usd".into(),
+            credits: "1000".into(),
         };
         assert_eq!(
             serde_json::to_value(&out).unwrap(),
-            json!({ "clientSecret": "pi_3ABC_secret_XYZ", "paymentIntentId": "pi_3ABC" })
+            json!({ "clientSecret": "pi_3ABC_secret_XYZ", "paymentIntentId": "pi_3ABC",
+                "priceCents": 500, "currency": "usd", "credits": "1000" })
         );
     }
 

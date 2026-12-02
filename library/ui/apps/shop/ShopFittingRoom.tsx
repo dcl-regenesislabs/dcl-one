@@ -1,7 +1,7 @@
 // from: shop@94584a5c:app/src/components/FittingRoom/FittingRoom.tsx
 // Try the item on together with the wearables already in the cart: one per slot (equipping one swaps
 // out what held its slot), emotes never worn, the body chosen so nothing renders invisible. The 3D
-// preview is the wearable-preview iframe; the list works without it.
+// preview is the wearable-preview iframe; the list works without it, and the stage says when it can't draw.
 
 import type { ReactNode } from 'react'
 import { Modal } from '../../components/Modal/Modal'
@@ -26,7 +26,8 @@ export function ShopFittingRoom({
 }: {
   items: readonly FittingItem[]
   onToggle: (id: string) => void
-  renderStage?: (cover: ReactNode) => ReactNode
+  /** Draws the preview with what covers it while it loads and what stands in when the browser can't draw it. */
+  renderStage?: (cover: ReactNode, unavailable: ReactNode) => ReactNode
   onClose: () => void
 }) {
   return (
@@ -48,6 +49,10 @@ export function ShopFittingRoom({
             renderStage(
               <div className={styles.empty} role="status">
                 {t('itemDetail.previewLoading')}
+              </div>,
+              <div className={styles.empty} role="status">
+                <strong>{t('fittingRoom.previewUnavailableTitle')}</strong>
+                <span>{t('fittingRoom.previewUnavailableBody')}</span>
               </div>
             )
           )}

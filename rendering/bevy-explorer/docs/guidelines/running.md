@@ -165,7 +165,7 @@ For the distributable, run `make web` in repository-root `apps/bevy-explorer`
 does not start a dev server. `make web-dev` skips wasm optimization. Import the artifact
 with `python3 tooling/fetch-play.py --from-build apps/bevy-explorer/dist/web` from the
 repository root, then follow the root README to run Sites. Sites serves it under `/play`
-with its HUD host, `apps/ui3/src/play`, which runs the same shared HUD as `react-web`; see
+with its HUD host, `apps/bevy-explorer/src/play`, which runs the same shared HUD as `react-web`; see
 `rendering/bevy-explorer/README.md` for what each host keeps. Full DevTools logging needs DevTools open before the page loads.
 The engine console lives in the app iframe.
 
@@ -304,6 +304,11 @@ State, in every build:
   `running`, `blocked`, `broken`), `gltf`, `preloads`, `texturePreloads`, `current` and
   `settleWaits` (the `--wait` commands still waiting). The scene's title (`name`), SDK version
   and tick are in `/current_scene_state`, which reads the scene once the player has landed.
+  `firstRing` is the latest arrival (`/world_state`'s `arrivals`) whose first ring, the player's
+  scene and every scene within one parcel of the player, has been ready, and `sinceReadyMs`;
+  `null` before one. A driver timing a teleport from outside waits for `firstRing.arrival` to
+  reach the teleport's arrival and dates it as the reply's time less `sinceReadyMs`. A
+  destination already loaded, or an empty parcel, is ready on its first frame in world.
 - `/avatar_state [all|<address>]`: avatars as selected (body shape, wearables, emotes, forced
   slots), as rendered (built or not, wearables by category, hidden categories), the files it
   could not be built from (`loadFailures`: bodies and wearables its builds leave out, `fetches`
@@ -449,6 +454,15 @@ State, in every build:
   `closed` event is still to come; such a scene's next request is `WAS_ALREADY_OPEN`). No price,
   balance, wallet or scene-written text appears. `/item_purchase_cancel` drops the request in flight: an open one reports
   `Dismissed` to its scene, and the HUD's confirmation stays up with its later reports ignored.
+- `/explorer_ui_state`: the menu pages scenes open (`openExplorerUi` with a fullscreen panel) as
+  JSON, the Scene-opened menu pages debug section's source: `open` (the menu page the HUD reports,
+  `Shop` included), `keyListeners` (HUDs taking the key actions that open the other pages; with
+  none, those pages are answered `REJECTED_FEATURE_DISABLED`) and `shopListeners` (HUDs
+  subscribed to Shop requests; with none, `EU_SHOP` and `EU_SHOP_NAMES` are answered
+  `REJECTED_FEATURE_DISABLED`), `pending` (the request the HUD has
+  been asked for and has not shown or refused: `ui`, `scene`, `requestId`), `tracked` (the same
+  for the page a scene opened that is still showing, whose `closed` event is owed) and `last`
+  (the last request answered, with its `verdict`).
 - `/home_state`: the home as JSON, the Home debug section's source: `account` (the signed-in
   wallet address, the key of its home; `null` before sign-in and for a guest with no account),
   `pinned` (that account's home as

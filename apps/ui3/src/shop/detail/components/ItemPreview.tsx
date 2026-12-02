@@ -19,6 +19,7 @@ import { fetchWearableRules, sharedEntityBase } from "../lib/wearable-rules";
 import { fetchEmoteClipUrl } from "../lib/emoteBase64";
 import { useShopQuery } from "../../discovery/query";
 import { REMOTE_FLAG, useRemoteFlagState } from "../../discovery/lib/remoteFlags";
+import { NameArt } from "../../names/NameCard";
 
 // The Explorer draws the preview itself and announces it before it is ready (bevy-host.ts).
 const insideExplorer = () => typeof window !== "undefined" && (!!window.dclAvatarPreview || !!window.dclAvatarPreviewExpected);
@@ -162,6 +163,16 @@ function WebPreviewHost({ item, avatarShape = null, renderer }: ItemPreviewProps
     />
   );
 }
+/** A NAME has no 3D preview and no image (the index gives it none): its art, as its card draws it, in their place. */
+function NamePreview({ item }: ItemPreviewProps) {
+  return (
+    <PreviewSurface name={item.name} status="name" overlay={false} loading={false} unavailable={false}>
+      <NameArt name={item.name} large label={`${item.name}.dcl.eth`} />
+    </PreviewSurface>
+  );
+}
+
 export default function ItemPreview(props: ItemPreviewProps) {
+  if (props.item.category === "ens") return <NamePreview {...props} />;
   return insideExplorer() ? <ExplorerItemPreview {...props} /> : <WebPreviewHost {...props} />;
 }

@@ -861,7 +861,8 @@ impl Revoker {
             Duration::from_secs(1),
             Duration::from_secs(60),
         )
-        .map_err(|_| "invalid CREDITS_REVOKER_KEY: not a 32-byte secp256k1 key".to_string())?;
+        .map_err(|_| "invalid CREDITS_REVOKER_KEY: not a 32-byte secp256k1 key".to_string())?
+        .with_nonce_lock(credits.pool.clone());
         Ok(Self {
             credits,
             signer: Arc::new(signer),

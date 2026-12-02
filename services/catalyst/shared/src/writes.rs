@@ -342,6 +342,7 @@ mod tests {
         ("content/src/deploy_remote_entity.rs", "content"),
         ("content/src/read_through.rs", "mirror"),
         ("content/src/snapshot_gen.rs", "content"),
+        ("content/src/sync_deployer.rs", "content"),
         ("content/src/write_deployer.rs", "content"),
         ("explore/src/api/posters.rs", "mirror"),
         ("explore/src/api/satellite.rs", "mirror"),

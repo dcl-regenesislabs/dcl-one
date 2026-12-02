@@ -4040,6 +4040,433 @@ async fn the_direct_signer_refuses_a_fee_over_its_cap_before_sending() {
     assert_eq!(raws.lock().unwrap().len(), 2);
 }
 
+/// A fake chain for the relayer nonce: `pending` is the number of transactions it accepted, and
+/// each accepted transaction's nonce is kept. A send waits (up to `gate`) for a second nonce read
+/// since the last accepted send, so two signers that are not serialized both read the same count
+/// before either send lands. While `stall` is set a send never answers; while `hold_fees` is set
+/// the fee lookup (inside signing, under the nonce lock) waits. Nothing ever mines: `latest` and
+/// `finalized` counts are 0, no receipt exists, and only accepted transactions are known.
+struct NonceChain {
+    nonces: Mutex<Vec<u64>>,
+    hashes: Mutex<Vec<String>>,
+    hold_fees: std::sync::atomic::AtomicBool,
+    held: std::sync::atomic::AtomicUsize,
+    reads: std::sync::atomic::AtomicUsize,
+    stalled: std::sync::atomic::AtomicUsize,
+    stall: std::sync::atomic::AtomicBool,
+    gate: Duration,
+}
+
+async fn spawn_nonce_chain(gate: Duration) -> (String, Arc<NonceChain>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let chain = Arc::new(NonceChain {
+        nonces: Mutex::new(Vec::new()),
+        hashes: Mutex::new(Vec::new()),
+        hold_fees: Default::default(),
+        held: Default::default(),
+        reads: Default::default(),
+        stalled: Default::default(),
+        stall: Default::default(),
+        gate,
+    });
+    async fn handle(
+        axum::extract::State(chain): axum::extract::State<Arc<NonceChain>>,
+        Json(req): Json<Value>,
+    ) -> Json<Value> {
+        let id = req.get("id").cloned().unwrap_or(json!(1));
+        let ok = |v: Value| Json(json!({ "jsonrpc": "2.0", "id": id, "result": v }));
+        match req.get("method").and_then(|m| m.as_str()).unwrap_or("") {
+            "eth_estimateGas" => ok(json!("0x5208")),
+            "eth_maxPriorityFeePerGas" => {
+                if chain.hold_fees.load(SeqCst) {
+                    chain.held.fetch_add(1, SeqCst);
+                    while chain.hold_fees.load(SeqCst) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                }
+                ok(json!("0x59682f00"))
+            }
+            "eth_getTransactionReceipt" => ok(Value::Null),
+            "eth_getTransactionByHash" => {
+                let hash = req["params"][0].as_str().unwrap_or("").to_lowercase();
+                if chain.hashes.lock().unwrap().contains(&hash) {
+                    ok(json!({ "hash": hash }))
+                } else {
+                    ok(Value::Null)
+                }
+            }
+            "eth_getBlockByNumber" => ok(json!({ "number": "0x1", "baseFeePerGas": "0x3b9aca00" })),
+            "eth_getTransactionCount" => {
+                if req["params"][1].as_str() != Some("pending") {
+                    return ok(json!("0x0"));
+                }
+                chain.reads.fetch_add(1, SeqCst);
+                let pending = chain.nonces.lock().unwrap().len();
+                ok(json!(format!("{pending:#x}")))
+            }
+            "eth_sendRawTransaction" => {
+                if chain.stall.load(SeqCst) {
+                    chain.stalled.fetch_add(1, SeqCst);
+                    std::future::pending::<()>().await;
+                }
+                let deadline = tokio::time::Instant::now() + chain.gate;
+                while chain.reads.load(SeqCst) < 2 && tokio::time::Instant::now() < deadline {
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+                let raw = req["params"][0].as_str().unwrap_or("");
+                let bytes = hex::decode(raw.trim_start_matches("0x")).unwrap_or_default();
+                let nonce = {
+                    use alloy_consensus::Transaction;
+                    use alloy_eips::eip2718::Decodable2718;
+                    alloy_consensus::TxEnvelope::decode_2718(&mut bytes.as_slice())
+                        .expect("a signed transaction")
+                        .nonce()
+                };
+                let hash = format!("{:#x}", alloy_primitives::keccak256(&bytes));
+                chain.nonces.lock().unwrap().push(nonce);
+                chain.hashes.lock().unwrap().push(hash.clone());
+                chain.reads.store(0, SeqCst);
+                ok(json!(hash))
+            }
+            _ => Json(
+                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "method not found" } }),
+            ),
+        }
+    }
+    let app = axum::Router::new()
+        .route("/", post(handle))
+        .with_state(chain.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind nonce chain");
+    let addr = listener.local_addr().expect("chain addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), chain)
+}
+
+/// Two signers holding one key, as two processes do: each its own signer and, with the nonce
+/// lock, its own pool.
+fn twin_signers(
+    url: &str,
+    key: &str,
+    pools: [Option<PgPool>; 2],
+) -> [super::signer::DirectSigner; 2] {
+    pools.map(|pool| {
+        let chain = Arc::new(super::chain::ChainComponent::new(
+            Outbound::for_tests(),
+            url,
+            Duration::from_secs(5),
+        ));
+        let signer = super::signer::DirectSigner::new(
+            chain,
+            key,
+            137,
+            1_500_000,
+            Duration::from_millis(1),
+            Duration::from_millis(50),
+        )
+        .unwrap();
+        match pool {
+            Some(pool) => signer.with_nonce_lock(pool),
+            None => signer,
+        }
+    })
+}
+
+/// Without the nonce lock, two signers on one key (two processes) both read the same `pending`
+/// count and sign two transactions with one nonce: a node keeps one and drops the other.
+#[tokio::test]
+async fn two_signers_on_one_key_without_the_nonce_lock_reuse_a_nonce() {
+    let (url, chain) = spawn_nonce_chain(Duration::from_secs(2)).await;
+    let key = hex::encode(PrivateKeySigner::random().to_bytes());
+    let [a, b] = twin_signers(&url, &key, [None, None]);
+    let to = Address::repeat_byte(0x11);
+    let (sa, sb) = tokio::join!(
+        a.send_direct_call(to, Bytes::new()),
+        b.send_direct_call(to, Bytes::new())
+    );
+    sa.unwrap();
+    sb.unwrap();
+    assert_eq!(
+        *chain.nonces.lock().unwrap(),
+        vec![0, 0],
+        "one nonce signed twice"
+    );
+}
+
+/// With the nonce lock, concurrent sends from two signers on one key, each over its own pool to
+/// one database, take distinct, contiguous nonces, through both the plain and the recorded send.
+#[tokio::test]
+async fn two_signers_on_one_key_take_distinct_contiguous_nonces_under_the_nonce_lock() {
+    let (Some(pool_a), Some(pool_b)) = (
+        crate::db::scratch::pool(2).await,
+        crate::db::scratch::pool(2).await,
+    ) else {
+        return;
+    };
+    let (url, chain) = spawn_nonce_chain(Duration::from_millis(50)).await;
+    let key = hex::encode(PrivateKeySigner::random().to_bytes());
+    let [a, b] = twin_signers(&url, &key, [Some(pool_a), Some(pool_b)]);
+    let to = Address::repeat_byte(0x11);
+    let recorded = Mutex::new(Vec::new());
+    async fn send(
+        signer: &super::signer::DirectSigner,
+        recorded: &Mutex<Vec<String>>,
+        to: Address,
+        round: usize,
+    ) -> Result<String, ApiError> {
+        if round.is_multiple_of(2) {
+            signer.send_direct_call(to, Bytes::new()).await
+        } else {
+            signer
+                .send_direct_call_recorded(to, Bytes::new(), |signed| async move {
+                    recorded.lock().unwrap().push(signed.hash);
+                    Ok(())
+                })
+                .await
+        }
+    }
+    let sends = (0..4).flat_map(|round| {
+        [
+            send(&a, &recorded, to, round),
+            send(&b, &recorded, to, round),
+        ]
+    });
+    for sent in futures::future::join_all(sends).await {
+        sent.expect("every send goes out");
+    }
+    let mut nonces = chain.nonces.lock().unwrap().clone();
+    nonces.sort_unstable();
+    assert_eq!(
+        nonces,
+        (0..8).collect::<Vec<u64>>(),
+        "distinct and contiguous"
+    );
+    assert_eq!(recorded.lock().unwrap().len(), 4);
+}
+
+/// A send dropped while it holds the nonce lock (a cancelled request) does not keep the lock: the
+/// lock's transaction ends with it, and the other signer sends at once.
+#[tokio::test]
+async fn a_dropped_send_frees_the_nonce_lock() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (Some(pool_a), Some(pool_b)) = (
+        crate::db::scratch::pool(2).await,
+        crate::db::scratch::pool(2).await,
+    ) else {
+        return;
+    };
+    let (url, chain) = spawn_nonce_chain(Duration::from_millis(1)).await;
+    let key = hex::encode(PrivateKeySigner::random().to_bytes());
+    let [a, b] = twin_signers(&url, &key, [Some(pool_a), Some(pool_b)]);
+    let a = Arc::new(a);
+    let to = Address::repeat_byte(0x11);
+    chain.stall.store(true, SeqCst);
+    let stuck = tokio::spawn({
+        let a = a.clone();
+        async move { a.send_direct_call(to, Bytes::new()).await }
+    });
+    while chain.stalled.load(SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    stuck.abort();
+    let _ = stuck.await;
+    chain.stall.store(false, SeqCst);
+    tokio::time::timeout(Duration::from_secs(5), b.send_direct_call(to, Bytes::new()))
+        .await
+        .expect("the other signer takes the lock once the dropped send's lock ends")
+        .expect("it sends");
+}
+
+/// Ends the session holding `signer`'s nonce lock, as the server does to a session idle in a
+/// transaction past its bound; answers how many sessions it ended.
+async fn end_the_nonce_lock_session(pool: &PgPool, signer: &super::signer::DirectSigner) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FILTER (WHERE pg_terminate_backend(l.pid)) FROM pg_locks l, \
+         (SELECT hashtextextended($1, 0) AS k) h \
+         WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1 \
+           AND l.classid = ((h.k >> 32) & 4294967295)::oid AND l.objid = (h.k & 4294967295)::oid",
+    )
+    .bind(super::signer::nonce_lock_key(
+        signer.chain_id(),
+        signer.relayer_address(),
+    ))
+    .fetch_one(pool)
+    .await
+    .expect("end the lock session")
+}
+
+/// When the nonce lock's session ends while a send is still signing, nothing is sent: another
+/// process may already hold the nonce. A plain send answers `RelayerFailed` (nothing went out); a
+/// recorded send answers `RelayerTimeout`, its bytes recorded for a resume to send.
+#[tokio::test]
+async fn a_send_whose_nonce_lock_session_ended_sends_nothing() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (Some(lock_pool), Some(admin)) = (
+        crate::db::scratch::pool(2).await,
+        crate::db::scratch::pool(1).await,
+    ) else {
+        return;
+    };
+    let (url, chain) = spawn_nonce_chain(Duration::from_millis(1)).await;
+    let key = hex::encode(PrivateKeySigner::random().to_bytes());
+    let [signer, _] = twin_signers(&url, &key, [Some(lock_pool), None]);
+    let to = Address::repeat_byte(0x11);
+    let recorded = Mutex::new(Vec::new());
+    let recorded = &recorded;
+    for recorded_send in [false, true] {
+        chain.hold_fees.store(true, SeqCst);
+        chain.held.store(0, SeqCst);
+        let send = async {
+            if recorded_send {
+                signer
+                    .send_direct_call_recorded(to, Bytes::new(), |signed| async move {
+                        recorded.lock().unwrap().push(signed.hash);
+                        Ok(())
+                    })
+                    .await
+            } else {
+                signer.send_direct_call(to, Bytes::new()).await
+            }
+        };
+        let end = async {
+            while chain.held.load(SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let ended = end_the_nonce_lock_session(&admin, &signer).await;
+            chain.hold_fees.store(false, SeqCst);
+            ended
+        };
+        let (sent, ended) = tokio::join!(send, end);
+        assert_eq!(ended, 1, "the signing send held the lock");
+        let err = sent.unwrap_err();
+        if recorded_send {
+            assert!(
+                matches!(&err, ApiError::RelayerTimeout(why) if why.contains("recorded but was not sent")),
+                "{err:?}"
+            );
+            assert_eq!(recorded.lock().unwrap().len(), 1);
+        } else {
+            assert!(
+                matches!(&err, ApiError::RelayerFailed(why) if why.contains("was not sent")),
+                "{err:?}"
+            );
+        }
+        assert!(chain.nonces.lock().unwrap().is_empty(), "nothing was sent");
+    }
+}
+
+/// A nonce lock that cannot be taken sends nothing and reads no nonce: here another process
+/// holds it past the waiting signer's statement timeout, and an unreachable database refuses it.
+#[tokio::test]
+async fn a_nonce_lock_that_cannot_be_taken_sends_nothing() {
+    let Some(url) = crate::db::scratch::url().await else {
+        return;
+    };
+    let holder = crate::db::scratch::pool(1).await.expect("scratch pool");
+    let impatient = crate::db::connect_pool(
+        &url,
+        &crate::db::PoolSettings {
+            max_connections: 1,
+            statement_timeout_ms: 200,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("impatient pool");
+    let (rpc, chain) = spawn_nonce_chain(Duration::from_millis(1)).await;
+    let key = hex::encode(PrivateKeySigner::random().to_bytes());
+    let [waiting, unreachable] = twin_signers(&rpc, &key, [Some(impatient), Some(lazy_pool())]);
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(super::signer::nonce_lock_key(
+            waiting.chain_id(),
+            waiting.relayer_address(),
+        ))
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let to = Address::repeat_byte(0x11);
+    for signer in [&waiting, &unreachable] {
+        let err = signer.send_direct_call(to, Bytes::new()).await.unwrap_err();
+        assert!(
+            matches!(&err, ApiError::RelayerFailed(why) if why.contains("nonce lock unavailable")),
+            "{err:?}"
+        );
+        let recorded = signer
+            .send_direct_call_recorded(to, Bytes::new(), |_| async {
+                Err(ApiError::Internal("recorded without the lock".into()))
+            })
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&recorded, ApiError::RelayerFailed(why) if why.contains("nonce lock unavailable")),
+            "{recorded:?}"
+        );
+    }
+    held.rollback().await.unwrap();
+    assert_eq!(
+        chain.reads.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "no nonce was read"
+    );
+    assert!(chain.nonces.lock().unwrap().is_empty(), "nothing was sent");
+}
+
+/// A recorded transaction is re-sent under the nonce lock. While no other transaction holds its
+/// nonce it goes out; once another process's send took the nonce (the recorded one dropped from
+/// the node), it is not sent beside it and the answer is retryable until finality decides.
+#[tokio::test]
+async fn a_rebroadcast_never_sends_beside_another_transaction_at_its_nonce() {
+    let (Some(pool_a), Some(pool_b)) = (
+        crate::db::scratch::pool(2).await,
+        crate::db::scratch::pool(2).await,
+    ) else {
+        return;
+    };
+    let (url, chain) = spawn_nonce_chain(Duration::from_millis(1)).await;
+    let key = hex::encode(PrivateKeySigner::random().to_bytes());
+    let [a, b] = twin_signers(&url, &key, [Some(pool_a), Some(pool_b)]);
+    let to = Address::repeat_byte(0x11);
+    // Sign and record without sending: the record step refuses, as a crash after it would.
+    let signed = Mutex::new(None);
+    let slot = &signed;
+    let _ = a
+        .send_direct_call_recorded(to, Bytes::new(), |tx| async move {
+            *slot.lock().unwrap() = Some(tx);
+            Err(ApiError::Internal("stop before the send".into()))
+        })
+        .await;
+    let signed = signed.into_inner().unwrap().expect("signed");
+    assert!(chain.nonces.lock().unwrap().is_empty());
+
+    assert_eq!(
+        a.rebroadcast(&signed.hash, &signed.raw).await.unwrap(),
+        super::signer::Rebroadcast::Sent
+    );
+    assert_eq!(
+        *chain.nonces.lock().unwrap(),
+        vec![0],
+        "re-sent at its nonce"
+    );
+
+    // The node drops it and another process signs nonce 0 again.
+    chain.nonces.lock().unwrap().clear();
+    chain.hashes.lock().unwrap().clear();
+    b.send_direct_call(to, Bytes::from_static(&[1]))
+        .await
+        .unwrap();
+    let err = a.rebroadcast(&signed.hash, &signed.raw).await.unwrap_err();
+    assert!(matches!(err, ApiError::RelayerTimeout(_)), "{err:?}");
+    assert_eq!(
+        chain.nonces.lock().unwrap().len(),
+        1,
+        "only the other transaction holds nonce 0"
+    );
+}
+
 fn trial_relay() -> Settings {
     Settings {
         trial_mode: true,
@@ -6682,5 +7109,522 @@ async fn relayer_sql_deadlines_release_backends_and_preserve_pool_settings() {
         0
     );
     pool.close().await;
+    db.drop().await;
+}
+
+/// The economy state over a scripted chain with the escrow configured.
+async fn scripted_escrow_state(pool: &PgPool, chain: Arc<ScriptedChain>) -> SharedState {
+    let url = spawn_scripted_chain(chain).await;
+    let relayer = PrivateKeySigner::random();
+    let settings = Settings {
+        polygon_rpc_url: Some(url.clone()),
+        eth_rpc_url: Some(url),
+        meta_tx_broadcast_enabled: true,
+        relayer_private_key: Some(hex::encode(relayer.to_bytes())),
+        admin_token: Some(ADMIN.into()),
+        landiler_escrow_address: Some(ESCROW.into()),
+        ..Settings::for_tests()
+    };
+    state(pool.clone(), settings)
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct RecordedAction {
+    status: String,
+    tx_hash: Option<String>,
+    signed_tx: Option<String>,
+    dead_seen: bool,
+    released_tx_hashes: Option<Vec<String>>,
+}
+
+async fn recorded_action(pool: &PgPool, table: &str, key: &str) -> RecordedAction {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT status, tx_hash, signed_tx, dead_seen_at IS NOT NULL AS dead_seen, \
+         released_tx_hashes FROM shop.{table} WHERE idempotency_key = $1"
+    )))
+    .bind(key)
+    .fetch_one(pool)
+    .await
+    .expect("recorded row")
+}
+
+/// Moves a row's first dead look more than ten minutes into the past.
+async fn age_action_dead_look(pool: &PgPool, table: &str, key: &str) {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE shop.{table} SET dead_seen_at = timezone('UTC', now()) - interval '11 minutes' \
+         WHERE idempotency_key = $1"
+    )))
+    .bind(key)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A reconciler pass whose clock puts every row past the settle grace.
+async fn escrow_pass(state: &SharedState) -> u64 {
+    let signer = state.transaction.direct_signer().unwrap();
+    crate::checkout::reconcile::reconcile_escrow_actions_once(
+        state,
+        signer,
+        now() + chrono::Duration::minutes(3),
+    )
+    .await
+    .unwrap()
+}
+
+/// A released usage grant the release worker sent under
+/// `release:grant:{id}`. Its collection keeps the mixed case a grant may
+/// be written with; the escrow row's is lowercase.
+async fn released_grant(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO shop.usage_grants (grantee_address, urn, token_id, collection, category, \
+         unlock_at, status) VALUES ($1, 'urn:test:dead-release', '7', $2, 'wearable', \
+         timezone('UTC', now()) - interval '1 hour', 'released') RETURNING id",
+    )
+    .bind(BUYER)
+    .bind(CLAIM_COLLECTION.replace("ffc", "FFC"))
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn grant_status(pool: &PgPool, id: i64) -> String {
+    sqlx::query_scalar("SELECT status FROM shop.usage_grants WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Makes every recorded transaction of the scripted relayer look dead: a
+/// finalized transaction of another sender holds its nonce.
+fn take_the_recorded_nonce(chain: &ScriptedChain) {
+    chain
+        .taken_nonces
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    chain
+        .finalized_taken_nonces
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// An escrow release records its signed transaction before it is sent: a
+/// send that never reached the node leaves the row `sent` with the bytes,
+/// and the reconciler re-sends exactly those bytes and settles the row. A
+/// keyless action is inserted `pending` and recorded the same way.
+#[tokio::test]
+async fn an_escrow_release_is_recorded_before_its_send_and_resent_by_the_reconciler() {
+    let Some(db) = crate::test_db::OwnDatabase::create("escrow_recorded").await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    chain
+        .drop_sends
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let state = scripted_escrow_state(&db.pool, chain.clone()).await;
+    let app = router(state.clone());
+    let key = format!("release:{}", Uuid::new_v4());
+    let body = json!({ "collection": CLAIM_COLLECTION, "tokenId": "7", "buyer": BUYER });
+
+    let (status, reply) = keyed_post(&app, "/v1/escrow/release", &key, &body).await;
+    assert_eq!(status, 504, "recorded, but its send failed: {reply}");
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(row.status, "sent", "{row:?}");
+    let recorded = row.tx_hash.clone().unwrap();
+    assert_eq!(hash_of_hex(row.signed_tx.as_deref().unwrap()), recorded);
+    assert!(
+        chain.accepted_hashes().is_empty(),
+        "nothing reached the node"
+    );
+
+    let (status, reply) = keyed_post(&app, "/v1/escrow/release", &key, &body).await;
+    assert_eq!(
+        (status, reply["txHash"].as_str()),
+        (200, Some(recorded.as_str())),
+        "a replay answers the recorded hash and signs nothing"
+    );
+
+    assert_eq!(escrow_pass(&state).await, 1);
+    assert_eq!(
+        chain.accepted_hashes(),
+        vec![recorded.clone()],
+        "the recorded bytes, re-sent"
+    );
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(
+        (row.status.as_str(), row.tx_hash.as_deref()),
+        ("confirmed", Some(recorded.as_str()))
+    );
+
+    let bearer = format!("Bearer {ADMIN}");
+    let (status, text) = send(
+        &app,
+        "POST",
+        "/v1/escrow/reclaim",
+        Some(json!({ "collection": CLAIM_COLLECTION, "tokenId": "8" }).to_string()),
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_eq!(status, 200, "{text}");
+    let keyless: Value = serde_json::from_str(&text).unwrap();
+    let keyless = keyless["txHash"].as_str().unwrap();
+    let (status, raw): (String, Option<String>) =
+        sqlx::query_as("SELECT status, signed_tx FROM shop.escrow_actions WHERE tx_hash = $1")
+            .bind(keyless)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "sent");
+    assert_eq!(hash_of_hex(raw.as_deref().unwrap()), keyless);
+    db.drop().await;
+}
+
+/// A caller whose claim another caller re-armed since records and sends
+/// nothing, and a pass holding a receipt for a hash the row no longer holds
+/// settles nothing.
+#[tokio::test]
+async fn a_superseded_escrow_claim_records_and_sends_nothing() {
+    use crate::checkout::recorded::{self, Ledger};
+    let Some(db) = crate::test_db::OwnDatabase::create("escrow_fenced").await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    let state = scripted_escrow_state(&db.pool, chain.clone()).await;
+    let key = format!("release:{}", Uuid::new_v4());
+    let claim = |at| {
+        let pool = db.pool.clone();
+        let key = key.clone();
+        async move {
+            claim_escrow_action(
+                &pool,
+                &EscrowActionClaim {
+                    key: &key,
+                    action: "release",
+                    collection: CLAIM_COLLECTION,
+                    token_id: "7",
+                    buyer: Some(BUYER),
+                    escrow_address: ESCROW,
+                    chain_id: 137,
+                },
+                at,
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let stalled_at = now() - chrono::Duration::minutes(5);
+    assert!(claim(stalled_at).await.claimed);
+    sqlx::query("UPDATE shop.escrow_actions SET status = 'error' WHERE idempotency_key = $1")
+        .bind(&key)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(claim(now()).await.rearmed, "another caller re-arms it");
+
+    let id = recorded::id_of(&db.pool, Ledger::EscrowActions, &key)
+        .await
+        .unwrap();
+    let signer = state.transaction.direct_signer().unwrap();
+    let call = crate::checkout::calls::BrokerCall {
+        to: ESCROW.parse().unwrap(),
+        data: Bytes::new(),
+    };
+    let late = recorded::send_recorded(
+        &db.pool,
+        signer,
+        Ledger::EscrowActions,
+        id,
+        stalled_at,
+        call,
+    )
+    .await;
+    assert!(matches!(late, Err(ApiError::Conflict(_))), "{late:?}");
+    assert!(chain.accepted_hashes().is_empty(), "nothing was sent");
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(
+        (row.status.as_str(), row.tx_hash),
+        ("pending", None),
+        "the current claimant's row is untouched"
+    );
+
+    let (read, holds) = (
+        format!("{:#x}", B256::repeat_byte(0x77)),
+        format!("{:#x}", B256::repeat_byte(0x78)),
+    );
+    sqlx::query(
+        "UPDATE shop.escrow_actions SET status = 'sent', tx_hash = $2, \
+         updated_at = timezone('UTC', now()) - interval '1 hour' WHERE idempotency_key = $1",
+    )
+    .bind(&key)
+    .bind(&holds)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert!(
+        !recorded::settle(&db.pool, Ledger::EscrowActions, id, &read, "confirmed")
+            .await
+            .unwrap(),
+        "a receipt for a hash the row no longer holds settles nothing"
+    );
+    assert_eq!(
+        recorded_action(&db.pool, "escrow_actions", &key)
+            .await
+            .status,
+        "sent"
+    );
+    assert!(
+        recorded::settle(&db.pool, Ledger::EscrowActions, id, &holds, "confirmed")
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        recorded_action(&db.pool, "escrow_actions", &key)
+            .await
+            .status,
+        "confirmed"
+    );
+    db.drop().await;
+}
+
+/// A recorded escrow release that can never mine is released by the
+/// reconciler only after two dead looks ten minutes apart. The release puts
+/// the usage grant the worker marked `released` back to `active`, so the
+/// worker's next call with the same key sends one new release, which
+/// settles; a pass still holding the dead transaction changes nothing.
+#[tokio::test]
+async fn a_dead_escrow_release_is_released_after_two_looks_and_its_grant_released_again() {
+    use crate::checkout::recorded::{self, Ledger, Recheck};
+    let Some(db) = crate::test_db::OwnDatabase::create("escrow_dead").await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    chain
+        .drop_sends
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let state = scripted_escrow_state(&db.pool, chain.clone()).await;
+    let app = router(state.clone());
+    let grant = released_grant(&db.pool).await;
+    let key = format!("release:grant:{grant}");
+    let body = json!({ "collection": CLAIM_COLLECTION, "tokenId": "7", "buyer": BUYER });
+
+    let (status, _) = keyed_post(&app, "/v1/escrow/release", &key, &body).await;
+    assert_eq!(status, 504);
+    let dead = recorded_action(&db.pool, "escrow_actions", &key).await;
+    let (dead_hash, dead_raw) = (dead.tx_hash.unwrap(), dead.signed_tx.unwrap());
+    take_the_recorded_nonce(&chain);
+
+    assert_eq!(escrow_pass(&state).await, 0);
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!((row.status.as_str(), row.dead_seen), ("sent", true));
+    assert_eq!(
+        escrow_pass(&state).await,
+        0,
+        "a second look right after is not enough"
+    );
+    assert_eq!(grant_status(&db.pool, grant).await, "released");
+
+    age_action_dead_look(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(escrow_pass(&state).await, 1);
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(
+        (
+            row.status.as_str(),
+            row.tx_hash,
+            row.signed_tx,
+            row.dead_seen
+        ),
+        ("error", None, None, false)
+    );
+    assert_eq!(row.released_tx_hashes, Some(vec![dead_hash.clone()]));
+    assert_eq!(
+        grant_status(&db.pool, grant).await,
+        "active",
+        "the item is still in escrow, so the grant is due again"
+    );
+    assert!(chain.accepted_hashes().is_empty());
+
+    let (status, reply) = keyed_post(&app, "/v1/escrow/release", &key, &body).await;
+    assert_eq!(status, 200, "the worker's retry re-arms and sends: {reply}");
+    let fresh = reply["txHash"].as_str().unwrap().to_string();
+    assert_ne!(fresh, dead_hash);
+    assert_eq!(chain.accepted_hashes(), vec![fresh.clone()]);
+
+    let id = recorded::id_of(&db.pool, Ledger::EscrowActions, &key)
+        .await
+        .unwrap();
+    let signer = state.transaction.direct_signer().unwrap();
+    assert_eq!(
+        recorded::recheck(
+            &db.pool,
+            signer,
+            Ledger::EscrowActions,
+            id,
+            &dead_hash,
+            &dead_raw
+        )
+        .await
+        .unwrap(),
+        Recheck::Moved
+    );
+
+    assert_eq!(escrow_pass(&state).await, 1);
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(
+        (row.status.as_str(), row.tx_hash.as_deref()),
+        ("confirmed", Some(fresh.as_str()))
+    );
+    assert_eq!(chain.accepted_hashes().len(), 1, "one release mined");
+    db.drop().await;
+}
+
+/// A released escrow transaction that mined after all is found when the
+/// claim is re-armed: it is recorded again and nothing new is signed.
+#[tokio::test]
+async fn a_released_escrow_release_that_mined_after_all_is_restored_not_resent() {
+    let Some(db) = crate::test_db::OwnDatabase::create("escrow_late").await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    chain
+        .drop_sends
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let state = scripted_escrow_state(&db.pool, chain.clone()).await;
+    let app = router(state.clone());
+    let grant = released_grant(&db.pool).await;
+    let key = format!("release:grant:{grant}");
+    let body = json!({ "collection": CLAIM_COLLECTION, "tokenId": "7", "buyer": BUYER });
+    let (status, _) = keyed_post(&app, "/v1/escrow/release", &key, &body).await;
+    assert_eq!(status, 504);
+    let dead = recorded_action(&db.pool, "escrow_actions", &key)
+        .await
+        .tx_hash
+        .unwrap();
+    take_the_recorded_nonce(&chain);
+    escrow_pass(&state).await;
+    age_action_dead_look(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(escrow_pass(&state).await, 1);
+    assert_eq!(grant_status(&db.pool, grant).await, "active");
+
+    chain.mined_elsewhere.lock().unwrap().push(dead.clone());
+    let (status, reply) = keyed_post(&app, "/v1/escrow/release", &key, &body).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(
+        reply["txHash"],
+        dead.as_str(),
+        "the late receipt settles it"
+    );
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(
+        (row.status.as_str(), row.tx_hash.as_deref()),
+        ("sent", Some(dead.as_str()))
+    );
+    assert_eq!(row.released_tx_hashes, Some(vec![]));
+    assert!(
+        chain.accepted_hashes().is_empty(),
+        "nothing new was signed or sent"
+    );
+    assert_eq!(escrow_pass(&state).await, 1);
+    assert_eq!(
+        recorded_action(&db.pool, "escrow_actions", &key)
+            .await
+            .status,
+        "confirmed"
+    );
+    db.drop().await;
+}
+
+/// A NAME transfer records its transaction before the send, and the retry
+/// with the same key re-sends the recorded bytes rather than signing another
+/// transfer. A recorded transfer that can never mine is released by the
+/// reconciler after two dead looks, and the next request transfers again.
+#[tokio::test]
+async fn a_recorded_name_transfer_is_resent_and_a_dead_one_released_for_a_new_transfer() {
+    let Some(db) = crate::test_db::OwnDatabase::create("name_transfer_recorded").await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    chain
+        .drop_sends
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let (state, _) = scripted_state(&db.pool, chain.clone()).await;
+    let app = router(state.clone());
+    let key = format!("transfer-{}", Uuid::new_v4());
+    let body = json!({ "tokenId": "7", "toAddress": BUYER });
+
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/transfer", &key, &body).await;
+    assert_eq!(status, 504, "{reply}");
+    let row = recorded_action(&db.pool, "name_transfers", &key).await;
+    let recorded = row.tx_hash.unwrap();
+    assert_eq!(hash_of_hex(row.signed_tx.as_deref().unwrap()), recorded);
+    assert!(chain.accepted_hashes().is_empty());
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/transfer", &key, &body).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["txHash"], recorded.as_str());
+    assert_eq!(chain.accepted_hashes(), vec![recorded]);
+    assert_eq!(
+        recorded_action(&db.pool, "name_transfers", &key)
+            .await
+            .status,
+        "confirmed"
+    );
+
+    let key = format!("transfer-{}", Uuid::new_v4());
+    chain
+        .drop_sends
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let (status, _) = keyed_post(&app, "/v1/broker/names/transfer", &key, &body).await;
+    assert_eq!(status, 504);
+    let dead = recorded_action(&db.pool, "name_transfers", &key)
+        .await
+        .tx_hash
+        .unwrap();
+    take_the_recorded_nonce(&chain);
+    let signer = state.eth_signer.as_ref().unwrap();
+    let clock = now() + chrono::Duration::minutes(3);
+    let pass = || crate::checkout::reconcile::reconcile_name_transfers_once(&state, signer, clock);
+    assert_eq!(pass().await.unwrap(), 0);
+    assert!(
+        recorded_action(&db.pool, "name_transfers", &key)
+            .await
+            .dead_seen
+    );
+    age_action_dead_look(&db.pool, "name_transfers", &key).await;
+    // The age that counts is the transaction's record, not the claim's: an
+    // old key whose transaction was recorded just now is still released.
+    sqlx::query(
+        "UPDATE shop.name_transfers SET created_at = timezone('UTC', now()) - interval '30 days' \
+         WHERE idempotency_key = $1",
+    )
+    .bind(&key)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(pass().await.unwrap(), 1);
+    let row = recorded_action(&db.pool, "name_transfers", &key).await;
+    assert_eq!((row.status.as_str(), row.tx_hash), ("error", None));
+    assert_eq!(row.released_tx_hashes, Some(vec![dead.clone()]));
+
+    // The released key is never re-armed for another recipient.
+    let elsewhere = json!({ "tokenId": "7", "toAddress": ESCROW });
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/transfer", &key, &elsewhere).await;
+    assert_eq!(status, 409, "{reply}");
+    assert!(reply.to_string().contains("another"), "{reply}");
+    assert_eq!(
+        recorded_action(&db.pool, "name_transfers", &key)
+            .await
+            .status,
+        "error"
+    );
+    assert_eq!(chain.accepted_hashes().len(), 1, "nothing was sent");
+
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/transfer", &key, &body).await;
+    assert_eq!(status, 200, "the released transfer is sent again: {reply}");
+    assert_ne!(reply["txHash"].as_str().unwrap(), dead);
+    assert_eq!(chain.accepted_hashes().len(), 2, "one new transfer mined");
+    assert_eq!(
+        recorded_action(&db.pool, "name_transfers", &key)
+            .await
+            .status,
+        "confirmed"
+    );
     db.drop().await;
 }

@@ -69,50 +69,30 @@ pub(crate) mod support {
     }
 
     /// A schema-applied database of its own, for tests that own singleton
-    /// rows; `None` (skip) without CATALYST_TEST_DATABASE_URL.
+    /// rows; `None` (skip) without CATALYST_TEST_DATABASE_URL. It is a
+    /// [`crate::db::scratch::OwnedDatabase`] (`catalyst_test_lib_<pid>_<tag>_*`),
+    /// so a test that panics or is killed before [`OwnDb::drop`] leaves it to
+    /// the next test process's sweep.
     pub struct OwnDb {
         pub pool: sqlx::PgPool,
-        admin: sqlx::PgPool,
-        name: String,
+        db: crate::db::scratch::OwnedDatabase,
     }
 
     impl OwnDb {
         pub async fn create(tag: &str) -> Option<Self> {
-            use sqlx::postgres::PgConnectOptions;
-            let base = std::env::var("CATALYST_TEST_DATABASE_URL").ok()?;
-            let opts: PgConnectOptions = base.parse().unwrap();
-            let admin = PgPoolOptions::new()
-                .max_connections(1)
-                .connect_with(opts.database("postgres"))
-                .await
-                .unwrap();
-            let name = format!(
-                "catalyst_z_{tag}_{}",
-                &uuid::Uuid::new_v4().simple().to_string()[..12]
-            );
-            crate::db::scratch::create_database_with_schema(&admin, &name).await;
-            let mut url = url::Url::parse(&base).unwrap();
-            url.set_path(&format!("/{name}"));
-            let pool = crate::db::connect_pool(
-                url.as_str(),
-                &crate::db::PoolSettings {
-                    max_connections: 4,
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-            Some(Self { pool, admin, name })
+            let db =
+                crate::db::scratch::OwnedDatabase::new(tag, crate::db::scratch::Schema::Full, 4)
+                    .await?;
+            Some(Self {
+                pool: db.pool.clone(),
+                db,
+            })
         }
 
+        /// Closes the pool, every clone of it included, and drops the
+        /// database.
         pub async fn drop(self) {
-            self.pool.close().await;
-            let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
-                "DROP DATABASE \"{}\" WITH (FORCE)",
-                self.name
-            )))
-            .execute(&self.admin)
-            .await;
+            self.db.drop().await;
         }
     }
 

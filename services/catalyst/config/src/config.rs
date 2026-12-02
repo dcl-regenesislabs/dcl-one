@@ -287,7 +287,7 @@ impl Config {
         Ok(())
     }
 
-    pub(crate) fn secret_slots(&mut self) -> [(&'static str, &mut Option<String>); 89] {
+    pub(crate) fn secret_slots(&mut self) -> [(&'static str, &mut Option<String>); 92] {
         [
             ("SEGMENT_SIGNING_KEY", &mut self.social.segment_signing_key),
             ("ETH_RPC_URL", &mut self.content.eth_rpc_url),
@@ -394,6 +394,9 @@ impl Config {
                 "NEWSLETTER_SERVICE_API_KEY",
                 &mut self.create.newsletter_service_api_key,
             ),
+            ("WAREHOUSE_URL", &mut self.create.warehouse_url),
+            ("WAREHOUSE_TOKEN", &mut self.create.warehouse_token),
+            ("FORUM_API_KEY", &mut self.create.forum_api_key),
             (
                 "BUILDER_POLYGON_RPC_URL",
                 &mut self.create.builder_polygon_rpc_url,
@@ -862,6 +865,9 @@ mod tests {
     const OTHER_SECRETS: &[&str] = &[
         "SEGMENT_SIGNING_KEY",
         "ETH_RPC_URL",
+        "WAREHOUSE_URL",
+        "WAREHOUSE_TOKEN",
+        "FORUM_API_KEY",
         "EVENTS_FEATURE_FLAGS_USER_ID",
         "LIVEKIT_API_KEY",
         "LIVEKIT_API_SECRET",

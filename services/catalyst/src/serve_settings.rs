@@ -140,7 +140,8 @@ pub(super) fn comms_settings(config: &Config) -> anyhow::Result<comms::gatekeepe
     .context("LIVEKIT_* / COMMS_* configuration")
 }
 
-/// The builder's settings: its own `CREATE_*`, `BUILDER_*`, `NEWSLETTER_*` and `CORS_*` settings.
+/// The builder's settings: its own `CREATE_*`, `BUILDER_*`, `NEWSLETTER_*` and `CORS_*` settings
+/// and the Slack bot token social is configured with.
 pub(super) fn builder_settings(config: &Config) -> anyhow::Result<builder::Settings> {
     builder::Settings::parse(builder::RawSettings {
         eth_network: Some(config.node.eth_network.clone()),
@@ -157,6 +158,18 @@ pub(super) fn builder_settings(config: &Config) -> anyhow::Result<builder::Setti
         newsletter_service_url: config.create.newsletter_service_url.clone(),
         newsletter_publication_id: config.create.newsletter_publication_id.clone(),
         newsletter_api_key: config.create.newsletter_service_api_key.clone(),
+        warehouse_url: config.create.warehouse_url.clone(),
+        warehouse_token: config.create.warehouse_token.clone(),
+        warehouse_context_prefix: config.create.warehouse_context_prefix.clone(),
+        slack_bot_token: config.social.referral_slack_token.clone(),
+        slack_curation_channel: config.create.slack_curation_channel.clone(),
+        creators_url: config.create.creators_url.clone(),
+        builder_url: Some(config.worlds.builder_url.clone()),
+        forum_url: config.create.forum_url.clone(),
+        forum_api_key: config.create.forum_api_key.clone(),
+        forum_api_username: config.create.forum_api_username.clone(),
+        forum_category: config.create.forum_category.clone(),
+        builder_server_url: config.create.builder_server_url.clone(),
         cors_origin: config.create.cors_origin.clone(),
         cors_method: config.create.cors_method.clone(),
         unpublished_max_bytes: config.create.builder_unpublished_max_bytes,
@@ -226,6 +239,32 @@ pub(super) fn referral_settings(config: &Config) -> communities::referral::Setti
 mod tests {
     use super::{builder_settings, comms_settings};
     use crate::config::Config;
+
+    #[test]
+    fn a_node_running_socials_slack_bot_starts_with_the_curation_notices_off_until_their_channel_is_set()
+     {
+        let settings = |extra: &[(&'static str, &'static str)]| {
+            let mut vars = vec![("DATABASE_URL", "postgres:///catalyst")];
+            vars.extend_from_slice(extra);
+            builder_settings(&Config::parse_env_for_tests(vars).unwrap())
+        };
+        let social_only = settings(&[("SLACK_BOT_TOKEN", "xoxb-example")]).unwrap();
+        assert!(social_only.slack.is_none());
+        let both = settings(&[
+            ("SLACK_BOT_TOKEN", "xoxb-example"),
+            ("SLACK_CURATION_CHANNEL", "curation"),
+        ])
+        .unwrap();
+        assert_eq!(
+            both.slack.map(|slack| slack.channel).as_deref(),
+            Some("curation")
+        );
+        let err = format!(
+            "{:#}",
+            settings(&[("SLACK_CURATION_CHANNEL", "curation")]).unwrap_err()
+        );
+        assert!(err.contains("SLACK_BOT_TOKEN"), "{err}");
+    }
 
     #[test]
     fn the_builder_works_on_the_polygon_chain_eth_network_pairs() {

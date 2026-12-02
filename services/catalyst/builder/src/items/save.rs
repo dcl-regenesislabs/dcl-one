@@ -274,11 +274,30 @@ pub(crate) async fn lock_contents(
     id: Uuid,
     naming: &[&str],
 ) -> Result<(), ApiError> {
-    sqlx::query(
-        "SELECT pg_advisory_xact_lock(k) FROM (SELECT DISTINCT hashtextextended('builder content ' || h, 0) AS k          FROM (SELECT hash AS h FROM builder.item_contents WHERE item_id = $1            UNION SELECT video FROM builder.items WHERE id = $1 AND video IS NOT NULL            UNION SELECT unnest($2::text[])) named ORDER BY k) ordered",
+    let named: Vec<String> = sqlx::query_scalar(
+        "SELECT hash AS h FROM builder.item_contents WHERE item_id = $1 \
+         UNION SELECT video FROM builder.items WHERE id = $1 AND video IS NOT NULL \
+         UNION SELECT unnest($2::text[])",
     )
     .bind(id)
     .bind(naming)
+    .fetch_all(&mut *conn)
+    .await?;
+    lock_hashes(conn, &named).await
+}
+
+/// Locks `hashes`, one advisory lock per hash in the key order every save
+/// and delete shares, the one implementation [`lock_contents`] uses too.
+pub(crate) async fn lock_hashes(
+    conn: &mut sqlx::PgConnection,
+    hashes: &[String],
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(k) FROM (SELECT DISTINCT \
+           hashtextextended('builder content ' || h, 0) AS k \
+         FROM unnest($1::text[]) AS h ORDER BY k) ordered",
+    )
+    .bind(hashes)
     .execute(conn)
     .await?;
     Ok(())

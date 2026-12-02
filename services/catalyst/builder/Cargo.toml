@@ -25,6 +25,7 @@ bytes.workspace = true
 uuid.workspace = true
 hex.workspace = true
 alloy-primitives.workspace = true
+reqwest.workspace = true
 url.workspace = true
 alloy-sol-types.workspace = true
 ts-rs = { workspace = true, optional = true }

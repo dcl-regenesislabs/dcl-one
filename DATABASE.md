@@ -1771,9 +1771,11 @@ Invariants:
   an item `missing_content` when it names a hash with no upload record by the
   wallet that wrote that name (`item_contents.named_by`), or when the `video`
   the item names has no video record by the wallet that named it
-  (`items.video_named_by`), and the standard publication refuses such an item
-  before it writes (test
-  `a_standard_publication_takes_only_files_each_names_writer_uploaded`).
+  (`items.video_named_by`), and both the standard publication and the
+  third-party publish refuse such an item before they write; the third-party
+  publish reads both rules for itself (tests
+  `a_standard_publication_takes_only_files_each_names_writer_uploaded` and
+  `every_refusal_answers_before_anything_is_written`).
 
 Upgrade: step `0084_builder_item_contents_order` adds `item_contents.position`
 and drops the key from `item_contents.hash` to `uploaded_contents`. A step
@@ -2114,6 +2116,75 @@ Invariants:
   published collections, never a draft's precomputed contract.
 - Every value from the path or the query reaches SQL as a bound parameter.
 
+## Builder collection lifecycle workload
+
+The builder's lifecycle routes (`services/catalyst/builder/src/collections/lifecycle.rs`,
+`services/catalyst/builder/src/collections/publish_third_party.rs`,
+`services/catalyst/builder/src/terms.rs`) are rare writes by a collection's
+owner or managers: a lock and a terms acceptance per publication, a delete
+per abandoned draft, the old builder web's publish call every five seconds
+until the chain holds the collection, and a third-party publish per batch
+of items a provider's manager submits for curation.
+
+Tables and what they hold:
+
+- `builder.collections.lock`: the owner's last lock, set by `POST
+  /v1/collections/{id}/lock` with the node's clock to the millisecond. It
+  holds for a day from that instant; while it holds, saves of the
+  collection, item saves and creations in it, item deletes and the
+  collection's delete answer 423. Uploads are never locked.
+- `builder.terms_acceptances`: one row per collection, signer and event,
+  with the body the warehouse receives, the email address included; an
+  acceptance names at most as many hashes as its collection has items, each
+  at most 64 ASCII letters and digits. A new acceptance deletes the row the
+  warehouse already took and merges into the one it hasn't (its hashes, then
+  the new ones it lacks, the newest kept up to the collection's item count
+  and at most 40,000), so no acceptance is lost
+  before it is forwarded. A delivery marks the row forwarded only while its
+  body is still the one sent. Only the terms route inserts, updates and
+  deletes its rows, and only its forward reads and updates them; no other
+  statement reads it, no route answers it, and an operator reads it with
+  SQL.
+  A delete of the collection keeps the rows (no foreign key). The schema has
+  no role that narrows who reads it beyond those statements.
+- `builder.slot_usage_cheques`, `builder.item_curations`,
+  `builder.collection_curations`: a third-party publish writes one cheque
+  (its signature, salt and quantity, a salt used once per provider by
+  `UNIQUE (third_party_id, salt)`), a pending curation of each named item and
+  a new pending curation of the collection, all or nothing. A cheque outlives
+  its collection; the curations go with their item or collection.
+
+Statements:
+
+| Request | Statements | Index |
+| --- | --- | --- |
+| lock | the collection row `FOR UPDATE`, the decision, one update | `collections_pkey` |
+| delete | the collection row, then its items `FOR UPDATE ORDER BY id`; the decision; 503 when a standard collection's address differs from the one the RPC was asked about; the items' contents, the items and the row deleted; the upload records no item names any more | `collections_pkey`, `items_collection_created_idx`, `item_contents_pkey`, `item_contents_hash_idx` |
+| third-party publish | the collection row, then the provider's advisory lock, then the collection's named items `FOR UPDATE ORDER BY id`; the decision; the provider's submitted items counted against its allowance; the named items and their contents read; their files checked in one batch; the cheque inserted; one insert of the item curations; one of the collection curation | `collections_pkey`, `items_pkey`, `item_contents_pkey`, `collections_linked_contract_key`, `slot_usage_cheques_third_party_salt_key` |
+| publish | the collection's items in creation order, the copy's row and item ids for its contract; to assign ids, the rows locked as for a delete and one update per item | `items_collection_created_idx`, `shop.collections` and `shop.items` primary keys |
+| terms | the collection's item count; one delete of the signer's forwarded row of the event; one read of its waiting row; one insert or update of it; one update when the forward succeeds | `items_collection_created_idx`, `terms_acceptances_collection_signer_event_idx`, `terms_acceptances_pkey` |
+| terms forward pass | claims at most 50 due rows `FOR UPDATE SKIP LOCKED`, one update per delivered row | `terms_acceptances_due_idx` |
+
+Invariants:
+
+- One transaction per write, holding the collection row before its items
+  (the order of the item writes and the publications), with the decision
+  made again inside it.
+- A Polygon RPC read (`eth_getCode` and `itemsCount()` at the finalized
+  block, kept five seconds per contract, one read at a time) runs before the
+  transaction and never holds a connection.
+- A delete leaves no upload record that no item names, and touches no row
+  of another collection.
+- A third-party publish takes the collection, then the provider, then only
+  that collection's items, and counts the provider's free slots under the
+  provider's lock, so concurrent publishes of one provider spend each slot
+  once and no publish locks another collection's item.
+- The forward is at least once: at most six attempts, the wait doubling from
+  a minute; a row the warehouse took is never claimed again.
+
+Upgrade: step `0087_builder_collection_lock` adds `collections.lock`; the
+schema's object pass creates `builder.terms_acceptances` and its indexes.
+
 ## Builder third parties workload
 
 The builder's third-party routes (`services/catalyst/builder/src/third_parties.rs`,
@@ -2168,6 +2239,27 @@ Invariants:
 Upgrade: the schema's object pass creates `builder.virtual_third_parties`
 and its constraints; no step. The import's `virtual_third_party` step
 copies upstream's rows (`tooling/migration/sources/builder-server/MAPPING.md`).
+
+## Builder forum workload
+
+Each published collection has at most one forum topic, whose body
+describes at most 20 items in creation order. The publish opens it after
+its transaction commits, in a background task; a manager's
+`POST /v1/collections/{id}/post` asks for it again, answers a stored link
+without calling the forum, and never changes a topic's post. Claims and
+link writes use the collection's primary key; item descriptions use
+`items_collection_created_idx`. No additional index or table is needed. A
+topic the forum made whose link was never stored is found among the
+forum account's newest topics and kept when its first post names the
+collection. A committee reply reads only its collection's forum post id
+and resolves the topic through the configured forum API. Calls hold no
+database connection.
+
+For a standard collection's creator name, builder reads, never writes,
+`content.active_pointers` (`pointer`, `entity_id`) and `content.deployments`
+(`entity_id`, `entity_type`, `entity_metadata`): the active profile's first
+avatar supplies a nonempty claimed name; otherwise the address is shortened.
+The pointer key and deployment entity index serve this bounded lookup.
 
 ## Notification writer
 

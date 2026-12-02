@@ -50,11 +50,10 @@ The builder answers items as `github.com/decentraland/builder-server` at
   the stored bytes still hold (a file the blob collector removed in between
   answers 503, as a content deployment does). A
   record the videos route writes is marked as a video
-  (`builder.uploaded_contents.video`); the standard publication takes, for an
-  item's `video.mp4` and for the `video` the item itself names, no other
-  record, so bytes that reached the store another way never become an item's
-  video, and a published item's video opens unsigned only when that record
-  wrote it.
+  (`builder.uploaded_contents.video`); both publications take, for an item's
+  `video.mp4` and for the `video` the item itself names, no other record, so
+  bytes that reached the store another way never become an item's video, and
+  a published item's video opens unsigned only when that record wrote it.
 - **Uploads have budgets.** A source address sends at most 20 GiB of item
   files and videos a day, charged with the bytes each upload actually sent
   once it ends; an upload waits only while the address's day is spent. A
@@ -146,12 +145,15 @@ The builder answers items as `github.com/decentraland/builder-server` at
   `catalyst_content_hash`) are written by the node and the import, never
   by a save or an upload. So it may take the bytes once no record and
   nothing else names them.
-- **A publication takes only uploaded files.** The standard publication
-  refuses an item with a name that doesn't count: a hash whose writer holds
-  no upload record for it. Its snapshot computes it (`missing_content` in
-  `SNAPSHOT_QUERY`, `services/catalyst/builder/src/publication.rs`), and the
-  test `a_standard_publication_takes_only_files_each_names_writer_uploaded`
-  holds it.
+- **A publication takes only uploaded files.** The standard publication and
+  the third-party publish refuse an item with a name that doesn't count: a
+  hash whose writer holds no upload record for it. The publication snapshot
+  computes it for the standard one (`missing_content` in `SNAPSHOT_QUERY`,
+  `services/catalyst/builder/src/publication.rs`), which also asks it of the
+  `video` the item names, and the publish's item read for the third-party
+  one; the tests
+  `a_standard_publication_takes_only_files_each_names_writer_uploaded` and
+  `every_refusal_answers_before_anything_is_written` hold it.
 - **Imported records.** Builder-server keeps no uploader, so the import
   attributes every name to the item's owner and records that owner as an
   uploader of every hash the item names, with the blob's size from the blob

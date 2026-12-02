@@ -328,7 +328,8 @@ async fn sales_accounting_publishes_one_common_prefix_and_rechecks_inputs_after_
     );
     // Hold the second branch check after rows are staged and before input locks.
     // Exercise both a same-height repair and a rewind by an independent owner.
-    for rewind in [false, true] {
+    for change in ["proof", "revision", "rewind"] {
+        let rewind = change == "rewind";
         let warm = sale_fold::snapshot(&db.pool, &[net], Utc::now())
             .await
             .unwrap()
@@ -351,7 +352,23 @@ async fn sales_accounting_publishes_one_common_prefix_and_rechecks_inputs_after_
         })
         .await
         .unwrap();
-        if rewind {
+        if change == "proof" {
+            // A proof written after selection must survive the losing transaction.
+            let mut tx = db.pool.begin().await.unwrap();
+            chain_walk::rewind(
+                &mut tx,
+                "nft",
+                net,
+                (block as i64 + 5, Some(&chain.hash_of(block + 5))),
+                block as i64,
+                Some((&chain.hash_of(block), 86400)),
+            )
+            .await
+            .unwrap();
+            sqlx::query("UPDATE shop.chain_cursor SET folded_block=last_block,folded_at=timezone('UTC',now())
+                WHERE network='ethereum' AND indexer='nft'").execute(&mut *tx).await.unwrap();
+            tx.commit().await.unwrap();
+        } else if rewind {
             sqlx::query("UPDATE shop.chain_cursor SET last_block=last_block-10,folded_block=NULL,folded_at=NULL,
                          sale_history_revision=sale_history_revision+1,reorg_rewinds=reorg_rewinds+1 WHERE indexer='nft'")
                 .execute(&db.pool).await.unwrap();
@@ -362,6 +379,28 @@ async fn sales_accounting_publishes_one_common_prefix_and_rechecks_inputs_after_
         *chain.gate_at.lock() = None;
         gate.add_permits(1);
         let error = task.await.unwrap().unwrap_err().to_string();
+        if change == "proof" {
+            assert!(error.contains("proof moved"), "{error}");
+            assert_eq!(
+                sqlx::query_as::<_, (i64, String)>(
+                    "SELECT through_block,through_hash FROM shop.sale_input_change
+                WHERE network='ethereum' AND indexer='nft'"
+                )
+                .fetch_one(&db.pool)
+                .await
+                .unwrap(),
+                (block as i64, chain.hash_of(block))
+            );
+            sale_fold::pass(&db.pool, &rpc, net).await.unwrap();
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM shop.sale_input_change")
+                    .fetch_one(&db.pool)
+                    .await
+                    .unwrap(),
+                0
+            );
+            continue;
+        }
         assert!(
             error.contains(if rewind {
                 "withdrawn"
@@ -805,6 +844,10 @@ async fn sales_history_repair_resumes_at_the_next_window_and_discovers_store_iss
             .unwrap(),
         Some(b as i64)
     );
+    sqlx::query("INSERT INTO shop.sale_publication(network,block_number,block_hash,input_version,input_epochs,input_revisions,late_collections)
+        SELECT 'matic',$1,$2,4,ARRAY[gen_random_uuid(),sale_input_epoch,gen_random_uuid()],
+        ARRAY[0::bigint,sale_history_revision,0],0 FROM shop.chain_cursor WHERE indexer='sales'")
+        .bind(tip as i64).bind(&anchor).execute(&db.pool).await.unwrap();
     let owner = chain_walk::test_owner(&db.pool, &sales_index::POLYGON, &settings).await;
     sale_history::repair(
         &db.pool,
@@ -823,6 +866,12 @@ async fn sales_history_repair_resumes_at_the_next_window_and_discovers_store_iss
             .await
             .unwrap();
     assert_eq!(after, (before + 1, tip as i64));
+    let proof:(i64,i64,i64,String)=sqlx::query_as("SELECT base_revision,end_revision,through_block,through_hash FROM shop.sale_input_change WHERE indexer='sales'")
+        .fetch_one(&db.pool).await.unwrap();
+    assert_eq!(
+        proof,
+        (before, before + 1, b as i64 - 1, chain.hash_of(b - 1))
+    );
     // Prove the neighbouring independent walks on the same branch.
     for name in ["nft", "trade_events"] {
         sqlx::query("INSERT INTO shop.chain_cursor(indexer,network,chain_id,start_block,last_block,last_block_hash,

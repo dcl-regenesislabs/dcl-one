@@ -577,6 +577,24 @@ CREATE TABLE shop.chain_checkpoint (
     CONSTRAINT chain_checkpoint_hash_shape CHECK (block_hash ~ '^0x[0-9a-f]{64}$')
 );
 
+-- Unacknowledged sales-accounting input changes, one row per projection.
+CREATE TABLE shop.sale_input_change (
+    network text NOT NULL,
+    indexer text NOT NULL,
+    base_epoch uuid NOT NULL,
+    base_revision bigint NOT NULL,
+    end_epoch uuid NOT NULL,
+    end_revision bigint NOT NULL,
+    through_block bigint NOT NULL,
+    -- NULL records two conflicting observations of the same predecessor.
+    through_hash text,
+    CONSTRAINT sale_input_change_hash_shape CHECK (through_hash ~ '^0x[0-9a-f]{64}$'),
+    CONSTRAINT sale_input_change_indexer CHECK (indexer IN ('nft','sales','trade_events')),
+    CONSTRAINT sale_input_change_height CHECK (through_block >= 0),
+    PRIMARY KEY (network, indexer),
+    FOREIGN KEY (indexer, network) REFERENCES shop.chain_cursor (indexer, network) ON DELETE CASCADE
+);
+
 -- A pre-CreateEstate writer can rebuild the NFT projection to the same
 -- block and hash. Invalidate its archive proof when any writer resets it.
 CREATE FUNCTION shop.reset_estate_creation_repair() RETURNS trigger

@@ -104,6 +104,16 @@ impl LaunchOptions {
             .unwrap_or(crate::web_params::DEFAULT_PORTABLES)
             .split(';')
     }
+
+    /// The `portables` a page url keeps for the running set: none when a reload would run that
+    /// set anyway, so the canonical url stays clean and a reload follows the host again.
+    pub fn url_portables(&self, running: Option<String>) -> Option<String> {
+        let reloaded = self
+            .bundled_portables
+            .as_deref()
+            .unwrap_or(crate::web_params::DEFAULT_PORTABLES);
+        running.filter(|p| p != reloaded)
+    }
 }
 
 /// The options only a rendering client (native, web) has a use for.
@@ -353,6 +363,27 @@ mod tests {
         assert_eq!(
             sources(r#"{"bundledPortables":""}"#),
             [crate::web_params::DEFAULT_PORTABLES]
+        );
+    }
+
+    #[test]
+    fn the_url_drops_only_the_portables_a_reload_would_run() {
+        let shipped = "https://cdn.example/movement-scene/static/MovementScene";
+        let host = LaunchOptions {
+            bundled_portables: Some(shipped.to_owned()),
+            ..Default::default()
+        };
+        let world = crate::web_params::DEFAULT_PORTABLES.to_owned();
+        // the host ships its scene: a link that asked for the world keeps it across a reload
+        assert_eq!(host.url_portables(Some(world.clone())), Some(world.clone()));
+        assert_eq!(host.url_portables(Some(shipped.to_owned())), None);
+        assert_eq!(host.url_portables(None), None);
+        // no shipped scene: the world is what a reload runs
+        let bare = LaunchOptions::default();
+        assert_eq!(bare.url_portables(Some(world)), None);
+        assert_eq!(
+            bare.url_portables(Some("a.dcl.eth".to_owned())),
+            Some("a.dcl.eth".to_owned())
         );
     }
 

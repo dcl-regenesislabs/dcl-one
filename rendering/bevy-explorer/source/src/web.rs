@@ -933,12 +933,7 @@ fn update_url_params(
             realm: Some(server.to_owned()),
             position,
             preview: preview.is_preview,
-            // the default set and the one the host ships are omitted so the canonical url stays
-            // clean, and a reload runs the host's set again
-            portables: portables.filter(|p| {
-                p != system_api_types::web_params::DEFAULT_PORTABLES
-                    && Some(p) != launched.launch.bundled_portables.as_ref()
-            }),
+            portables: launched.launch.url_portables(portables),
             // the host's call for this load, never a link's
             bundled_portables: None,
             ..launched.launch

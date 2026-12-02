@@ -6354,7 +6354,16 @@ before it is broadcast (`shop/src/checkout/recorded.rs`), as
 release and per NAME transfer out of custody, written by the admin routes,
 the credits escrow release worker and the admin grant routes; the reconciler
 reads the due `sent` rows (the sweep above, through the existing
-`*_unsettled_idx` partial indexes) and updates them by primary key.
+`*_unsettled_idx` partial indexes) and updates them by primary key. Each
+pass of the Polygon signer also reads the escrow reclaims released as dead
+(at most 100, and at most 100 more that reached the retry cap) through
+`shop.escrow_actions_dead_reclaim_idx` on `(id) WHERE action = 'reclaim' AND
+status = 'error' AND cardinality(released_tx_hashes) > 0`. Expected scale:
+a handful of rows, since a release needs two dead looks ten minutes apart;
+the index is maintained only for rows in that state. An existing database
+gains it from the object pass (no step); it is built in the migration
+transaction, which blocks writes to `shop.escrow_actions` briefly on a
+table of one row per escrow action.
 
 Invariants:
 
@@ -6386,6 +6395,24 @@ Invariants:
 - A NAME transfer's `error` row is re-armed only by a request for the same
   `registrar`, `token_id` and `to_address`; another request with that key
   is refused.
+- The reconciler sends again an escrow reclaim released as dead
+  (`shop/src/checkout/reconcile.rs`): a row with `action = 'reclaim'`,
+  `status = 'error'` and at least one released hash, idle for the two-minute
+  settle grace, on the signer's chain. A reclaim that failed before its
+  record is `error` with no released hash and is left to its caller. While
+  broadcasting is paused nothing is re-armed; a row naming another escrow
+  than `LANDILER_ESCROW_ADDRESS`, or whose columns do not parse, is logged
+  and left alone. The re-arm (`error` to `pending`, `updated_at` set to the
+  database clock and returned as the claim time) is fenced on the row as the
+  pass read it: still `error`, no `tx_hash`, the same number of released
+  hashes and the same `updated_at`. The admin reclaim re-arms the same key
+  fenced on `error` too, so of two passes, or a pass and the admin, exactly
+  one re-arms it and the other changes nothing (the admin answers 409). The
+  claimant then sends as any re-armed claim does: a released hash that
+  mined after all is recorded again, and nothing new is signed.
+- A reclaim whose `released_tx_hashes` holds three hashes
+  (`MAX_DEAD_RECLAIM_RETRIES`) is no longer sent again; every pass logs an
+  error naming those rows.
 
 Checkout writes `shop.usage_grants` on one more edge. The credits release
 worker (key `release:grant:{id}`) and the admin grant release (key
@@ -6395,8 +6422,35 @@ sent, fenced on that `shop.escrow_actions` row still being `sent` or
 the grant `active`. The statement that releases a dead escrow `release` row also sets
 that grant (matched by that key and by its `collection` and `token_id`) from
 `released` back to `active`, so the worker releases the item again under the
-same key. A dead reclaim leaves its grant `revoked`; the admin reclaim
-resumes from there with its own key.
+same key. A dead reclaim leaves its grant as it is; the reconciler sends
+the reclaim again (above).
+
+Runbook: reclaims left in escrow. List the reclaims the reconciler no longer
+sends, and those a crash left `pending` after a re-arm:
+
+```sql
+SELECT id, idempotency_key, collection, token_id, status,
+       cardinality(released_tx_hashes) AS released, updated_at
+FROM shop.escrow_actions
+WHERE action = 'reclaim'
+  AND ((status = 'error' AND cardinality(released_tx_hashes) >= 3)
+       OR (status = 'pending' AND tx_hash IS NULL
+           AND updated_at < timezone('UTC', now()) - interval '10 minutes'))
+ORDER BY id;
+```
+
+Find out first why its transactions never mined (the relayer's nonces, the
+node's view of the released hashes). A row keyed `admin:reclaim:{escrow_ref}`
+is resumed by calling the admin grant reclaim
+(`/admin/grants/{escrow_ref}/reclaim`) for that `escrow_ref` again:
+it re-arms an `error` row and sends it after checking the released hashes,
+then revokes the grant and refunds the line, each idempotent under that key.
+Check the grant in `shop.usage_grants` first: the admin reclaim accepts only
+an `active` or `revoked` grant, and a reclaim that timed out after its record
+may have left it `active`. A `pending` row is refused (409) until its claim
+is taken over. A row with another key is resumed by `POST
+/v1/escrow/reclaim` with that key and the row's `collection` and `tokenId`;
+a row without a key, by a new reclaim of the same token.
 
 The object pass creates the index in the migration transaction, which blocks
 writes to `credits.revocations` until commit. On a busy database it can be

@@ -7247,6 +7247,8 @@ async fn relayer_sql_deadlines_release_backends_and_preserve_pool_settings() {
     db.drop().await;
 }
 
+mod dead_reclaim;
+
 /// The economy state over a scripted chain with the escrow configured.
 async fn scripted_escrow_state(pool: &PgPool, chain: Arc<ScriptedChain>) -> SharedState {
     let url = spawn_scripted_chain(chain).await;

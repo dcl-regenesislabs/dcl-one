@@ -273,7 +273,8 @@ pub(crate) enum Recheck {
 /// bytes `raw`, unless it has a receipt, and releases it once two dead looks
 /// agree. For an escrow `release`, the release also puts back the usage
 /// grant the release worker or the admin release marked `released` at send,
-/// so the item is released again. A `RelayerTimeout` (another transaction
+/// so the item is released again; a released reclaim is sent again by the
+/// reconciler. A `RelayerTimeout` (another transaction
 /// holds the nonce but is not final) is returned for the caller to retry.
 pub(crate) async fn recheck(
     pool: &PgPool,
@@ -351,8 +352,11 @@ async fn clear_dead_look(
 /// worker (key `release:grant:{id}`) and the admin release (key
 /// `admin:release:{escrow_ref}`) mark the grant `released` then. The same
 /// statement puts that grant back to `active`, so the worker releases the
-/// item again under the same key. A reclaim's grant stays `revoked`: the
-/// admin reclaim resumes from there with its own key.
+/// item again under the same key. A reclaim's grant is left as it is: the
+/// item is still in escrow, and the reconciler re-arms the released reclaim
+/// and sends it again (`super::reconcile`, up to
+/// `MAX_DEAD_RECLAIM_RETRIES` released transactions), as the admin reclaim
+/// does when called again with the same key.
 async fn release_dead(
     pool: &PgPool,
     ledger: Ledger,

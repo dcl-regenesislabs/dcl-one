@@ -16982,8 +16982,10 @@ CREATE INDEX broker_purchases_unsettled_idx
 -- never mine release the row to `error`, keeping its hash in
 -- `released_tx_hashes`, unless the transaction was recorded (`recorded_at`)
 -- more than seven days ago; the same statement puts a usage grant marked
--- `released` by this release back to `active`. A row recorded before these
--- columns has no `signed_tx` and is settled from its receipt alone.
+-- `released` by this release back to `active`. A released reclaim is
+-- re-armed and sent again by the reconciler until it holds three released
+-- hashes. A row recorded before these columns has no `signed_tx` and is
+-- settled from its receipt alone.
 CREATE TABLE shop.escrow_actions (
     id bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     action text NOT NULL,
@@ -17009,6 +17011,9 @@ CREATE UNIQUE INDEX escrow_actions_idempotency_key_uidx
     ON shop.escrow_actions (idempotency_key) WHERE idempotency_key IS NOT NULL;
 -- The reconciler's due set.
 CREATE INDEX escrow_actions_unsettled_idx ON shop.escrow_actions (id) WHERE status = 'sent';
+-- The reconciler's reclaims released as dead, to send again or report.
+CREATE INDEX escrow_actions_dead_reclaim_idx ON shop.escrow_actions (id)
+    WHERE action = 'reclaim' AND status = 'error' AND cardinality(released_tx_hashes) > 0;
 
 -- Relayer-custodied NAME transfers (the manage/release leg of the NAME lease).
 -- `signed_tx`, `dead_seen_at`, `released_tx_hashes` and `recorded_at` follow

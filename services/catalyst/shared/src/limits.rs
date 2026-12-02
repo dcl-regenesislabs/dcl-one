@@ -354,6 +354,21 @@ impl RateLimiter {
         self.charge(&mut buckets, &bucket, old, remaining, debt, now);
     }
 
+    /// The tokens `key` has spent and not yet got back at `now`: beyond the
+    /// capacity while its bucket is in debt.
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a reading of the outstanding debt, never a decision"
+    )]
+    pub fn spent_at(&self, key: &str, now: Instant) -> f64 {
+        let key = key.to_ascii_lowercase();
+        let buckets = self.buckets.lock();
+        let bucket = self.locate(&buckets, &key, now);
+        buckets.get(&bucket).map_or(0.0, |b| {
+            b.remaining(now, self.capacity) as f64 / self.window_nanos as f64
+        })
+    }
+
     /// Gives back `cost` tokens spent on work that did not happen. The debt it
     /// forgives may be another caller's where the key shares an overflow
     /// bucket, so prefer a [`RateLimitReceipt`] wherever one can be held.

@@ -363,12 +363,25 @@ pub async fn read_snapshot(pool: &PgPool) -> sqlx::Result<Transaction<'static, P
     reason = "test fixtures use small literal values"
 )]
 pub mod owning {
-    use sqlx::PgPool;
+    use sqlx::{PgConnection, PgPool};
 
     /// Hands `network` (walked on `chain`) to the collections index,
     /// published at `block` `age_secs` ago. The mirrors' passes stay as a
     /// takeover leaves them: recorded, and no longer written.
     pub async fn own(pool: &PgPool, network: &str, chain: i64, block: i64, age_secs: i64) {
+        let mut conn = pool.acquire().await.unwrap();
+        own_on(&mut conn, network, chain, block, age_secs).await;
+    }
+
+    /// [`own`] in the caller's own transaction, for a test that must leave
+    /// the database it shares as it found it.
+    pub async fn own_on(
+        conn: &mut PgConnection,
+        network: &str,
+        chain: i64,
+        block: i64,
+        age_secs: i64,
+    ) {
         sqlx::query(
             "INSERT INTO shop.chain_cursor (indexer, network, start_block, last_block, last_block_hash, \
                     full_history, chain_id, folded_block, folded_at) \
@@ -382,7 +395,7 @@ pub mod owning {
         .bind(chain)
         .bind(block)
         .bind(age_secs as f64)
-        .execute(pool)
+        .execute(&mut *conn)
         .await
         .unwrap();
         sqlx::query(
@@ -394,7 +407,7 @@ pub mod owning {
         )
         .bind(network)
         .bind(block)
-        .execute(pool)
+        .execute(&mut *conn)
         .await
         .unwrap();
     }

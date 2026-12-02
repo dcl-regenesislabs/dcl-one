@@ -25,11 +25,10 @@ bytes.workspace = true
 uuid.workspace = true
 hex.workspace = true
 alloy-primitives.workspace = true
-reqwest.workspace = true
 url.workspace = true
 alloy-sol-types.workspace = true
-dcl-metrics.workspace = true
 ts-rs = { workspace = true, optional = true }
+regex.workspace = true
 
 [features]
 ts = ["dep:ts-rs", "catalyst-shared/ts", "catalyst-storage/ts", "catalyst-chain-index/ts", "catalyst-content/ts"]

@@ -1,10 +1,14 @@
-// from: tests/support/db.rs (the scratch database), catalyrst/crates/catalyrst-builder/tests/*.rs (each old file built its own pool, store, auth chain and cleanup; shared here)
-//! Shared fixtures of the builder's copied contract tests: the process's
+//! Shared fixtures of the builder's tests: the process's
 //! scratch database (`db::scratch`, skipped without
 //! `CATALYST_TEST_DATABASE_URL`) with a throwaway blob store, an
 //! explorer-style auth chain minted from a known key, and the row cleanup
 //! every DB-backed test runs at its end (rows are uuid-scoped, the scratch
 //! database is shared with the other lib tests).
+
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test fixtures use small literal values"
+)]
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -23,16 +27,236 @@ use crate::storage::Storage;
 /// fixtures' key.
 pub const OWNER_KEY: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
 
+/// The Polygon chain the fixtures' node serves ([`crate::network::POLYGON`]),
+/// which its chain-state reads are bound to.
+pub const CHAIN: i64 = crate::network::POLYGON.chain_id;
+
 pub async fn temp_storage() -> Arc<Storage> {
     let dir = std::env::temp_dir().join(format!("catalyst-builder-test-{}", Uuid::new_v4()));
     tokio::fs::create_dir_all(&dir).await.unwrap();
     Arc::new(Storage::from_config(&dir).await.unwrap())
 }
 
+/// The process's scratch database with a fresh complete pass of the
+/// Polygon collections copy, so derived chain state answers; `None` (skip)
+/// without `CATALYST_TEST_DATABASE_URL`.
+pub async fn scratch_pool(max_connections: u32) -> Option<sqlx::PgPool> {
+    let pool = crate::db::scratch::pool(max_connections).await?;
+    sqlx::query(
+        "INSERT INTO shop.mirror_state (mirror, network, source_url, last_complete_pass_at, pass_started_at) \
+         VALUES ('collections', 'matic', 'https://subgraph.example', timezone('UTC', now()), timezone('UTC', now())) \
+         ON CONFLICT (mirror, network) DO UPDATE SET last_complete_pass_at = EXCLUDED.last_complete_pass_at, \
+           pass_started_at = EXCLUDED.pass_started_at, cursor_id = NULL",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    Some(pool)
+}
+
+/// Puts collection `id` on chain the way the shop's copy shows it: a
+/// contract address on the builder row and its Polygon row in
+/// `shop.collections`, created by the row's owner. Returns the contract for
+/// [`off_chain`].
+pub async fn on_chain(pool: &sqlx::PgPool, id: Uuid, approved: bool) -> String {
+    let contract = format!("0x{}", Uuid::new_v4().simple().to_string()[..20].repeat(2));
+    sqlx::query("UPDATE builder.collections SET contract_address = $2 WHERE id = $1")
+        .bind(id)
+        .bind(&contract)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO shop.collections (network, contract_address, chain_id, name, creator, owner, urn, \
+           is_completed, is_approved, is_editable, created_at, updated_at, reviewed_at, mirrored_at) \
+         SELECT 'matic', $1, 137, 'On chain', eth_address, eth_address, 'urn:c', true, $2, true, 1, 1, 1, timezone('UTC', now()) \
+         FROM builder.collections WHERE id = $3",
+    )
+    .bind(&contract)
+    .bind(approved)
+    .bind(id)
+    .execute(pool)
+    .await
+    .unwrap();
+    contract
+}
+
+/// A client-shaped `PUT /v1/collections/:id` body for `signer`: the
+/// schema's required fields around `collection`, and `initialize` calldata
+/// naming `signer` unless `collection` brings its own `data`.
+pub fn collection_body(collection: serde_json::Value, signer: &str) -> serde_json::Value {
+    let mut fields =
+        serde_json::json!({ "eth_address": signer, "salt": null, "contract_address": null });
+    let mut collection = collection.as_object().cloned().unwrap_or_default();
+    let data = collection
+        .remove("data")
+        .unwrap_or_else(|| crate::collections::contract::initialize_calldata(signer).into());
+    fields.as_object_mut().unwrap().extend(collection);
+    serde_json::json!({ "collection": fields, "data": data })
+}
+
+/// Saves `collection` (its `id`, `name` and, for a third-party one, `urn`)
+/// as `PUT /v1/collections/:id` saves it for `signer`, with `initialize`
+/// calldata naming `signer` for a standard one, under a test grant.
+pub async fn save_collection(
+    store: &ItemsComponent,
+    signer: &str,
+    collection: serde_json::Value,
+) -> Result<serde_json::Value, crate::http::ApiError> {
+    use crate::collections::save;
+    let request = save::parse(&collection_body(collection, signer))?;
+    let provider = request.urn.as_deref().and_then(save::third_party_urn);
+    let deployment = match provider {
+        Some(_) => None,
+        None => Some(save::standard_deployment(&store.network, &request, signer)?),
+    };
+    let id = Uuid::parse_str(&request.id).unwrap();
+    store
+        .save_collection(
+            &crate::access::granted::edit(signer, id, provider.map(|(p, _)| p)),
+            &request,
+            deployment,
+        )
+        .await
+}
+
+/// `item` as a client sends it for `signer`: the keys the item schema
+/// requires that `item` leaves out (an empty description, the signer, a
+/// wearable's metrics and data, each representation's body shape and
+/// overrides, no contents) and, for an item of a third-party collection
+/// without one, a URN under that collection.
+pub async fn item_body(
+    store: &ItemsComponent,
+    signer: &str,
+    item: &serde_json::Value,
+) -> serde_json::Value {
+    let mut item = item.as_object().cloned().unwrap_or_default();
+    let defaults = serde_json::json!({
+        "description": "", "eth_address": signer, "type": "wearable", "contents": {},
+        "metrics": { "meshes": 1, "bodies": 1, "materials": 1, "textures": 1, "triangles": 1, "entities": 1 },
+    });
+    for (key, value) in defaults.as_object().unwrap() {
+        item.entry(key.clone()).or_insert(value.clone());
+    }
+    let data = item
+        .entry("data")
+        .or_insert(serde_json::json!({}))
+        .as_object_mut()
+        .unwrap();
+    for (key, value) in [
+        ("category", serde_json::json!("hat")),
+        ("replaces", serde_json::json!([])),
+        ("hides", serde_json::json!([])),
+        ("tags", serde_json::json!([])),
+        (
+            "representations",
+            serde_json::json!([{ "mainFile": "model.glb", "contents": ["model.glb"] }]),
+        ),
+    ] {
+        data.entry(key).or_insert(value);
+    }
+    for representation in data["representations"].as_array_mut().unwrap() {
+        let representation = representation.as_object_mut().unwrap();
+        representation
+            .entry("bodyShapes")
+            .or_insert(serde_json::json!([
+                "urn:decentraland:off-chain:base-avatars:BaseMale"
+            ]));
+        representation
+            .entry("overrideHides")
+            .or_insert(serde_json::json!([]));
+        representation
+            .entry("overrideReplaces")
+            .or_insert(serde_json::json!([]));
+    }
+    if !item.contains_key("urn")
+        && let Some(collection) = item
+            .get("collection_id")
+            .and_then(|c| c.as_str())
+            .and_then(|c| Uuid::parse_str(c).ok())
+    {
+        let urn: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT urn_suffix FROM builder.collections WHERE id = $1 AND third_party_id IS NOT NULL",
+        )
+        .bind(collection)
+        .fetch_optional(store.pool())
+        .await
+        .unwrap();
+        if let Some(Some(urn)) = urn {
+            let id = item["id"].as_str().unwrap().replace('-', "");
+            item.insert("urn".into(), format!("{urn}:{id}").into());
+        }
+    }
+    serde_json::json!({ "item": item })
+}
+
+/// Saves `item` ([`item_body`]) as `PUT /v1/items/:id` saves a body with an
+/// id for `signer`, under a test grant.
+pub async fn save_item(
+    store: &ItemsComponent,
+    signer: &str,
+    item: &serde_json::Value,
+) -> Result<crate::items::body::FullItemOut, crate::http::ApiError> {
+    use crate::access::{SaveIntent, UrnField};
+    use crate::items::urn::ThirdPartyItemUrn;
+    let body = item_body(store, signer, item).await;
+    let input = crate::items::schema::parse(body.to_string().as_bytes())?;
+    let id = Uuid::parse_str(input.id.as_deref().unwrap()).unwrap();
+    let collection = input
+        .collection_id
+        .clone()
+        .flatten()
+        .map(|c| Uuid::parse_str(&c).unwrap());
+    let intent = SaveIntent {
+        collection,
+        rarity: input.rarity.clone().flatten(),
+        urn: match &input.urn {
+            None => UrnField::Absent,
+            Some(None) => UrnField::Null,
+            Some(Some(urn)) => {
+                ThirdPartyItemUrn::parse(urn).map_or(UrnField::Other, UrnField::ThirdParty)
+            }
+        },
+        id_given: true,
+        path_id: Some(id.to_string()),
+    };
+    store
+        .save_item(
+            &crate::access::granted::save(signer, id, collection),
+            input,
+            &intent,
+        )
+        .await
+}
+
+/// The contents map naming each `(file, bytes)` by its content hash.
+pub fn contents_of(files: &[(&str, &[u8])]) -> serde_json::Value {
+    files
+        .iter()
+        .map(|(file, bytes)| (file.to_string(), dcl_auth::hash_bytes_v1(bytes).into()))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// Undoes [`on_chain`].
+pub async fn off_chain(pool: &sqlx::PgPool, contract: &str) {
+    sqlx::query("DELETE FROM shop.collections WHERE network = 'matic' AND contract_address = $1")
+        .bind(contract)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE builder.collections SET contract_address = NULL WHERE contract_address = $1",
+    )
+    .bind(contract)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 /// `None` (skip) without `CATALYST_TEST_DATABASE_URL`.
 pub async fn scratch_component() -> Option<ItemsComponent> {
-    let pool = crate::db::scratch::pool(6).await?;
-    Some(ItemsComponent::new(pool, temp_storage().await))
+    Some(ItemsComponent::new(scratch_pool(6).await?))
 }
 
 /// Deletes the test's collections (items, contents and publications cascade)
@@ -55,12 +279,6 @@ pub async fn cleanup(store: &ItemsComponent, collections: &[Uuid], hashes: &[Str
             .await
             .unwrap();
     }
-}
-
-/// Bytes no other test hashes to: the old fixtures reused `b"model"`, which
-/// two tests sharing one database would race on through `uploaded_contents`.
-pub fn unique(label: &str) -> Vec<u8> {
-    format!("{label}-{}", Uuid::new_v4()).into_bytes()
 }
 
 pub fn wallet(key: &str) -> PrivateKeySigner {
@@ -104,7 +322,7 @@ pub async fn signed_map(
     map
 }
 
-fn lazy_pool() -> sqlx::PgPool {
+pub(crate) fn lazy_pool() -> sqlx::PgPool {
     sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(std::time::Duration::from_millis(250))
         .connect_lazy("postgres://nobody:nothing@127.0.0.1:9/none")
@@ -118,7 +336,7 @@ async fn state_over(
     state_over_with(pool, market, crate::Settings::default()).await
 }
 
-async fn state_over_with(
+pub(crate) async fn state_over_with(
     pool: sqlx::PgPool,
     market: Option<Arc<crate::chain_index::ChainIndex>>,
     settings: crate::Settings,
@@ -150,6 +368,201 @@ pub async fn state_without_db(
     state_over(lazy_pool(), market).await
 }
 
+/// A loopback Polygon collections subgraph ([`committee_index`]): to a
+/// query of `accounts` it answers the committee as The Graph pages it
+/// (`first`, `skip`, ordered by id; `with` lists its members, `down` answers
+/// a GraphQL error), to a query of `rarities` the rarities it holds (`None`
+/// answers a GraphQL error), and counts the reads of each.
+#[derive(Clone, Default)]
+pub struct FakeCommittee {
+    members: Arc<std::sync::Mutex<Option<Vec<String>>>>,
+    rarities: Arc<std::sync::Mutex<Option<Vec<serde_json::Value>>>>,
+    rarity_hits: Arc<std::sync::atomic::AtomicUsize>,
+    committee_hits: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl FakeCommittee {
+    pub fn with(members: &[&str]) -> Self {
+        let fake = Self::default();
+        fake.set(Some(members));
+        fake
+    }
+
+    /// Changes the committee the subgraph answers.
+    pub fn set(&self, members: Option<&[&str]>) {
+        *self.members.lock().unwrap() = members.map(|m| m.iter().map(|a| a.to_string()).collect());
+    }
+
+    async fn answer(
+        axum::extract::State(fake): axum::extract::State<Self>,
+        axum::Json(body): axum::Json<serde_json::Value>,
+    ) -> axum::Json<serde_json::Value> {
+        if body["query"]
+            .as_str()
+            .is_some_and(|q| q.contains("accounts"))
+        {
+            fake.committee_hits
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let Some(mut members) = fake.members.lock().unwrap().clone() else {
+                return axum::Json(
+                    serde_json::json!({ "errors": [{ "message": "indexing error" }] }),
+                );
+            };
+            members.sort();
+            let skip = body["variables"]["skip"].as_u64().unwrap_or(0) as usize;
+            let first = body["variables"]["first"].as_u64().unwrap_or(100) as usize;
+            let page: Vec<_> = members
+                .into_iter()
+                .skip(skip)
+                .take(first)
+                .map(|m| serde_json::json!({ "id": m, "address": m }))
+                .collect();
+            return axum::Json(serde_json::json!({ "data": { "accounts": page } }));
+        }
+        fake.rarity_hits
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        axum::Json(match fake.rarities.lock().unwrap().clone() {
+            Some(rarities) => serde_json::json!({ "data": { "rarities": rarities } }),
+            None => serde_json::json!({ "errors": [{ "message": "indexing error" }] }),
+        })
+    }
+}
+
+/// A chain index whose Polygon collections subgraph is `fake` and whose
+/// third-party registry lists no provider, so a third-party collection's
+/// managers are its virtual third party's.
+pub async fn committee_index(fake: &FakeCommittee) -> Arc<crate::chain_index::ChainIndex> {
+    registry_index(fake, &FakeRegistry::up()).await
+}
+
+/// A loopback third-party registry subgraph that answers the providers it
+/// holds as The Graph does for the node's walk (`id_gt`, `first`, ordered by
+/// id); `down` answers a GraphQL error. Counts its reads.
+#[derive(Clone, Default)]
+pub struct FakeRegistry {
+    providers: Arc<std::sync::Mutex<Option<BTreeMap<String, serde_json::Value>>>>,
+    receipts: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    receipts_down: Arc<std::sync::atomic::AtomicBool>,
+    hits: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl FakeRegistry {
+    pub fn up() -> Self {
+        let fake = Self::default();
+        *fake.providers.lock().unwrap() = Some(BTreeMap::new());
+        fake
+    }
+
+    /// Lists provider `id` with `managers`, approved or not.
+    pub fn put(&self, id: &str, managers: &[&str], approved: bool, programmatic: bool) {
+        self.providers
+            .lock()
+            .unwrap()
+            .get_or_insert_default()
+            .insert(
+                id.to_string(),
+                serde_json::json!({
+                    "id": id,
+                    "root": format!("0x{}", "ab".repeat(32)),
+                    "managers": managers,
+                    "maxItems": "10",
+                    "isApproved": approved,
+                    "isProgrammatic": programmatic,
+                    "metadata": { "type": "third_party_v2", "thirdParty": {
+                        "name": "Registered", "description": "", "contracts": []
+                    } }
+                }),
+            );
+    }
+
+    async fn answer(
+        axum::extract::State(fake): axum::extract::State<Self>,
+        axum::Json(body): axum::Json<serde_json::Value>,
+    ) -> axum::Json<serde_json::Value> {
+        fake.hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let Some(providers) = fake.providers.lock().unwrap().clone() else {
+            return axum::Json(serde_json::json!({ "errors": [{ "message": "indexing error" }] }));
+        };
+        if body["query"]
+            .as_str()
+            .is_some_and(|q| q.contains("receipts"))
+        {
+            if fake.receipts_down.load(std::sync::atomic::Ordering::SeqCst) {
+                return axum::Json(
+                    serde_json::json!({ "errors": [{ "message": "indexing error" }] }),
+                );
+            }
+            let id = body["variables"]["id"].as_str().unwrap_or_default();
+            let held: Vec<serde_json::Value> = fake
+                .receipts
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| *r == id)
+                .map(|r| serde_json::json!({ "id": r }))
+                .collect();
+            return axum::Json(serde_json::json!({ "data": { "receipts": held } }));
+        }
+        let from = body["variables"]["idFrom"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        let first = body["variables"]["first"].as_u64().unwrap_or(100) as usize;
+        let page: Vec<_> = providers
+            .into_iter()
+            .filter(|(id, _)| *id > from)
+            .take(first)
+            .map(|(_, p)| p)
+            .collect();
+        axum::Json(serde_json::json!({ "data": { "thirdParties": page } }))
+    }
+}
+
+/// A chain index whose Polygon collections subgraph is `committee` and whose
+/// third-party registry is `registry`.
+pub async fn registry_index(
+    committee: &FakeCommittee,
+    registry: &FakeRegistry,
+) -> Arc<crate::chain_index::ChainIndex> {
+    let app = axum::Router::new()
+        .route(
+            "/subgraph",
+            axum::routing::post(FakeCommittee::answer).with_state(committee.clone()),
+        )
+        .route(
+            "/registry",
+            axum::routing::post(FakeRegistry::answer).with_state(registry.clone()),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let index = market_without_db(crate::chain_index::IndexSettings {
+        matic_collections_subgraph_url: Some(format!("http://{addr}/subgraph")),
+        third_party_registry_subgraph_url: Some(format!("http://{addr}/registry")),
+        ..crate::chain_index::IndexSettings::for_tests()
+    });
+    index.allow_loopback_for_tests();
+    index
+}
+
+/// A chain index whose only source is a third-party registry that lists
+/// no provider: a third-party collection's managers are its virtual third
+/// party's.
+pub async fn registry_only_index() -> Arc<crate::chain_index::ChainIndex> {
+    let app = axum::Router::new()
+        .route("/registry", axum::routing::post(FakeRegistry::answer))
+        .with_state(FakeRegistry::up());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let index = market_without_db(crate::chain_index::IndexSettings {
+        third_party_registry_subgraph_url: Some(format!("http://{addr}/registry")),
+        ..crate::chain_index::IndexSettings::for_tests()
+    });
+    index.allow_loopback_for_tests();
+    index
+}
+
 /// A chain index with `settings` (no subgraph configured by default).
 pub fn market_without_db(
     settings: crate::chain_index::IndexSettings,
@@ -160,57 +573,7 @@ pub fn market_without_db(
     ))
 }
 
-/// A chain index reading the collections subgraphs at `eth` and `matic`
-/// (loopback allowed).
-pub fn market_reading(
-    eth: Option<String>,
-    matic: Option<String>,
-) -> Arc<crate::chain_index::ChainIndex> {
-    let market = market_without_db(crate::chain_index::IndexSettings {
-        eth_collections_subgraph_url: eth,
-        matic_collections_subgraph_url: matic,
-        ..crate::chain_index::IndexSettings::for_tests()
-    });
-    market.allow_loopback_for_tests();
-    market
-}
-
-/// A subgraph answering every query with `body`. Answers its URL.
-pub async fn graph_answering(body: serde_json::Value) -> String {
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    let graph = axum::Router::new().route(
-        "/",
-        axum::routing::post(move || {
-            let body = body.clone();
-            async move { axum::Json(body) }
-        }),
-    );
-    tokio::spawn(async move { axum::serve(listener, graph).await.unwrap() });
-    url
-}
-
-/// A collections subgraph with no rows for any query, counting the queries
-/// it gets in `hits`. Answers its URL.
-pub async fn empty_collections_graph(hits: Arc<std::sync::atomic::AtomicUsize>) -> String {
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    let graph = axum::Router::new().route(
-        "/",
-        axum::routing::post(move || {
-            let hits = hits.clone();
-            async move {
-                hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                axum::Json(serde_json::json!({
-                    "data": { "collections": [], "items": [], "curations": [] }
-                }))
-            }
-        }),
-    );
-    tokio::spawn(async move { axum::serve(listener, graph).await.unwrap() });
-    url
+alloy_sol_types::sol! {
+    struct OracleRarity { string name; uint256 maxSupply; uint256 price; }
+    function getRarityByName(string rarity) external view returns (OracleRarity);
 }

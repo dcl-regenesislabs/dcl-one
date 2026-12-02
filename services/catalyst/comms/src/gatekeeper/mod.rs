@@ -108,6 +108,9 @@ pub struct RawSettings {
     pub livekit_host: String,
     /// `LIVEKIT_API_HOST`: the API base this process calls when it differs.
     pub livekit_api_host: Option<String>,
+    /// `LIVEKIT_LIVE_PARTICIPANTS_API_URL`: operator declaration of a live
+    /// participant reader. Default unknown; changing endpoint requires new evidence.
+    pub livekit_live_participants_api_url: Option<String>,
     /// `LIVEKIT_WS_URL`: the client-facing signaling URL when it differs.
     pub livekit_ws_url: Option<String>,
     pub livekit_api_key: String,
@@ -185,6 +188,8 @@ pub use crate::shared::livekit::LiveKit;
 #[derive(Clone)]
 pub struct Settings {
     pub livekit: LiveKit,
+    /// Resolved endpoint-specific live-reader capability; never inferred from a hostname.
+    pub livekit_live_participants_api_url: Option<String>,
     pub private_messages_room_id: String,
     pub authoritative_server_address: Option<Address>,
     pub moderator_token: Option<String>,
@@ -342,7 +347,12 @@ impl Settings {
             "LEASE_AUTHORIZATIONS_URL",
             raw.lease_authorizations_url.as_deref(),
         )?;
+        let livekit_live_participants_api_url = upstream_url(
+            "LIVEKIT_LIVE_PARTICIPANTS_API_URL",
+            raw.livekit_live_participants_api_url.as_deref(),
+        )?;
         Ok(Self {
+            livekit_live_participants_api_url,
             livekit: LiveKit {
                 api_key,
                 api_secret,
@@ -385,6 +395,7 @@ impl Settings {
     /// against a stub, every gate unset unless a test sets it.
     pub fn for_tests() -> Self {
         Self {
+            livekit_live_participants_api_url: None,
             livekit: LiveKit {
                 api_key: livekit::DEV_API_KEY.to_string(),
                 api_secret: livekit::DEV_API_SECRET.to_string(),
@@ -844,6 +855,26 @@ impl CommsState {
         );
         self.presence.spawn_recovery(self.clone(), events, jobs);
         webhook::spawn_recovery(self, jobs);
+    }
+
+    /// Admission evidence requires the live room reader, not the provider's
+    /// persisted inventory. The operator declaration is bound to the API URL;
+    /// matching it does not remotely verify the server configuration.
+    pub(crate) fn require_live_participant_reads(&self) -> Result<(), errors::ApiError> {
+        let trusted = self
+            .settings
+            .livekit_live_participants_api_url
+            .as_deref()
+            .is_some_and(|endpoint| {
+                endpoint.trim_end_matches('/') == self.livekit.api_url.trim_end_matches('/')
+            });
+        if !self.livekit.configured || !trusted {
+            return Err(errors::ApiError::http(
+                503,
+                "Live participant observation capability is unknown",
+            ));
+        }
+        Ok(())
     }
 
     pub fn room_service(&self) -> livekit::RoomServiceClient<'_> {

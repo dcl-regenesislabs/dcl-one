@@ -481,6 +481,10 @@ pub struct SocialConfig {
     /// LiveKit API base when it differs from the host.
     #[arg(long, env = "LIVEKIT_API_HOST")]
     pub livekit_api_host: Option<String>,
+    /// Operator-declared API endpoint using the self-hosted live PSRPC participant reader.
+    /// Unset is unknown; URL matching does not verify remote server configuration.
+    #[arg(long, env = "LIVEKIT_LIVE_PARTICIPANTS_API_URL")]
+    pub livekit_live_participants_api_url: Option<String>,
 
     /// Client-facing LiveKit signaling URL when it differs from the host.
     #[arg(long, env = "LIVEKIT_WS_URL")]

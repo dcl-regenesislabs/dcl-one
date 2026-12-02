@@ -367,6 +367,8 @@ def livekit_yaml(config):
           tcp_port: {tcp}
           udp_port: {udp}
           use_external_ip: false
+        api:
+          enable_psrpc_for_get_list_participants: true
         keys:
           {key}: {config['LIVEKIT_API_SECRET']}
         webhook:
@@ -576,6 +578,7 @@ def runtime_env(config, refuse_exposed_relayer=True):
         'PG_POOL_SIZE': '12', 'SERVE_UNSYNCED': 'true',
         # The stack's own livekit-server (the `livekit` task) and its generated pair.
         'LIVEKIT_HOST': f'ws://127.0.0.1:{livekit_ports(config)[0]}',
+        'LIVEKIT_LIVE_PARTICIPANTS_API_URL': f'http://127.0.0.1:{livekit_ports(config)[0]}',
         'LIVEKIT_API_KEY': config['LIVEKIT_API_KEY'], 'LIVEKIT_API_SECRET': config['LIVEKIT_API_SECRET'],
         'MODERATOR_TOKEN': config['MODERATOR_TOKEN'],
         'SCENE_PROXY_HOSTS': ','.join(scene_proxy_hosts(config)),

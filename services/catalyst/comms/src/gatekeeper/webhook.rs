@@ -84,6 +84,8 @@ pub(crate) mod durable;
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(in crate::gatekeeper) struct ParticipantEvent {
     pub(in crate::gatekeeper) sid: String,
+    #[serde(default)]
+    pub(in crate::gatekeeper) joined_at_ms: Option<i64>,
     pub(in crate::gatekeeper) identity: String,
     pub(in crate::gatekeeper) room: String,
     pub(in crate::gatekeeper) current_key: String,
@@ -130,6 +132,8 @@ pub(in crate::gatekeeper) struct ValidatedEvent {
     pub(in crate::gatekeeper) kind: EventKind,
     pub(in crate::gatekeeper) room: Option<String>,
     pub(in crate::gatekeeper) room_sid: Option<String>,
+    #[serde(default)]
+    pub(in crate::gatekeeper) room_created_at_ms: Option<i64>,
     pub(in crate::gatekeeper) ingress_id: Option<String>,
 }
 
@@ -149,6 +153,9 @@ impl ValidatedEvent {
             .unwrap_or("unknown");
         let room = room_name(event);
         let room_sid = room_sid(event).map(str::to_owned);
+        if room_sid.as_ref().is_some_and(|sid| sid.len() > 128) {
+            return Err(ApiError::bad_request("invalid livekit room session id"));
+        }
         let kind = match name {
             "participant_joined" | "participant_left" => {
                 let (Some(sid), Some(room), Some(identity)) = (
@@ -161,6 +168,11 @@ impl ValidatedEvent {
                     ));
                 };
                 let participant = ParticipantEvent {
+                    joined_at_ms: lifecycle_ms(
+                        event.get("participant"),
+                        "joined_at_ms",
+                        "joinedAtMs",
+                    )?,
                     watcher: identity
                         .starts_with("watch:")
                         .then(|| {
@@ -213,6 +225,11 @@ impl ValidatedEvent {
             kind,
             room,
             room_sid,
+            room_created_at_ms: lifecycle_ms(
+                event.get("room"),
+                "creation_time_ms",
+                "creationTimeMs",
+            )?,
             ingress_id: event
                 .get("ingressInfo")
                 .and_then(|i| i.get("ingressId"))
@@ -301,7 +318,7 @@ pub async fn livekit_webhook(
         return Ok(axum::http::StatusCode::OK.into_response());
     }
     tokio::time::timeout(
-        std::time::Duration::from_secs(3),
+        std::time::Duration::from_secs(8),
         durable::admit(&state, &event, deadline),
     )
     .await
@@ -609,6 +626,31 @@ pub(crate) async fn dispatch_for_tests(state: &CommsState, event: &Value) -> Res
     let event = ValidatedEvent::parse(event)?;
     durable::admit(state, &event, crate::casts::unix_secs() + 300).await?;
     process_event(state, &event.id).await
+}
+
+fn lifecycle_ms(value: Option<&Value>, snake: &str, camel: &str) -> Result<Option<i64>, ApiError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let parse = |v: &Value| {
+        v.as_i64()
+            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+    };
+    let a = value.get(snake);
+    let b = value.get(camel);
+    if let (Some(a), Some(b)) = (a, b)
+        && parse(a) != parse(b)
+    {
+        return Err(ApiError::bad_request("inconsistent livekit lifecycle time"));
+    }
+    match a.or(b) {
+        None => Ok(None),
+        Some(v) => match parse(v) {
+            Some(0) => Ok(None),
+            Some(ms) if ms > 0 => Ok(Some(ms)),
+            _ => Err(ApiError::bad_request("invalid livekit lifecycle time")),
+        },
+    }
 }
 
 fn room_name(event: &Value) -> Option<String> {

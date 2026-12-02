@@ -410,6 +410,18 @@ Cast upgrade:
 - The first start of the stream key listener (`comms-streaming-key-listener`) checks every active stream key and revokes each key whose scene was deployed again or removed since the key was made. Expect one burst of owner notices after the deploy.
 - After the deploy, watch the rate of 5xx answers of `POST /livekit-webhook`: a Cast join guard that fails now answers 5xx, and LiveKit sends the event again.
 
+Durable webhook upgrade: drain old webhook writers before enabling the shared
+PostgreSQL admission path. For self-hosted LiveKit, verify the deployed version
+and configure `api.enable_psrpc_for_get_list_participants: true` before setting
+`LIVEKIT_LIVE_PARTICIPANTS_API_URL` to the exact HTTP API endpoint Catalyst uses.
+That application setting is an operator declaration, not a remote configuration
+check. Re-establish the capability when the endpoint or server implementation
+changes. The checked source contract covers LiveKit 1.13.10 and the development
+package 1.13.11; the development launcher configures both sides. Default
+store-backed readers and managed endpoints without equivalent evidence remain
+unknown: dependent session replacements return retryable 503 responses.
+`ListRooms` cannot establish a room incarnation.
+
 Community place id upgrade: after the new binaries replace every old API replica, run
 `psql -v ON_ERROR_STOP=1 -f schemas/releases/community-place-ids-lowercase.sql`
 with the administrative role. It merges community place rows whose ids differ only in case

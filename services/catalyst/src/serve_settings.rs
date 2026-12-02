@@ -114,6 +114,9 @@ pub(super) fn comms_settings(config: &Config) -> anyhow::Result<comms::gatekeepe
     comms::gatekeeper::Settings::resolve(comms::gatekeeper::RawSettings {
         livekit_host: config.social.livekit_host.clone(),
         livekit_api_host: non_empty(&config.social.livekit_api_host),
+        livekit_live_participants_api_url: non_empty(
+            &config.social.livekit_live_participants_api_url,
+        ),
         livekit_ws_url: non_empty(&config.social.livekit_ws_url),
         livekit_api_key: non_empty(&config.social.livekit_api_key).unwrap_or_default(),
         livekit_api_secret: non_empty(&config.social.livekit_api_secret).unwrap_or_default(),

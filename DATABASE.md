@@ -1298,14 +1298,31 @@ large-community workloads.
 
 Comms owns `social.livekit_webhook_events`, `livekit_webhook_effects`,
 `livekit_webhook_rooms`, `livekit_webhook_sessions`,
-`livekit_webhook_participants`, `livekit_webhook_ingress` and
+`livekit_webhook_ingress` and
 `livekit_webhook_budget`. Every serve reads and writes them through its existing
 pool. The workload is verified events per second, short per-room admission
 transactions, independent effect checkpoints, and bounded due-work/retention
 passes. No SQL checkout is retained across a media request.
 
 The event ID primary key protects the immutable normalized payload while its
-receipt remains. Room and identity keys serialize participant ordering. The
+receipt remains. Room and identity keys serialize participant authority.
+Webhook emission time, session connection milliseconds and room creation
+milliseconds are separate facts; none supplies a cross-host causal order.
+An unseen replacement SID requires a positively observed live participant,
+followed by an unchanged identity observation revision and room incarnation
+revision in the admission transaction. The live-read capability must be
+established for the configured endpoint and declared through
+`LIVEKIT_LIVE_PARTICIPANTS_API_URL`; matching that declaration does not verify
+the remote server mode. The supported self-hosted reader uses
+`api.enable_psrpc_for_get_list_participants: true` and requires an explicitly
+ACTIVE exact participant. A store-backed inventory is insufficient.
+Its authenticated room SID supplies the incarnation binding; `ListRooms` does
+not. Legacy input can reuse only an established exact-session binding.
+An unknown capability, missing participant or ambiguous identity remains retryable.
+A room finish changes its observation revision even when its SID differs from
+the currently retained room, invalidating an earlier candidate-room observation.
+Ordinary other-participant observations do not change these admission guards.
+The
 `retry_at,event_id` partial index selects eight unfinished receipts per recovery
 pass; the completed `retain_until,event_id` index selects at most 256 expired
 receipts for cleanup. Recovery runs every five seconds after its preceding work,
@@ -1313,23 +1330,44 @@ independently of fleet leases. Claims last 60 seconds; an attempt runs for at mo
 40 seconds. SQL uses a two-second statement bound, one-second lock bound and
 three-second idle-transaction bound, with bounded pool acquisition. Duplicate
 HTTP delivery briefly waits for an existing attempt, otherwise remains retryable.
+Replacement observation has a two-second deadline outside SQL; overall intake
+has an eight-second bound. Provider observation is not a CAS or a cancellation
+of already dispatched media work.
 
 The budget admits at most one million retained receipts and one GiB of accounted
-serialized payloads and effect plans. This is a configured logical payload budget,
-not measured PostgreSQL disk or memory consumption: tuple/index/WAL overhead and
-retained watermarks are additional. Replanning conservatively charges each saved
-plan. A full budget refuses new intake and further payload allocation; completed
-receipt cleanup releases its accounted bytes. Long-running provider or consumer
-failure can fill that budget and cause visible unavailability.
+reserved serialized payloads and effect plans. Admission charges the exact
+PostgreSQL JSON text bytes of its payload, session proof and immutable initial
+snapshots, plus 20,544 bytes for deferred effects. The canonical fact is encoded
+as at most 4,096 protobuf bytes stored in a JSON byte array: each byte takes at
+most five JSON text bytes; 64 additional bytes cover the envelopes, boolean and
+seven fixed empty checkpoint payloads. Other effect names and later replacement
+snapshots are refused. Each initial snapshot is limited to 512 KiB.
+
+This is a configured logical payload budget, not measured PostgreSQL disk or
+memory consumption: tuple/index/WAL overhead and retained watermarks are
+additional. A full budget refuses new intake before its transaction commits;
+admitted obligations consume reserved space without competing for new capacity.
+Completed receipt cleanup releases the reservation. Long-running provider or
+consumer failure can fill that budget and cause visible unavailability.
 
 Completed receipts expire only after their greatest observed authentication
 deadline; pending work never does. The cleanup batch and workload must sustain
 terminal event arrival at deployment scale. For example, a five-minute receipt
 window at 20 events/second holds about 6,000 ordinary terminal receipts before
 cleanup lag and pending work (an estimate, not measured production traffic).
-Room/identity/ingress watermarks persist independently of that window. A displaced
-SID fact strictly older than its identity's retained current timestamp is
-redundant and is removed during admission; equal-time/newer facts remain.
+Those receipts reserve approximately 123 MB for deferred payloads alone, plus
+their exact initial payloads; the event-count ceiling is not the effective limit
+for every payload mix.
+Room/identity/ingress watermarks persist independently of that window: one row
+per observed room name, normalized identity-in-room key and ingress ID. Repeated
+connections replace the identity row; they do not accumulate per-session history.
+The current SID and its left marker remain after receipt cleanup. Replaying a
+displaced SID must pass the live-observation path again; an observation predating
+the replacement or a candidate leave cannot pass the revision check. This relies
+on the physical SID joining once and reconnection using a new SID, not on clocks.
+Capacity planning counts those lifetime-distinct keys and their table/index bytes
+separately from receipt reservations. The receipt cap does not bound their disk
+space, WAL, indexes or PostgreSQL residency.
 
 `community_voice_chat_users.webhook_version` and
 `private_voice_chat_participants.webhook_version` change on every SQL update,
@@ -1340,7 +1378,8 @@ These live voice membership tables are excluded by the TS Comms import; none of
 its load steps reads or writes the new stamp or operational webhook tables.
 
 Required receiver delivery saves its canonical event bytes once, then retries the
-existing stable event ID until every enabled receiver accepts. An ingress end
+existing stable event ID until every enabled receiver accepts under its own
+retention and idempotent progress rules. An ingress end
 reads the provider without a checkout and conditionally updates exactly the
 saved `scene_stream_access.id,streaming_state_version` pairs. Provider errors do
 not clear streaming. Event/table size, oldest `created_at` of unfinished work,

@@ -197,6 +197,18 @@ async fn populated_voice_notification_upgrade_preserves_facts_and_replays_its_le
     .await
     .unwrap();
     sqlx::query("INSERT INTO social.community_members(community_id,member_address,role) VALUES($1,$2,'owner')").bind(id).bind(owner).execute(pool).await.unwrap();
+    let call = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO social.private_voice_chats(id,caller_address,callee_address) VALUES($1,$2,'0x2222222222222222222222222222222222222222')")
+        .bind(call).bind(owner).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO social.private_voice_chat_participants(call_id,address,status) VALUES($1,$2,'connected')")
+        .bind(call).bind(owner).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO social.community_voice_chat_users(community_id,address,is_moderator,status,sid) VALUES($1,$2,true,'connected','PA_existing')")
+        .bind(id).bind(owner).execute(pool).await.unwrap();
+    let voice_facts_sql = "SELECT jsonb_agg(fact ORDER BY fact::text)::text FROM (SELECT to_jsonb(p)-'webhook_version' AS fact FROM social.private_voice_chat_participants p UNION ALL SELECT to_jsonb(c)-'webhook_version' FROM social.community_voice_chat_users c) facts";
+    let voice_facts: String = sqlx::query_scalar(voice_facts_sql)
+        .fetch_one(pool)
+        .await
+        .unwrap();
     // Null facts remain absent; live and expired generations retain their exact
     // scope, UUID and TTL without refreshing either during the release.
     sqlx::raw_sql("INSERT INTO social.communities(id,name,owner_address,voice_notification_scope,voice_notification_generation,voice_notification_expires_at) VALUES ('a1111111-b111-4111-8111-e11111111111','Live generation','owner','all','11111111-1111-4111-8111-111111111111','2100-01-02 03:04:05.123456'),('a2222222-b222-4222-8222-e22222222222','Expired generation','owner','members','22222222-2222-4222-8222-222222222222','2000-01-02 03:04:05.654321')")
@@ -272,6 +284,28 @@ async fn populated_voice_notification_upgrade_preserves_facts_and_replays_its_le
     );
     let after: String = sqlx::query_scalar(facts_sql).fetch_one(pool).await.unwrap();
     assert_eq!(after, facts);
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(voice_facts_sql)
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+        voice_facts,
+        "membership values survive the additive stamp migration"
+    );
+    let old_private:uuid::Uuid=sqlx::query_scalar("SELECT webhook_version FROM social.private_voice_chat_participants WHERE call_id=$1 AND address=$2")
+        .bind(call).bind(owner).fetch_one(pool).await.unwrap();
+    let old_community:uuid::Uuid=sqlx::query_scalar("SELECT webhook_version FROM social.community_voice_chat_users WHERE community_id=$1 AND address=$2")
+        .bind(id).bind(owner).fetch_one(pool).await.unwrap();
+    assert_ne!(
+        old_private, old_community,
+        "each old membership receives its own stamp"
+    );
+    let new_private:uuid::Uuid=sqlx::query_scalar("UPDATE social.private_voice_chat_participants SET status=status WHERE call_id=$1 AND address=$2 RETURNING webhook_version")
+        .bind(call).bind(owner).fetch_one(pool).await.unwrap();
+    let new_community:uuid::Uuid=sqlx::query_scalar("UPDATE social.community_voice_chat_users SET status=status WHERE community_id=$1 AND address=$2 RETURNING webhook_version")
+        .bind(id).bind(owner).fetch_one(pool).await.unwrap();
+    assert_ne!(old_private, new_private);
+    assert_ne!(old_community, new_community);
     let member: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM social.community_members WHERE community_id=$1 AND member_address=$2",
     )
@@ -324,6 +358,10 @@ async fn populated_voice_notification_upgrade_preserves_facts_and_replays_its_le
         .unwrap();
     assert!(replay.steps.is_empty());
     assert!(replay.created.is_empty());
+    assert_eq!(sqlx::query_scalar::<_,uuid::Uuid>("SELECT webhook_version FROM social.private_voice_chat_participants WHERE call_id=$1 AND address=$2")
+        .bind(call).bind(owner).fetch_one(pool).await.unwrap(),new_private,"migration replay does not mint another stamp");
+    assert_eq!(sqlx::query_scalar::<_,uuid::Uuid>("SELECT webhook_version FROM social.community_voice_chat_users WHERE community_id=$1 AND address=$2")
+        .bind(id).bind(owner).fetch_one(pool).await.unwrap(),new_community);
     catalyst_db::bootstrap(pool).await.unwrap();
     let event = uuid::Uuid::new_v4();
     sqlx::query("INSERT INTO social.event_payloads(id,payload,expires_at) VALUES($1,decode('01','hex'),now()+interval '24 hours')").bind(event).execute(pool).await.unwrap();
@@ -377,7 +415,7 @@ async fn real_main_v2_release_rolls_back_at_each_boundary_then_migrates_without_
         let pool = &db.pool;
         sqlx::raw_sql("INSERT INTO social.communities(id,name,owner_address) VALUES ('a1111111-b111-4111-8111-e11111111111','main community','owner'); INSERT INTO social.community_members(community_id,member_address,role) VALUES ('a1111111-b111-4111-8111-e11111111111','owner','owner'); INSERT INTO social.private_voice_chats(id,caller_address,callee_address) VALUES ('11111111-1111-4111-8111-111111111111','pending-caller','pending-callee'),('22222222-2222-4222-8222-222222222222','media-caller','media-callee'); INSERT INTO social.private_voice_chat_participants(call_id,address,status) VALUES ('22222222-2222-4222-8222-222222222222','media-caller','connection_interrupted'),('22222222-2222-4222-8222-222222222222','media-callee','not_connected')")
             .execute(pool).await.unwrap();
-        let snapshot = "SELECT jsonb_build_object('calls',(SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM social.private_voice_chats c),'participants',(SELECT jsonb_agg(to_jsonb(p) ORDER BY call_id,address) FROM social.private_voice_chat_participants p),'members',(SELECT jsonb_agg(to_jsonb(m) ORDER BY community_id,member_address) FROM social.community_members m))::text";
+        let snapshot = "SELECT jsonb_build_object('calls',(SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM social.private_voice_chats c),'participants',(SELECT jsonb_agg(to_jsonb(p)-'webhook_version' ORDER BY call_id,address) FROM social.private_voice_chat_participants p),'members',(SELECT jsonb_agg(to_jsonb(m) ORDER BY community_id,member_address) FROM social.community_members m))::text";
         let before: String = sqlx::query_scalar(snapshot).fetch_one(pool).await.unwrap();
         let ledger_sql =
             "SELECT step,sha256,created_fresh,applied_at FROM meta.schema_steps ORDER BY step";
@@ -429,6 +467,16 @@ async fn real_main_v2_release_rolls_back_at_each_boundary_then_migrates_without_
         assert_eq!(
             before, after,
             "every call, participant and membership value survives"
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(DISTINCT webhook_version) FROM social.private_voice_chat_participants"
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+            2,
+            "each preserved participant receives its own initial webhook stamp"
         );
         let after: Vec<(String, String, bool, chrono::NaiveDateTime)> =
             sqlx::query_as(ledger_sql).fetch_all(pool).await.unwrap();

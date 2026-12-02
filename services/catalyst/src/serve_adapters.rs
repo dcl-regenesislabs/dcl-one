@@ -401,17 +401,6 @@ mod credits_room_event_tests {
         .unwrap();
 
         let outbound = crate::http::Outbound::for_tests();
-        let credits = Arc::new(shop::credits::State::new(
-            pool.clone(),
-            outbound.clone(),
-            shop::credits::Settings::for_tests(),
-            shop::credits::Sources {
-                market: None,
-                price: None,
-                economy: None,
-            },
-            None,
-        ));
         let settings = gatekeeper::Settings::for_tests();
         let body = serde_json::to_vec(&serde_json::json!({
             "id": "EV_retry", "createdAt": chrono::Utc::now().timestamp(), "event": "participant_joined",
@@ -422,35 +411,49 @@ mod credits_room_event_tests {
             &settings.livekit.api_key,
             &settings.livekit.api_secret,
         );
-        let node = gatekeeper::CommsState::new(
-            pool.clone(),
-            outbound,
-            settings,
-            None,
-            None,
-            Arc::new(StubPolicy::default()),
-            Arc::new(StubScenes {
-                room: Ok(rooms::ResolvedRoom {
-                    room,
-                    realm: RealmId::World(world),
-                    scene_id: None,
-                    deployment: None,
-                }),
-                scene: Ok(None),
-            }),
-            Arc::new(comms::presence::Presence::new()),
-            Arc::new(StubDirectory::default()),
-        )
-        .with_room_event_store(Arc::new(CreditsRoomEvents {
-            credits,
-            events_mirror: None,
-            badges: Some(Arc::new(social::badges::presence::EventSink::new(
+        let make_app = |pool: sqlx::PgPool| {
+            let credits = Arc::new(shop::credits::State::new(
                 pool.clone(),
-                Default::default(),
-            ))),
-        }));
-        let app = gatekeeper::router(Arc::new(node));
-        let post = || {
+                outbound.clone(),
+                shop::credits::Settings::for_tests(),
+                shop::credits::Sources {
+                    market: None,
+                    price: None,
+                    economy: None,
+                },
+                None,
+            ));
+            let node = gatekeeper::CommsState::new(
+                pool.clone(),
+                outbound.clone(),
+                settings.clone(),
+                None,
+                None,
+                Arc::new(StubPolicy::default()),
+                Arc::new(StubScenes {
+                    room: Ok(rooms::ResolvedRoom {
+                        room: room.clone(),
+                        realm: RealmId::World(world.clone()),
+                        scene_id: None,
+                        deployment: None,
+                    }),
+                    scene: Ok(None),
+                }),
+                Arc::new(comms::presence::Presence::new()),
+                Arc::new(StubDirectory::default()),
+            )
+            .with_room_event_store(Arc::new(CreditsRoomEvents {
+                credits,
+                events_mirror: None,
+                badges: Some(Arc::new(social::badges::presence::EventSink::new(
+                    pool.clone(),
+                    Default::default(),
+                ))),
+            }));
+            gatekeeper::router(Arc::new(node))
+        };
+        let app = make_app(pool.clone());
+        let post = |app: &axum::Router| {
             app.clone().oneshot(
                 Request::post("/livekit-webhook")
                     .header("authorization", &auth)
@@ -460,7 +463,7 @@ mod credits_room_event_tests {
             )
         };
         assert_eq!(
-            post().await.unwrap().status(),
+            post(&app).await.unwrap().status(),
             StatusCode::SERVICE_UNAVAILABLE
         );
         let facts = || {
@@ -475,8 +478,17 @@ mod credits_room_event_tests {
             .execute(pool)
             .await
             .unwrap();
-        assert_eq!(post().await.unwrap().status(), StatusCode::OK);
-        assert_eq!(post().await.unwrap().status(), StatusCode::OK);
+        drop(app);
+        let replica_pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(pool.connect_options().as_ref().clone())
+            .await
+            .unwrap();
+        let restarted = make_app(replica_pool.clone());
+        assert_eq!(post(&restarted).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(post(&restarted).await.unwrap().status(), StatusCode::OK);
+        drop(restarted);
+        replica_pool.close().await;
         assert_eq!(facts().await.unwrap(), (1, 1));
         db.drop().await;
     }

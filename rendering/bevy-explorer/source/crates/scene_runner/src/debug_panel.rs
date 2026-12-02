@@ -122,6 +122,11 @@ impl Plugin for SceneDebugPanelPlugin {
                         "externalMemory",
                     ),
                     #[cfg(not(target_arch = "wasm32"))]
+                    (
+                        "Current native budgeted ArrayBuffer allocation (bytes)",
+                        "arrayBuffers",
+                    ),
+                    #[cfg(not(target_arch = "wasm32"))]
                     ("Sampled native JS engines", "engines.count"),
                     #[cfg(not(target_arch = "wasm32"))]
                     ("Sampled native JS heaps used (bytes)", "engines.used"),
@@ -435,6 +440,7 @@ fn scene_state(
             report["heap"] = c.heap_used.into();
             report["heapLimit"] = c.heap_limit.into();
             report["externalMemory"] = c.external_memory.into();
+            report["arrayBuffers"] = c.array_buffers.into();
         }
         report
     };

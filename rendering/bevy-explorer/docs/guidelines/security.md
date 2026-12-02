@@ -108,6 +108,15 @@ asked each time. Fetch and WebSocket go through that path on native, where `dcl_
 for scene compatibility. Changing web permission gating requires a separate policy decision.
 WebSocket handshakes use the browser's WebSocket transport.
 
+**A native scene has its own heap cap and ArrayBuffer budget.** Crossing either requests
+termination of that scene (`crates/dcl_deno/src/js/mod.rs`, `array_buffers.rs`). Backing stores
+count toward the budget until V8 frees them, including stores awaiting collection. A request
+of at least 64 KiB is refused if it would push the count past twice the budget. Smaller requests
+bypass the budget ceiling. Every scene-reachable path that requests a large store must handle
+refusal. Keep `ImageData` out of the scene globals because its allocation can abort the sidecar
+on failure. The budget excludes buffers V8 adopts from Rust memory, Blob parts, resizable and
+growable buffers, and WebAssembly memory.
+
 ## Network capabilities
 
 Use engine-assigned scene identity for permission grants. Native Fetch and WebSocket use the

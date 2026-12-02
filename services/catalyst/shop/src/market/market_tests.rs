@@ -4198,6 +4198,191 @@ async fn a_read_naming_a_contract_keeps_the_rows_of_the_whole_read() {
     cleanup_mirror(&pool, &[c1, c2]).await;
 }
 
+/// The open-trades CTE verifies only the rows some branch of the read takes (a USD-pegged
+/// trade for the native branch, a MANA primary for the legacy one, a MANA resale too with
+/// `includeLegacySecondary`). The read's rows are those of the same read over every open
+/// trade, across sources, listing types and the legacy-resale choice, with listed and
+/// refused trades of each kind and payment; a refused trade stays out of both.
+#[tokio::test]
+async fn a_read_verifies_only_the_trades_its_branches_take() {
+    use super::shop::{
+        FeedClock, build_importable_listings_sql, build_legacy_listings_sql,
+        build_shop_listings_sql, build_unified_items_sql, build_unified_listings_sql,
+        parse_legacy_filters, parse_shop_filters, parse_unified_filters,
+    };
+    let Some(state) = state_with_db(Settings::for_tests()).await else {
+        return;
+    };
+    let pool = state.pool.clone();
+    let _mirror = MIRROR_STATE_LOCK.lock().await;
+    super::trade_events::tests::publish_cursors(&pool).await;
+    super::owned_items::test_support::publish(
+        &pool,
+        &[super::chain_walk::ChainNet::Matic],
+        false,
+        Duration::ZERO,
+    )
+    .await;
+    let t = tag();
+    let c = contract_of(&t, 1);
+    for item in ["0", "1"] {
+        seed_item_row(&pool, &c, item, CREATOR).await;
+    }
+    sqlx::query(
+        "UPDATE shop.items SET search_is_collection_approved = true WHERE contract_address = $1",
+    )
+    .bind(&c)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mana = |asset_type| Asset {
+        asset_type,
+        contract: "0x7ad72b9f944ea9793cf4055d88f81138cc2c63a0".into(),
+        value: if asset_type == 2 {
+            "400000000000000000"
+        } else {
+            "6000000000000000000"
+        }
+        .into(),
+    };
+    // (kind, signer, item or token, received asset, listed): item 0's tokens are 7 to 10.
+    let seeds = [
+        ("public_item_order", CREATOR, "0", 2, true),
+        ("public_item_order", CREATOR, "1", 1, true),
+        ("public_item_order", WALLET_B, "0", 2, false),
+        ("public_item_order", WALLET_B, "1", 1, false),
+        ("public_nft_order", WALLET_A, "7", 2, true),
+        ("public_nft_order", WALLET_A, "8", 1, true),
+        ("public_nft_order", WALLET_A, "9", 2, false),
+        ("public_nft_order", WALLET_A, "10", 1, false),
+    ];
+    let mut listed = Vec::new();
+    let mut refused = Vec::new();
+    for (kind, signer, value, received, ok) in seeds {
+        let sent = Asset {
+            asset_type: if kind == "public_item_order" { 4 } else { 3 },
+            contract: c.clone(),
+            value: value.into(),
+        };
+        let (id, _) = insert_trade(&pool, kind, signer, sent, mana(received)).await;
+        if kind == "public_nft_order" {
+            // A refused resale's token is held by someone else than its signer.
+            sqlx::query(
+                "INSERT INTO shop.nft (network, contract_address, token_id, owner, minted_block, minted_at, \
+                     transferred_block, transferred_log, transferred_at) \
+                 VALUES ('matic', $1, $2::text::numeric, $3, 1, 1, 1, 0, 1)",
+            )
+            .bind(&c)
+            .bind(value)
+            .bind(if ok { WALLET_A } else { WALLET_B })
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        if ok {
+            listed.push(id)
+        } else {
+            refused.push(id)
+        }
+    }
+
+    let rate = crate::types::ManaUsdRate::parse_usd_per_mana("0.5").unwrap();
+    let pairs = |params: &[(&str, &str)]| -> Vec<(String, String)> {
+        params
+            .iter()
+            .chain(&[("first", "1000")])
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    let build = |kind: &str, params: &[(&str, &str)]| {
+        let p = pairs(params);
+        let clock = FeedClock::unbounded();
+        match kind {
+            "items" => build_unified_items_sql(&parse_unified_filters(&p), rate, clock),
+            "listings" => build_unified_listings_sql(&parse_unified_filters(&p), rate, clock),
+            "shop" => build_shop_listings_sql(&parse_shop_filters(&p), clock),
+            "legacy" => build_legacy_listings_sql(&parse_legacy_filters(&p), clock),
+            "importable" => build_importable_listings_sql(params[0].1, clock),
+            _ => unreachable!(),
+        }
+    };
+    let rows = async |b: super::catalog::Builder| -> Vec<Value> {
+        let sql = format!("SELECT to_jsonb(q) - 'total' FROM ({}) q", b.sql);
+        sqlx::query_scalar_with(sqlx::AssertSqlSafe(sql), b.args)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let reads: Vec<(&str, Vec<(&str, &str)>)> = [
+        vec![],
+        vec![("source", "native")],
+        vec![("source", "legacy")],
+        vec![("includeLegacySecondary", "true")],
+        vec![("source", "legacy"), ("includeLegacySecondary", "true")],
+        vec![("listingType", "primary")],
+        vec![("listingType", "secondary")],
+        vec![
+            ("listingType", "secondary"),
+            ("includeLegacySecondary", "true"),
+        ],
+    ]
+    .into_iter()
+    .flat_map(|params| [("items", params.clone()), ("listings", params)])
+    .chain([
+        ("shop", vec![]),
+        ("legacy", vec![]),
+        ("importable", vec![("seller", WALLET_A)]),
+        ("importable", vec![("seller", CREATOR)]),
+    ])
+    .collect();
+    for (kind, params) in &reads {
+        let scoped = build(kind, params);
+        // The whole read: the same statement without the branches' predicate.
+        let mut whole = build(kind, params);
+        let (head, rest) = whole.sql.split_once("t.effective_since <= $1").unwrap();
+        let (predicate, tail) = rest
+            .split_once(" AND NOT EXISTS (SELECT 1 FROM shop.trade_cancellations")
+            .unwrap();
+        assert!(
+            predicate.starts_with(" AND (") && predicate.contains("recv.asset_type = "),
+            "{kind} {params:?}: {predicate}"
+        );
+        whole.sql = format!(
+            "{head}t.effective_since <= $1 AND NOT EXISTS (SELECT 1 FROM shop.trade_cancellations{tail}"
+        );
+        // Other tests write trades meanwhile: compare this test's contract's rows.
+        let ours = |rows: Vec<Value>| -> Vec<Value> {
+            rows.into_iter()
+                .filter(|r| r["contract_address"] == c.as_str())
+                .collect()
+        };
+        let (scoped, whole) = (ours(rows(scoped).await), ours(rows(whole).await));
+        assert_eq!(scoped, whole, "{kind} {params:?}");
+        for row in &whole {
+            if let Some(id) = row["trade_id"].as_str() {
+                seen.insert(id.to_string());
+            }
+        }
+    }
+    for id in &listed {
+        assert!(seen.contains(id), "listed trade {id} reached no read");
+    }
+    for id in &refused {
+        assert!(!seen.contains(id), "refused trade {id} was read");
+    }
+
+    for id in listed.iter().chain(&refused) {
+        delete_trade(&pool, id).await;
+    }
+    sqlx::query("DELETE FROM shop.nft WHERE network = 'matic' AND contract_address = $1")
+        .bind(&c)
+        .execute(&pool)
+        .await
+        .unwrap();
+    cleanup_mirror(&pool, &[c]).await;
+}
+
 #[tokio::test]
 async fn admin_moderation_is_bearer_gated_audited_and_idempotent() {
     let Some(state) = state_with_db(

@@ -4,11 +4,12 @@
 //! A row's state is the row itself: an item's curation status is its newest
 //! item curation's, read where it is needed, never copied onto the item.
 //!
-//! Every insert of a curation goes through [`record_item_curations`] or
-//! [`record_collection_curation`]: each locks the collection until the
-//! caller's transaction ends and stamps the row after the newest one, so the
-//! newest row by `created_at` is always the last written and no two rows of
-//! one item or collection share an instant.
+//! Every insert of a curation goes through [`record_item_curation`],
+//! [`record_item_curations`] (a third-party publication's items, in one
+//! statement) or [`record_collection_curation`]: each locks the collection
+//! until the caller's transaction ends and stamps the row after the newest
+//! one, so the newest row by `created_at` is always the last written and no
+//! two rows of one item or collection share an instant.
 
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -16,11 +17,14 @@ use uuid::Uuid;
 use crate::access::CurationGrant;
 use crate::http::ApiError;
 
+pub mod events;
 pub mod forum;
 pub mod forum_posts;
 pub mod forum_text;
 pub mod rows;
 pub mod slack;
+pub mod transitions;
+pub mod writes;
 
 /// A boolean over an item aliased `i`: the item was submitted for curation.
 /// A third-party item is published once this holds.
@@ -68,6 +72,41 @@ fn stamp_after(table: &str, key: &str) -> String {
 
 /// Locks the collection row `$1` until the caller's transaction ends.
 const LOCK_COLLECTION: &str = "SELECT 1 FROM builder.collections WHERE id = $1 FOR UPDATE";
+
+/// Locks the collection row of the item `$1` until the caller's transaction
+/// ends.
+const LOCK_ITEM_COLLECTION: &str = "SELECT 1 FROM builder.collections c \
+     JOIN builder.items i ON i.collection_id = c.id WHERE i.id = $1 FOR UPDATE OF c";
+
+/// Submits `item` for curation as its newest curation, inside the caller's
+/// transaction, with the item's collection locked until it ends; the
+/// curation's id.
+pub async fn record_item_curation(
+    conn: &mut PgConnection,
+    item: Uuid,
+    status: &str,
+    content_hash: &str,
+    is_mapping_complete: bool,
+) -> Result<Uuid, ApiError> {
+    let id = Uuid::new_v4();
+    sqlx::query(LOCK_ITEM_COLLECTION)
+        .bind(item)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO builder.item_curations (id, item_id, status, content_hash, is_mapping_complete, created_at, updated_at) \
+         SELECT $1, $2, $3, $4, $5, at, at FROM (SELECT {} AS at) stamp",
+        stamp_after("item_curations", "item_id")
+    )))
+    .bind(id)
+    .bind(item)
+    .bind(status)
+    .bind(content_hash)
+    .bind(is_mapping_complete)
+    .execute(conn)
+    .await?;
+    Ok(id)
+}
 
 /// Submits each of `items` (its id, content hash and whether its mapping is
 /// complete), all of the collection `grant` names, for curation as its

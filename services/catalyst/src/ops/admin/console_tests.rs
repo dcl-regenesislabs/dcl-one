@@ -103,6 +103,51 @@ fn assert_refused_in(status: StatusCode, body: &Value, switch: &str, key: &str) 
 }
 
 #[tokio::test]
+async fn every_console_route_is_403_without_a_session_and_502_without_its_module() {
+    let admin = PrivateKeySigner::random();
+    let app = app(lazy_pool(), true, Domains::default(), &wallet(&admin)).await;
+    assert_eq!(CONSOLE_ROUTES.len(), 84);
+    for path in CONSOLE_ROUTES {
+        let (status, _, body) = send(&app, "POST", path, &[], Some(json!({}))).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{path} without a cookie: {body}"
+        );
+    }
+    let cookie = session_cookie(&app, &admin).await;
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        CONSOLE_ROUTES[0],
+        &[("cookie", &cookie), ("origin", "https://evil.test")],
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "cross-origin");
+    // A session over a node that runs none of the modules: the old
+    // unconfigured-service answer, or the input check that comes first.
+    let full = json!({
+        "address": random_address(), "wallet": random_address(), "id": "x", "badge_id": "b", "world_name": "w.dcl.eth",
+        "scene": "s", "name": "s", "image_id": "i", "collection_id": "c", "item_id": "i", "entity_id": "e", "network": "n",
+        "token": "mana", "vs": "usd", "position": "1,1", "enabled": "true",
+        "place_id": "p", "world_id": "w", "event_id": "e", "highlighted": "true", "content_rating": "T"
+    });
+    let create =
+        json!({ "name": "n", "start_at": "2030-01-01T00:00:00Z", "duration": 1, "x": 0, "y": 0 });
+    for path in CONSOLE_ROUTES {
+        let body = if *path == "/admin/api/events/create" {
+            create.clone()
+        } else {
+            full.clone()
+        };
+        let (status, _, body) = send(&app, "POST", path, &[("cookie", &cookie)], Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{path}: {body}");
+        assert_eq!(body["body"]["error"], "not-configured", "{path}: {body}");
+    }
+}
+
+#[tokio::test]
 async fn credits_calls_record_the_wallet_in_the_ledgers_own_audit_row() {
     let Some(pool) = crate::db::scratch::pool(4).await else {
         return;
@@ -949,6 +994,215 @@ async fn worlds_and_scene_host_calls_follow_the_worlds_gate() {
         secret_leaked, 0,
         "the node's credentials never reach the audit detail"
     );
+    cleanup(&pool, &actor).await;
+}
+
+async fn create_domains(pool: &PgPool, writes: bool, token: Option<&str>) -> Domains {
+    let store = storage().await;
+    let denylist = store.denylist().clone();
+    let reel = crate::camera_reel::Settings {
+        admin_token: token.map(str::to_string),
+        writes_enabled: writes,
+        ..crate::camera_reel::Settings::new("http://127.0.0.1:1/camera-reel-service")
+    };
+    let reel = Arc::new(crate::camera_reel::State::new(
+        pool.clone(),
+        store.clone(),
+        reel,
+        None,
+    ));
+    let builder = crate::builder::Settings::parse(crate::builder::RawSettings {
+        writes_enabled: writes,
+        admin_token: token.map(str::to_string),
+        ..Default::default()
+    })
+    .unwrap();
+    let builder = Arc::new(
+        crate::builder::State::new(
+            pool.clone(),
+            store,
+            denylist,
+            Outbound::for_tests(),
+            None,
+            None,
+            builder,
+        )
+        .unwrap(),
+    );
+    Domains {
+        camera_reel: Some(reel),
+        builder: Some(builder),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn a_console_item_approval_names_the_content_hash_it_approves() {
+    let Some(pool) = crate::db::scratch::pool(4).await else {
+        return;
+    };
+    let (app, actor, cookie) =
+        console(&pool, true, create_domains(&pool, true, Some(TOKEN)).await).await;
+    let (status, _, page) = send(&app, "GET", "/admin/create", &[("cookie", &cookie)], None).await;
+    let page = page.as_str().unwrap_or_default().to_string();
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        page.contains("name=\"content_hash\"") && page.contains("name=\"content_hashes\""),
+        "the item status form takes the hash an approval names"
+    );
+    assert!(
+        page.contains("data-fields=\"collection_id,item_ids,status,content_hashes\""),
+        "and the bulk button sends the hashes with it"
+    );
+
+    let (status, body) = post(
+        &app,
+        &cookie,
+        "/admin/api/builder/items-status",
+        json!({ "collection_id": uuid::Uuid::new_v4().to_string(), "item_ids": "not-a-uuid",
+                "status": "approved", "content_hashes": "{" }),
+    )
+    .await;
+    assert_eq!(
+        (status, body["body"]["error"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid-body")),
+        "a textarea that is not JSON is refused before the builder is called: {body}"
+    );
+    assert!(
+        body["body"]["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("contentHashes is not JSON"),
+        "{body}"
+    );
+    cleanup(&pool, &actor).await;
+}
+
+#[tokio::test]
+async fn creator_calls_follow_the_create_gate() {
+    let Some(pool) = crate::db::scratch::pool(4).await else {
+        return;
+    };
+    let (image, collection, item) = (
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+    );
+
+    let (app, actor, cookie) =
+        console(&pool, true, create_domains(&pool, false, Some(TOKEN)).await).await;
+    for (path, body) in [
+        (
+            "/admin/api/camera-reel/image-delete",
+            json!({ "image_id": image }),
+        ),
+        (
+            "/admin/api/camera-reel/image-review",
+            json!({ "image_id": image, "action": "reject" }),
+        ),
+        (
+            "/admin/api/builder/item-status",
+            json!({ "collection_id": collection, "item_id": item, "status": "approved" }),
+        ),
+        (
+            "/admin/api/builder/items-status",
+            json!({ "collection_id": collection, "item_ids": item, "status": "approved" }),
+        ),
+    ] {
+        let (status, body) = post(&app, &cookie, path, body).await;
+        assert_refused_in(status, &body, "CREATE_WRITES_ENABLED", refusal_key(path));
+    }
+    assert!(console_rows(&pool, &actor).await.is_empty());
+
+    let (app, _, cookie) = console(&pool, true, create_domains(&pool, true, None).await).await;
+    let (status, body) = post(
+        &app,
+        &cookie,
+        "/admin/api/camera-reel/image-delete",
+        json!({ "image_id": image }),
+    )
+    .await;
+    assert_eq!(
+        (status, body["body"]["error"].as_str()),
+        (
+            StatusCode::FORBIDDEN,
+            Some("camera-reel-admin-token-not-configured")
+        )
+    );
+    let (status, body) = post(
+        &app,
+        &cookie,
+        "/admin/api/builder/item-status",
+        json!({ "collection_id": collection, "item_id": item, "status": "approved" }),
+    )
+    .await;
+    assert_eq!(
+        (status, body["body"]["error"].as_str()),
+        (
+            StatusCode::FORBIDDEN,
+            Some("builder-admin-token-not-configured")
+        )
+    );
+
+    let (app, actor, cookie) =
+        console(&pool, true, create_domains(&pool, true, Some(TOKEN)).await).await;
+    let (status, body) = post(
+        &app,
+        &cookie,
+        "/admin/api/camera-reel/image-delete",
+        json!({ "image_id": image }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "the reel's own answer for an unknown photo: {body}"
+    );
+    let (status, body) = post(
+        &app,
+        &cookie,
+        "/admin/api/camera-reel/image-review",
+        json!({ "image_id": image, "action": "approve" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) = post(
+        &app,
+        &cookie,
+        "/admin/api/builder/item-status",
+        json!({ "collection_id": collection, "item_id": item, "status": "sideways" }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "the builder's status rule: {body}"
+    );
+    let (status, body) = post(
+        &app,
+        &cookie,
+        "/admin/api/builder/items-status",
+        json!({ "collection_id": collection, "itemIds": [item], "status": "approved" }),
+    )
+    .await;
+    assert!(
+        matches!(
+            status,
+            StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE
+        ),
+        "the builder's own answer for an unknown collection, or while its copy can't tell: {status} {body}"
+    );
+    let rows = console_rows(&pool, &actor).await;
+    assert_eq!(
+        rows.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+        vec![
+            "builder.items.status",
+            "builder.item.status",
+            "camera-reel.image.review",
+            "camera-reel.image.delete"
+        ]
+    );
+    assert!(rows.iter().all(|r| r.0 == "create"));
     cleanup(&pool, &actor).await;
 }
 

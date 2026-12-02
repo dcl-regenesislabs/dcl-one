@@ -913,6 +913,17 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             },
         );
     }
+    {
+        let builder = builder.clone();
+        jobs.spawn_periodic_leased(
+            "builder-validation-requests",
+            jobs::PeriodicCfg::every(Duration::from_secs(600)),
+            move |_ctx| {
+                let builder = builder.clone();
+                async move { builder::validator::sweep(&builder).await }
+            },
+        );
+    }
     camera_reel::events::spawn_retention_job(&camera_reel, &jobs);
     tracing::info!(
         builder = %builder.sources_label(),
@@ -921,6 +932,18 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         withheld_blobs = withheld,
         "creator routes"
     );
+    if builder.registry_indexed()
+        && !config
+            .marketplace
+            .marketplace_third_party_registry_index_enabled
+    {
+        tracing::warn!(
+            "builder third parties: on Polygon the registry is read from the shop's published \
+             index, and this node does not run it; the third-party routes answer 503 unless \
+             another node publishes it on this database \
+             (MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED=true)"
+        );
+    }
     if config.create.create_writes_enabled {
         tracing::warn!("CREATE_WRITES_ENABLED=true: this node is the authority for creator writes");
     } else {

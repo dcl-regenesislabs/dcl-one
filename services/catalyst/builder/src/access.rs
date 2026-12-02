@@ -92,7 +92,9 @@ pub struct Wallet {
 
 /// The signer is a current committee member.
 #[derive(Debug)]
-pub struct OnCommittee(());
+pub struct OnCommittee {
+    member: String,
+}
 
 /// May read the collection; `full` also reads its unpublished items.
 #[derive(Debug)]
@@ -232,6 +234,12 @@ impl Wallet {
     }
 }
 
+impl OnCommittee {
+    pub fn member(&self) -> &str {
+        &self.member
+    }
+}
+
 impl CollectionRead {
     pub fn id(&self) -> Uuid {
         self.id
@@ -254,6 +262,112 @@ mod sealed {
     impl Sealed for super::CollectionSync {}
     impl Sealed for super::CollectionManage {}
     impl Sealed for super::ThirdPartyPublish {}
+    impl Sealed for super::Curator {}
+    impl Sealed for super::ValidatorVerdict {}
+}
+
+/// A grant to record a review of one collection: a curation of it or of its
+/// items ([`crate::curation`]); only this module's write grants implement it.
+pub trait CurationGrant: sealed::Sealed {
+    fn curated(&self) -> Uuid;
+}
+
+impl CurationGrant for CollectionManage {
+    fn curated(&self) -> Uuid {
+        self.id
+    }
+}
+
+impl CurationGrant for ThirdPartyPublish {
+    fn curated(&self) -> Uuid {
+        self.id
+    }
+}
+
+impl CurationGrant for Curator {
+    fn curated(&self) -> Uuid {
+        self.collection
+    }
+}
+
+impl CurationGrant for ValidatorVerdict {
+    fn curated(&self) -> Uuid {
+        self.collection
+    }
+}
+
+/// The wearable validator may decide, by its verdict on its current claim,
+/// the curation of the collection that claim's request names: made only
+/// from a call whose signature verified ([`validator_verdict`]).
+#[derive(Debug)]
+pub struct ValidatorVerdict {
+    collection: Uuid,
+}
+
+/// The validator's grant over `collection`, for a verdict whose signature
+/// `verified` proves.
+pub fn validator_verdict(
+    _verified: &crate::handlers::validator::Verified,
+    collection: Uuid,
+) -> ValidatorVerdict {
+    ValidatorVerdict { collection }
+}
+
+/// May read a collection's review timeline: a role on it, or the committee,
+/// which also reads the validator's ids.
+#[derive(Debug)]
+pub struct ReviewRead {
+    id: Uuid,
+    committee: bool,
+}
+
+impl ReviewRead {
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+    /// The committee admitted the signer.
+    pub fn committee(&self) -> bool {
+        self.committee
+    }
+}
+
+/// May read the curations of a published collection, or of an item of one,
+/// and ask the transition table ([`crate::curation::transitions`]) for a
+/// write: as a creator (a role on the collection) or as
+/// the committee.
+#[derive(Debug)]
+pub struct Curator {
+    collection: Uuid,
+    item: Option<Uuid>,
+    signer: String,
+    role: bool,
+    committee: bool,
+    registry: Option<Registry>,
+}
+
+impl Curator {
+    pub fn collection(&self) -> Uuid {
+        self.collection
+    }
+    pub fn item(&self) -> Option<Uuid> {
+        self.item
+    }
+    pub fn signer(&self) -> &str {
+        &self.signer
+    }
+    /// The current committee admitted the signer.
+    pub fn committee(&self) -> bool {
+        self.committee
+    }
+}
+
+/// Who `GET /v1/curations` answers for.
+#[derive(Debug)]
+pub enum CurationScope {
+    /// Every collection's curation.
+    Every(OnCommittee),
+    /// The curations of the collections the wallet holds a role on.
+    Own(Wallet),
 }
 
 /// A grant over one collection, for the reads that answer its row; only
@@ -276,24 +390,6 @@ impl CollectionGrant for CollectionEdit {
 
 impl CollectionGrant for CollectionSync {
     fn collection(&self) -> Uuid {
-        self.id
-    }
-}
-
-/// A grant to record a review of one collection: a curation of it or of its
-/// items ([`crate::curation`]); only this module's write grants implement it.
-pub trait CurationGrant: sealed::Sealed {
-    fn curated(&self) -> Uuid;
-}
-
-impl CurationGrant for CollectionManage {
-    fn curated(&self) -> Uuid {
-        self.id
-    }
-}
-
-impl CurationGrant for ThirdPartyPublish {
-    fn curated(&self) -> Uuid {
         self.id
     }
 }
@@ -767,7 +863,9 @@ pub async fn committee(state: &SharedState, signer: &Signer) -> Result<OnCommitt
         return Err(ApiError::unauthorized("Unauthorized")
             .with_data(json!({ "eth_address": signer.as_str() })));
     }
-    Ok(OnCommittee(()))
+    Ok(OnCommittee {
+        member: signer.as_str().to_string(),
+    })
 }
 
 /// A collection row's owner, provider and contract, with its provider's
@@ -827,7 +925,9 @@ async fn own_draft_while_stale(
 pub async fn known_committee_member(state: &SharedState, signer: &Signer) -> Option<OnCommittee> {
     known_committee(state, Since::read(), signer.as_str())
         .await
-        .then_some(OnCommittee(()))
+        .then(|| OnCommittee {
+            member: signer.as_str().to_string(),
+        })
 }
 
 /// `GET /v1/collections/:id`: any signer reads a published collection's
@@ -1854,6 +1954,412 @@ pub(crate) async fn confirm_collection_sync(
         return Err(unauthorized_user(&sync.signer, COLLECTIONS, sync.id));
     }
     Ok(())
+}
+
+/// `builder-server`'s curation 404: no collection, or an item without one.
+fn curation_not_found(signer: &str) -> ApiError {
+    ApiError::not_found("Not found").with_data(json!({ "ethAddress": signer }))
+}
+
+/// `GET /v1/curations`: the committee reads every collection's curation
+/// (503 while the committee can't be read); anyone else the curations of the
+/// collections it holds a role on.
+pub async fn curation_scope(
+    state: &SharedState,
+    signer: &Signer,
+) -> Result<CurationScope, ApiError> {
+    if on_committee(state, Since::read(), signer.as_str()).await? {
+        return Ok(CurationScope::Every(OnCommittee {
+            member: signer.as_str().to_string(),
+        }));
+    }
+    Ok(CurationScope::Own(managing(state, signer).await?))
+}
+
+/// The curation routes of the collection `raw`: the collection must exist
+/// (404) and be published (409), then the signer must hold a role on it or
+/// be on the committee (401).
+/// A curation read decides on [`Since::read`], a write on [`Since::write`].
+pub async fn curate_collection(
+    state: &SharedState,
+    signer: &Signer,
+    raw: &str,
+    since: Since,
+) -> Result<Curator, ApiError> {
+    let id = parse(raw)?;
+    let registry = registry_for(state, since, &[id], &[]).await?;
+    let (mut conn, view) = decision(state).await?;
+    let c = collection(&mut conn, &view, id, providers(&registry))
+        .await?
+        .ok_or_else(|| curation_not_found(signer.as_str()))?;
+    drop(conn);
+    let role = c.role(signer.as_str());
+    admit(state, signer, &c, id, None, role, registry, since).await
+}
+
+/// The curation routes of the item `raw`: its collection must exist (404)
+/// and be published (409), then the signer must hold a role on its
+/// collection or be on the committee (401).
+/// A curation read decides on [`Since::read`], a write on [`Since::write`].
+pub async fn curate_item(
+    state: &SharedState,
+    signer: &Signer,
+    raw: &str,
+    since: Since,
+) -> Result<Curator, ApiError> {
+    let id = parse(raw)?;
+    let registry = registry_for(state, since, &[], &[id]).await?;
+    let (mut conn, view) = decision(state).await?;
+    let not_found = || curation_not_found(signer.as_str());
+    let i = item(&mut conn, id).await?.ok_or_else(not_found)?;
+    let parent_id = i.collection.ok_or_else(not_found)?;
+    let c = parent(&mut conn, &view, parent_id, providers(&registry)).await?;
+    drop(conn);
+    let role = c.role(signer.as_str());
+    admit(
+        state,
+        signer,
+        &c,
+        parent_id,
+        Some(id),
+        role,
+        registry,
+        since,
+    )
+    .await
+}
+
+/// `GET /v1/collections/:id/events`: the signer holds a role on the
+/// collection or is on the committee (503 while the committee can't be read
+/// for a signer without a role, whether or not the collection exists).
+/// While the registry can't be read nobody holds a role on a third-party
+/// collection. Anyone else gets the answer an absent collection gets.
+pub async fn read_review(
+    state: &SharedState,
+    signer: &Signer,
+    raw: &str,
+) -> Result<ReviewRead, ApiError> {
+    let id = parse(raw)?;
+    let registry = registry_for(state, Since::read(), &[id], &[])
+        .await
+        .ok()
+        .flatten();
+    let (mut conn, view) = decision(state).await?;
+    let c = collection(&mut conn, &view, id, providers(&registry)).await?;
+    drop(conn);
+    let s = signer.as_str();
+    if let Some(c) = &c
+        && c.role(s)
+    {
+        return Ok(ReviewRead {
+            id,
+            committee: known_committee(state, Since::read(), s).await,
+        });
+    }
+    if on_committee(state, Since::read(), s).await? && c.is_some() {
+        return Ok(ReviewRead {
+            id,
+            committee: true,
+        });
+    }
+    Err(not_found(id, COLLECTIONS))
+}
+
+/// `POST /v1/collections/:id/comments`: the collection must exist (404),
+/// then the signer must hold a role on it or be on the committee (401). A
+/// role holder writes as the committee only when the committee shows it on it.
+pub async fn review_member(
+    state: &SharedState,
+    signer: &Signer,
+    raw: &str,
+) -> Result<Curator, ApiError> {
+    let (id, c, registry) = reviewed(state, raw).await?;
+    let s = signer.as_str();
+    let role = c.role(s);
+    let committee = if role {
+        known_committee(state, Since::write(), s).await
+    } else {
+        on_committee(state, Since::write(), s).await?
+    };
+    if !role && !committee {
+        return Err(
+            ApiError::unauthorized("Unauthorized").with_data(json!({ "id": id, "ethAddress": s }))
+        );
+    }
+    Ok(Curator {
+        collection: id,
+        item: None,
+        signer: s.to_string(),
+        role,
+        committee,
+        registry,
+    })
+}
+
+/// `POST /v1/collections/:id/validations` and `.../curation/appeal`: the
+/// collection must exist (404), then the signer must hold a role on it
+/// (401); the committee gets nothing here.
+pub async fn review_creator(
+    state: &SharedState,
+    signer: &Signer,
+    raw: &str,
+) -> Result<Curator, ApiError> {
+    let (id, c, registry) = reviewed(state, raw).await?;
+    let s = signer.as_str();
+    if !c.role(s) {
+        return Err(unauthorized_user(s, COLLECTIONS, id));
+    }
+    Ok(Curator {
+        collection: id,
+        item: None,
+        signer: s.to_string(),
+        role: true,
+        committee: false,
+        registry,
+    })
+}
+
+async fn reviewed(
+    state: &SharedState,
+    raw: &str,
+) -> Result<(Uuid, Collection, Option<Registry>), ApiError> {
+    let id = parse(raw)?;
+    let registry = registry_for(state, Since::write(), &[id], &[]).await?;
+    let (mut conn, view) = decision(state).await?;
+    let c = collection(&mut conn, &view, id, providers(&registry))
+        .await?
+        .ok_or_else(|| not_found(id, COLLECTIONS))?;
+    Ok((id, c, registry))
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each argument is one source the curation decision reads"
+)]
+async fn admit(
+    state: &SharedState,
+    signer: &Signer,
+    c: &Collection,
+    collection: Uuid,
+    item: Option<Uuid>,
+    role: bool,
+    registry: Option<Registry>,
+    since: Since,
+) -> Result<Curator, ApiError> {
+    let s = signer.as_str();
+    if !c.published {
+        return Err(ApiError::conflict("Unpublished collection")
+            .with_data(json!({ "id": collection, "ethAddress": s })));
+    }
+    let committee = !role && on_committee(state, since, s).await?;
+    if !role && !committee {
+        return Err(ApiError::unauthorized("Unauthorized")
+            .with_data(json!({ "id": item.unwrap_or(collection), "ethAddress": s })));
+    }
+    Ok(Curator {
+        collection,
+        item,
+        signer: s.to_string(),
+        role,
+        committee,
+        registry,
+    })
+}
+
+/// `curator`, admitted as the committee when the signer is on it: for a
+/// write the transition table gives only the committee (503 while the
+/// committee can't be read).
+pub async fn as_committee(state: &SharedState, mut curator: Curator) -> Result<Curator, ApiError> {
+    if !curator.committee {
+        curator.committee = on_committee(state, Since::write(), &curator.signer).await?;
+    }
+    Ok(curator)
+}
+
+/// Whether `address` is on the current committee: who may be assigned a
+/// review (503 while the committee can't be read).
+pub async fn assignable(state: &State, address: &str) -> Result<bool, ApiError> {
+    on_committee(state, Since::write(), &address.to_ascii_lowercase()).await
+}
+
+/// May set the status of item curations of one published collection
+/// through the operator's item status routes: made only from an [`Admin`]
+/// proof; it grants no other role.
+#[derive(Debug)]
+pub struct Operator {
+    collection: Uuid,
+    actor: String,
+}
+
+impl Operator {
+    pub fn collection(&self) -> Uuid {
+        self.collection
+    }
+    /// Who acts, for the audit row.
+    pub fn actor(&self) -> &str {
+        &self.actor
+    }
+}
+
+/// The operator's item status routes over `collection`: it must exist (404)
+/// and be published (409).
+pub async fn operate(
+    state: &SharedState,
+    admin: &crate::auth::Admin,
+    collection: Uuid,
+) -> Result<Operator, ApiError> {
+    let (mut conn, view) = decision(state).await?;
+    operated(&mut conn, &view, collection).await?;
+    Ok(Operator {
+        collection,
+        actor: admin.actor().to_string(),
+    })
+}
+
+/// [`operate`]'s decision again, inside the write's transaction.
+pub(crate) async fn confirm_operator(
+    conn: &mut PgConnection,
+    view: &DecisionView,
+    operator: &Operator,
+) -> Result<(), ApiError> {
+    operated(conn, view, operator.collection).await
+}
+
+async fn operated(
+    conn: &mut PgConnection,
+    view: &DecisionView,
+    collection: Uuid,
+) -> Result<(), ApiError> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM builder.collections WHERE id = $1)")
+            .bind(collection)
+            .fetch_one(&mut *conn)
+            .await?;
+    if !exists {
+        return Err(ApiError::not_found("Not found"));
+    }
+    if !chain_state::published(conn, view, collection).await? {
+        return Err(
+            ApiError::conflict("Unpublished collection").with_data(json!({ "id": collection }))
+        );
+    }
+    Ok(())
+}
+
+/// Whether the committee shows the signer on it, false when it
+/// can't tell: for a notice, never for a grant.
+pub async fn known_curator(state: &SharedState, curator: &Curator) -> bool {
+    curator.committee || known_committee(state, Since::read(), &curator.signer).await
+}
+
+/// The facts of the curated collection a write reads, decided again inside
+/// its transaction.
+#[derive(Debug)]
+pub struct CuratedState {
+    pub name: String,
+    /// The signer is the collection's creator: the chain's once the copy
+    /// holds it, the stored owner before.
+    pub creator: bool,
+    pub third_party: bool,
+    pub contract: Option<String>,
+    pub published: bool,
+}
+
+/// [`curate_collection`]'s and [`curate_item`]'s decision again, inside the
+/// write's transaction: the collection still published, the item still in
+/// it, a role still held unless the committee admitted the signer.
+pub(crate) async fn confirm_curator(
+    conn: &mut PgConnection,
+    view: &DecisionView,
+    state: &State,
+    curator: &Curator,
+) -> Result<CuratedState, ApiError> {
+    let (c, role) = curated(conn, view, curator).await?;
+    let s = curator.signer.as_str();
+    if !c.published {
+        return Err(ApiError::conflict("Unpublished collection")
+            .with_data(json!({ "id": curator.collection, "ethAddress": s })));
+    }
+    keeps_role(curator, role)?;
+    keeps_committee(state, curator, false).await?;
+    curated_state(conn, curator, c).await
+}
+
+/// 401 when the committee admitted `curator`, no `role` on the collection
+/// still admits it, and a committee read that started after the decision no
+/// longer lists it.
+async fn keeps_committee(state: &State, curator: &Curator, role: bool) -> Result<(), ApiError> {
+    if curator.committee
+        && !role
+        && !on_committee(state, Since::write(), curator.signer.as_str()).await?
+    {
+        return Err(ApiError::unauthorized("Unauthorized").with_data(
+            json!({ "id": curator.item.unwrap_or(curator.collection), "ethAddress": curator.signer }),
+        ));
+    }
+    Ok(())
+}
+
+/// [`review_member`]'s and [`review_creator`]'s decision again, inside the
+/// write's transaction: the collection still there, a role still held
+/// unless the committee admitted the signer, and a committee admission
+/// still on the committee.
+pub(crate) async fn confirm_reviewer(
+    conn: &mut PgConnection,
+    view: &DecisionView,
+    state: &State,
+    curator: &Curator,
+) -> Result<CuratedState, ApiError> {
+    let (c, role) = curated(conn, view, curator).await?;
+    keeps_role(curator, role)?;
+    keeps_committee(state, curator, role).await?;
+    curated_state(conn, curator, c).await
+}
+
+async fn curated(
+    conn: &mut PgConnection,
+    view: &DecisionView,
+    curator: &Curator,
+) -> Result<(Collection, bool), ApiError> {
+    let gone = || curation_not_found(&curator.signer);
+    let c = collection(conn, view, curator.collection, providers(&curator.registry))
+        .await?
+        .ok_or_else(gone)?;
+    if let Some(id) = curator.item {
+        let i = item(conn, id).await?.ok_or_else(gone)?;
+        if i.collection != Some(curator.collection) {
+            return Err(gone());
+        }
+    }
+    let role = c.role(&curator.signer);
+    Ok((c, role))
+}
+
+fn keeps_role(curator: &Curator, role: bool) -> Result<(), ApiError> {
+    if curator.role && !role && !curator.committee {
+        return Err(ApiError::unauthorized("Unauthorized").with_data(
+            json!({ "id": curator.item.unwrap_or(curator.collection), "ethAddress": curator.signer }),
+        ));
+    }
+    Ok(())
+}
+
+async fn curated_state(
+    conn: &mut PgConnection,
+    curator: &Curator,
+    c: Collection,
+) -> Result<CuratedState, ApiError> {
+    let name: String = sqlx::query_scalar("SELECT name FROM builder.collections WHERE id = $1")
+        .bind(curator.collection)
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(CuratedState {
+        name,
+        creator: c.creator.as_deref().unwrap_or(&c.stored_owner) == curator.signer,
+        third_party: c.third_party,
+        contract: c.contract,
+        published: c.published,
+    })
 }
 
 /// The node's own standard publication routes: the stored owner of a

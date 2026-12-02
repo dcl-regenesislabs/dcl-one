@@ -49,9 +49,9 @@ async fn app() -> Option<App> {
         .unwrap(),
     );
     Some(App {
+        router: registry.published(&pool, crate::router(state)),
         pool,
         registry,
-        router: crate::router(state),
     })
 }
 
@@ -140,7 +140,7 @@ fn path(suffix: &str) -> String {
 }
 
 #[tokio::test]
-async fn any_signer_reads_a_registered_provider_and_a_null_root_reads_as_empty() {
+async fn any_signer_reads_a_registered_provider_and_a_null_root_reads_as_null() {
     let Some(app) = app().await else { return };
     app.registry
         .put(PROVIDER, &[&address(REGISTRY_KEY)], true, false);
@@ -150,7 +150,7 @@ async fn any_signer_reads_a_registered_provider_and_a_null_root_reads_as_empty()
     assert_eq!(body["data"]["id"], PROVIDER);
     assert_eq!(body["data"]["published"], true);
     assert_eq!(body["data"]["maxItems"], "10");
-    assert_eq!(body["data"]["root"], "");
+    assert_eq!(body["data"]["root"], Value::Null);
 }
 
 #[tokio::test]

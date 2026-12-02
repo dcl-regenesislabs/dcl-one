@@ -205,7 +205,7 @@ impl Config {
     /// bearers, service tokens, the console's session key): a short one is
     /// guessable or brute-forced offline, so startup refuses it. Bearers this
     /// node sends elsewhere keep their issuer's length.
-    pub const OPERATOR_SECRETS: [&'static str; 26] = [
+    pub const OPERATOR_SECRETS: [&'static str; 28] = [
         "SESSION_SECRET",
         "CATALYRST_CONTENT_ADMIN_TOKEN",
         "COMMUNITIES_ADMIN_TOKEN",
@@ -213,6 +213,8 @@ impl Config {
         "CATALYRST_NOTIFICATIONS_ADMIN_TOKEN",
         "CATALYRST_BADGES_ADMIN_TOKEN",
         "CATALYRST_EVENTS_ADMIN_TOKEN",
+        "CATALYRST_BUILDER_ADMIN_TOKEN",
+        "WEARABLE_VALIDATOR_CALLBACK_SECRET",
         "CATALYRST_CAMERA_REEL_ADMIN_TOKEN",
         "CATALYRST_WORLDS_ADMIN_TOKEN",
         "SCENE_HOST_ADMIN_TOKEN",
@@ -287,7 +289,7 @@ impl Config {
         Ok(())
     }
 
-    pub(crate) fn secret_slots(&mut self) -> [(&'static str, &mut Option<String>); 92] {
+    pub(crate) fn secret_slots(&mut self) -> [(&'static str, &mut Option<String>); 94] {
         [
             ("SEGMENT_SIGNING_KEY", &mut self.social.segment_signing_key),
             ("ETH_RPC_URL", &mut self.content.eth_rpc_url),
@@ -394,9 +396,17 @@ impl Config {
                 "NEWSLETTER_SERVICE_API_KEY",
                 &mut self.create.newsletter_service_api_key,
             ),
+            (
+                "CATALYRST_BUILDER_ADMIN_TOKEN",
+                &mut self.create.catalyrst_builder_admin_token,
+            ),
             ("WAREHOUSE_URL", &mut self.create.warehouse_url),
             ("WAREHOUSE_TOKEN", &mut self.create.warehouse_token),
             ("FORUM_API_KEY", &mut self.create.forum_api_key),
+            (
+                "WEARABLE_VALIDATOR_CALLBACK_SECRET",
+                &mut self.create.wearable_validator_callback_secret,
+            ),
             (
                 "BUILDER_POLYGON_RPC_URL",
                 &mut self.create.builder_polygon_rpc_url,
@@ -1340,6 +1350,7 @@ mod tests {
             "--moderator-token",
             "--sendgrid-api-key",
             "--turnstile-secret-key",
+            "--catalyrst-builder-admin-token",
             "--catalyrst-camera-reel-admin-token",
             "--encryption-key",
             "--scene-host-authoritative-key",
@@ -1361,6 +1372,7 @@ mod tests {
             "--rpc-upstream-mainnet",
             "--session-secret",
             "--ab-registry-admin-token",
+            "--wearable-validator-callback-secret",
         ] {
             assert!(help.contains(flag), "{flag} missing from --help");
         }
@@ -1405,6 +1417,7 @@ mod tests {
             "RPC_UPSTREAM_POLYGON",
             "SESSION_SECRET",
             "AB_REGISTRY_ADMIN_TOKEN",
+            "WEARABLE_VALIDATOR_CALLBACK_SECRET",
         ] {
             assert!(
                 !help.contains(&format!("[env: {var}=")),

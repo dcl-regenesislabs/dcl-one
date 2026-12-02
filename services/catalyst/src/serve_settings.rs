@@ -155,6 +155,8 @@ pub(super) fn builder_settings(config: &Config) -> anyhow::Result<builder::Setti
             .clone(),
         writes_enabled: config.create.create_writes_enabled,
         polygon_rpc_url: config.create.builder_polygon_rpc_url.clone(),
+        admin_addresses: config.create.builder_admin_addresses.clone(),
+        admin_token: config.create.catalyrst_builder_admin_token.clone(),
         newsletter_service_url: config.create.newsletter_service_url.clone(),
         newsletter_publication_id: config.create.newsletter_publication_id.clone(),
         newsletter_api_key: config.create.newsletter_service_api_key.clone(),
@@ -169,7 +171,9 @@ pub(super) fn builder_settings(config: &Config) -> anyhow::Result<builder::Setti
         forum_api_key: config.create.forum_api_key.clone(),
         forum_api_username: config.create.forum_api_username.clone(),
         forum_category: config.create.forum_category.clone(),
+        public_url: config.node.public_url.clone(),
         builder_server_url: config.create.builder_server_url.clone(),
+        validator_secret: config.create.wearable_validator_callback_secret.clone(),
         cors_origin: config.create.cors_origin.clone(),
         cors_method: config.create.cors_method.clone(),
         unpublished_max_bytes: config.create.builder_unpublished_max_bytes,
@@ -264,6 +268,22 @@ mod tests {
             settings(&[("SLACK_CURATION_CHANNEL", "curation")]).unwrap_err()
         );
         assert!(err.contains("SLACK_BOT_TOKEN"), "{err}");
+    }
+
+    #[test]
+    fn a_node_without_a_public_url_names_no_token_metadata_base() {
+        let settings = |extra: &[(&'static str, &'static str)]| {
+            let mut vars = vec![("DATABASE_URL", "postgres:///catalyst")];
+            vars.extend_from_slice(extra);
+            builder_settings(&Config::parse_env_for_tests(vars).unwrap())
+                .unwrap()
+                .public_url
+        };
+        assert_eq!(settings(&[]), "", "the loopback address is not this node's");
+        assert_eq!(
+            settings(&[("PUBLIC_URL", "https://api.example.org/")]),
+            "https://api.example.org"
+        );
     }
 
     #[test]

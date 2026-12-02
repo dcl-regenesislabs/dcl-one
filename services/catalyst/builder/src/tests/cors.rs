@@ -241,6 +241,39 @@ async fn a_preflight_is_answered_before_authentication_the_database_and_any_budg
 }
 
 #[tokio::test]
+async fn a_preflight_allows_the_validator_signature_and_the_operator_token() {
+    let app = app(Some(ORIGINS)).await;
+    let id = Uuid::new_v4();
+    for (path, method, headers) in [
+        (
+            "/v1/validator/claims".to_string(),
+            "POST",
+            "content-type,x-wearable-validator-signature,x-wearable-validator-timestamp",
+        ),
+        (
+            format!("/builder-api/v1/collections/{id}/items/status"),
+            "PATCH",
+            "content-type,authorization",
+        ),
+    ] {
+        let (status, answered, body) = answer(&app, preflight(&path, DAPP, method, headers)).await;
+        assert!((200..300).contains(&status), "{path}: {status} {body}");
+        let allowed_headers = answered
+            .get("access-control-allow-headers")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_ascii_lowercase();
+        for header in headers.split(',') {
+            assert!(
+                allowed_headers.split(',').any(|h| h.trim() == header),
+                "{path}: {header} not in {allowed_headers}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_signed_request_from_any_origin_is_answered_as_without_one() {
     let app = app(Some(ORIGINS)).await;
     for path in [

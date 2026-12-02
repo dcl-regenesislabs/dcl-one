@@ -2484,3 +2484,298 @@ async fn an_advanced_ethereum_sales_cursor_repairs_the_bid_lifecycle_after_publi
     assert!(complete().await);
     db.drop().await;
 }
+
+/// A forward writer queues behind the first repair page. It must acquire the
+/// cursor while later pages are outstanding, including when a page rolled back.
+#[tokio::test]
+async fn forward_sales_commit_lands_between_resumable_bid_pages() {
+    use crate::market::{ethereum_bid_history, ethereum_bid_refold, ethereum_sales};
+    use std::time::Duration;
+
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let ix = ethereum_sales::EthereumSalesIndex;
+    let settings = index_settings(20, 2);
+    let owner = chain_walk::test_owner(pool, &ix, &settings).await;
+    let tip = ethereum_bid_history::DEPLOYMENT + 100;
+    let hash = format!("0x{tip:064x}");
+    sqlx::query("UPDATE shop.chain_cursor SET last_block=$1,folded_block=$1,fold_through=$1,last_block_hash=$2,folded_at=now() WHERE indexer='sales' AND network='ethereum'")
+        .bind(tip).bind(&hash).execute(pool).await.unwrap();
+    let mut setup = pool.begin().await.unwrap();
+    ethereum_bid_history::record(&mut setup, (tip, Some(&hash)), (tip, Some(&hash)))
+        .await
+        .unwrap();
+    let position: i64 = sqlx::query_scalar(
+        "SELECT position FROM shop.worker_progress WHERE worker='ethereum_bid_history'",
+    )
+    .fetch_one(&mut *setup)
+    .await
+    .unwrap();
+    let mut events = Vec::new();
+    for (i, (token, bidder)) in [
+        (1, BOB),
+        (1, CARL),
+        (1, DAVE),
+        (2, BOB),
+        (3, BOB),
+        (4, BOB),
+        (5, BOB),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let log = sales_index::tests::bid_created_log(
+            ALICE,
+            U256::from(token),
+            bidder,
+            i as u8 + 1,
+            10,
+            4_000_000_000,
+            tip as u64 - 1,
+            i as u64,
+        );
+        events.push(sales_index::decode_log(&log, 1000).unwrap().unwrap());
+    }
+    sales_index::insert_events(&mut setup, ChainNet::Ethereum, &events)
+        .await
+        .unwrap();
+    assert!(
+        ethereum_bid_refold::stage(&mut setup, position, tip, &hash)
+            .await
+            .unwrap()
+    );
+    setup.commit().await.unwrap();
+    sqlx::raw_sql("UPDATE shop.ethereum_bid_refold SET page_size=4;
+        CREATE TABLE hold_smaller_page ();
+        INSERT INTO hold_smaller_page DEFAULT VALUES;
+        CREATE SEQUENCE timed_out_bid_statement;
+        CREATE FUNCTION hold_bid_page() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.pages=1 AND NEW.pages<>OLD.pages THEN
+            IF NEW.page_size>2 THEN
+              PERFORM pg_sleep(1.3);
+              PERFORM nextval('timed_out_bid_statement');
+              RETURN NEW;
+            END IF;
+            IF EXISTS (SELECT FROM hold_smaller_page) THEN
+                RAISE EXCEPTION 'yield before the resized page' USING ERRCODE='55P03';
+            END IF;
+            PERFORM set_config('lock_timeout','0',true);
+            PERFORM pg_advisory_xact_lock(2527);
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER hold_page BEFORE UPDATE ON shop.ethereum_bid_refold FOR EACH ROW EXECUTE FUNCTION hold_bid_page()")
+        .execute(pool).await.unwrap();
+    // Pool contention consumes the first 1.2 s of each 2 s client deadline.
+    // The oversized checkpoint statement can finish its 1.3 s sleep inside
+    // PostgreSQL's later 1.8 s deadline. Its sequence survives rollback.
+    let repair_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    async fn delayed_pass(pool: &sqlx::PgPool, owner: &chain_walk::Owner) {
+        let held = (pool.acquire().await.unwrap(), pool.acquire().await.unwrap());
+        let release = async move {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            drop(held);
+        };
+        let run = ethereum_bid_refold::run_with_budget(
+            pool,
+            owner,
+            Duration::from_secs(8),
+            Duration::from_secs(2),
+        );
+        let ((), result) = tokio::join!(release, run);
+        result.unwrap();
+    }
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            delayed_pass(&repair_pool, &owner).await;
+            let state: (i64, i32, i64, bool) = sqlx::query_as(
+                "SELECT pages,page_size,(SELECT count(*) FROM shop.nft_bid),
+                        (SELECT is_called FROM timed_out_bid_statement) FROM shop.ethereum_bid_refold"
+            ).fetch_one(pool).await.unwrap();
+            assert_eq!((state.0, state.2), (0, 0));
+            if state.1 == 2 {
+                assert!(state.3, "the timed-out PostgreSQL statement finished before resize");
+                break;
+            }
+        }
+    }).await.expect("the aborted page retained the smaller size");
+    sqlx::query("DELETE FROM hold_smaller_page")
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut guard = pool.acquire().await.unwrap();
+    let guard_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM pg_advisory_lock(2527)")
+        .fetch_one(&mut *guard)
+        .await
+        .unwrap();
+    async fn waiter(conn: &mut sqlx::PgConnection, holder: i32) -> i32 {
+        tokio::time::timeout(Duration::from_secs(20),async {
+            loop {
+                let found:Option<i32>=sqlx::query_scalar("SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)) LIMIT 1").bind(holder).fetch_optional(&mut *conn).await.unwrap();
+                if let Some(pid)=found {return pid;}
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("a writer queued on the held lock")
+    }
+    let forward_done = std::sync::atomic::AtomicBool::new(false);
+    let repair = async {
+        while !forward_done.load(Ordering::SeqCst) {
+            ethereum_bid_refold::run_with_budget(
+                pool,
+                &owner,
+                Duration::from_secs(90),
+                Duration::from_secs(30),
+            )
+            .await?;
+            tokio::task::yield_now().await;
+        }
+        anyhow::Ok(())
+    };
+    let forward = async {
+        let repair_pid = waiter(&mut guard, guard_pid).await;
+        // The timed-out four-key write and its checkpoint rolled back together.
+        let before:(i64,i32,i64)=sqlx::query_as("SELECT pages,page_size,(SELECT count(*) FROM shop.nft_bid) FROM shop.ethereum_bid_refold").fetch_one(&mut *guard).await.unwrap();
+        assert_eq!(before, (0, 2, 0));
+        let next = crate::chain_index::rpc::BlockHeader {
+            number: tip as u64 + 1,
+            hash: format!("0x{:064x}", tip + 1),
+            timestamp: 1100,
+        };
+        let mut logs = vec![
+            sales_index::tests::bid_accepted_log(
+                ALICE,
+                U256::from(1),
+                CARL,
+                ALICE,
+                2,
+                10,
+                next.number,
+                0,
+            ),
+            sales_index::tests::bid_cancelled_log(ALICE, U256::from(2), BOB, 4, next.number, 1),
+            sales_index::tests::bid_created_log(
+                ALICE,
+                U256::from(9),
+                BOB,
+                9,
+                10,
+                4_000_000_000,
+                next.number,
+                2,
+            ),
+        ];
+        for log in &mut logs {
+            log.address = ethereum_sales::ERC721_BID.into();
+        }
+        let times = HashMap::from([(tip + 1, next.timestamp)]);
+        let write =
+            chain_walk::commit_window(pool, &ix, &owner, (tip, Some(&hash)), &next, &logs, &times);
+        let release = async {
+            waiter(&mut guard, repair_pid).await;
+            sqlx::query("SELECT pg_advisory_unlock(2527)")
+                .execute(&mut *guard)
+                .await
+                .unwrap();
+        };
+        let (result, ()) = tokio::join!(write, release);
+        result.unwrap();
+        forward_done.store(true, Ordering::SeqCst);
+        let partial:(i64,i32,i64)=sqlx::query_as("SELECT pages,page_size,(SELECT count(*) FROM shop.nft_bid) FROM shop.ethereum_bid_refold").fetch_one(&mut *guard).await.unwrap();
+        assert_eq!(partial, (1, 2, 2));
+        assert!(!ethereum_bid_history::complete_on(&mut guard).await.unwrap());
+    };
+    tokio::try_join!(repair, async {
+        forward.await;
+        anyhow::Ok(())
+    })
+    .unwrap();
+    drop(guard);
+
+    // A rewind invalidates the partial key range atomically. Rolling the
+    // transaction back preserves the checkpoint for the replacement owner.
+    let mut rewind = pool.begin().await.unwrap();
+    ethereum_bid_history::rewind(&mut rewind, tip - 1)
+        .await
+        .unwrap();
+    let staged: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM shop.ethereum_bid_refold)")
+        .fetch_one(&mut *rewind)
+        .await
+        .unwrap();
+    assert!(!staged);
+    rewind.rollback().await.unwrap();
+    let successor = chain_walk::test_owner(pool, &ix, &settings).await;
+    assert!(ethereum_bid_refold::run(pool, &owner).await.is_err());
+    ix.fold(pool, Some(tip), tip + 1, &successor).await.unwrap();
+    chain_walk::record_fold(pool, &successor, tip + 1)
+        .await
+        .unwrap();
+    assert!(
+        chain_walk::mark_folded(pool, &ix, &successor, tip + 1, chrono::Utc::now())
+            .await
+            .unwrap()
+    );
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(!ethereum_bid_history::complete_on(&mut conn).await.unwrap());
+    // Keep the pool delay on the successor's completing pass as well.
+    delayed_pass(&repair_pool, &successor).await;
+    repair_pool.close().await;
+    assert!(ethereum_bid_history::complete_on(&mut conn).await.unwrap());
+    let book = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT token_id::text,bidder,status FROM shop.nft_bid ORDER BY token_id,bidder",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(book.len(), 8);
+    assert_eq!(
+        book.iter()
+            .filter(|(token, _, status)| token == "1" && status == "invalidated")
+            .count(),
+        2
+    );
+    assert!(
+        book.iter()
+            .any(|(token, _, status)| token == "2" && status == "cancelled")
+    );
+    assert!(
+        book.iter()
+            .any(|(token, _, status)| token == "9" && status == "open")
+    );
+    assert_eq!(
+        sales_index::fold(pool, None, &successor).await.unwrap(),
+        0,
+        "the reference full fold changes no key"
+    );
+    // A binary predating the private checkpoint can finish the whole fold
+    // and publish the archive marker while leaving that one private row.
+    assert!(
+        ethereum_bid_refold::stage(&mut conn, position, tip, &hash)
+            .await
+            .unwrap()
+    );
+    let chain = FakeChain::new(tip as u64 + 20, vec![], 100, 8);
+    let url = serve(chain).await;
+    let st = state_over(pool.clone(), &url, settings, false);
+    let source = chain_walk::RpcSource::new(Rpc::at(&st.http, &url));
+    assert_eq!(
+        ethereum_bid_history::step(pool, &source, &successor, 2, 20)
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(
+        !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM shop.ethereum_bid_refold)")
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap()
+    );
+    drop(conn);
+    db.drop().await;
+}

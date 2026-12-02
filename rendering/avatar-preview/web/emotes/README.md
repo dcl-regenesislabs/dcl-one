@@ -2,7 +2,7 @@
 
 The poses `wearable-preview` hosts ask for by name (`emote=fashion`, `love`, `walk`, ...) that are
 not emotes on the catalyst. Copied unchanged from `decentraland/wearable-preview` at `cffe9ab`
-(`public/emotes/`), as `apps/ui3/src/wearable-preview/emotes/` copies its own set from that
+(`public/emotes/`), as `apps/sites/src/features/wearable-preview/emotes/` copies its own set from that
 repository. `web/preview.js` registers each with the engine on first use, under
 `urn:decentraland:off-chain:base-emotes:preview-<name>` (`preview-<name>-loop` when it loops).
 

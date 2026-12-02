@@ -23,7 +23,7 @@ const UI3_SHEETS: [&str; 3] = [
     )),
     include_str!(concat!(
         env!("DCL_ONE_ROOT"),
-        "/apps/ui3/src/components/surface.css"
+        "/apps/sites/src/features/components/chrome/surface.css"
     )),
 ];
 

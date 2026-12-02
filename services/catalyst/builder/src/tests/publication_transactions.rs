@@ -14,7 +14,8 @@ use dcl_http::Outbound;
 
 use super::limits::{Call, node_over, send};
 use super::support::{
-    OWNER_KEY, cleanup, contents_of, read_item, save_item, scratch_component, unique, upload,
+    OWNER_KEY, address, cleanup, contents_of, read_item, save_item, scratch_component, unique,
+    upload,
 };
 
 const OWNER: &str = "0x1111111111111111111111111111111111111111";
@@ -642,7 +643,7 @@ async fn a_replaced_publication_transaction_still_publishes_the_collection() {
         state.settings.polygon_rpc_url = Some(url);
     })
     .await;
-    let owner = super::validator::address(OWNER_KEY);
+    let owner = address(OWNER_KEY);
     rpc_state.lock().unwrap()["creator"] = json!(owner);
     let Draft { collection, .. } = draft_of(&state.items, &owner).await;
     let path = format!("/v1/collections/{}/publication", collection.id);
@@ -860,7 +861,7 @@ async fn submitted() -> Option<Submitted> {
         state.settings.polygon_rpc_url = Some(url);
     })
     .await;
-    let owner = super::validator::address(OWNER_KEY);
+    let owner = address(OWNER_KEY);
     rpc.lock().unwrap()["creator"] = json!(owner);
     let Draft { collection, .. } = draft_of(&state.items, &owner).await;
     let path = format!("/v1/collections/{}/publication", collection.id);

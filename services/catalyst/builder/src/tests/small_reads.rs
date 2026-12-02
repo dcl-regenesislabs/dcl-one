@@ -47,9 +47,7 @@ async fn get(app: &Router, path: &str) -> (StatusCode, HeaderMap, Value) {
 }
 
 fn app_over(state: crate::SharedState) -> Router {
-    Router::new()
-        .merge(crate::root_router(state.clone()))
-        .nest("/builder-api", crate::router(state))
+    super::support::mounted(&state)
 }
 
 async fn rarities_app(subgraph: &FakeCommittee, oracle: Option<&FakeOracle>) -> Router {
@@ -258,15 +256,7 @@ struct Db {
 }
 
 async fn db() -> Option<Db> {
-    let pool = crate::db::scratch::isolated_pool(4).await?;
-    sqlx::query(
-        "INSERT INTO shop.mirror_state (mirror, network, source_url, last_complete_pass_at, pass_started_at) \
-         VALUES ('collections', 'matic', 'https://subgraph.example', timezone('UTC', now()), timezone('UTC', now()))",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    crate::tests::support::publish_registry_index(&mut pool.acquire().await.unwrap(), false).await;
+    let pool = super::support::own_pool(4).await?;
     let store = temp_storage().await;
     let state = Arc::new(
         crate::State::new(

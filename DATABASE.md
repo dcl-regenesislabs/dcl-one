@@ -3508,10 +3508,12 @@ operator must hear about (`shop/src/credits/alerts.rs`), one row per
     clock, and an unindexed use cannot be ruled out;
   - `repeated_expiry`, keyed by wallet, item and the newest attempt this sweep
     expired: three or more expired or released pledges of the wallet for one
-    line item created within 30 minutes of that newest attempt (anchored on
-    the attempts, since a pledge reaches the sweep only after its TTL and the
-    index's lag). The read is bounded to the wallets the sweep expired and to
-    pledges created 30 minutes before their earliest swept one, through
+    line item, or for the collection a line names with no item, token or name
+    of its own (a publication fee), created within 30 minutes of that newest
+    attempt (anchored on the attempts, since a pledge reaches the sweep only
+    after its TTL and the index's lag). The read is bounded to the wallets the
+    sweep expired and to pledges created 30 minutes before their earliest
+    swept one, through
     `authorizations_address_status_expiry_idx`.
 - **the purchase feed**, each line at the moment the money moved:
   - `pack_credited`, keyed by the purchase's order, session or intent: the
@@ -3731,6 +3733,71 @@ offers after repricing or deactivation. The Stripe request and purchase
 insertion order and idempotency keys stay unchanged. This adds one indexed
 lookup per admission, with no additional table or index. Production admission
 rates and latency are unmeasured.
+
+## Credits publication fee workload
+
+A creator pays a standard collection's publication fee with credits through
+`POST /credits/credits/authorize-publication`
+(`shop/src/credits/publication.rs`). The authorization is one row of
+`credits.authorizations` with one row of `credits.authorization_lines`, written
+by the reservation the purchase authorizations use (`authorize.rs`
+`reserve_group`): the wallet row locked, then one statement that reads the
+request's key, the wallet's live pledges and their count and inserts only when
+the charge fits the balance and fewer than 10 credits are live, then the line,
+in the same transaction. A wallet authorizes a publication a few times in its
+life, so the workload is the purchase authorizations' at a far lower rate and
+uses their indexes: the unique `idempotency_key`, and `(address, status,
+expires_at)` for the live pledges.
+
+The line is `sale_kind = 'publication_fee'`, `asset_kind = 'collection'`,
+`asset_chain_id` the credits chain, `asset_contract` and `contract_address`
+the address the collection deploys at, the fee as quoted and the charge
+rounded up to whole credits. The authorization's `request_digest` is the hash
+the co-signature of the `createCollection` call covers (the sender, the
+chain, the manager and the call), and its key is derived from the signer, that
+hash and the signed request's timestamp, so the same signed request finds its
+row and answers the same credit.
+
+One draft holds one pledge. Under the same wallet lock, before that insert,
+the reservation first reads the live `authorized` pledge of this request's own
+`idempotency_key` (the unique index) and answers it untouched, so the same
+signed request arriving again never moves a binding. Failing that, it reads
+the wallet's live `authorized` pledge whose line names
+`publication_fee` on this collection (`(address, status, expires_at)`, then
+its lines by `authorization_id`), taking it `FOR UPDATE`. A pledge that still
+holds this request's `usd_cents`, whose `amount_wei` is at least the MANA
+this publication settles, and that expires after the call it would co-sign
+is answered again at its own `amount_wei`, so a MANA rate that moved between
+the two requests neither re-prices the fee nor asks the wallet for more than
+it already holds. A rate that moved far enough for the pledge to carry less
+than the call pulls fails that comparison, so the relay never sends a credit
+the chain would reject. Its `request_digest` is then set to this call's hash:
+the second writer of that column, and the only one that writes it outside the
+insert. Only a request with no pledge of its own reaches that rebinding, so a
+late duplicate cannot send the relay back to the call it carries. A pledge
+whose `submitted_tx_hash` is set is left exactly as it is, neither rebound
+nor given up: the request is refused instead, so one draft never holds a
+second credit while the first can still be spent. One that no longer fits is
+`retired` there and a fresh pledge reserved; the retired row stays in the
+hold (`SUM(usd_cents)` over `authorized` and `retired`) until the sweep reads
+its expiry, because its credit can still be spent on chain until then. Two
+first requests for one draft therefore reserve once, and a request whose own
+row was bound to a later call is answered from that pledge rather than
+refused.
+
+The relay reads the row by primary key before it relays a `useCredits` whose
+call is `createCollection` (`publication::guard_relayed`): one `EXISTS` over
+the authorization by `id` and its line by `(authorization_id, position)`'s
+leading column. It writes nothing.
+
+Invariants: a publication authorization has exactly one line and that line's
+kind is `publication_fee`; no other flow writes that kind. The row is written
+only after every refusal (the builder's publisher grant and fee, the issuance
+gate, the balance and the live bound) and before either signature. It settles
+when the CreditUsed index reads the credit's use, expires or is released by
+the sweep, and is listed in the wallet's purchases, as any authorization.
+Step `0099_credits_publication_fee_line` widens the two `CHECK`s of an applied
+database; it changes no row.
 
 ## Credits checkout and broker claim edges
 

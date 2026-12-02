@@ -23,16 +23,15 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
-use chrono::{TimeDelta, Utc};
+use axum::http::{StatusCode, header};
+use chrono::Utc;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use super::support::{FakeCommittee, FakeOracle, committee_index, temp_storage, wallet};
+use super::support::{FakeCommittee, FakeOracle, address, committee_index, fresh_pass, request};
 use super::upstream_routes::{Route, UPSTREAM};
-use crate::shared::signed_fetch::test_support::signed_headers_by;
 use crate::shared::validator_signature::{SIGNATURE_HEADER, TIMESTAMP_HEADER};
 
 const OWNER_KEY: &str = super::support::OWNER_KEY;
@@ -99,9 +98,7 @@ impl Caller {
     }
 
     fn address(self) -> String {
-        self.key()
-            .map(|key| format!("{:#x}", wallet(key).address()))
-            .unwrap_or_default()
+        self.key().map(address).unwrap_or_default()
     }
 }
 
@@ -584,32 +581,13 @@ async fn call(
     path: &str,
     payload: Payload,
 ) -> (StatusCode, Value) {
-    let mut request = Request::builder().method(method).uri(path);
-    if let Some(key) = caller.key() {
-        let now = Utc::now().timestamp_millis().to_string();
-        let signed = path.split('?').next().unwrap();
-        for (name, value) in signed_headers_by(
-            &wallet(key),
-            &method.to_lowercase(),
-            signed,
-            "{}",
-            true,
-            &now,
-        )
-        .await
-        .iter()
-        {
-            request = request.header(name, value);
-        }
-    }
+    let mut request = request(caller.key(), method, path).await;
     let body: Vec<u8> = match payload {
         Payload::None => Vec::new(),
         Payload::Json(value) => {
             let value = match (method, value.get("collection")) {
                 ("PUT", Some(collection)) if path.contains("/v1/collections/") => {
-                    let signer = caller.key().map_or(Owner.address(), |key| {
-                        format!("{:#x}", wallet(key).address())
-                    });
+                    let signer = caller.key().map_or(Owner.address(), address);
                     let mut collection = collection.clone();
                     if let (Some(id), Some(name)) =
                         (collection["id"].as_str(), collection["name"].as_str())
@@ -1700,20 +1678,6 @@ async fn reset(m: &Matrix) {
     .unwrap();
 }
 
-async fn fresh_pass(pool: &PgPool, minutes_ago: i64) {
-    sqlx::query(
-        "INSERT INTO shop.mirror_state (mirror, network, source_url, last_complete_pass_at, pass_started_at) \
-         VALUES ('collections', 'matic', 'https://subgraph.example', $1, $1) \
-         ON CONFLICT (mirror, network) DO UPDATE SET last_complete_pass_at = EXCLUDED.last_complete_pass_at, \
-           pass_started_at = EXCLUDED.pass_started_at, cursor_id = NULL",
-    )
-    .bind(Utc::now().naive_utc() - TimeDelta::minutes(minutes_ago))
-    .execute(pool)
-    .await
-    .unwrap();
-    crate::tests::support::publish_registry_index(&mut pool.acquire().await.unwrap(), false).await;
-}
-
 async fn matrix(committee: &FakeCommittee) -> Option<Matrix> {
     matrix_with(committee, 8, true).await
 }
@@ -1732,13 +1696,9 @@ async fn matrix_with(committee: &FakeCommittee, connections: u32, rpc: bool) -> 
     committee.set_rarities(Some(&[("common", "10000000000000000000", "100000")]));
     let oracle = FakeOracle::with(&[("common", "4000000000000000000")]);
     let forum = crate::curation::forum::fake::FakeForum::default();
-    let mut state = crate::State::new(
+    let mut state = super::support::state(
         pool.clone(),
-        temp_storage().await,
-        Arc::default(),
-        dcl_http::Outbound::for_tests(),
         Some(committee_index(committee).await),
-        None,
         crate::Settings {
             writes_enabled: true,
             polygon_rpc_url: if rpc { Some(oracle.url().await) } else { None },
@@ -1750,15 +1710,13 @@ async fn matrix_with(committee: &FakeCommittee, connections: u32, rpc: bool) -> 
             ..crate::Settings::default()
         },
     )
-    .unwrap();
+    .await;
     state.guarded = dcl_http::Outbound::for_tests();
     state.validator_calls =
         crate::shared::limits::RateLimiter::new(1_000_000, std::time::Duration::from_secs(60));
     state.limits = crate::limits::Limits::unbounded();
     let shared = Arc::new(state);
-    let app = Router::new()
-        .merge(crate::root_router(shared.clone()))
-        .nest("/builder-api", crate::router(shared.clone()));
+    let app = super::support::mounted(&shared);
     sqlx::query(
         "INSERT INTO builder.virtual_third_parties (id, managers, raw_metadata) VALUES ($1, $2, 'tp:1:Matrix:')",
     )

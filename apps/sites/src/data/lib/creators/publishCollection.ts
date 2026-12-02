@@ -17,7 +17,7 @@ import {
 import { config } from './config'
 import { toBytes32 } from './bytes32'
 import { erc721BaseUri } from './catalyst'
-import type { ContractCall } from './auth'
+import { serverNow, type ContractCall } from './auth'
 import { BuilderServerError, COLLECTION_LOCKED_STATUS, isRefusedRequest } from './builder'
 import { isCollectionLocked, type Collection } from './collections'
 import type { CollectionCuration } from './curation'
@@ -154,13 +154,16 @@ export function buildCreateCollectionCall(chainId: number, args: CreateCollectio
   return { contract: getContract(ContractName.CollectionManager, chainId), method: 'createCollection', args }
 }
 
-const EXTERNAL_CALL_TTL_MS = 24 * 60 * 60 * 1000
+const EXTERNAL_CALL_TTL_MS = 4 * 60 * 1000
 
 const randomSalt = () => toHex(crypto.getRandomValues(new Uint8Array(32)))
 
 /**
  * The CreditsManager external call that runs createCollection on the creator's behalf. Byte-compatible
  * with decentraland-dapps' `buildCollectionManagerExternalCall`: selector + ABI-encoded params.
+ * @param now the node's clock, not the device's, since the node measures the window against its own
+ * @returns the call, expiring inside the node's default credit life, since the node co-signs no call that
+ *   outlives the credit it issues with it
  */
 export function buildCollectionManagerExternalCall(
   chainId: number,
@@ -202,11 +205,16 @@ export function buildUseCreditsCall(
   }
 }
 
+/** The node's answer while it cannot issue a credit at all: the fee is paid in MANA instead. */
+const CREDITS_UNAVAILABLE_STATUS = 503
+
 export type PublishFailureReason =
   | 'missing_salt'
   | 'unsynced'
   | 'locked'
   | 'insufficient_credits'
+  | 'credits_unavailable'
+  | 'credits_expired'
   | 'fee_mismatch'
   | 'tos_failed'
   | 'rejected'
@@ -233,7 +241,13 @@ export function toPublishError(error: unknown): PublishCollectionError {
   if (error instanceof CreditsServerError && error.code === 'insufficient_credits') {
     return new PublishCollectionError('insufficient_credits', error.message)
   }
-  if (error instanceof BuilderServerError && error.status === COLLECTION_LOCKED_STATUS) {
+  if (error instanceof CreditsServerError && error.status === CREDITS_UNAVAILABLE_STATUS) {
+    return new PublishCollectionError('credits_unavailable', error.message)
+  }
+  if (
+    (error instanceof BuilderServerError || error instanceof CreditsServerError) &&
+    error.status === COLLECTION_LOCKED_STATUS
+  ) {
     return new PublishCollectionError('locked', error.message)
   }
   const message = error instanceof Error ? error.message : String(error)
@@ -262,6 +276,15 @@ async function retry<T>(
 }
 
 const isTransientFailure = (error: unknown) => !isRefusedRequest(error)
+
+/**
+ * The time a co-signed call must still have for the wallet prompt it is sent in.
+ * A call the node took minutes to answer for, or one whose prompt outlived it, is replaced
+ * rather than sent to a transaction that would revert.
+ */
+const SIGNING_WINDOW_MS = 60_000
+
+const hasSigningWindow = (call: ExternalCall) => call.expiresAt * 1000 - SIGNING_WINDOW_MS > serverNow()
 
 export type PublishParams = {
   address: string
@@ -342,19 +365,30 @@ export async function publishCollection(params: PublishParams, deps: PublishDeps
 
     let txHash: string
     if (paymentMethod === 'credits') {
-      const externalCall = buildCollectionManagerExternalCall(
-        chainId,
-        args,
-        Date.now(),
-        (deps.randomSalt ?? randomSalt)()
-      )
-      const authorization = await deps.authorizePublication({
-        usdPriceCents: weiToUsdCents(fee.total.usdWei),
-        chainId,
-        creditsManagerAddress: getContract(ContractName.CreditsManager, chainId).address,
-        externalCall
-      })
-      txHash = await deps.sendTransaction(buildUseCreditsCall(chainId, authorization, externalCall))
+      const authorize = async () => {
+        const externalCall = buildCollectionManagerExternalCall(
+          chainId,
+          args,
+          serverNow(),
+          (deps.randomSalt ?? randomSalt)()
+        )
+        const authorization = await deps.authorizePublication({
+          usdPriceCents: weiToUsdCents(fee.total.usdWei),
+          chainId,
+          creditsManagerAddress: getContract(ContractName.CreditsManager, chainId).address,
+          externalCall
+        })
+        return { externalCall, authorization }
+      }
+      let signed = await authorize()
+      if (!hasSigningWindow(signed.externalCall)) signed = await authorize()
+      if (!hasSigningWindow(signed.externalCall)) throw new PublishCollectionError('credits_expired')
+      try {
+        txHash = await deps.sendTransaction(buildUseCreditsCall(chainId, signed.authorization, signed.externalCall))
+      } catch (error) {
+        if (!hasSigningWindow(signed.externalCall)) throw new PublishCollectionError('credits_expired')
+        throw error
+      }
     } else {
       txHash = await deps.sendTransaction(buildCreateCollectionCall(chainId, args))
     }

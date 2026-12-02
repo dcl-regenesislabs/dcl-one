@@ -12,7 +12,7 @@ import type { Session } from '@/data/lib/creators/auth'
 import type { Collection } from '@/data/lib/creators/collections'
 import { FeatureFlag } from '@/data/lib/creators/featureFlags'
 import type { Item } from '@/data/lib/creators/items'
-import { createCreditsCheckout } from '@/data/lib/creators/credits'
+import { createCreditsCheckout, creditsCanPayPublication } from '@/data/lib/creators/credits'
 import type { PackSelection, PackTotals } from '@/data/lib/creators/creditPacks'
 import { saveTopUpResume } from '@/data/lib/creators/creditsTopUp'
 import { openExternal, redirectExternal } from '@/data/lib/creators/navigation'
@@ -56,6 +56,8 @@ type Props = {
   session: Session
   paymentMethod: PaymentMethod | null
   onPaymentMethodChange: (method: PaymentMethod) => void
+  /** Whether the node already refused to issue a credit for this fee, which leaves MANA. */
+  creditsUnavailable: boolean
   /** The contact email confirmed in step 1, recorded with the ToS acceptance. */
   email: string
   accepted: boolean
@@ -73,6 +75,7 @@ export function PaymentStep({
   session,
   paymentMethod,
   onPaymentMethodChange,
+  creditsUnavailable,
   email,
   accepted,
   onAcceptedChange,
@@ -86,14 +89,15 @@ export function PaymentStep({
   const { address } = session
 
   const rarities = useRarities(address)
-  const credits = useCreditsBalance(address)
+  const creditsFlag = useFeatureFlag(FeatureFlag.SHOP_CREDITS_FOR_COLLECTIONS_FEE)
+  const creditsOffered = creditsFlag.enabled && !creditsUnavailable && creditsCanPayPublication()
+  const credits = useCreditsBalance(address, creditsOffered)
   const mana = useManaBalance(address)
   const fee = useMemo(() => getPublicationFee(rarities.data ?? [], items.length), [rarities.data, items.length])
 
-  const creditsFlag = useFeatureFlag(FeatureFlag.SHOP_CREDITS_FOR_COLLECTIONS_FEE)
   const methods = useMemo(
-    () => getAvailablePaymentMethods(mana.data, creditsFlag.enabled),
-    [mana.data, creditsFlag.enabled]
+    () => getAvailablePaymentMethods(mana.data, creditsOffered),
+    [mana.data, creditsOffered]
   )
   const approve = useApproveMana(session)
   const publish = usePublishCollection(session)

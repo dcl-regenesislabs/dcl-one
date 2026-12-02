@@ -437,7 +437,9 @@
     "error": {
       "title": "We couldn't publish your collection",
       "description_generic": "Something went wrong while publishing your collection. Don't worry, your Credits are safe and will automatically return to your balance within 5–10 minutes.",
-      "description_insufficient_credits": "You don't have enough Credits to cover the publication fee. Get more Credits and try again.",
+      "description_credits_unavailable": "Credits can't be used for the publication fee right now. Nothing was charged \u2014 try again and pay with MANA.",
+      "description_insufficient_credits": "You don't have enough Credits to cover the publication fee. If you just tried to publish, the Credits of that attempt stay held until it expires, a few minutes from now \u2014 wait and try again, get more Credits, or pay the fee with MANA.",
+      "description_credits_expired": "The authorization for this publication expired before the transaction was sent, so nothing was charged. Try again.",
       "description_locked": "This collection is already being published. Give it a few minutes and refresh the page.",
       "description_unsynced": "The items in this collection changed while you were publishing. Close this dialog and start again.",
       "description_fee_mismatch": "The publication fee changed while you were confirming. We've refreshed it — review the new amount and try again.",

@@ -11,18 +11,16 @@
     reason = "test fixtures use small literal values"
 )]
 
-use axum::body::Body;
-use axum::http::Request;
 use chrono::Duration;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::support::{FakeCommittee, OWNER_KEY, signed_map, unique};
+use super::support::{FakeCommittee, OWNER_KEY, address, call, unique};
 use super::validator::{
-    Node, Options, address, advance, call, claim, clock, contract_of, copy_holds, draft, json_of,
-    node, node_over, own_pool, publish, published, requests, resave, result_of, review_state, send,
-    set_clock, sweep, verdict,
+    Node, Options, advance, claim, clock, contract_of, copy_holds, draft, node, node_over,
+    own_pool, publish, published, requests, resave, result_of, review_state, set_clock, sweep,
+    verdict,
 };
 
 const CURATOR_KEY: &str = "0x2222222222222222222222222222222222222222222222222222222222222222";
@@ -146,17 +144,8 @@ async fn post(node: &Node, key: &str, id: Uuid, route: &str, body: Value) -> (u1
 
 /// `GET /v1/collections/:id/events` with `query`, signed over the path.
 async fn timeline(node: &Node, key: Option<&str>, id: Uuid, query: &str) -> (u16, Value) {
-    let signed = path(id, "events");
-    let mut request = Request::builder()
-        .method("GET")
-        .uri(format!("{signed}{query}"));
-    if let Some(key) = key {
-        for (name, value) in signed_map(key, "get", &signed, "{}", false).await {
-            request = request.header(name, value);
-        }
-    }
-    let (status, body) = send(&node.app, request.body(Body::empty()).unwrap()).await;
-    (status, json_of(&body))
+    let uri = format!("{}{query}", path(id, "events"));
+    call(&node.app, key, "GET", &uri, None).await
 }
 
 fn link(id: Uuid, name: &str) -> String {
@@ -743,7 +732,11 @@ async fn a_sweep_meeting_a_verdict_on_the_same_collection_waits_for_it_without_a
         verdict_tx.commit().await.unwrap();
         locked
     };
-    let (swept, locked) = tokio::join!(crate::validator::sweep(&node.state), verdict_side);
+    let (swept, locked) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        tokio::join!(crate::validator::sweep(&node.state), verdict_side)
+    })
+    .await
+    .expect("the sweep waits for the collection the verdict holds");
     assert!(locked.is_ok(), "the verdict's request lock: {locked:?}");
     assert!(swept.is_ok(), "the sweep: {swept:?}");
     assert_eq!(
@@ -1464,6 +1457,18 @@ async fn creator_text_is_bounded_per_collection_and_per_caller_each_utc_day() {
     let Some(node) = unbounded_flow_node().await else {
         return;
     };
+    use crate::review::{
+        APPEALS_PER_CALLER, APPEALS_PER_COLLECTION, COMMENTS_PER_CALLER, COMMENTS_PER_COLLECTION,
+    };
+    assert_eq!(
+        (
+            COMMENTS_PER_COLLECTION,
+            COMMENTS_PER_CALLER,
+            APPEALS_PER_COLLECTION,
+            APPEALS_PER_CALLER
+        ),
+        (200, 200, 5, 20)
+    );
     set_clock(clock().date_naive().and_hms_opt(1, 0, 0).unwrap().and_utc());
     let (appealed, _) = rejected_by_validator(&node, "Appeals", 1).await;
     let (first, _) = published(&node, "Chatty", 1).await;
@@ -1472,7 +1477,7 @@ async fn creator_text_is_bounded_per_collection_and_per_caller_each_utc_day() {
         collection_curation(&node.pool, id, "pending").await;
     }
     let comment = json!({ "message": "again" });
-    for n in 0..crate::review::COMMENTS_PER_COLLECTION {
+    for n in 0..COMMENTS_PER_COLLECTION {
         let (status, body) = post(&node, OWNER_KEY, first, "comments", comment.clone()).await;
         assert_eq!(status, 200, "comment {n}: {body}");
     }
@@ -1486,7 +1491,7 @@ async fn creator_text_is_bounded_per_collection_and_per_caller_each_utc_day() {
         status, 200,
         "the curators keep their own share of the collection's day: {body}"
     );
-    let caller_left = crate::review::COMMENTS_PER_CALLER - crate::review::COMMENTS_PER_COLLECTION;
+    let caller_left = COMMENTS_PER_CALLER - COMMENTS_PER_COLLECTION;
     for _ in 0..caller_left {
         assert_eq!(
             post(&node, OWNER_KEY, second, "comments", comment.clone())
@@ -1516,7 +1521,7 @@ async fn creator_text_is_bounded_per_collection_and_per_caller_each_utc_day() {
         200
     );
 
-    for n in 0..crate::review::APPEALS_PER_COLLECTION {
+    for n in 0..APPEALS_PER_COLLECTION {
         let (status, body) = post(&node, OWNER_KEY, appealed, "curation/appeal", json!({})).await;
         assert_eq!(status, 200, "appeal {n}: {body}");
         reject_as_curator(&node, appealed).await;
@@ -1659,13 +1664,9 @@ async fn on_chain_unapproved(pool: &PgPool, collections: &[Uuid]) {
 }
 
 async fn listed(node: &Node, query: &str) -> Vec<String> {
-    let mut request = Request::builder().uri(format!("/v1/collections?{query}"));
-    for (name, value) in signed_map(CURATOR_KEY, "get", "/v1/collections", "{}", false).await {
-        request = request.header(name, value);
-    }
-    let (status, body) = send(&node.app, request.body(Body::empty()).unwrap()).await;
-    assert_eq!(status, 200, "{query}: {body}");
-    let answer = json_of(&body);
+    let uri = format!("/v1/collections?{query}");
+    let (status, answer) = call(&node.app, Some(CURATOR_KEY), "GET", &uri, None).await;
+    assert_eq!(status, 200, "{query}: {answer}");
     let rows = answer["data"].get("results").unwrap_or(&answer["data"]);
     let mut names: Vec<String> = rows
         .as_array()
@@ -1912,13 +1913,9 @@ async fn item_curation_at(pool: &PgPool, collection: Uuid, status: &str, at: &st
 /// The names `GET {path}?{query}` answers `key`, in the order answered, and
 /// the body.
 async fn ordered(node: &Node, key: &str, path: &str, query: &str) -> (Vec<String>, Value) {
-    let mut request = Request::builder().uri(format!("{path}?{query}"));
-    for (name, value) in signed_map(key, "get", path, "{}", false).await {
-        request = request.header(name, value);
-    }
-    let (status, body) = send(&node.app, request.body(Body::empty()).unwrap()).await;
-    assert_eq!(status, 200, "{query}: {body}");
-    let answer = json_of(&body);
+    let uri = format!("{path}?{query}");
+    let (status, answer) = call(&node.app, Some(key), "GET", &uri, None).await;
+    assert_eq!(status, 200, "{query}: {answer}");
     let rows = answer["data"].get("results").unwrap_or(&answer["data"]);
     let names = rows
         .as_array()

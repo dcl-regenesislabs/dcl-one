@@ -13,6 +13,7 @@ import {
   type Hex
 } from 'viem'
 import { decodeCall, toTransaction } from './test/chain'
+import { resetServerClock } from './auth/serverClock'
 import { BuilderServerError } from './builder'
 import type { Collection } from './collections'
 import { CreditsServerError } from './credits'
@@ -258,7 +259,7 @@ describe('createCollection encoding', () => {
         'createCollection(address,address,bytes32,string,string,string,address,(string,uint256,address,string)[])'
       )
     )
-    expect(call.expiresAt).toBe(now / 1000 + 24 * 60 * 60)
+    expect(call.expiresAt).toBe(now / 1000 + 4 * 60)
     const decoded = decodeAbiParameters(
       parseAbiParameters(
         'address, address, bytes32, string, string, string, address, (string,uint256,address,string)[]'
@@ -350,6 +351,12 @@ describe('toPublishError', () => {
     expect(toPublishError(new PublishCollectionError('unsynced')).reason).toBe('unsynced')
   })
 
+  describe('when the node answers that the collection is already being published', () => {
+    it('should name it locked, whichever of its routes answered', () => {
+      expect(toPublishError(new CreditsServerError('The collection is locked.', 423)).reason).toBe('locked')
+    })
+  })
+
   it('tells a wallet on another account or network apart, so the creator is asked to switch it back', () => {
     expect(toPublishError(new WrongAccountError('0xme', '0xother')).reason).toBe('wallet')
     expect(toPublishError(new WrongChainError(137, 1)).reason).toBe('wallet')
@@ -383,6 +390,23 @@ describe('publishCollection', () => {
     expect(result.collection.contractAddress).toBe(
       getCollectionAddress(CHAIN_ID, SALT, buildCollectionInitializeData(collection, items, ADDRESS))
     )
+  })
+
+  describe("when the device's clock is behind the node's and the correction is known", () => {
+    it("should date the call by the node's clock, which measures the window it accepts", async () => {
+      onDecentralandHost()
+      vi.useFakeTimers({ now: 1_700_000_000_000, toFake: ['Date'] })
+      resetServerClock(90_000)
+      const authorize = vi.fn().mockResolvedValue(authorization)
+      const deps = makeDeps({ authorizePublication: authorize, randomSalt: () => EXTERNAL_SALT })
+      try {
+        await publishCollection(params, deps)
+      } finally {
+        vi.useRealTimers()
+        resetServerClock()
+      }
+      expect(authorize.mock.calls[0][0].externalCall.expiresAt).toBe(1_700_000_090 + 4 * 60)
+    })
   })
 
   it('charges the fee in cents and sends the useCredits transaction to the CreditsManager on a Decentraland host', async () => {
@@ -443,11 +467,11 @@ describe('publishCollection', () => {
         '6c6567656e646172790000000000000000000000000000000000000000000000' +
         '000000000000000000000000000000000000000000000000000000000000001a' +
         '313a773a4974656d20623a3a6861743a4261736546656d616c65000000000000',
-      expiresAt: 1700086400,
+      expiresAt: 1700000240,
       salt: '0x2222222222222222222222222222222222222222222222222222222222222222'
     })
     expect(toTransaction(send.mock.calls[0][0])).toEqual({
-      to: '0x8052a560e6e6ac86eeb7e711a4497f639b322fb3',
+      to: getContract(ContractName.CreditsManager, CHAIN_ID).address,
       data:
         '0x1863572d' +
         '0000000000000000000000000000000000000000000000000000000000000020' +
@@ -470,7 +494,7 @@ describe('publishCollection', () => {
         '0000000000000000000000005309ae874fc4eb21adcd63f8b6c3f766cc3b1849' +
         '35a629c200000000000000000000000000000000000000000000000000000000' +
         '00000000000000000000000000000000000000000000000000000000000000a0' +
-        '0000000000000000000000000000000000000000000000000000000065554280' +
+        '000000000000000000000000000000000000000000000000000000006553f1f0' +
         '2222222222222222222222222222222222222222222222222222222222222222' +
         '0000000000000000000000000000000000000000000000000000000000000460' +
         '0000000000000000000000007b1fe9de545b22cb553766817b84d655ce8121c9' +
@@ -678,6 +702,67 @@ describe('publishCollection', () => {
   it('normalizes payment failures', async () => {
     const deps = makeDeps({ authorizePublication: async () => Promise.reject(new CreditsServerError('no', 402)) })
     await expect(publishCollection(params, deps)).rejects.toMatchObject({ reason: 'insufficient_credits' })
+  })
+
+  describe('when the co-signed call has no time left for the wallet prompt', () => {
+    it('should ask for a fresh authorization instead of sending a transaction that would revert', async () => {
+      vi.useFakeTimers({ now: 1_700_000_000_000, toFake: ['Date'] })
+      const authorize = vi.fn().mockResolvedValue(authorization)
+      const send = vi.fn().mockResolvedValue('0xtx')
+      const deps = makeDeps({ authorizePublication: authorize, sendTransaction: send })
+      try {
+        const expiries: number[] = []
+        authorize.mockImplementation(async (request: { externalCall: { expiresAt: number } }) => {
+          expiries.push(request.externalCall.expiresAt)
+          // The first call is left with no window; the wallet gets the second.
+          if (expiries.length === 1) vi.setSystemTime(1_700_000_000_000 + 4 * 60 * 1000 - 30_000)
+          return authorization
+        })
+        await publishCollection(params, deps)
+        expect(authorize).toHaveBeenCalledTimes(2)
+        expect(expiries[1]).toBeGreaterThan(expiries[0])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('should say the authorization expired when even a fresh one has no window left', async () => {
+      vi.useFakeTimers({ now: 1_700_000_000_000, toFake: ['Date'] })
+      const send = vi.fn()
+      const deps = makeDeps({
+        authorizePublication: async (request: { externalCall: { expiresAt: number } }) => {
+          vi.setSystemTime(request.externalCall.expiresAt * 1000)
+          return authorization
+        },
+        sendTransaction: send
+      })
+      try {
+        await expect(publishCollection(params, deps)).rejects.toMatchObject({ reason: 'credits_expired' })
+        expect(send).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
+  describe("when the node cannot authorize a credit for the fee, and the terms are already recorded", () => {
+    let deps: ReturnType<typeof makeDeps>
+
+    beforeEach(() => {
+      deps = makeDeps({
+        authorizePublication: async () =>
+          Promise.reject(new CreditsServerError('credit authorization is unavailable', 503))
+      })
+    })
+
+    it('should name the failure as credits being unavailable, so the creator is offered MANA', async () => {
+      await expect(publishCollection(params, deps)).rejects.toMatchObject({ reason: 'credits_unavailable' })
+    })
+
+    it('should have recorded the terms before asking, so the retry keeps them', async () => {
+      await expect(publishCollection(params, deps)).rejects.toThrow()
+      expect(deps.calls).toContain('saveTOS')
+    })
   })
 })
 

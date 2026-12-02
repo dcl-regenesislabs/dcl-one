@@ -15,7 +15,7 @@ use axum::http::{HeaderMap, Request};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use super::support::{OWNER_KEY, lazy_pool, signed_map, temp_storage};
+use super::support::{OWNER_KEY, lazy_pool};
 
 const DAPP: &str = "https://create.decentraland.example";
 const APEX: &str = "https://decentraland.example";
@@ -38,21 +38,10 @@ fn raw(origin: Option<&str>, method: Option<&str>) -> crate::RawSettings {
 }
 
 async fn app_with(settings: crate::Settings, tune: impl FnOnce(&mut crate::State)) -> Router {
-    let mut state = crate::State::new(
-        lazy_pool(),
-        temp_storage().await,
-        Arc::default(),
-        dcl_http::Outbound::for_tests(),
-        None,
-        None,
-        settings,
-    )
-    .unwrap();
+    let mut state = super::support::state(lazy_pool(), None, settings).await;
     tune(&mut state);
     let state = Arc::new(state);
-    Router::new()
-        .merge(crate::root_router(state.clone()))
-        .nest("/builder-api", crate::router(state))
+    super::support::mounted(&state)
 }
 
 async fn app(origins: Option<&str>) -> Router {
@@ -282,10 +271,7 @@ async fn a_signed_request_from_any_origin_is_answered_as_without_one() {
     ] {
         let mut answers = Vec::new();
         for origin in [None, Some(DAPP), Some(FOREIGN)] {
-            let mut request = Request::builder().uri(&path);
-            for (name, value) in signed_map(OWNER_KEY, "get", &path, "{}", false).await {
-                request = request.header(name, value);
-            }
+            let mut request = super::support::request(Some(OWNER_KEY), "GET", &path).await;
             if let Some(origin) = origin {
                 request = request.header("origin", origin);
             }

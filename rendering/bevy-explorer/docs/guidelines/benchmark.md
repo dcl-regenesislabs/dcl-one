@@ -1,10 +1,9 @@
 # Benchmark
 
-The bare-metal A/B benchmark of the web explorer. On self-hosted laptops, Chrome runs a pull
-
-request's web app against main's and the latest release's, interleaved, and the report goes into
-the *Performance* section of the pull request's CI status comment: samples, CPU and GPU frame time
-(average, 1% and 0.1% worst), exceptions per run, and the time to world and to the first ring of
+The bare-metal A/B benchmark of the web explorer. In the direct dcl-one workflow, Chrome runs a
+pull request's web app against main's and the latest release's on self-hosted laptops, interleaved.
+The report goes into the *Performance* section of the pull request's CI status comment: samples,
+CPU and GPU frame time (average, 1% and 0.1% worst), exceptions per run, and the time to world and to the first ring of
 scenes ready against main, and the frame times against the latest release, with a verdict for each.
 It has three parts:
 
@@ -17,6 +16,9 @@ It has three parts:
   each laptop for each scenario and posts the report ([How a run starts](#how-a-run-starts),
   [Scenarios](#scenarios), [The workflow](#the-workflow), [The fleet](#the-fleet)).
 
+With [remote PR benchmarking](#remote-pr-benchmarking) enabled, a reviewer approves the exact PR
+revision before dcl-one dispatches the private benchmark in `decentraland/performance-testing`.
+
 For comparisons with unity-explorer, obtain its benchmark source and dated results through
 authorized task context; record the revisions, workload and hardware with the comparison.
 
@@ -26,8 +28,10 @@ serves web apps built from different commits.
 
 ## How a run starts
 
-Only open pull requests of this repository are measured, and only from a passed *Bevy Explorer /
-CI* run, whose artifacts hold the builds ([The workflow](#the-workflow)).
+These triggers describe the direct dcl-one workflow. Its pull request triggers are available
+when remote PR benchmarking is off. Scheduled and manual runs for main are available in either
+mode. Only open pull requests of this repository are measured, and only from a passed
+*Bevy Explorer / CI* run whose artifacts hold the builds ([The workflow](#the-workflow)).
 
 - **Every explorer change.** A pull request is measured each time a CI run of its head passes
   with a web app built (`workflow_run`). CI builds the web app when the pull request changes a web
@@ -51,12 +55,12 @@ CI* run, whose artifacts hold the builds ([The workflow](#the-workflow)).
   nightly run does. `change_sha` may name any commit with a passed CI run and a web app (only its
   web app is taken; the runners come from main) and `base_sha` a commit on main in place of the
   release.
-- **Optimized builds only.** CI builds every web app with wasm-opt, on pull requests as on main,
-  unless `BENCHMARK_ENABLED_RUNNERS` is `none`: then a pull request that compiles the engine skips
-  it, while one that reuses main's compiled engine stays optimized. Setup reads `engine.optimized`
-  from both web apps' `build-info.json` and refuses a run whose change or base build is
-  unoptimized, such as one built while the fleet was off. A manual *Bevy Explorer / CI* run on the
-  branch builds optimized; its completion starts no benchmark, so start one by hand after it.
+- **Optimized builds only.** When remote PR benchmarking is off and
+  `BENCHMARK_ENABLED_RUNNERS` is `none`, a pull request that compiles the engine skips wasm-opt.
+  A pull request that reuses main's compiled engine stays optimized. Main, manual CI runs and
+  PR builds in remote mode use optimized web apps. Direct benchmark setup reads
+  `engine.optimized` from both web apps' `build-info.json` and refuses an unoptimized change or
+  base build. After a manual *Bevy Explorer / CI* run on the branch, start the benchmark by hand.
 - **Nothing starts, silently,** for a CI run that failed, built no web app or belongs to no pull
   request, a pull request that is closed or comes from a fork, and a CI run of a commit that is no
   longer the head (the head's own run starts the benchmark). The reason is in the *Inputs* job's
@@ -85,6 +89,60 @@ CI* run, whose artifacts hold the builds ([The workflow](#the-workflow)).
   manual run naming it by number (one naming it by URL is a group of its own). A manual CI run on
   its branch and a CI re-run of an older commit cancel nothing, so a re-run never throws away a
   suite's hours.
+
+## Remote PR benchmarking
+
+The [dispatch workflow](../../../../.github/workflows/bevy-explorer-benchmark-dispatch.yml) listens
+for a successful *Bevy Explorer / CI* pull request run from dcl-one. The PR must be open and from
+the same repository, its current head must match the CI run, and the run must have exactly one
+unexpired `bevy-explorer-web-<sha>` artifact. The artifact name can carry the CI merge SHA. The
+hosted dispatch job shows the PR number and the full PR head SHA in its name for environment
+approval. After approval, it checks the PR, run and artifact again before minting the App token.
+A new PR head needs its own successful CI run and approval.
+
+The App requests `bevy-explorer-benchmark.yml` at `main` in the private
+`decentraland/performance-testing` repository with `pr` and `change_sha` set to the PR number and
+approved head SHA. The private workflow resolves its own artifacts. The initial remote workflow
+measures PR versus main. The private repository owns runner configuration, result publication,
+and any later support for suites or latest-release comparisons. The Unity benchmark keeps its
+existing workflow.
+
+### Set up and pilot
+
+1. Use the **Decentraland Bevy Benchmark Dispatch App**. Scope its installation to
+   `decentraland/performance-testing` with repository **Actions: Read and write** permission.
+2. In dcl-one **Settings → Environments**, create `bevy-benchmark-dispatch` with a deployment
+   branch rule for `main` only. Add the authorized **Required reviewers**, select
+   **Prevent self-review**, and clear **Allow administrators to bypass configured protection rules**.
+   Store the App ID as the environment variable `BEVY_PERF_DISPATCH_APP_ID` and the App's private
+   key as the environment secret `BEVY_PERF_DISPATCH_APP_PRIVATE_KEY`.
+   [GitHub environment settings](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+3. Configure the private Bevy workflow to use the **Results App**, installed on dcl-one with
+   **Actions: Read** and **Pull requests: Read and write**. Mint its token only in GitHub-hosted
+   jobs in the private repository for artifact access and PR status updates.
+4. Leave the dcl-one flag off during the manual pilot. Choose one available laptop in the private
+   workflow and an open, same-repository PR with a successful optimized CI artifact and an
+   available main baseline. A manual *Bevy Explorer / CI* run on the PR branch creates an
+   optimized artifact if the local fleet is off. In the private workflow, confirm it resolves the
+   intended head and artifacts, rejects stale inputs, produces a usable report from that laptop,
+   and updates the PR's *Performance* section.
+5. After the pilot and environment setup, set the dcl-one Actions repository variable
+   `BEVY_PERF_REMOTE_ENABLED` to `true` (case-insensitive). Wait for an eligible PR CI run,
+   confirm the dispatch job waits for a reviewer, and check its PR and full SHA before approving.
+   Verify the corresponding job in the private workflow's run list.
+
+Remote dispatch is off by default. App installation, runner configuration and the
+first live dispatch are separate rollout steps. If a dispatch times out or returns an ambiguous
+response, check the private workflow's run list for the PR and SHA before retrying. GitHub may
+have accepted the request before the response was lost.
+
+### Roll back
+
+Unset `BEVY_PERF_REMOTE_ENABLED` or set it to `false` to return PR benchmarks to the direct
+dcl-one workflow. Reject any pending approvals for jobs you want to stop. With the local fleet
+enabled, successful PR CI runs, the `performance-suite` label and manual PR inputs can trigger
+direct benchmarks again. If `BENCHMARK_ENABLED_RUNNERS` is `none`, the local fleet stays off
+and PR CI can skip wasm-opt again.
 
 ## What a leg runs
 
@@ -892,9 +950,9 @@ system in `FLEET` (`tooling/benchmark-inputs.py`) and its name in `MACHINES`
 - `BENCHMARK_ENABLED_RUNNERS`: the labels of the laptops that are online, for example
   `intel-i5,apple-m1`. Unset or empty means every laptop, so it can never silently turn the
   benchmark off. The match is a substring check, so any separator works. Clear it when the whole
-  fleet is online. `none`, in any letter case, turns the benchmark off, and pull requests that
-  compile the engine then skip wasm-opt; any other value that names no laptop turns it off and
-  keeps them optimized.
+  fleet is online. `none`, in any letter case, turns the local fleet off. While remote PR
+  benchmarking is also off, pull requests that compile the engine then skip wasm-opt. Other
+  values that name no laptop also turn off the local fleet and keep the builds optimized.
 - `BENCHMARK_RUNS`: measured runs per build, 1 to 3; 3 when unset. A manual run's `runs` overrides
   it.
 - `BENCHMARK_QUEUE_TIMEOUT_MINUTES`: the watchdog's limit, 150 when unset: longer than a leg's

@@ -33,6 +33,44 @@ SCENARIOS = [
 FLEET_LABELS = ['intel-i5-chrome', 'apple-m1-chrome', 'amd-ryzen-3-chrome', 'intel-i3-chrome', 'framework-13-i7-chrome']
 
 
+class WorkflowTest(unittest.TestCase):
+    def setUp(self):
+        path = Path(__file__).parents[2] / '.github/workflows/bevy-explorer-benchmark.yml'
+        self.workflow = path.read_text(encoding='utf-8')
+
+    def test_remote_mode_leaves_only_main_benchmark_events_eligible_locally(self):
+        setup = self.workflow.split('\n  setup:\n', 1)[1]
+        condition = ' '.join(re.search(r'(?m)^    if: >-\n((?:^      .*\n)+)', setup)[1].split())
+        self.assertEqual(condition,
+                         "github.event_name == 'schedule' || "
+                         "(github.event_name == 'workflow_dispatch' && github.event.inputs.pr == '') || "
+                         "(vars.BEVY_PERF_REMOTE_ENABLED != 'true' && "
+                         "(github.event_name == 'workflow_dispatch' || "
+                         "(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && "
+                         "github.event.workflow_run.conclusion == 'success' && "
+                         "github.event.workflow_run.head_repository.full_name == github.repository) || "
+                         "(github.event_name == 'pull_request_target' && github.event.label.name == 'performance-suite' && "
+                         "github.event.pull_request.head.repo.full_name == github.repository)))")
+
+    def test_disabled_local_pr_events_cannot_cancel_an_in_progress_pr_run(self):
+        condition = ' '.join(re.search(r'(?m)^  group: >-\n((?:^    .*\n)+)', self.workflow)[1].split())
+        self.assertEqual(condition,
+                         "bevy-explorer-benchmark-${{ ((github.event_name == 'schedule' || "
+                         "(github.event_name == 'workflow_dispatch' && github.event.inputs.pr == '')) && 'main') || "
+                         "(vars.BEVY_PERF_REMOTE_ENABLED != 'true' && "
+                         "((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && "
+                         "github.event.workflow_run.conclusion == 'success' && "
+                         "github.event.workflow_run.head_repository.full_name == github.repository && "
+                         "github.event.workflow_run.head_sha == github.event.workflow_run.pull_requests[0].head.sha && "
+                         "github.event.workflow_run.pull_requests[0].number && "
+                         "format('pr-{0}', github.event.workflow_run.pull_requests[0].number)) || "
+                         "(github.event_name == 'workflow_dispatch' && github.event.inputs.pr && "
+                         "format('pr-{0}', github.event.inputs.pr)) || "
+                         "(github.event_name == 'pull_request_target' && github.event.label.name == 'performance-suite' && "
+                         "github.event.pull_request.head.repo.full_name == github.repository && "
+                         "format('pr-{0}', github.event.pull_request.number)))) || format('run-{0}', github.run_id) }}")
+
+
 def ci_run(run_id, sha, event='pull_request', branch='feature', **changes):
     return {'id': run_id, 'path': inputs.WORKFLOW, 'status': 'completed', 'conclusion': 'success',
             'event': event, 'head_branch': branch, 'head_sha': sha,

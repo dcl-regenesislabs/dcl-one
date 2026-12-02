@@ -104,7 +104,10 @@ section_default() {
   case "$1" in
     build) printf '![Build](https://img.shields.io/badge/Build-Waiting-lightgrey?logo=webassembly&logoColor=white&style=for-the-badge)\n\n_Waiting for Bevy Explorer / CI to build the explorer…_' ;;
     tests) printf '![Tests](https://img.shields.io/badge/Tests-Waiting-lightgrey?logo=rust&logoColor=white&style=for-the-badge)\n\n_Waiting for the test suite…_' ;;
-    performance) printf '![Performance](https://img.shields.io/badge/Performance-Waiting-lightgrey?logo=speedtest&logoColor=white&style=for-the-badge)\n\n_Waiting for a passed CI run with the web app built: the benchmark then measures it against main in Chrome on the laptop fleet, and the report lands here._' ;;
+    performance)
+      printf '![Performance](https://img.shields.io/badge/Performance-Waiting-lightgrey?logo=speedtest&logoColor=white&style=for-the-badge)\n\n'
+      printf '_Results are posted after an eligible web build is measured against main. Remote benchmarks require approval for the exact pull request revision. See the [benchmark guide](https://github.com/%s/blob/main/rendering/bevy-explorer/docs/guidelines/benchmark.md)._' "$REPO"
+      ;;
     automation) printf '![Automation](https://img.shields.io/badge/Automation-Waiting-lightgrey?logo=github&logoColor=white&style=for-the-badge)\n\n_Waiting for the automation suite…_' ;;
     protocol) printf '![Protocol](https://img.shields.io/badge/Protocol-Waiting-lightgrey?logo=npm&logoColor=white&style=for-the-badge)\n\n_Waiting for the protocol preview package…_' ;;
     sdk) printf '![SDK](https://img.shields.io/badge/SDK-Waiting-lightgrey?logo=npm&logoColor=white&style=for-the-badge)\n\n_Waiting for the SDK preview packages…_' ;;

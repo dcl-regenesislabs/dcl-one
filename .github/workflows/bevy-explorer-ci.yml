@@ -1017,9 +1017,10 @@ jobs:
       # The Segment source the engine reports to (crates/analytics); unset, the shared key. Part
       # of the compiled engine's cache key (tooling/play-artifact.py engine-cache-key).
       BEVY_SEGMENT_WRITE_KEY: ${{ vars.BEVY_SEGMENT_WRITE_KEY }}
-      # Bevy Explorer / Benchmark refuses unoptimized web apps; while its fleet is off ('none'),
-      # nothing measures a PR's, so PR builds skip wasm-opt.
-      BEVY_WEB_OPT: ${{ github.event_name == 'pull_request' && vars.BENCHMARK_ENABLED_RUNNERS == 'none' && 'unoptimized' || 'optimized' }}
+      # Remote PR benchmarks need optimized web apps even when the local fleet is off.
+      BEVY_WEB_OPT: >-
+        ${{ github.event_name == 'pull_request' && vars.BEVY_PERF_REMOTE_ENABLED != 'true' &&
+            vars.BENCHMARK_ENABLED_RUNNERS == 'none' && 'unoptimized' || 'optimized' }}
       # A same-repo PR publishes under the pr-<n> dist-tag as a preview, which the CI status
       # comment links; no PR job reads the publication. Fork PRs have no secrets. oddish tags a
       # main/master branch next whatever custom-tag says, so a PR from one never publishes.
@@ -1562,7 +1563,7 @@ jobs:
     # the newest entry, and a later attempt of an older run would save a newer one.
     if: >-
       needs.changes.outputs.web == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      vars.BENCHMARK_ENABLED_RUNNERS == 'none' && github.run_attempt == '1'
+      vars.BEVY_PERF_REMOTE_ENABLED != 'true' && vars.BENCHMARK_ENABLED_RUNNERS == 'none' && github.run_attempt == '1'
     name: Web target cache for pull requests
     runs-on: ${{ vars.RUNNER_LINUX_X86_UBUNTU_24_04_16CORE || 'ubuntu-24.04-16core' }}
     env:

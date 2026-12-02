@@ -1,0 +1,83 @@
+name: Bevy Explorer / Benchmark dispatch
+'on':
+  workflow_run:
+    workflows: [Bevy Explorer / CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  gate:
+    name: Find the eligible PR revision
+    if: >-
+      vars.BEVY_PERF_REMOTE_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.gate.outputs.pr }}
+      change_sha: ${{ steps.gate.outputs.change_sha }}
+      artifact_id: ${{ steps.gate.outputs.artifact_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: tooling/benchmark-dispatch.py
+          sparse-checkout-cone-mode: false
+      - name: Check the completed CI event
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tooling/benchmark-dispatch.py gate
+
+  dispatch:
+    name: "Dispatch PR #${{ needs.gate.outputs.pr }} at ${{ needs.gate.outputs.change_sha }} (attempt ${{ github.run_attempt }})"
+    needs: gate
+    if: vars.BEVY_PERF_REMOTE_ENABLED == 'true' && needs.gate.outputs.artifact_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: bevy-benchmark-dispatch
+    concurrency:
+      group: bevy-benchmark-dispatch-${{ needs.gate.outputs.pr }}-${{ needs.gate.outputs.change_sha }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    env:
+      FROZEN_PR: ${{ needs.gate.outputs.pr }}
+      FROZEN_CHANGE_SHA: ${{ needs.gate.outputs.change_sha }}
+      FROZEN_ARTIFACT_ID: ${{ needs.gate.outputs.artifact_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: tooling/benchmark-dispatch.py
+          sparse-checkout-cone-mode: false
+      - name: Recheck the approved PR revision
+        id: revalidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tooling/benchmark-dispatch.py revalidate
+      - name: Mint the dispatch App token
+        if: steps.revalidate.outputs.change_sha != ''
+        id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.BEVY_PERF_DISPATCH_APP_ID }}
+          private-key: ${{ secrets.BEVY_PERF_DISPATCH_APP_PRIVATE_KEY }}
+          owner: decentraland
+          repositories: performance-testing
+          permission-actions: write
+      - name: Dispatch the private benchmark
+        if: steps.revalidate.outputs.change_sha != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 tooling/benchmark-dispatch.py dispatch

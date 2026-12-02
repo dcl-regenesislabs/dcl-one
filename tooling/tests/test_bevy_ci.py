@@ -585,8 +585,10 @@ class WorkflowTest(unittest.TestCase):
                       '          echo "key=$key" >> "$GITHUB_OUTPUT"\n', job)
         self.assertIn("      - name: Save tested compiled engine\n"
                       "        if: steps.engine-cache.outputs.cache-matched-key == ''\n", job)
-        self.assertIn("      BEVY_WEB_OPT: ${{ github.event_name == 'pull_request' && "
-                      "vars.BENCHMARK_ENABLED_RUNNERS == 'none' && 'unoptimized' || 'optimized' }}\n", job)
+        opt = ' '.join(re.search(r'(?m)^      BEVY_WEB_OPT: (?:>-\n)?(.*(?:\n        .*)*)', job)[1].split())
+        self.assertEqual(opt, "${{ github.event_name == 'pull_request' && "
+                         "vars.BEVY_PERF_REMOTE_ENABLED != 'true' && "
+                         "vars.BENCHMARK_ENABLED_RUNNERS == 'none' && 'unoptimized' || 'optimized' }}")
         self.assertIn('          key: bevy-engine-v1-${{ env.BEVY_WEB_OPT }}-${{ steps.engine-inputs.outputs.key }}\n'
                       '          restore-keys: bevy-engine-v1-optimized-${{ steps.engine-inputs.outputs.key }}\n',
                       job)
@@ -696,9 +698,10 @@ class WorkflowTest(unittest.TestCase):
         # Main fills the cache in a job that no job waits for, as the web job would compile it. Only a
         # first attempt runs: the cleanup keeps the newest entry, and a later attempt of an older run
         # would save a newer one.
-        self.assertIn("    if: >-\n      needs.changes.outputs.web == 'true' && github.event_name == 'push' && "
-                      "github.ref == 'refs/heads/main' &&\n      vars.BENCHMARK_ENABLED_RUNNERS == 'none' && "
-                      "github.run_attempt == '1'\n", main)
+        condition = ' '.join(re.search(r'(?m)^    if: >-\n((?:^      .*\n)+)', main)[1].split())
+        self.assertEqual(condition, "needs.changes.outputs.web == 'true' && github.event_name == 'push' && "
+                         "github.ref == 'refs/heads/main' && vars.BEVY_PERF_REMOTE_ENABLED != 'true' && "
+                         "vars.BENCHMARK_ENABLED_RUNNERS == 'none' && github.run_attempt == '1'")
         self.assertTrue(main.rstrip().endswith('    timeout-minutes: 45\n    needs:\n      - changes'))
         self.assertFalse([name for name, body in jobs.items() if re.search(r'^\s+- web-pr-target$', body, re.M)])
         for line in ('runs-on', 'BEVY_SEGMENT_WRITE_KEY', 'toolchain', 'targets', 'components', 'working-directory: rendering'):

@@ -2,8 +2,8 @@
 # the PR's web build, main's and the latest release's, interleaved (bevy-explorer-benchmark-leg.yml),
 # and the report goes into the performance section of the PR's CI status comment
 # (.github/actions/bevy-explorer-ci-status).
-# It runs for every PR of this repository whose Bevy Explorer / CI run passes with a web app built,
-# which a PR that changes the explorer's web inputs gets, or by hand for any PR of this repository.
+# With remote benchmarking disabled, it runs for every PR of this repository whose Bevy Explorer
+# / CI run passes with a web app built, or by hand for any PR of this repository.
 # Each night, and by hand without a PR, it measures main's newest web build against the latest
 # release instead: its results stay with the run, and a regression opens or updates one issue.
 # tooling/benchmark-inputs.py decides and finds the builds and runners in the CI runs' artifacts.
@@ -13,8 +13,9 @@
 #
 # GitHub starts these events from the workflow file on the default branch.
 #
-# Repository variables: BENCHMARK_ENABLED_RUNNERS (the laptops that are online, by runner label;
-# empty means all; `none` means none, and PR engine builds then skip wasm-opt), BENCHMARK_RUNS
+# Repository variables: BEVY_PERF_REMOTE_ENABLED (true delegates PR benchmarks to the hosted
+# dispatch workflow), BENCHMARK_ENABLED_RUNNERS (online laptops by label; empty means all;
+# `none` disables the local fleet and skips PR wasm-opt when remote is disabled), BENCHMARK_RUNS
 # (measured runs per build, 3 by default) and BENCHMARK_QUEUE_TIMEOUT_MINUTES (150 by default).
 name: Bevy Explorer / Benchmark
 'on':
@@ -54,9 +55,9 @@ permissions: {}
 # A newer CI run of the same PR makes a run in progress obsolete, so it cancels it, as does adding
 # the suite label. The PR's group takes only the events setup's condition lets through, and of CI
 # runs only one of the PR's head; the others (a fork's PR, a failed CI run, a re-run of an older
-# commit, a CI run of no PR or not started by a pull_request event, such as a manual one on the
-# PR's branch, any other label) get the run's own group, so they cancel nothing: a suite holds
-# the laptops for hours. A PR given by URL to a manual run forms a group of its own.
+# commit, a CI run of no PR or not started by a pull_request event, any other label) get the run's
+# own group, as do all disabled local PR triggers in remote mode. A PR given by URL to a manual
+# run forms a group of its own.
 # Nightly and manual runs of main queue in their own concurrency group.
 
 concurrency:
@@ -64,17 +65,18 @@ concurrency:
     bevy-explorer-benchmark-${{
       ((github.event_name == 'schedule' ||
         (github.event_name == 'workflow_dispatch' && github.event.inputs.pr == '')) && 'main') ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_repository.full_name == github.repository &&
-       github.event.workflow_run.head_sha == github.event.workflow_run.pull_requests[0].head.sha &&
-       github.event.workflow_run.pull_requests[0].number &&
-       format('pr-{0}', github.event.workflow_run.pull_requests[0].number)) ||
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.pr &&
-       format('pr-{0}', github.event.inputs.pr)) ||
-      (github.event_name == 'pull_request_target' && github.event.label.name == 'performance-suite' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       format('pr-{0}', github.event.pull_request.number)) ||
+      (vars.BEVY_PERF_REMOTE_ENABLED != 'true' &&
+       ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         github.event.workflow_run.head_sha == github.event.workflow_run.pull_requests[0].head.sha &&
+         github.event.workflow_run.pull_requests[0].number &&
+         format('pr-{0}', github.event.workflow_run.pull_requests[0].number)) ||
+        (github.event_name == 'workflow_dispatch' && github.event.inputs.pr &&
+         format('pr-{0}', github.event.inputs.pr)) ||
+        (github.event_name == 'pull_request_target' && github.event.label.name == 'performance-suite' &&
+         github.event.pull_request.head.repo.full_name == github.repository &&
+         format('pr-{0}', github.event.pull_request.number)))) ||
       format('run-{0}', github.run_id) }}
   cancel-in-progress: >-
     ${{ !(github.event_name == 'schedule' ||
@@ -85,12 +87,15 @@ jobs:
     # The laptops run whatever a leg is given, so only this repository's PRs and main reach them;
     # the resolver checks the PR's head and the CI run again.
     if: >-
-      github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_repository.full_name == github.repository) ||
-      (github.event_name == 'pull_request_target' && github.event.label.name == 'performance-suite' &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.pr == '') ||
+      (vars.BEVY_PERF_REMOTE_ENABLED != 'true' &&
+       (github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_repository.full_name == github.repository) ||
+        (github.event_name == 'pull_request_target' && github.event.label.name == 'performance-suite' &&
+         github.event.pull_request.head.repo.full_name == github.repository)))
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
     # Up to three web app zips (change, base, release) at 5 minutes each.
     timeout-minutes: 20

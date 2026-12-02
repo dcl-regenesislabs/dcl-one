@@ -29,6 +29,7 @@ on:
       - 'Makefile'
       - '.github/workflows/development.yml'
       - '.github/workflows/bevy-explorer-benchmark.yml'
+      - '.github/workflows/bevy-explorer-benchmark-dispatch.yml'
       # tooling/tests/test_dev_workflow.py reads its label logic
       - '.github/workflows/creator-hub-ci.yml'
       # tooling/tests/test_dev_workflow.py and test_image_cache.py run its sweep script

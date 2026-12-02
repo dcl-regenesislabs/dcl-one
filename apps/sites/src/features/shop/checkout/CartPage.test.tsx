@@ -15,7 +15,7 @@ import { createDemo, DemoShell, type DemoLine, type DemoScenario } from "@ui/sho
 import { cartPicturesScript } from "@web-core/cartPictures";
 import { CART_PICTURES, PRIORITY_LINE_COUNT } from "@shop/cart/pictureConfig";
 import { preloaded, preloads, SIGNED_OUT } from "@ui/shop/cart/pictures.test-helper";
-import { resetIapModeCache } from "@ui/shop/credits/iap";
+import { resetIapModeCache } from "@dcl/one-ui/apps/shop/iap";
 import { takeTopUpReturn } from "../credits/returns";
 import { RESUME_CART_KEY } from "@ui/shop/checkout/purchase/cart";
 

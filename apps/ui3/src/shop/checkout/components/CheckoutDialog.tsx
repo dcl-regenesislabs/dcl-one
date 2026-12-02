@@ -23,7 +23,7 @@ import {
 
 import loaderLogo from "../../credits/assets/loader-logo.svg?url";
 import { useCreditPacks } from "../../credits/hooks";
-import { isIapMode } from "../../credits/iap";
+import { isIapMode } from "@dcl/one-ui/apps/shop/iap";
 import { MAX_OFFER_PACKS, offerablePacks } from "@shop/credits/packs";
 import { createPackCheckout } from "../../credits/payments";
 import CategoryFlap from "../../discovery/components/CategoryFlap";

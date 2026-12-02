@@ -17,7 +17,7 @@ import CartDrawer from "@/features/shop/checkout/components/CartDrawer";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { LAND_NETWORKS } from "@shop/land/contracts";
 import SearchDropdown from "../search/SearchDropdown";
-import { isIapMode } from "@dcl/one-ui/apps/shop/flags";
+import { isIapMode } from "@dcl/one-ui/apps/shop/iap";
 import { useShopQuery } from "@dcl/one-ui";
 import { t } from "@shop/discovery/intl";
 import { localized, shopCampaignQuery, toContentfulLocale } from "@web-core/shop-campaign";

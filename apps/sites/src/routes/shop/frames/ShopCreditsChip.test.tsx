@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
+import { resetIapModeCache } from "@dcl/one-ui/apps/shop/iap";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 afterEach(cleanup);
@@ -21,6 +22,7 @@ vi.mock("@ui/shop/credits/hooks", () => ({ useBalance: balance }));
 vi.mock("@dcl/one-ui/apps/shop/wallet-account", () => ({ useShopWallet: () => ({ account: "account" }) }));
 
 describe("ShopCreditsChip", () => {
+  beforeEach(resetIapModeCache);
   beforeEach(() => { balance.mockReset(); });
   afterEach(() => window.history.replaceState({}, "", "/"));
 

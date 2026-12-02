@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useLocation, useNavigate } from "react-router";
+import { resetIapModeCache } from "@dcl/one-ui/apps/shop/iap";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 afterEach(cleanup);
@@ -27,6 +28,7 @@ import ShopChrome, { shopTabs } from "./ShopChrome";
 import ShopCreditsChip from "./ShopCreditsChip";
 import { formatCreditsBalance } from "@shop/credits/balance-query";
 
+beforeEach(resetIapModeCache);
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
   shopCart.clear();

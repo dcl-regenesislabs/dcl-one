@@ -36,6 +36,19 @@ one Segment refused (another 4xx) is dropped and the start of Segment's answer l
 first and then every 30th. An event held longer than 36 h, past what the warehouse reads, is
 dropped rather than sent late, when its batch is built.
 
+Once the terms are accepted, the queue and the batch in flight are also saved (`QUEUE_FILES` in
+`segment_system.rs`), at most once a second while they change, so what a crash or a quit leaves
+unsent goes out on the next run: natively `analytics-queue.json` in the config directory, replaced
+whole by each write and written once more on quit; on the web two files in the origin's private
+file system, written in turn, so a write cut short by a closing tab leaves the previous one. A
+run reads them before it sends or saves anything; their events go ahead of its own, under the same
+2000 cap, without those already older than 36 h, and a batch that was in flight goes out again
+under its `messageId`s. Before the terms are accepted nothing is saved, so a run that never
+accepts them leaves nothing behind. A file that cannot be read after three tries turns saving off
+for that run rather than being overwritten. Client events keep their `context.auth_chain` in the
+file: the public delegation, no key, so the node still accepts them on the next run while it is
+valid. Two instances running at once each save their own queue over the other's.
+
 A scene being developed still reports, flagged `is_local_scene` on every event as the desktop
 client does, so the warehouse filters previews out of visits while keeping their crashes and
 usage. The flag is `preview=true` / `--preview` (the sdk's `--bevy-web` opens one on

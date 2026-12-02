@@ -158,6 +158,11 @@ Shared UI is imported only from `@dcl/one-ui`, never from a subpath (stylesheets
 
 State, data fetching and structure follow [`docs/web-app-standards.md`](docs/web-app-standards.md), and tests follow [`docs/frontend-testing.md`](docs/frontend-testing.md).
 
+## Explorer native CI
+
+For Explorer workflow or tooling changes that affect native Linux APT setup, follow
+[the native Linux CI instructions](apps/bevy-explorer/AGENTS.md#native-linux-ci-dependencies).
+
 ## Explorer automation
 
 The end-to-end suite in `apps/bevy-explorer/e2e` and the Explorer's console surface it drives

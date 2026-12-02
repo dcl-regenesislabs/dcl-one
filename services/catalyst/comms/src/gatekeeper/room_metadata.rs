@@ -535,6 +535,19 @@ async fn project_inner(
     // Current moderation authority is resolved before adopting an empty room.
     // Historical/unpublished scenes without presenter facts remain untouched.
     let moderation = super::moderation::maintenance::owned_fields(state, room).await?;
+    if moderation.is_none() {
+        let mut tx = durable::begin(&state.pool).await?;
+        let known: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM social.room_metadata_projection WHERE room_name=$1)",
+        )
+        .bind(room)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        if !known {
+            return Ok(None);
+        }
+    }
     let Some(sid) = observe(state, room, expected_sid, moderation.is_some()).await? else {
         return Ok(None);
     };

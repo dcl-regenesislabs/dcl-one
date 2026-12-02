@@ -25,6 +25,13 @@ The complete owned projection includes presenters and the applicable current
 scene admins and bans. Retired scene rooms retain their existing bans-only policy
 for moderation fields. Presenter-only rooms remain recoverable.
 
+Automatic webhook initialization excludes voice rooms and World lobbies. Scene
+and preview rooms with established presenter authority still need the causal
+successor check. If current moderation resolves successfully to no owned fields
+and SQL has no presenter scope, projection abstains before provider inventory;
+unknown moderation or SQL remains an error. Existing presenter-only scopes still
+receive complete presenter repair.
+
 LiveKit updates room metadata by name without an expected SID or revision. SID
 checks around the request and cooperative SQL claims cannot fence a request
 already executing at the provider. Recurring readback restores the current

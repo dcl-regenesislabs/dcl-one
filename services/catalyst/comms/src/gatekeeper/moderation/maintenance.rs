@@ -418,6 +418,20 @@ pub(crate) async fn initialize_room(
     expected_sid: Option<&str>,
     joined: Option<(&super::super::webhook::durable::WebhookSession, &str)>,
 ) -> Result<Option<String>, ApiError> {
+    // Voice rooms and World lobbies have no automatic scene metadata owner.
+    // Scene/preview rooms can still carry durable presenter-only authority.
+    if !matches!(
+        crate::rooms::parse_room(room),
+        Some(crate::rooms::ParsedRoom::WorldScene(_))
+            | Some(crate::rooms::ParsedRoom::Local(
+                crate::rooms::ResolvedRoom {
+                    scene_id: Some(_),
+                    ..
+                }
+            ))
+    ) {
+        return Ok(None);
+    }
     if let Some((proof, identity)) = joined
         && !super::super::room_metadata::prepare_join(state, proof, identity).await?
     {

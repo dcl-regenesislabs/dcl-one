@@ -1822,6 +1822,7 @@ pub(crate) async fn evict_revoked_publishers(
         }
         Ok(())
     }.await;
+    let pruned = async {
     let sid = match room_metadata::remove_matching(state, room, revoked).await? {
         Some(sid) => sid,
         None => {
@@ -1848,7 +1849,9 @@ pub(crate) async fn evict_revoked_publishers(
     {
         tracing::warn!(room, error = %error.message, "revoked presenter metadata retained for repair");
     }
-    evicted
+        Ok(())
+    }.await;
+    evicted.and(pruned)
 }
 
 /// The `participant_joined` guard: a Cast publisher whose credential is no

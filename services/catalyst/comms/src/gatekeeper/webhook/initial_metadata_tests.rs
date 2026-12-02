@@ -836,12 +836,21 @@ async fn initial_metadata_scratch_first_join_recreation_burst_and_scene_authorit
         }
         assert_eq!(
             api.metadata(&room),
-            serde_json::json!({"sceneAdmins":admins,"bannedAddresses":[current_ban],"presenters":["new-kept"],"other":43})
+            serde_json::json!({"sceneAdmins":admins,"bannedAddresses":[current_ban],"presenters":[],"other":43})
         );
         let last_good = api.metadata(&room);
-        api.put(&room, "RM_retry", &last_good.to_string());
+        let mut stale = last_good.clone();
+        stale["bannedAddresses"] = serde_json::json!([]);
+        api.put(&room, "RM_retry", &stale.to_string());
         api.failure.store(1, Ordering::SeqCst);
-        let retry = event(&format!("retry{key}"), "room_started", &room, "RM_retry");
+        // A room successor needs a live authenticated participant binding; a
+        // room-start inventory hint cannot replace existing SQL authority.
+        let retry = event(
+            &format!("retry{key}"),
+            "participant_joined",
+            &room,
+            "RM_retry",
+        );
         assert_eq!(
             deliver(state.clone(), &retry, "secret")
                 .await
@@ -849,7 +858,7 @@ async fn initial_metadata_scratch_first_join_recreation_burst_and_scene_authorit
                 .map(|e| e.code),
             Some(503)
         );
-        assert_eq!(api.metadata(&room), last_good);
+        assert_eq!(api.metadata(&room), stale);
         api.failure.store(0, Ordering::SeqCst);
         deliver(state.clone(), &retry, "secret").await.unwrap();
         assert_eq!(api.metadata(&room), last_good);
@@ -857,13 +866,14 @@ async fn initial_metadata_scratch_first_join_recreation_burst_and_scene_authorit
             // Model expiry of the previous successful document cache.
             Arc::get_mut(&mut state).unwrap().caches =
                 super::super::admission::scene::SceneCaches::default();
-            api.put(&room, "RM_lease_retry", &last_good.to_string());
+            state.webhooks.state.lock().metadata.values.clear();
+            api.put(&room, "RM_retry", &last_good.to_string());
             api.lease_failure.store(1, Ordering::SeqCst);
             let lease_retry = event(
                 &format!("lease-retry{key}"),
                 "room_started",
                 &room,
-                "RM_lease_retry",
+                "RM_retry",
             );
             let before = api.requests.lock().len();
             assert_eq!(
@@ -883,9 +893,9 @@ async fn initial_metadata_scratch_first_join_recreation_burst_and_scene_authorit
                 before,
                 "lease failure must precede SFU writes"
             );
-            assert_ne!(
-                state.webhooks.state.lock().metadata.get(&room).unwrap().0,
-                "RM_lease_retry"
+            assert!(
+                state.webhooks.state.lock().metadata.get(&room).is_none(),
+                "failed authority read must not install a success cooldown"
             );
             api.lease_failure.store(0, Ordering::SeqCst);
             deliver(state.clone(), &lease_retry, "secret")
@@ -894,7 +904,7 @@ async fn initial_metadata_scratch_first_join_recreation_burst_and_scene_authorit
             assert_eq!(api.metadata(&room), last_good);
             assert_eq!(
                 state.webhooks.state.lock().metadata.get(&room).unwrap().0,
-                "RM_lease_retry"
+                "RM_retry"
             );
         }
         assert!(

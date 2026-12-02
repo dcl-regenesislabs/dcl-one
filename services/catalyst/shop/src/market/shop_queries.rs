@@ -9,7 +9,7 @@ use crate::market::trending_sales::ItemKey;
 fn branch_base(
     source: UnifiedSource,
     acquisition: UnifiedAcquisition,
-    primary_only: bool,
+    filters: &UnifiedCatalogFilters,
 ) -> String {
     match acquisition {
         UnifiedAcquisition::Trade => {
@@ -17,10 +17,21 @@ fn branch_base(
                 UnifiedSource::Native => ASSET_TYPE_USD_PEGGED_MANA,
                 UnifiedSource::Legacy => ASSET_TYPE_ERC20,
             };
-            let primary = if primary_only {
+            let primary = if source == UnifiedSource::Legacy && legacy_primaries_only(filters) {
                 " AND u.type = 'public_item_order'"
             } else {
                 ""
+            };
+            const ITEM_KEY: &str = "i.contract_address = u.contract_address_sent AND i.item_id = u.item_id AND i.network = lower(u.network)";
+            // A creator filter can discard the item within its index scan.
+            // Otherwise keep the decoded ID inside the per-trade lookup:
+            // OFFSET 0 prevents flattening it into a collection-wide join.
+            let item_join = if filters.base.creator.is_empty() {
+                format!(
+                    "JOIN LATERAL (SELECT i.* FROM shop.items i WHERE {ITEM_KEY} OFFSET 0) i ON TRUE"
+                )
+            } else {
+                format!("JOIN shop.items i ON {ITEM_KEY}")
             };
             format!(
                 "SELECT '{source}'::text AS source, 'trade'::text AS acquisition, u.id::text AS trade_id, u.type AS trade_type, u.signer, \
@@ -32,7 +43,7 @@ fn branch_base(
                         CASE WHEN u.type = 'public_nft_order' THEN u.signer END AS seller, \
                         CASE WHEN u.token_id IS NOT NULL THEN mod(u.token_id::numeric, {shift}::numeric)::text END AS issued_id \
                  FROM unified_trades u \
-                 JOIN shop.items i ON i.contract_address = u.contract_address_sent AND i.item_id = u.item_id AND i.network = lower(u.network) \
+                 {item_join} \
                  WHERE u.received_asset_type = {asset_type} AND (u.type <> 'public_item_order' OR i.available > 0){primary}",
                 source = source.as_str(),
                 shift = ITEM_ID_SHIFT,
@@ -311,10 +322,7 @@ pub(super) fn unified_branch(
     filters: &UnifiedCatalogFilters,
     now_p: &str,
 ) -> String {
-    let primary_only = source == UnifiedSource::Legacy
-        && acquisition == UnifiedAcquisition::Trade
-        && legacy_primaries_only(filters);
-    let base = branch_base(source, acquisition, primary_only);
+    let base = branch_base(source, acquisition, filters);
     // Creator coupons discount native primaries only: the coupon contract
     // mints collection items and settles in USD-pegged MANA.
     let with_coupons = source == UnifiedSource::Native && acquisition == UnifiedAcquisition::Trade;
@@ -615,7 +623,7 @@ pub fn build_importable_listings_sql(seller: &str, clock: FeedClock) -> Builder 
     );
     let seller_p = b.bind_string(seller.to_lowercase());
     let limit_p = b.bind_i64(SHOP_MAX_PAGE_SIZE);
-    b.push(&format!("SELECT sub.* FROM ({inner}) sub WHERE lower(sub.signer) = {seller_p} ORDER BY sub.created_at DESC, sub.trade_id LIMIT {limit_p}"));
+    b.push(&format!("SELECT sub.* FROM ({inner}) sub WHERE sub.signer = {seller_p} ORDER BY sub.created_at DESC, sub.trade_id LIMIT {limit_p}"));
     b
 }
 

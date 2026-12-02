@@ -5357,6 +5357,13 @@ async fn an_item_listing_requires_creator_and_minter_rows_on_its_chain() {
     let Some((pool, state, contract)) = owned_polygon_market(&up).await else {
         return;
     };
+    // A second item under the same contract must never inherit the first listing.
+    seed_item_row(&pool, &contract, "1234", CREATOR).await;
+    sqlx::query("UPDATE shop.items SET search_is_collection_approved = true WHERE network = 'matic' AND contract_address = $1 AND item_id = 1234")
+        .bind(&contract)
+        .execute(&pool)
+        .await
+        .unwrap();
     let (id, _) = insert_trade(
         &pool,
         "public_item_order",
@@ -5373,14 +5380,39 @@ async fn an_item_listing_requires_creator_and_minter_rows_on_its_chain() {
         },
     )
     .await;
+    // Reference the original join and signer expression on this fixture:
+    // two items share the seller and contract, but only one has a sent asset.
+    let reference: (String, String) = sqlx::query_as(
+        "SELECT t.id::text, i.item_id::text FROM shop.trades t
+         JOIN shop.trade_assets a ON a.trade_id = t.id AND a.direction = 'sent'
+         JOIN shop.trade_assets_item sent ON sent.asset_id = a.id
+         JOIN shop.items i ON i.network = lower(t.network) AND i.contract_address = lower(a.contract_address)
+              AND i.item_id = sent.item_id::numeric
+         WHERE lower(t.signer) = $1 AND t.id = $2::uuid",
+    )
+    .bind(CREATOR)
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let listed = async |expected: bool| {
-        let uri = format!("/v3/catalog/importable?seller={CREATOR}");
+        let seller = format!("0x{}", CREATOR[2..].to_uppercase());
+        let uri = format!("/v3/catalog/importable?seller={seller}");
         let (status, body) = get(market_router(state.clone()), &uri).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(
-            body["data"][0]["oldTradeId"].as_str(),
-            expected.then_some(id.as_str()),
-            "{body}"
+            body["data"].as_array().unwrap().len(),
+            usize::from(expected)
+        );
+        let actual = body["data"].as_array().unwrap().first().map(|row| {
+            (
+                row["oldTradeId"].as_str().unwrap(),
+                row["itemId"].as_str().unwrap(),
+            )
+        });
+        assert_eq!(
+            actual,
+            expected.then_some((reference.0.as_str(), reference.1.as_str()))
         );
     };
     listed(true).await;

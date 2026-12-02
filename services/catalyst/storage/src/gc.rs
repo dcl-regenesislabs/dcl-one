@@ -327,6 +327,7 @@ pub const NOT_STORE_KEYS: &[(&str, &str)] = &[
     ),
     ("shop.chain_checkpoint.block_hash", "a block hash"),
     ("shop.legacy_order_cursor.through_hash", "a block hash"),
+    ("shop.ethereum_bid_refold.end_hash", "a block hash"),
     ("shop.legacy_order_rebuild.anchor_hash", "a block hash"),
     ("shop.legacy_order_rebuild.upto_hash", "a block hash"),
     ("shop.legacy_order_rebuild.visible_hash", "a block hash"),

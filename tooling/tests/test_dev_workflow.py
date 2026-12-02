@@ -377,7 +377,7 @@ class DevelopmentWorkflowTest(unittest.TestCase):
             for job in re.split(r'(?m)^  (?=[\w-]+:\n)', jobs):
                 steps = re.split(r'(?m)^      - ', job)
                 for i, step in enumerate(steps):
-                    if not step.startswith('uses: cachix/install-nix-action@'):
+                    if not step.startswith('uses: ./.github/actions/install-nix\n'):
                         continue
                     installs += 1
                     snapshot, roots = steps[i + 1], steps[i + 2]
@@ -397,6 +397,19 @@ class DevelopmentWorkflowTest(unittest.TestCase):
                     for command in re.findall(r'nix develop(?: \.#\w+)?', job):
                         self.assertEqual(command, 'nix develop .#ci' if shell == 'ci' else 'nix develop', name)
         self.assertEqual(installs, 7)
+
+    def test_nix_installs_go_through_the_retrying_action(self):
+        github = WORKFLOW.parents[1]
+        shared = github / 'actions/install-nix/action.yml'
+        text = shared.read_text()
+        self.assertIn('retry-all-errors', text)
+        self.assertIn('> "$RUNNER_TEMP/install-nix-curl/.curlrc"\n', text)
+        self.assertIn('      env:\n        CURL_HOME: ${{ runner.temp }}/install-nix-curl\n', text)
+        self.assertRegex(text, r'uses: cachix/install-nix-action@[0-9a-f]{40} # v')
+        allowed = {shared, github / 'actions/bevy-explorer-tools/action.yml'}
+        for path in github.rglob('*.y*ml'):
+            if path not in allowed:
+                self.assertFalse('cachix/install-nix-action@' in path.read_text(), path)
 
     def test_smoke_snapshots_are_saved_only_from_passing_main_pushes(self):
         def allowed(event, ref, platform, passed=True, hit=False):
@@ -758,7 +771,7 @@ class RustDependencyWorkflowTest(unittest.TestCase):
         text = self.DEPS.read_text()
         self.assertIn('\npermissions:\n  contents: read\nconcurrency:', text)
         self.assertNotRegex(text, r':\s*write\b|secrets\.')
-        for action in re.findall(r'uses: (\S+)', text):
+        for action in re.findall(r'uses: (?!\./)(\S+)', text):
             self.assertRegex(action, r'@[0-9a-f]{40}$')
         self.assertIn('checks: [advisories, bans licenses sources]', text)
         for manifest in ('services/catalyst/Cargo.toml', 'services/catalyst/cast-bot/Cargo.toml'):

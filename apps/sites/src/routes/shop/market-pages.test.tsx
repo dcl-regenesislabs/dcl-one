@@ -239,7 +239,7 @@ describe("My items", () => {
       who: "web3",
       routes: [{ method: "GET", path: /^\/v1\/nfts$/, reply: () => ({ status: 503, body: { error: "Service Unavailable", message: "no pass yet", source: "nft-indexer" } }) }, importable(0)],
     });
-    expect(await screen.findByTestId("shop-outage")).toHaveTextContent("the NFT index is still catching up");
+    expect(await screen.findByTestId("shop-outage")).toHaveTextContent("We can't load your wearables on this node right now: the NFT index is still catching up");
     expect(screen.queryByTestId("owned-empty")).toBeNull();
     // No count over an outage: "0 Items" would read as an empty backpack.
     expect(screen.getByTestId("browse-count")).not.toHaveTextContent("0 Items");

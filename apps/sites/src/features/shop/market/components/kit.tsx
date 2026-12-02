@@ -140,8 +140,8 @@ export function LoadFailure({ error, what, onRetry }: { error: unknown; what: st
     <div className="mk-note mk-note--error" role="alert" data-testid={outage ? "shop-outage" : "shop-error"}>
       {outage ? (
         <p>
-          {what} is not available on this node right now: {SOURCE_TEXT[outage.source] ?? outage.source} is still catching up. Nothing is
-          missing from your account; try again later.
+          We can't load {what.toLowerCase()} on this node right now: {SOURCE_TEXT[outage.source] ?? outage.source} is still catching up.
+          Nothing is missing from your account; try again later.
         </p>
       ) : (
         <p>We could not load {what.toLowerCase()}.</p>

@@ -407,4 +407,3 @@ Polygon and `0x5309ae874fc4eb21adcd63f8b6c3f766cc3b1849` on Amoy. The node
 reads both on-chain facts before it reserves or signs anything and keeps the
 answer for a minute, so a grant takes effect within a minute and a revoked one
 stops new authorizations as fast.
-

@@ -278,6 +278,8 @@ async fn populated_voice_notification_upgrade_preserves_facts_and_replays_its_le
             "0098_shop_curation_strict",
             "0099_credits_publication_fee_line",
             "0101_shop_escrow_name_recorded_sends",
+            "0104_display_cache_revisions",
+            "0105_display_revision_changes",
         ])
         .collect();
     let done = schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)

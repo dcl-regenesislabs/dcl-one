@@ -1380,3 +1380,80 @@ async fn an_svg_or_any_other_document_is_an_attachment() {
         assert_eq!(got.body, bytes.as_bytes(), "{label}");
     }
 }
+
+#[tokio::test]
+async fn item_file_authority_is_live_and_sql_failure_is_not_a_cacheable_miss() {
+    let committee = FakeCommittee::down();
+    let Some(f) = files(&committee).await else {
+        return;
+    };
+    let authority = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*f.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    f.store.denylist().bind_authority(authority.clone());
+    let (hash, _) = file(&f.pool, &f.store, Minted).await;
+    for mount in MOUNTS {
+        for (method, suffix, headers) in [
+            ("GET", "", vec![]),
+            ("HEAD", "", vec![]),
+            ("GET", "", vec![("range", "bytes=0-1")]),
+            ("GET", "/exists", vec![]),
+        ] {
+            let before = f.store.denylist().authority_statement_count();
+            let answer = send(
+                &f.app,
+                Anonymous,
+                method,
+                &format!("{mount}/v1/storage/contents/{hash}{suffix}"),
+                &headers,
+            )
+            .await;
+            assert!(answer.status.is_success());
+            assert_eq!(f.store.denylist().authority_statement_count() - before, 1);
+        }
+    }
+    sqlx::query("INSERT INTO content.denylist(id,added_by) VALUES($1,'test')")
+        .bind(&hash)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    assert!(
+        !f.denylist.contains(&hash),
+        "the local projection remains stale"
+    );
+    for mount in MOUNTS {
+        let path = format!("{mount}/v1/storage/contents/{hash}");
+        assert_eq!(
+            send(&f.app, Anonymous, "GET", &path, &[]).await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
+    sqlx::query("DELETE FROM content.denylist WHERE id=$1")
+        .bind(&hash)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    authority.close().await;
+    for mount in MOUNTS {
+        for (method, suffix) in [("GET", ""), ("HEAD", ""), ("GET", "/exists")] {
+            let answer = send(
+                &f.app,
+                Anonymous,
+                method,
+                &format!("{mount}/v1/storage/contents/{hash}{suffix}"),
+                &[],
+            )
+            .await;
+            assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(answer.headers[header::CACHE_CONTROL], "no-store");
+            if method == "GET" {
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&answer.body).unwrap(),
+                    serde_json::json!({"ok":false,"data":{},"error":"content authority temporarily unavailable"})
+                );
+            }
+        }
+    }
+}

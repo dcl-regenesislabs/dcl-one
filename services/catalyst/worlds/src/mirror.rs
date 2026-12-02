@@ -385,9 +385,6 @@ async fn scenes_pass(
         .context("persisting the scenes cursor")?;
     }
 
-    if out.synced + out.failed > 0 || out.retired_scenes > 0 {
-        super::index::invalidate_index_memo();
-    }
     if !out.interrupted {
         out.complete = true;
         sqlx::query(
@@ -450,9 +447,6 @@ pub async fn mirror_one(
         .await?,
         Outcome::Synced { .. }
     );
-    if synced {
-        super::index::invalidate_index_memo();
-    }
     Ok(synced)
 }
 

@@ -7,3 +7,4 @@ the licence applies to these files. Copyright Decentraland. They are unchanged.
 | Files | Source in unity-explorer |
 |---|---|
 | `gift.png` | `Explorer/Assets/Textures/Common/GiftIcn.png`, the Gift item's icon in the user menus |
+| `gift-thumbnail.png` | `Explorer/Assets/DCL/Backpack/Textures/GiftThumbnail.png`, the default thumbnail of gift notifications (`Explorer/Assets/DCL/Notifications/Assets/NotificationDefaultThumbnails.asset`) |

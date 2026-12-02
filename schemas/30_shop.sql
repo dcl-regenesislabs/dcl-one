@@ -577,6 +577,24 @@ CREATE TABLE shop.chain_checkpoint (
     CONSTRAINT chain_checkpoint_hash_shape CHECK (block_hash ~ '^0x[0-9a-f]{64}$')
 );
 
+-- Unacknowledged sales-accounting input changes, one row per projection.
+CREATE TABLE shop.sale_input_change (
+    network text NOT NULL,
+    indexer text NOT NULL,
+    base_epoch uuid NOT NULL,
+    base_revision bigint NOT NULL,
+    end_epoch uuid NOT NULL,
+    end_revision bigint NOT NULL,
+    through_block bigint NOT NULL,
+    -- NULL records two conflicting observations of the same predecessor.
+    through_hash text,
+    CONSTRAINT sale_input_change_hash_shape CHECK (through_hash ~ '^0x[0-9a-f]{64}$'),
+    CONSTRAINT sale_input_change_indexer CHECK (indexer IN ('nft','sales','trade_events')),
+    CONSTRAINT sale_input_change_height CHECK (through_block >= 0),
+    PRIMARY KEY (network, indexer),
+    FOREIGN KEY (indexer, network) REFERENCES shop.chain_cursor (indexer, network) ON DELETE CASCADE
+);
+
 -- A pre-CreateEstate writer can rebuild the NFT projection to the same
 -- block and hash. Invalidate its archive proof when any writer resets it.
 CREATE FUNCTION shop.reset_estate_creation_repair() RETURNS trigger
@@ -17550,6 +17568,14 @@ CREATE TABLE shop.sale_publication (
     last_sale_generation uuid
 );
 
+-- Coverage of the exclusion counts in shop.sale_analytics_day. Older
+-- writers can advance or correct the public ledger without updating this row.
+CREATE TABLE shop.sale_exclusion_coverage (
+    network text PRIMARY KEY REFERENCES shop.sale_publication(network) ON DELETE CASCADE,
+    block_number bigint NOT NULL,
+    generation uuid NOT NULL
+);
+
 -- The latest public sale of each token (`sale_reads/public_sales.sql`: a
 -- positive price in the network's MANA; a trade only when it moved one
 -- asset), for the `soldAt` of /v1/nfts and its recently sold sort. The
@@ -18429,3 +18455,48 @@ CREATE TABLE shop.collection_projection (
     CONSTRAINT collection_projection_network_known CHECK (network IN ('ethereum', 'matic')),
     CONSTRAINT collection_projection_pending_nonneg CHECK (pending >= 0)
 );
+
+-- Commit-ordered publication marker for this owner's display cache.
+CREATE TABLE shop.picks_revision (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0)
+);
+
+CREATE FUNCTION shop.advance_picks_revision() RETURNS trigger AS $$
+BEGIN
+    IF TG_NARGS = 0 THEN RETURN NULL; END IF;
+    -- Empty DML and unchanged updates never acquire the singleton row lock.
+    IF TG_OP = 'INSERT' THEN
+        IF NOT EXISTS (SELECT FROM changed_new) THEN RETURN NULL; END IF;
+    ELSIF TG_OP = 'DELETE' THEN
+        IF NOT EXISTS (SELECT FROM changed_old) THEN RETURN NULL; END IF;
+    ELSIF TG_OP = 'UPDATE' THEN
+        IF NOT EXISTS (SELECT to_jsonb(r) FROM changed_new r
+                       EXCEPT ALL SELECT to_jsonb(r) FROM changed_old r) THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+    INSERT INTO shop.picks_revision (singleton, revision) VALUES (true, 1)
+    ON CONFLICT (singleton) DO UPDATE SET revision = shop.picks_revision.revision + 1;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER picks_picks_revision_changed
+    AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON shop.picks
+    FOR EACH STATEMENT EXECUTE FUNCTION shop.advance_picks_revision();
+CREATE TRIGGER picks_picks_revision_changed_truncate
+    AFTER TRUNCATE ON shop.picks
+    FOR EACH STATEMENT EXECUTE FUNCTION shop.advance_picks_revision('changed');
+CREATE TRIGGER picks_picks_revision_changed_insert
+    AFTER INSERT ON shop.picks
+    REFERENCING NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION shop.advance_picks_revision('changed');
+CREATE TRIGGER picks_picks_revision_changed_update
+    AFTER UPDATE ON shop.picks
+    REFERENCING OLD TABLE AS changed_old NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION shop.advance_picks_revision('changed');
+CREATE TRIGGER picks_picks_revision_changed_delete
+    AFTER DELETE ON shop.picks
+    REFERENCING OLD TABLE AS changed_old
+    FOR EACH STATEMENT EXECUTE FUNCTION shop.advance_picks_revision('changed');

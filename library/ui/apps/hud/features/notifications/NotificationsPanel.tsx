@@ -34,7 +34,7 @@ function KindBadge({ type }: { type: string }): React.JSX.Element {
 }
 
 function NotificationRow({ n, friends, voiceChat, chat }: { n: AppNotification; friends?: FriendsState; voiceChat?: VoiceChatSession; chat?: ChatState }): React.JSX.Element {
-  const { title, body, image } = summarize(n)
+  const { title, body, image, fitImage } = summarize(n)
   const onOpen = friendshipTarget(n, friends) ?? tipTarget(n) ?? giftTarget(n) ?? rewardTarget(n) ?? referralTarget(n) ?? streamTarget(n, voiceChat, chat) ?? communityTarget(n)
   return (
     <div
@@ -45,7 +45,7 @@ function NotificationRow({ n, friends, voiceChat, chat }: { n: AppNotification; 
       onKeyDown={onOpen ? (e) => { if (e.key === 'Enter') onOpen() } : undefined}
     >
       <div className={styles.thumb}>
-        <span className={styles.thumbFrame}>{image ? <img className={styles.img} src={image} alt="" /> : <span className={styles.dot} />}</span>
+        <span className={styles.thumbFrame}>{image ? <img className={fitImage ? `${styles.img} ${styles.fit}` : styles.img} src={image} alt="" /> : <span className={styles.dot} />}</span>
         <KindBadge type={n.type} />
       </div>
       <div className={styles.info}>

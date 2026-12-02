@@ -179,10 +179,11 @@ async fn lookup(state: &Shared, kind: Kind, file: &str) -> anyhow::Result<Option
     let Some((cid, content_type)) = row else {
         return Ok(None);
     };
-    match state
-        .content
-        .storage
-        .retrieve(&cid)
+    let Some(checked) = state.content.storage.check(&cid).await? else {
+        return Ok(Some(Served::Miss));
+    };
+    match checked
+        .retrieve()
         .await
         .context("reading the poster blob")?
     {
@@ -247,6 +248,9 @@ pub async fn serve(state: &Shared, kind: Kind, file: &str) -> anyhow::Result<Ser
                 .execute(&state.pool)
                 .await
                 .context("recording explore.poster")?;
+                if storage.check(&cid).await?.is_none() {
+                    return Ok(Served::Miss);
+                }
                 Ok(Served::Hit { body, content_type: content_type.to_owned(), cid })
             }
             Conditional::Missing(_) => {
@@ -296,7 +300,16 @@ async fn answer(state: Shared, kind: Kind, file: String) -> Response {
         Err(e) => {
             tracing::warn!(kind = kind.as_str(), file, error = %format!("{e:#}"), "poster read-through failed");
             (
-                StatusCode::BAD_GATEWAY,
+                if e.downcast_ref::<crate::storage::StorageError>()
+                    .is_some_and(|error| {
+                        matches!(error, crate::storage::StorageError::Authority(_))
+                    })
+                {
+                    StatusCode::SERVICE_UNAVAILABLE
+                } else {
+                    StatusCode::BAD_GATEWAY
+                },
+                [(header::CACHE_CONTROL, "no-store")],
                 axum::Json(json!({ "ok": false, "error": "the poster bucket could not be read" })),
             )
                 .into_response()
@@ -322,6 +335,60 @@ pub fn routes() -> Router<Shared> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stored_posters_use_one_authority_statement_and_sql_failure_is_uncacheable() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let state = super::super::tests::node_on_pool_state(
+            super::super::Settings::for_tests(super::super::Sources::defaults()),
+            pool.clone(),
+        )
+        .await;
+        let authority = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with((*pool.connect_options()).clone())
+            .await
+            .unwrap();
+        state
+            .content
+            .storage
+            .denylist()
+            .bind_authority(authority.clone());
+        let body = Bytes::from_static(b"poster bytes");
+        let cid = crate::auth::hash::hash_bytes_v1(&body);
+        state.content.storage.store(&cid, body).await.unwrap();
+        sqlx::query("INSERT INTO explore.poster(kind,file,blob_cid,content_type,byte_size,origin,fetched_at) VALUES('poster','authority.png',$1,'image/png',12,'upstream',now())")
+            .bind(&cid).execute(&pool).await.unwrap();
+        let before = state.content.storage.denylist().authority_statement_count();
+        let response = answer(state.clone(), Kind::Poster, "authority.png".into()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            state.content.storage.denylist().authority_statement_count() - before,
+            1
+        );
+        sqlx::query("INSERT INTO content.denylist(id,added_by) VALUES($1,'test')")
+            .bind(&cid)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            answer(state.clone(), Kind::Poster, "authority.png".into())
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        sqlx::query("DELETE FROM content.denylist WHERE id=$1")
+            .bind(&cid)
+            .execute(&pool)
+            .await
+            .unwrap();
+        authority.close().await;
+        let response = answer(state, Kind::Poster, "authority.png".into()).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
 
     #[test]
     fn file_names_are_one_plain_segment() {

@@ -12,6 +12,8 @@ Amounts are integers in the payment token's base units. Receipt transfers and fe
 
 The trade, NFT and sales projections keep independent ownership of their logs. A per-network accounting fold identifies the common prefix covered by all three. Publication records its block hash, decoder version and source revisions. A source repair can change a revision at the same height. A fold locks and checks all three input cursors before making its results visible. Readers check the publications for all requested networks in the transaction they use for the data.
 
+A change to source history can retain an accounting prefix when its writer links the published and current input versions and identifies the canonical block preceding the changed range. Consecutive changes retain the earliest such boundary. Accounting verifies and consumes this evidence with its publication. An unexplained change of source identity requires replay from the network start.
+
 ## Consequences
 
 Independent forward progress preserves a recent, proven prefix. A rewind, changed historical coverage or expired publication makes affected reads unavailable. Rollups group sales by network, currency and UTC day. A refold records the days of the executions it removes, rebuilds those days and updates the affected wallets’ totals.

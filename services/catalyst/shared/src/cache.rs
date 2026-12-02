@@ -81,10 +81,16 @@ where
         if self.finished {
             return;
         }
-        if let Some(mut slot) = self.cache.map.get_mut(&self.key) {
+        if let Some(mut slot) = self.cache.map.get_mut(&self.key)
+            && slot
+                .notify
+                .as_ref()
+                .is_some_and(|n| Arc::ptr_eq(n, &self.notify))
+        {
             slot.notify = None;
         }
         self.notify.notify_waiters();
+        self.cache.make_room(0);
     }
 }
 
@@ -188,7 +194,7 @@ where
             ages.truncate(excess);
         }
         for (_, key) in ages {
-            self.map.remove(&key);
+            self.map.remove_if(&key, |_, slot| slot.notify.is_none());
         }
     }
 
@@ -219,12 +225,29 @@ where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<V, E>>,
     {
+        self.get_or_fetch_if(key, |_| true, fetch).await
+    }
+
+    /// Coalesces misses by key, accepting a memo only while its owner considers
+    /// it current. The predicate runs under the slot lock and must not reenter
+    /// this map. Rejected values remain available for outage fallback.
+    pub async fn get_or_fetch_if<F, Fut, E>(
+        &self,
+        key: K,
+        current: impl Fn(&V) -> bool,
+        fetch: F,
+    ) -> Result<V, E>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<V, E>>,
+    {
         let mut fetch = Some(fetch);
         loop {
             let action = {
                 let mut entry = self.map.entry(key.clone()).or_insert_with(Slot::empty);
                 if let Some(cached) = entry.cached.as_ref()
                     && cached.at.elapsed() < self.ttl
+                    && current(&cached.value)
                 {
                     return Ok(cached.value.clone());
                 }
@@ -255,7 +278,7 @@ where
 
                     let fetch = fetch.take().expect("a leader fetches once");
                     let result = fetch().await;
-                    self.settle(&key, &result);
+                    self.settle(&key, &notify, &result);
                     guard.finished = true;
                     notify.notify_waiters();
                     return result;
@@ -312,7 +335,7 @@ where
                     };
                     self.make_room(0);
                     let result = fetch(held.as_mut().expect("a leader holds")).await;
-                    self.settle(&key, &result);
+                    self.settle(&key, &notify, &result);
                     guard.finished = true;
                     notify.notify_waiters();
                     return result.map(Some);
@@ -323,35 +346,20 @@ where
 
     /// Files a leader's result: a value is cached, and either way the slot
     /// is no longer in flight.
-    fn settle<E>(&self, key: &K, result: &Result<V, E>) {
-        match result {
-            Ok(value) => {
-                let entry = Entry {
+    fn settle<E>(&self, key: &K, notify: &Arc<Notify>, result: &Result<V, E>) {
+        // clear() may have removed this flight and installed a successor.
+        if let Some(mut slot) = self.map.get_mut(key)
+            && slot.notify.as_ref().is_some_and(|n| Arc::ptr_eq(n, notify))
+        {
+            if let Ok(value) = result {
+                slot.cached = Some(Entry {
                     at: Instant::now(),
                     value: value.clone(),
-                };
-                match self.map.get_mut(key) {
-                    Some(mut slot) => {
-                        slot.cached = Some(entry);
-                        slot.notify = None;
-                    }
-                    None => {
-                        self.map.insert(
-                            key.clone(),
-                            Slot {
-                                cached: Some(entry),
-                                notify: None,
-                            },
-                        );
-                    }
-                }
+                });
             }
-            Err(_) => {
-                if let Some(mut slot) = self.map.get_mut(key) {
-                    slot.notify = None;
-                }
-            }
+            slot.notify = None;
         }
+        self.make_room(0);
     }
 }
 
@@ -674,6 +682,116 @@ pub fn cache_put<T>(cache: &TtlCache<T>, key: String, value: T, ttl: Duration) {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn clear_fences_old_completion_and_cancellation_from_a_successor() {
+        for cancel in [false, true] {
+            let cache = Arc::new(TtlMap::bounded(Duration::from_secs(60), 2));
+            let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+            let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+            let old = {
+                let cache = cache.clone();
+                tokio::spawn(async move {
+                    cache
+                        .get_or_fetch("key", || async {
+                            started_tx.send(()).unwrap();
+                            release_rx.await.unwrap();
+                            Ok::<_, ()>(1)
+                        })
+                        .await
+                })
+            };
+            started_rx.await.unwrap();
+            cache.clear();
+            let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+            let (new_tx, new_rx) = tokio::sync::oneshot::channel();
+            let new = {
+                let cache = cache.clone();
+                tokio::spawn(async move {
+                    cache
+                        .get_or_fetch("key", || async {
+                            started_tx.send(()).unwrap();
+                            new_rx.await.unwrap();
+                            Ok::<_, ()>(2)
+                        })
+                        .await
+                })
+            };
+            started_rx.await.unwrap();
+            if cancel {
+                old.abort();
+            } else {
+                release_tx.send(()).unwrap();
+            }
+            let _ = old.await;
+            assert!(
+                cache.map.get("key").unwrap().notify.is_some(),
+                "old leader must not clear successor notification"
+            );
+            assert!(cache.get_fresh(&"key").is_none());
+            new_tx.send(()).unwrap();
+            assert_eq!(new.await.unwrap().unwrap(), 2);
+            assert_eq!(cache.get_fresh(&"key"), Some(2));
+        }
+    }
+
+    #[tokio::test]
+    async fn completed_and_cancelled_bursts_restore_the_retention_bound() {
+        for cancel in [false, true] {
+            let cache = Arc::new(TtlMap::bounded(Duration::from_secs(60), 4));
+            let started = Arc::new(tokio::sync::Barrier::new(33));
+            let release = Arc::new(tokio::sync::Barrier::new(33));
+            let mut tasks = Vec::new();
+            for key in 0..32 {
+                let (cache, started, release) = (cache.clone(), started.clone(), release.clone());
+                tasks.push(tokio::spawn(async move {
+                    cache
+                        .get_or_fetch(key, || async {
+                            started.wait().await;
+                            release.wait().await;
+                            Ok::<_, ()>(key)
+                        })
+                        .await
+                }));
+            }
+            started.wait().await;
+            assert_eq!(cache.len(), 32, "active flights survive eviction");
+            if cancel {
+                for task in &tasks {
+                    task.abort();
+                }
+            } else {
+                release.wait().await;
+            }
+            for task in tasks {
+                let _ = task.await;
+            }
+            assert!(
+                cache.len() <= 4,
+                "completed and empty slots cannot outlive the bound"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn rejected_revision_refills_without_discarding_error_fallback() {
+        let cache = TtlMap::bounded(Duration::from_secs(60), 2);
+        cache.insert("key", (0, "old"));
+        assert!(
+            cache
+                .get_or_fetch_if("key", |v| v.0 == 1, || async { Err::<(i32, &str), _>(()) })
+                .await
+                .is_err()
+        );
+        assert_eq!(cache.get_stale(&"key"), Some((0, "old")));
+        assert_eq!(
+            cache
+                .get_or_fetch_if("key", |v| v.0 == 1, || async { Ok::<_, ()>((1, "new")) })
+                .await
+                .unwrap(),
+            (1, "new")
+        );
+    }
 
     /// A gate the reads in a test wait on, and how many reads started.
     #[derive(Default)]

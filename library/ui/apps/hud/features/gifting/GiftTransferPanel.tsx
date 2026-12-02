@@ -88,7 +88,7 @@ export function GiftTransferPanel({ view, handlers }: { view: GiftTransferView; 
             <span className={styles.itemName}>{view.item.name}</span>
             <p className={styles.hint}>Gifting an item cannot be undone.</p>
           </div>
-          <ModalActions>
+          <ModalActions align="center">
             <Button appearance="hud" variant="secondary" onClick={handlers.onClose}>
               CANCEL
             </Button>
@@ -151,7 +151,7 @@ export function GiftTransferPanel({ view, handlers }: { view: GiftTransferView; 
               Contact Support
             </button>
           </p>
-          <ModalActions>
+          <ModalActions align="center">
             <Button appearance="hud" variant="secondary" onClick={handlers.onClose}>
               CLOSE
             </Button>

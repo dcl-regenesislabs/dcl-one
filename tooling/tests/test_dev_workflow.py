@@ -406,9 +406,8 @@ class DevelopmentWorkflowTest(unittest.TestCase):
         self.assertIn('> "$RUNNER_TEMP/install-nix-curl/.curlrc"\n', text)
         self.assertIn('      env:\n        CURL_HOME: ${{ runner.temp }}/install-nix-curl\n', text)
         self.assertRegex(text, r'uses: cachix/install-nix-action@[0-9a-f]{40} # v')
-        allowed = {shared, github / 'actions/bevy-explorer-tools/action.yml'}
         for path in github.rglob('*.y*ml'):
-            if path not in allowed:
+            if path != shared:
                 self.assertFalse('cachix/install-nix-action@' in path.read_text(), path)
 
     def test_smoke_snapshots_are_saved_only_from_passing_main_pushes(self):

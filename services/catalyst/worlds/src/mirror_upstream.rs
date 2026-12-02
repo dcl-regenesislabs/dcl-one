@@ -499,7 +499,7 @@ pub(super) async fn mirrored_thumbnail(
                 cid
             }
         };
-        Ok::<_, anyhow::Error>(storable_thumbnail_hash(storage, &cid).await)
+        Ok::<_, anyhow::Error>(storable_thumbnail_hash(storage, &cid).await?)
     };
     resolve.await
 }

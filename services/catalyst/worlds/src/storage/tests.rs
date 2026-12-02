@@ -1,5 +1,5 @@
 //! The storage contracts against the lib's scratch database
-//! (`CATALYST_TEST_DATABASE_URL`; skipped without it): the store's cache,
+//! (`CATALYST_TEST_DATABASE_URL`; skipped without it): the store's authoritative reads,
 //! listing, byte-identity and quota behaviour; the routes' authorization
 //! matrix (authoritative signer, scoped delegation, owner, covering and
 //! partial deployers, stranger, Genesis LAND authority); the DATABASE.md
@@ -349,7 +349,7 @@ async fn sneaky_player_update(
 }
 
 #[tokio::test]
-async fn world_single_key_cache_hit_miss_and_write_invalidation() {
+async fn world_single_key_reads_committed_external_writes() {
     let Some(pool) = scratch().await else { return };
     let scope = ns(world_name().key(), "0,0");
     let store = Store::new(pool.clone(), cache_cfg(true));
@@ -368,7 +368,10 @@ async fn world_single_key_cache_hit_miss_and_write_invalidation() {
 
     sneaky_world_update(&pool, &scope, "k", &json!({"sneaky": true})).await;
     let cached = store.world_get(&scope, "k").await.unwrap().unwrap();
-    assert_eq!(&*cached, &*first, "second read must be served by the cache");
+    assert_eq!(
+        serde_json::from_str::<Value>(&cached).unwrap(),
+        json!({"sneaky": true})
+    );
 
     store
         .world_upsert_with_quota(&scope, "k", &ser(&json!({"a": 2})), LIMITS)
@@ -389,7 +392,7 @@ async fn world_single_key_cache_hit_miss_and_write_invalidation() {
 }
 
 #[tokio::test]
-async fn player_single_key_cache_hit_miss_and_write_invalidation() {
+async fn player_single_key_reads_committed_external_writes() {
     let Some(pool) = scratch().await else { return };
     let scope = ns(world_name().key(), "0,0");
     let player = address();
@@ -412,7 +415,10 @@ async fn player_single_key_cache_hit_miss_and_write_invalidation() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(&*cached, &*first, "second read must be served by the cache");
+    assert_eq!(
+        serde_json::from_str::<Value>(&cached).unwrap(),
+        json!("sneaky")
+    );
 
     store
         .player_upsert_with_quota(&scope, &player, "k", &ser(&json!("v2")), LIMITS)
@@ -472,6 +478,16 @@ async fn delete_all_paths_invalidate_their_scope() {
         .await
         .unwrap();
     assert!(store.player_get(&scope, &a, "k").await.unwrap().is_none());
+    assert_eq!(
+        store
+            .player_get(&scope, &b, "k")
+            .await
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        ser(&json!(b.as_str())),
+        "clearing one player preserves the other player's value"
+    );
     sqlx::query("DELETE FROM worlds.player_storage WHERE realm = $1 AND scene_namespace = $2 AND player_address = $3")
         .bind(scope.realm())
         .bind(scope.scene_namespace())
@@ -480,10 +496,14 @@ async fn delete_all_paths_invalidate_their_scope() {
         .await
         .unwrap();
     assert!(
-        store.player_get(&scope, &b, "k").await.unwrap().is_some(),
-        "per-player clear must not touch other players' cached values"
+        store.player_get(&scope, &b, "k").await.unwrap().is_none(),
+        "a direct SQL delete must be visible without local invalidation"
     );
 
+    store
+        .player_upsert_with_quota(&scope, &b, "k", "1", LIMITS)
+        .await
+        .unwrap();
     store.player_delete_all(&scope).await.unwrap();
     assert!(
         store.player_get(&scope, &b, "k").await.unwrap().is_none(),
@@ -5944,4 +5964,120 @@ async fn health_probes_answer_under_the_prefix() {
             .unwrap();
         assert_eq!(bytes.as_ref(), body.as_bytes(), "{probe}");
     }
+}
+
+#[tokio::test]
+async fn independent_storage_replicas_observe_writes_deletes_and_scope_clears() {
+    let Some(writer_pool) = scratch().await else {
+        return;
+    };
+    let reader_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with((*writer_pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let writer = Store::new(writer_pool, cache_cfg(true));
+    let reader = Store::new(reader_pool.clone(), cache_cfg(true));
+    let scope = ns(world_name().key(), "0,0");
+    let other = ns(world_name().key(), "0,0");
+    let (player, stranger) = (address(), address());
+    for value in ["1", "2"] {
+        writer
+            .world_upsert_with_quota(&scope, "k", value, LIMITS)
+            .await
+            .unwrap();
+        writer
+            .player_upsert_with_quota(&scope, &player, "k", value, LIMITS)
+            .await
+            .unwrap();
+        assert_eq!(
+            reader.world_get(&scope, "k").await.unwrap().as_deref(),
+            Some(value)
+        );
+        assert_eq!(
+            reader
+                .player_get(&scope, &player, "k")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(value)
+        );
+        assert!(
+            reader
+                .player_get(&scope, &stranger, "k")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(reader.world_get(&other, "k").await.unwrap().is_none());
+    }
+    writer.world_delete(&scope, "k").await.unwrap();
+    writer.player_delete(&scope, &player, "k").await.unwrap();
+    assert!(reader.world_get(&scope, "k").await.unwrap().is_none());
+    assert!(
+        reader
+            .player_get(&scope, &player, "k")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    for key in ["a", "b"] {
+        writer
+            .world_upsert_with_quota(&scope, key, "3", LIMITS)
+            .await
+            .unwrap();
+        for who in [&player, &stranger] {
+            writer
+                .player_upsert_with_quota(&scope, who, key, "3", LIMITS)
+                .await
+                .unwrap();
+            assert!(reader.player_get(&scope, who, key).await.unwrap().is_some());
+        }
+        assert!(reader.world_get(&scope, key).await.unwrap().is_some());
+    }
+    writer
+        .player_delete_all_for_player(&scope, &player)
+        .await
+        .unwrap();
+    assert!(
+        reader
+            .player_get(&scope, &player, "a")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        reader
+            .player_get(&scope, &stranger, "a")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    writer.player_delete_all(&scope).await.unwrap();
+    writer.world_delete_all(&scope).await.unwrap();
+    for key in ["a", "b"] {
+        assert!(reader.world_get(&scope, key).await.unwrap().is_none());
+        assert!(
+            reader
+                .player_get(&scope, &stranger, key)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    writer
+        .world_upsert_with_quota(&scope, "restart", "4", LIMITS)
+        .await
+        .unwrap();
+    let restarted = Store::new(reader_pool.clone(), cache_cfg(true));
+    assert_eq!(
+        restarted
+            .world_get(&scope, "restart")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("4")
+    );
+    reader_pool.close().await;
+    assert!(restarted.world_get(&scope, "restart").await.is_err());
 }

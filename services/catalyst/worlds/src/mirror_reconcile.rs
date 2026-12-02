@@ -752,3 +752,53 @@ pub(super) async fn mirror_world(
         new_blobs,
     })
 }
+
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unchanged_mirror_reconcile_keeps_index_revision() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        sqlx::raw_sql("INSERT INTO worlds.worlds(name, mirror_source) VALUES ('mirror.dcl.eth','https://worlds.example');
+            INSERT INTO worlds.world_scenes(world_name,entity_id,deployment_auth_chain,entity,deployer,parcels,size,mirror_source)
+            VALUES ('mirror.dcl.eth','scene','[]','{}','owner',ARRAY['0,0'],1,'https://worlds.example');")
+            .execute(&pool).await.unwrap();
+        let before: i64 = sqlx::query_scalar("SELECT revision FROM worlds.index_revision")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let world = WorldName::parse("mirror.dcl.eth").unwrap();
+        for _ in 0..2 {
+            let mut tx = pool.begin().await.unwrap();
+            refresh_listed_scenes(
+                &mut tx,
+                world.key(),
+                &[ListedScene {
+                    id: "scene".into(),
+                    created_at: None,
+                    updated_at: None,
+                    deployer: None,
+                    chain: Value::Null,
+                    chain_bytes: 0,
+                    size: Some(1),
+                }],
+            )
+            .await
+            .unwrap();
+            apply_settings(&mut tx, &world, &WorldSettingsCopy::default(), None)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(retire_beside_local(&pool, world.key()).await.unwrap(), 0);
+            let after: i64 = sqlx::query_scalar("SELECT revision FROM worlds.index_revision")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(after, before);
+        }
+        pool.close().await;
+    }
+}

@@ -7,7 +7,7 @@ ON CONFLICT (place_id, community_id) DO UPDATE SET
     added_at = EXCLUDED.added_at;
 
 -- A Genesis id resolves through explore.place by its exact stored id, keyed by
--- upstream's places UUID only once `run places` imported it (derive keys by UUIDv5).
+-- upstream's places UUID only once `run places` imported it (derive mints its own ids).
 -- World-scene ids stay bare by design and are not reported.
 DO $catalogue$ DECLARE n bigint; BEGIN
   SELECT count(*) INTO n FROM stage s

@@ -170,7 +170,7 @@ suspensions were preserved before resuming writes.
 A place id resolves to a full row through the node's own catalogue (`explore.place`),
 whatever `PLACES_MIRROR_UPSTREAM` says. A Genesis place is keyed there by upstream's places
 UUID only after `run places`: with the mirror off and no places import, the catalogue holds
-only the node's derived rows, keyed by the UUIDv5 of the base parcel, and an imported
+only the node's derived rows, under the ids it derives itself, and an imported
 community place comes back as its bare `{id, addedBy, addedAt}` row. The rows resolve as
 soon as places is imported, in any order. The load reports the UUID ids the catalogue
 lacks under their exact stored spelling (the node's lookup), except world-scene ids. Some

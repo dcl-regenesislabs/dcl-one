@@ -89,12 +89,13 @@ Make targets (Git Bash):
   make windoctor-install                list the tool names, install nothing
 
 Status:
-  installed  present at the required version
-  missing    not found
-  broken     present but at another version, or its version probe fails
+  installed     present at the required version
+  missing       not found
+  broken        present but at another version, or its version probe fails
+  unconfigured  present, but an environment variable it needs is not set; install skips it
 
-Exit codes: 0 every checked tool is installed, 1 a tool is missing or broken or an install
-failed, 2 usage or manifest error.";
+Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an install failed,
+2 usage or manifest error.";
 
     pub(super) fn exit_code(result: Result<ExitCode>) -> ExitCode {
         result.unwrap_or_else(|error| {
@@ -255,6 +256,8 @@ failed, 2 usage or manifest error.";
         Absent,
         /// Present, but its probe failed or it lacks a required part.
         Unusable(String),
+        /// Present, but an environment variable the build reads does not point at it.
+        Unconfigured(String),
         Version(String),
     }
 
@@ -264,6 +267,7 @@ failed, 2 usage or manifest error.";
         Installed,
         Missing,
         Broken,
+        Unconfigured,
     }
 
     impl HostDependencyStatus {
@@ -272,6 +276,7 @@ failed, 2 usage or manifest error.";
                 HostDependencyStatus::Installed => "installed",
                 HostDependencyStatus::Missing => "missing",
                 HostDependencyStatus::Broken => "broken",
+                HostDependencyStatus::Unconfigured => "unconfigured",
             }
         }
     }
@@ -291,6 +296,7 @@ failed, 2 usage or manifest error.";
             match self.probe(root_path) {
                 ProbeResult::Absent => (HostDependencyStatus::Missing, "-".into()),
                 ProbeResult::Unusable(reason) => (HostDependencyStatus::Broken, reason),
+                ProbeResult::Unconfigured(reason) => (HostDependencyStatus::Unconfigured, reason),
                 ProbeResult::Version(version) if self.version_requirement().accepts(&version) => {
                     (HostDependencyStatus::Installed, version)
                 }
@@ -349,7 +355,7 @@ failed, 2 usage or manifest error.";
                     .as_ref()
                     .is_some_and(|default_dir| Path::new(default_dir).join(file).is_file());
                 return if on_path || in_default_dir {
-                    ProbeResult::Unusable(format!("{variable} is not set"))
+                    ProbeResult::Unconfigured(format!("{variable} is not set"))
                 } else {
                     ProbeResult::Absent
                 };
@@ -378,7 +384,10 @@ failed, 2 usage or manifest error.";
                 env::split_paths(&path).any(|entry| same_directory(&entry, &program_dir))
             });
             if !on_path {
-                return ProbeResult::Unusable(format!("{} is not on PATH", program_dir.display()));
+                return ProbeResult::Unconfigured(format!(
+                    "{} is not on PATH",
+                    program_dir.display()
+                ));
             }
             let Some(probe) = &self.probe else {
                 return ProbeResult::Version("present".into());
@@ -557,6 +566,15 @@ failed, 2 usage or manifest error.";
                 status.label(),
                 host_dependency.version_requirement().describe()
             );
+            // Installing again would not set the variable.
+            if status == HostDependencyStatus::Unconfigured {
+                println!(
+                    "  {}",
+                    host_dependency.expand_placeholders(&host_dependency.hint)
+                );
+                failed = true;
+                continue;
+            }
             let Some(command) = host_dependency.install_command() else {
                 println!(
                     "  No install command. {}",
@@ -589,9 +607,10 @@ failed, 2 usage or manifest error.";
                             println!("  Open a new shell so its PATH changes apply, then run the install again.");
                             return Ok(ExitCode::FAILURE);
                         }
-                        HostDependencyStatus::Broken => {
+                        HostDependencyStatus::Broken | HostDependencyStatus::Unconfigured => {
                             println!(
-                                "  Still broken: {found} (required {}). {}",
+                                "  Still {}: {found} (required {}). {}",
+                                after.label(),
                                 host_dependency.version_requirement().describe(),
                                 host_dependency.expand_placeholders(&host_dependency.hint)
                             );
@@ -799,7 +818,7 @@ failed, 2 usage or manifest error.";
         match cef_archive_build(&archive) {
             None => ProbeResult::Unusable("archive.json names no CEF build".into()),
             Some(build) if env::var_os("CEF_PATH").is_none_or(|path| path.is_empty()) => {
-                ProbeResult::Unusable(format!(
+                ProbeResult::Unconfigured(format!(
                     "CEF_PATH is not set ({} holds {build})",
                     dir.display()
                 ))

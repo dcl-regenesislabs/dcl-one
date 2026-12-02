@@ -31,12 +31,12 @@ else
 endif
 
 # Installs the named tools, each after a confirmation: DEPS="a b", or DEPS=all for every missing
-# or broken one. Without DEPS it lists the names and installs nothing. YES=1 runs the printed
-# commands without asking. DEPS and YES exported in the environment are ignored, so only the
-# command line names what to install and skips the confirmation.
+# or broken one. Without DEPS it lists the names and installs nothing. YES=1 (or yes, y, true)
+# runs the printed commands without asking. DEPS and YES exported in the environment are
+# ignored, so only the command line names what to install and skips the confirmation.
 windoctor-install:
 ifeq ($(OS),Windows_NT)
-	$(WINDOCTOR) install $(if $(filter command line,$(origin YES)),--yes) $(if $(filter command line,$(origin DEPS)),$(DEPS))
+	$(WINDOCTOR) install $(if $(filter command line,$(origin YES)),$(if $(filter 1 yes y true,$(YES)),--yes)) $(if $(filter command line,$(origin DEPS)),$(DEPS))
 else
 	@echo "windoctor is for Windows; on Linux and macOS use nix develop (docs/development.md)" >&2; exit 2
 endif

@@ -22,8 +22,10 @@ function Get-ManifestString([string] $Tool, [string] $Key) {
     return [regex]::Replace($value, '\\(.)', '$1')
 }
 
-# `install --yes` also answers these.
-$assumeYes = $args -contains '--yes'
+# `install --yes` with tools named also answers these; with no tool named, windoctor installs
+# nothing, so neither does the wrapper without asking.
+$namedTools = @($args | Select-Object -Skip 1 | Where-Object { $_ -ne '--yes' })
+$assumeYes = $args.Count -gt 0 -and $args[0] -eq 'install' -and $args -contains '--yes' -and $namedTools.Count -gt 0
 
 function Install-Missing([string] $What, [string] $Command) {
     Write-Host "windoctor needs $What, which is not installed.`n  Command: $Command"

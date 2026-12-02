@@ -1,14 +1,25 @@
 // @vitest-environment jsdom
 import './test/setup'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContractName, getContract } from './chain/contracts'
-import { decodeAbiParameters, maxUint256, parseAbiParameters, toFunctionSelector } from 'viem'
+import {
+  decodeAbiParameters,
+  keccak256,
+  maxUint256,
+  parseAbiParameters,
+  slice,
+  toFunctionSelector,
+  toHex,
+  type Hex
+} from 'viem'
 import { decodeCall, toTransaction } from './test/chain'
+import { resetServerClock } from './auth/serverClock'
 import { BuilderServerError } from './builder'
 import type { Collection } from './collections'
 import { CreditsServerError } from './credits'
 import { ItemType, type Item, BODY_SHAPE_FEMALE } from './items'
 import { getPublicationFee } from './publishFee'
+import { buildCollectionInitializeData } from './saveCollection'
 import { WrongAccountError, WrongChainError } from './walletErrors'
 import {
   MAX_PUBLISH_ITEMS,
@@ -18,6 +29,7 @@ import {
   buildUseCreditsCall,
   canPayWith,
   consolidatePublishedCollection,
+  getCollectionAddress,
   PublishTransactionRevertedError,
   getAvailablePaymentMethods,
   getManaApprovalNeeded,
@@ -29,6 +41,9 @@ import {
   toPublishError,
   type PublishDeps
 } from './publishCollection'
+
+const NOT_PUBLISHED = 'The collection is not published.'
+const CHAIN_UNKNOWN = "The collection's chain state is not available. Try again later."
 
 const CHAIN_ID = 80002
 const ADDRESS = '0x00000000000000000000000000000000000000aa'
@@ -111,10 +126,10 @@ function makeDeps(overrides: Partial<PublishDeps> = {}): PublishDeps & { calls: 
     }
   return {
     calls,
-    saveCollection: track('saveCollection', async (c: Collection) => ({
+    saveCollection: track('saveCollection', async (c: Collection, saved: Item[]) => ({
       ...c,
       salt: SALT,
-      contractAddress: '0xc0ffee'
+      contractAddress: getCollectionAddress(CHAIN_ID, SALT, buildCollectionInitializeData(c, saved, ADDRESS))
     })),
     fetchItems: track('fetchItems', async () => items),
     rehashItem: track('rehashItem', async (item: Item) => item),
@@ -125,6 +140,10 @@ function makeDeps(overrides: Partial<PublishDeps> = {}): PublishDeps & { calls: 
     ...overrides
   }
 }
+
+const onDecentralandHost = () => vi.stubGlobal('location', { ...window.location, host: 'decentraland.zone' })
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('getPublishBlocker', () => {
   it('only lets a draft with 1..50 items publish', () => {
@@ -215,13 +234,24 @@ describe('createCollection encoding', () => {
     expect(args[7][0][0]).toBe('legendary')
   })
 
+  it("should carry the base URI the save's initialize data names, which the collection's address is derived from", () => {
+    const [, , baseUri] = decodeAbiParameters(
+      parseAbiParameters('string, string, string'),
+      slice(buildCollectionInitializeData(collection, items, ADDRESS) as Hex, 4)
+    )
+    const args = buildCreateCollectionArgs(collection, items, ADDRESS, CHAIN_ID)
+    expect(args[5]).toBe(`${window.location.origin}/lambdas/collections/standard/erc721/`)
+    expect(args[5]).toBe(baseUri)
+  })
+
   it('refuses a collection the server has not given a salt to', () => {
     expect(() => buildCreateCollectionArgs({ ...collection, salt: undefined }, items, ADDRESS, CHAIN_ID)).toThrow(
       PublishCollectionError
     )
   })
 
-  it('encodes the external call the credits server co-signs', () => {
+  it('should encode the external call the credits server co-signs on a Decentraland host', () => {
+    onDecentralandHost()
     const args = buildCreateCollectionArgs(collection, items, ADDRESS, CHAIN_ID)
     const now = 1_700_000_000_000
     const call = buildCollectionManagerExternalCall(CHAIN_ID, args, now, '0x' + '22'.repeat(32))
@@ -232,7 +262,7 @@ describe('createCollection encoding', () => {
         'createCollection(address,address,bytes32,string,string,string,address,(string,uint256,address,string)[])'
       )
     )
-    expect(call.expiresAt).toBe(now / 1000 + 24 * 60 * 60)
+    expect(call.expiresAt).toBe(now / 1000 + 4 * 60)
     const decoded = decodeAbiParameters(
       parseAbiParameters(
         'address, address, bytes32, string, string, string, address, (string,uint256,address,string)[]'
@@ -294,6 +324,23 @@ describe('createCollection encoding', () => {
   })
 })
 
+describe('when deriving a collection address', () => {
+  describe("and given the initialize data and salt of the node's own derivation", () => {
+    let data: string
+    let salt: string
+
+    beforeEach(() => {
+      data =
+        '0xd14fee77000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001400000000000000000000000000000000000000000000000000000000000000180000000000000000000000000c1aba94a79ca07d9d15a62ff5c9b382777e0c70e0000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000017113b44fdd661a156cc01b5031e3acf72c32eb30000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000b566563746f722068617473000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000b44434c2d56435452485453000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004668747470733a2f2f706565722e646563656e7472616c616e642e6f72672f6c616d626461732f636f6c6c656374696f6e732f7374616e646172642f6572633732312f3133372f00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000de0b6b3a7640000000000000000000000000000c1aba94a79ca07d9d15a62ff5c9b382777e0c70e00000000000000000000000000000000000000000000000000000000000000c00000000000000000000000000000000000000000000000000000000000000006636f6d6d6f6e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001c313a773a566563746f72206861743a3a6861743a426173654d616c6500000000'
+      salt = keccak256(toHex('c011ec71-0000-4000-8000-0000000000f1'))
+    })
+
+    it('should derive the Polygon address the node stores for that save', () => {
+      expect(getCollectionAddress(137, salt, data)).toBe('0xe237c5ffa36d5432a8cfdf53960bcf61ce4cdfc5')
+    })
+  })
+})
+
 describe('toPublishError', () => {
   it('maps known failures to their reasons and everything else to generic', () => {
     expect(toPublishError(new CreditsServerError('Insufficient credits', 402)).reason).toBe('insufficient_credits')
@@ -305,6 +352,12 @@ describe('toPublishError', () => {
     )
     expect(toPublishError(new Error('boom')).reason).toBe('generic')
     expect(toPublishError(new PublishCollectionError('unsynced')).reason).toBe('unsynced')
+  })
+
+  describe('when the node answers that the collection is already being published', () => {
+    it('should name it locked, whichever of its routes answered', () => {
+      expect(toPublishError(new CreditsServerError('The collection is locked.', 423)).reason).toBe('locked')
+    })
   })
 
   it('tells a wallet on another account or network apart, so the creator is asked to switch it back', () => {
@@ -337,10 +390,30 @@ describe('publishCollection', () => {
     ])
     expect(result.txHash).toBe('0xtx')
     expect(result.collection.lock).toBe(1234)
-    expect(result.collection.contractAddress).toBe('0xc0ffee')
+    expect(result.collection.contractAddress).toBe(
+      getCollectionAddress(CHAIN_ID, SALT, buildCollectionInitializeData(collection, items, ADDRESS))
+    )
   })
 
-  it('charges the fee in cents and sends the useCredits transaction to the CreditsManager', async () => {
+  describe("when the device's clock is behind the node's and the correction is known", () => {
+    it("should date the call by the node's clock, which measures the window it accepts", async () => {
+      onDecentralandHost()
+      vi.useFakeTimers({ now: 1_700_000_000_000, toFake: ['Date'] })
+      resetServerClock(90_000)
+      const authorize = vi.fn().mockResolvedValue(authorization)
+      const deps = makeDeps({ authorizePublication: authorize, randomSalt: () => EXTERNAL_SALT })
+      try {
+        await publishCollection(params, deps)
+      } finally {
+        vi.useRealTimers()
+        resetServerClock()
+      }
+      expect(authorize.mock.calls[0][0].externalCall.expiresAt).toBe(1_700_000_090 + 4 * 60)
+    })
+  })
+
+  it('should charge the fee in cents and send the useCredits transaction to the CreditsManager on a Decentraland host', async () => {
+    onDecentralandHost()
     vi.useFakeTimers({ now: 1_700_000_000_000, toFake: ['Date'] })
     const authorize = vi.fn().mockResolvedValue(authorization)
     const send = vi.fn().mockResolvedValue('0xtx')
@@ -397,11 +470,11 @@ describe('publishCollection', () => {
         '6c6567656e646172790000000000000000000000000000000000000000000000' +
         '000000000000000000000000000000000000000000000000000000000000001a' +
         '313a773a4974656d20623a3a6861743a4261736546656d616c65000000000000',
-      expiresAt: 1700086400,
+      expiresAt: 1700000240,
       salt: '0x2222222222222222222222222222222222222222222222222222222222222222'
     })
     expect(toTransaction(send.mock.calls[0][0])).toEqual({
-      to: '0x8052a560e6e6ac86eeb7e711a4497f639b322fb3',
+      to: getContract(ContractName.CreditsManager, CHAIN_ID).address,
       data:
         '0x1863572d' +
         '0000000000000000000000000000000000000000000000000000000000000020' +
@@ -424,7 +497,7 @@ describe('publishCollection', () => {
         '0000000000000000000000005309ae874fc4eb21adcd63f8b6c3f766cc3b1849' +
         '35a629c200000000000000000000000000000000000000000000000000000000' +
         '00000000000000000000000000000000000000000000000000000000000000a0' +
-        '0000000000000000000000000000000000000000000000000000000065554280' +
+        '000000000000000000000000000000000000000000000000000000006553f1f0' +
         '2222222222222222222222222222222222222222222222222222222222222222' +
         '0000000000000000000000000000000000000000000000000000000000000460' +
         '0000000000000000000000007b1fe9de545b22cb553766817b84d655ce8121c9' +
@@ -469,7 +542,8 @@ describe('publishCollection', () => {
     })
   })
 
-  it('pays with MANA by calling createCollection directly', async () => {
+  it('should pay with MANA by calling createCollection directly on a Decentraland host', async () => {
+    onDecentralandHost()
     const send = vi.fn().mockResolvedValue('0xtx')
     const deps = makeDeps({ sendTransaction: send })
     await publishCollection({ ...params, paymentMethod: 'mana' }, deps)
@@ -516,11 +590,65 @@ describe('publishCollection', () => {
     })
   })
 
-  it('skips the re-save while the collection is locked', async () => {
-    const deps = makeDeps()
-    await publishCollection({ ...params, collection: { ...collection, lock: Date.now() } }, deps)
-    expect(deps.calls).not.toContain('saveCollection')
-    expect(deps.calls).toContain('saveTOS')
+  describe('when the collection is locked', () => {
+    const storedUnder = (host?: string) => {
+      if (host) vi.stubGlobal('location', { ...window.location, host })
+      const address = getCollectionAddress(CHAIN_ID, SALT, buildCollectionInitializeData(collection, items, ADDRESS))
+      vi.unstubAllGlobals()
+      return address
+    }
+
+    describe('and its stored address is the one the page derives from the same arguments', () => {
+      let deps: ReturnType<typeof makeDeps>
+
+      beforeEach(async () => {
+        deps = makeDeps()
+        await publishCollection(
+          { ...params, collection: { ...collection, lock: Date.now(), contractAddress: storedUnder() } },
+          deps
+        )
+      })
+
+      it('should skip the re-save and publish', () => {
+        expect(deps.calls).toEqual(['fetchItems', 'saveTOS', 'authorizePublication', 'sendTransaction', 'lockCollection'])
+      })
+    })
+
+    describe('and it was last saved under another token metadata base URI', () => {
+      let deps: ReturnType<typeof makeDeps>
+      let locked: Collection
+
+      beforeEach(() => {
+        deps = makeDeps()
+        locked = { ...collection, lock: Date.now(), contractAddress: storedUnder('decentraland.zone') }
+      })
+
+      it('should refuse it as locked before recording the ToS or paying', async () => {
+        await expect(publishCollection({ ...params, collection: locked }, deps)).rejects.toMatchObject({
+          reason: 'locked'
+        })
+        expect(deps.calls).toEqual(['fetchItems'])
+      })
+    })
+  })
+
+  describe('when the save answers an address another chain derives', () => {
+    let deps: ReturnType<typeof makeDeps>
+
+    beforeEach(() => {
+      deps = makeDeps({
+        saveCollection: async c => ({
+          ...c,
+          salt: SALT,
+          contractAddress: getCollectionAddress(137, SALT, buildCollectionInitializeData(c, items, ADDRESS))
+        })
+      })
+    })
+
+    it('should refuse the publication before recording the ToS or paying', async () => {
+      await expect(publishCollection(params, deps)).rejects.toMatchObject({ reason: 'generic' })
+      expect(deps.calls).toEqual(['fetchItems'])
+    })
   })
 
   it('never pays when the ToS acceptance cannot be recorded, after retrying a server failure', async () => {
@@ -578,18 +706,117 @@ describe('publishCollection', () => {
     const deps = makeDeps({ authorizePublication: async () => Promise.reject(new CreditsServerError('no', 402)) })
     await expect(publishCollection(params, deps)).rejects.toMatchObject({ reason: 'insufficient_credits' })
   })
+
+  describe('when the co-signed call has no time left for the wallet prompt', () => {
+    it('should ask for a fresh authorization instead of sending a transaction that would revert', async () => {
+      vi.useFakeTimers({ now: 1_700_000_000_000, toFake: ['Date'] })
+      const authorize = vi.fn().mockResolvedValue(authorization)
+      const send = vi.fn().mockResolvedValue('0xtx')
+      const deps = makeDeps({ authorizePublication: authorize, sendTransaction: send })
+      try {
+        const expiries: number[] = []
+        authorize.mockImplementation(async (request: { externalCall: { expiresAt: number } }) => {
+          expiries.push(request.externalCall.expiresAt)
+          // The first call is left with no window; the wallet gets the second.
+          if (expiries.length === 1) vi.setSystemTime(1_700_000_000_000 + 4 * 60 * 1000 - 30_000)
+          return authorization
+        })
+        await publishCollection(params, deps)
+        expect(authorize).toHaveBeenCalledTimes(2)
+        expect(expiries[1]).toBeGreaterThan(expiries[0])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('should say the authorization expired when even a fresh one has no window left', async () => {
+      vi.useFakeTimers({ now: 1_700_000_000_000, toFake: ['Date'] })
+      const send = vi.fn()
+      const deps = makeDeps({
+        authorizePublication: async (request: { externalCall: { expiresAt: number } }) => {
+          vi.setSystemTime(request.externalCall.expiresAt * 1000)
+          return authorization
+        },
+        sendTransaction: send
+      })
+      try {
+        await expect(publishCollection(params, deps)).rejects.toMatchObject({ reason: 'credits_expired' })
+        expect(send).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
+  describe("when the node cannot authorize a credit for the fee, and the terms are already recorded", () => {
+    let deps: ReturnType<typeof makeDeps>
+
+    beforeEach(() => {
+      deps = makeDeps({
+        authorizePublication: async () =>
+          Promise.reject(new CreditsServerError('credit authorization is unavailable', 503))
+      })
+    })
+
+    it('should name the failure as credits being unavailable, so the creator is offered MANA', async () => {
+      await expect(publishCollection(params, deps)).rejects.toMatchObject({ reason: 'credits_unavailable' })
+    })
+
+    it('should have recorded the terms before asking, so the retry keeps them', async () => {
+      await expect(publishCollection(params, deps)).rejects.toThrow()
+      expect(deps.calls).toContain('saveTOS')
+    })
+  })
 })
 
 describe('syncPublishedItems', () => {
   it('polls for an hour at most while the graph lags, by default', async () => {
     vi.useFakeTimers()
-    const publish = vi.fn().mockRejectedValue(new BuilderServerError('not yet', 401))
+    const publish = vi.fn().mockRejectedValue(new BuilderServerError(NOT_PUBLISHED, 409))
     const run = syncPublishedItems('col-1', { publishCollectionItems: publish })
-    const failure = expect(run).rejects.toThrow('not yet')
+    const failure = expect(run).rejects.toThrow(NOT_PUBLISHED)
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
     await failure
     expect(publish).toHaveBeenCalledTimes(721)
     vi.useRealTimers()
+  })
+
+  it('should retry while the node cannot tell whether the chain holds the collection', async () => {
+    const publish = vi
+      .fn()
+      .mockRejectedValueOnce(new BuilderServerError(CHAIN_UNKNOWN, 503))
+      .mockResolvedValueOnce({})
+    await syncPublishedItems('col-1', { publishCollectionItems: publish }, 3, 0)
+    expect(publish).toHaveBeenCalledTimes(2)
+  })
+
+  describe("when the answer is a 401, which upstream builder-server sends while it hasn't indexed the block", () => {
+    const refusal = new BuilderServerError('Unauthorized', 401)
+
+    it('should stop on a node, whose 401 only means the identity is unknown', async () => {
+      const publish = vi.fn().mockRejectedValue(refusal)
+      await expect(syncPublishedItems('col-1', { publishCollectionItems: publish }, 3, 0)).rejects.toBe(refusal)
+      expect(publish).toHaveBeenCalledTimes(1)
+    })
+
+    it('should retry on a Decentraland host, where upstream serves the page', async () => {
+      onDecentralandHost()
+      const publish = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValueOnce({})
+      await syncPublishedItems('col-1', { publishCollectionItems: publish }, 3, 0)
+      expect(publish).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it.each([
+    [
+      'a node whose creator writes are off',
+      new BuilderServerError('creator writes are disabled on this node (CREATE_WRITES_ENABLED=false)', 503)
+    ],
+    ['an item the chain does not hold', new BuilderServerError('The item is not published.', 409)]
+  ])('should stop at %s', async (_case, refusal) => {
+    const publish = vi.fn().mockRejectedValue(refusal)
+    await expect(syncPublishedItems('col-1', { publishCollectionItems: publish }, 3, 0)).rejects.toBe(refusal)
+    expect(publish).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -686,7 +913,7 @@ describe('consolidatePublishedCollection', () => {
   })
 
   it('waits for the transaction, then retries the server sync while the graph lags', async () => {
-    const publish = vi.fn().mockRejectedValueOnce(new BuilderServerError('not yet', 401)).mockResolvedValueOnce({})
+    const publish = vi.fn().mockRejectedValueOnce(new BuilderServerError(NOT_PUBLISHED, 409)).mockResolvedValueOnce({})
     await consolidatePublishedCollection(
       'col-1',
       '0xtx',
@@ -728,7 +955,7 @@ describe('consolidatePublishedCollection', () => {
     }
   })
 
-  it('gives up on a reverted transaction or a non-401 failure', async () => {
+  it('should give up on a reverted transaction or a failure the graph catching up does not explain', async () => {
     await expect(
       consolidatePublishedCollection(
         'col-1',

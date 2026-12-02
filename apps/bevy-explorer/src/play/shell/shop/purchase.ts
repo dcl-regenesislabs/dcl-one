@@ -13,6 +13,7 @@
 // watchGroup: its receipt, or the server's record of its credit) until it settles, across dialogs and
 // reloads. Buying an item again while one of it is unresolved shows that one instead.
 
+import { NO_REVIEW } from '@shop/model/review'
 import { fetchProfile, profileFaceUrl } from '@web-core/catalyst/profile'
 import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { createShopClient, type ShopClient } from '@shop/api/shop'
@@ -1027,7 +1028,8 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
   // ---- Following a purchase that was handed off -------------------------------------------------
 
   const watchDeps = (op: Operation, store: CartStore): CheckoutDeps => ({
-    ctx: { buyer: op.buyer!, provider: NO_WALLET, reader: svc.reader(), client: client(op.buyer), walletKind: null, ...svc.rail() },
+    // Following starts nothing: a token that is never live (`@shop/model/review`).
+    ctx: { buyer: op.buyer!, provider: NO_WALLET, reader: svc.reader(), client: client(op.buyer), walletKind: null, ...svc.rail(), review: NO_REVIEW },
     store,
     guard: createSpendGuard()
   })
@@ -2128,9 +2130,11 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
             // Read after the wallet signs and before anything is recorded or sent (or sent again), under the approval's
             // lock: a CANCEL meanwhile leaves no grant, and neither does a split of this item held by another purchase or
             // another item's split that may still spend the allowance (an exact approve would take its MANA from under it).
-            live: () => {
-              heldBack = elsewhere()
-              return heldBack === null && approving && !answered && slot.holds(op) && current()
+            review: {
+              live: () => {
+                heldBack = elsewhere()
+                return heldBack === null && approving && !answered && slot.holds(op) && current()
+              }
             },
             relayerUrl: rail.relayerUrl,
             fetchImpl: gated
@@ -2240,7 +2244,9 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       unmirror = store.subscribe(mirror)
       result = await svc.run(
         {
-          ctx: { buyer: quote.buyer, provider: svc.guard(prompting(op, wallet, quote.kind), intent), reader: svc.reader(), client: quote.client, walletKind: quote.kind, ...rail, fetchImpl: relay },
+          // The buyer's confirmation still stands while the sign-in, the wallet and the quote it was given on do
+          // (`current`): every credit, approval and sale of the run reads it right before starting (`@shop/model/review`).
+          ctx: { buyer: quote.buyer, provider: svc.guard(prompting(op, wallet, quote.kind), intent), reader: svc.reader(), client: quote.client, walletKind: quote.kind, ...rail, fetchImpl: relay, review: { live: current } },
           store,
           guard: createSpendGuard(),
           // A group paid by its credits: what its execution must carry to count as this part, kept before it is signed.

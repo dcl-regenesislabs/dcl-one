@@ -7,7 +7,7 @@ import "../../test-setup";
 
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { decodeFunctionData, type Hex } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSplitPaymentForTests } from "@shop/payment/present";
@@ -59,7 +59,7 @@ function relayedUseCredits(body: unknown): { maxCreditedValue: bigint; maxUncred
  * The node answers a credit for the Credits part (`creditsCents`), worth `value` (1 MANA by default), spendable `expiresIn`
  * s; `handlers` answer the node's other routes.
  */
-function setup(signedFor?: string, confirm?: "none" | "reverted", value = MANA, expiresIn?: number, handlers: FakeHandlers = {}, routes?: Record<string, ReactNode>) {
+function setup(signedFor?: string, confirm?: "none" | "reverted", value = MANA, expiresIn?: number, handlers: FakeHandlers = {}, routes?: Record<string, ReactNode>, changed = false) {
   const demo = createDemo({
     session: "web3",
     ...(confirm ? { confirm } : {}),
@@ -83,14 +83,21 @@ function setup(signedFor?: string, confirm?: "none" | "reverted", value = MANA, 
   const view = presentPayment(offer, demo.session, { creditsBalance: usdCents(50), report: () => {} });
   const mixed = view.options.find((o) => o.method === "mana")!.mixed as MixedPayment;
   const line = { asset: offer.asset, listing: { acquisition: "store" as const }, display: { name: "Rainbow Hat" } };
+  // The page's "moved to another listing", which a test can flip while the dialog is open.
+  let setChangedNow: (next: boolean) => void = () => {};
+  function Dialog() {
+    const [now, set] = useState(changed);
+    setChangedNow = set;
+    return <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} changed={now} />;
+  }
   const shell = () => (
     <DemoShell demo={demo} path="/shop/item/x/7" routes={routes}>
       <QueryProbe />
-      <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} />
+      <Dialog />
     </DemoShell>
   );
   const shown = render(shell());
-  return { demo, mixed, line, shell, unmount: shown.unmount, again: () => render(shell()) };
+  return { demo, mixed, line, shell, unmount: shown.unmount, again: () => render(shell()), setChanged: (next: boolean) => act(() => setChangedNow(next)) };
 }
 
 
@@ -123,6 +130,78 @@ describe("buying with Credits and MANA", () => {
     // The 2.3 MANA mint: the 1 MANA credit and the 1.3 MANA gap, each its own cap.
     expect(relayedUseCredits(demo.relay.posts[1])).toMatchObject({ maxCreditedValue: MANA, maxUncreditedValue: (13n * MANA) / 10n });
     expect(demo.shop.log.some((r) => r.name === "cancelCreditAuthorizations")).toBe(false);
+  });
+
+  it("opened on a listing the page has since moved from: nothing is authorized or relayed, and the dialog asks to review again", async () => {
+    const { demo } = setup(undefined, undefined, MANA, undefined, {}, undefined, true);
+    expect(screen.getByTestId("purchase-changed")).toHaveTextContent("This listing changed. Close and review it again.");
+    const confirm = screen.getByTestId("combined-confirm");
+    expect(confirm).toBeDisabled();
+    await act(async () => fireEvent.click(confirm));
+    expect(demo.shop.log.some((r) => r.name === "authorizeCredit")).toBe(false);
+    expect(demo.relay.posts).toHaveLength(0);
+  });
+
+  it("the page moves to another listing while the approval step is open: nothing is signed or sent, and the dialog can't start again", async () => {
+    const { demo, setChanged } = setup();
+    await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
+    const authorize = await screen.findByTestId("authorize-step-action");
+    setChanged(true);
+    // The step is gone with the change: its button, pressed as it goes, approves nothing.
+    await act(async () => fireEvent.click(authorize));
+    await waitFor(() => expect(screen.queryByTestId("authorize-step-action")).toBeNull());
+    expect(demo.shop.log.some((r) => r.name === "authorizeCredit")).toBe(false);
+    expect(demo.relay.posts).toHaveLength(0);
+    expect(screen.queryByText(/Purchase complete/)).toBeNull();
+    // Nor does a retry open the approval again.
+    expect(screen.getByTestId("purchase-changed")).toBeTruthy();
+    const again = screen.getByTestId("combined-confirm");
+    expect(again).toBeDisabled();
+    await act(async () => fireEvent.click(again));
+    expect(screen.queryByTestId("authorize-step-action")).toBeNull();
+    expect(demo.relay.posts).toHaveLength(0);
+  });
+
+  /** Waits until the wallet has been asked to sign or send, its prompt held open (`next: "hold"`). */
+  const walletAsked = (demo: ReturnType<typeof setup>["demo"]) =>
+    waitFor(() => expect(demo.wallet.requests.some((r) => r.method === "eth_signTypedData_v4" || r.method === "eth_sendTransaction")).toBe(true), { timeout: 5000 });
+
+  it("the page moves to another listing after the wallet is asked to sign the approval: the approval and the sale go no further", async () => {
+    const { demo, setChanged } = setup();
+    await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
+    const authorize = await screen.findByTestId("authorize-step-action");
+    demo.wallet.next = "hold";
+    await act(async () => fireEvent.click(authorize));
+    await walletAsked(demo);
+    setChanged(true);
+    await act(async () => {
+      demo.wallet.release();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(demo.shop.log.some((r) => r.name === "authorizeCredit")).toBe(false);
+    expect(demo.relay.posts).toHaveLength(0);
+    expect(demo.wallet.sent).toHaveLength(0);
+    expect(screen.queryByText(/Purchase complete/)).toBeNull();
+  });
+
+  it("the page moves to another listing after the wallet is asked to sign the sale: nothing is relayed, and the credit goes back", async () => {
+    const { demo, setChanged } = setup();
+    const manager = requireContracts(CHAIN.POLYGON).creditsManager!.address.toLowerCase();
+    demo.chain.allowances.set(`${CHAIN.POLYGON}:${BOOK.buyer.toLowerCase()}:${manager}`, 10n ** 21n);
+    demo.wallet.next = "hold";
+    await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
+    await walletAsked(demo);
+    // The credit was asked for before the wallet: the review still stood then.
+    expect(demo.shop.log.filter((r) => r.name === "authorizeCredit")).toHaveLength(1);
+    setChanged(true);
+    await act(async () => {
+      demo.wallet.release();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(demo.relay.posts).toHaveLength(0);
+    expect(demo.wallet.sent).toHaveLength(0);
+    expect(demo.shop.log.some((r) => r.name === "cancelCreditAuthorizations")).toBe(true);
+    expect(screen.queryByText(/Purchase complete/)).toBeNull();
   });
 
   it("a finished purchase has the page read its MANA balance again", async () => {

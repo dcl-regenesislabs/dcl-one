@@ -2,6 +2,7 @@
 // webapp/src/components/Modals/ClaimNameFatFingerModal/ClaimNameFatFingerModal.tsx (the re-entry gate),
 // catalyrst-v2 ui3/src/marketplace/workflows/MkClaimNameWizardView.tsx and pages/MkClaimNamePage.tsx (superseded)
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace sources). Licensed under the Apache License, Version 2.0.
+import { useReviewAttempts } from "@dcl/one-ui/apps/shop/checkout/useReviewAttempts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -104,6 +105,8 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
   const [txHash, setTxHash] = useState<string | null>(null);
   const [closedCredits, setClosedCredits] = useState(false);
   const started = useRef(false);
+  // The buyer's confirmation (`@shop/model/review`), begun on Buy and ended when the dialog goes.
+  const attempts = useReviewAttempts();
   const busy = phase === "completing";
 
   useEffect(() => {
@@ -128,6 +131,7 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
   async function buy() {
     if (started.current || !matches || !chosenReady || !wallet.account) return;
     started.current = true;
+    const review = attempts.begin();
     setPhase("completing");
     setError(null);
     setStage("preparing");
@@ -136,6 +140,7 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
         if (!wallet.provider || !wallet.signer) throw new Error("Connect your wallet to register with MANA.");
         const out = await registerNameWithEthereumMana({
           name,
+          review,
           buyer: wallet.signer,
           provider: wallet.provider,
           sessionKind: wallet.session.kind,
@@ -158,6 +163,7 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
         if (quoted === null) throw new Error("The Credits price is unavailable right now.");
         const out = await registerNameWithUsdCredits({
           name,
+          review,
           buyer: wallet.account,
           creditsCents: rail === "mixed" && mixed ? mixed.creditsCents : quoted,
           quotedCents: quoted,

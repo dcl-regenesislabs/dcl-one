@@ -22,6 +22,8 @@ describe('backpack hints', () => {
     const button = screen.getByRole('button', { name: 'Controls' })
     await userEvent.click(button)
     expect(screen.getByText('Left-click and drag avatar to rotate.')).toBeInTheDocument()
+    expect(screen.getByText('Scroll to zoom in/out.')).toBeInTheDocument()
+    expect(screen.getByText('Right-click and drag avatar to pan.')).toBeInTheDocument()
     expect(screen.getByText(/view their info/)).toBeInTheDocument()
     await userEvent.click(document.body)
     expect(screen.queryByText('Left-click and drag avatar to rotate.')).toBeNull()

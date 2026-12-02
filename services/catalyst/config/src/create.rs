@@ -5,51 +5,125 @@ use clap::Args;
 /// The creator plane: builder and camera_reel.
 #[derive(Args, Clone, Debug)]
 pub struct CreateConfig {
-    // create: the creator plane (builder and camera_reel, the old
-    // catalyrst-create bundle). Like the social writes, drafts, uploads,
-    // curation, publication state and photos are local authority peer sync
-    // does not back up, so every creator write answers 503 until the operator
-    // opens it (DATABASE.md, "Bootstrap, schema versions and local writes").
+    /// Opens the creator plane's writes; off, each builder and camera reel
+    /// write answers 503 with `Retry-After`.
     #[arg(long, env = "CREATE_WRITES_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
     pub create_writes_enabled: bool,
 
-    /// Public http(s) URL of the item content bucket; unset, a storage miss
-    /// answers 404 instead of the 301 and `/contents/{hash}` serves the store only.
-    #[arg(long, env = "BUILDER_CONTENT_BUCKET_URL")]
-    pub builder_content_bucket_url: Option<String>,
-
-    /// Public http(s) URL of the asset-packs bucket (scene-template models);
-    /// `/contents/{hash}` pulls from it when the item bucket misses.
-    #[arg(long, env = "BUILDER_ASSET_PACKS_BUCKET_URL")]
-    pub builder_asset_packs_bucket_url: Option<String>,
-
-    /// The Foundation's builder API a linked publication is verified against
-    /// (the mirror posture's: Decentraland's); empty answers that route 503.
-    #[arg(long, env = "BUILDER_FOUNDATION_URL", default_value = "")]
-    pub builder_foundation_url: String,
-
     /// Polygon JSON-RPC (https to a public host) that verifies publication
-    /// receipts; unset, publication begin/claim/verify answer 503.
+    /// receipts, reads the rarities' MANA prices and tells whether a
+    /// collection's stored address holds its contract; unset, publication
+    /// begin/claim/verify, the rarities routes and every write that needs
+    /// to know answer 503.
     #[arg(long, env = "BUILDER_POLYGON_RPC_URL", hide_env_values = true)]
     pub builder_polygon_rpc_url: Option<String>,
 
-    /// Comma-separated admin wallets (curation routes, non-owner collection reads).
+    /// Comma-separated wallets that may use the builder's curation console
+    /// (`/v1/collections/curation`); they hold no role on any other builder route.
     #[arg(long, env = "BUILDER_ADMIN_ADDRESSES", default_value = "")]
     pub builder_admin_addresses: String,
 
-    /// Bearer of the curation routes; unset fails closed.
+    /// Bearer of the builder's curation console; unset fails closed.
     #[arg(long, env = "CATALYRST_BUILDER_ADMIN_TOKEN", hide_env_values = true)]
     pub catalyrst_builder_admin_token: Option<String>,
 
-    /// The newsletter forward is configured only when all three are set.
+    /// The newsletter service's API base (public http(s)) a subscription is
+    /// forwarded to; the forward needs all three newsletter settings, and
+    /// without them a subscription is answered and goes nowhere. The node
+    /// stores none.
     #[arg(long, env = "NEWSLETTER_SERVICE_URL")]
     pub newsletter_service_url: Option<String>,
 
+    /// The newsletter publication a subscription joins.
     #[arg(long, env = "NEWSLETTER_PUBLICATION_ID")]
     pub newsletter_publication_id: Option<String>,
 
+    /// The newsletter service's bearer key.
     #[arg(long, env = "NEWSLETTER_SERVICE_API_KEY", hide_env_values = true)]
     pub newsletter_service_api_key: Option<String>,
+
+    /// The origins that may read the builder routes' answers: `;`-separated,
+    /// `regex:` entries matched as patterns, `*` any origin, others exactly;
+    /// unset, the Decentraland front-ends and `http://localhost:<port>`.
+    #[arg(long, env = "CORS_ORIGIN")]
+    pub cors_origin: Option<String>,
+
+    /// The methods a builder route's preflight allows, `,`-separated; unset
+    /// or `*`, every method the routes answer.
+    #[arg(long, env = "CORS_METHOD")]
+    pub cors_method: Option<String>,
+
+    /// The bytes every wallet's builder uploads together may hold while no
+    /// published item names them; past it uploads answer 507. Unset, 1 TB.
+    #[arg(long, env = "BUILDER_UNPUBLISHED_MAX_BYTES")]
+    pub builder_unpublished_max_bytes: Option<u64>,
+
+    /// The files every wallet's builder uploads together may hold while no
+    /// published item names them; past it uploads answer 507. Unset, 10
+    /// million.
+    #[arg(long, env = "BUILDER_UNPUBLISHED_MAX_FILES")]
+    pub builder_unpublished_max_files: Option<u64>,
+
+    /// The item videos the builder reads at once, each spooled to disk up to
+    /// 250 MB; 1 to 256. Unset, 32.
+    #[arg(long, env = "BUILDER_VIDEO_UPLOADS_MAX")]
+    pub builder_video_uploads_max: Option<usize>,
+
+    /// The warehouse a terms-of-service acceptance is forwarded to; the
+    /// forward is configured only when the token is set too. Without it the
+    /// acceptance is stored and kept for a later forward.
+    #[arg(long, env = "WAREHOUSE_URL", hide_env_values = true)]
+    pub warehouse_url: Option<String>,
+
+    /// Sent as the warehouse's `x-token` header.
+    #[arg(long, env = "WAREHOUSE_TOKEN", hide_env_values = true)]
+    pub warehouse_token: Option<String>,
+
+    /// Prefixes the forward's `builder` context as `<prefix>-builder`.
+    #[arg(long, env = "WAREHOUSE_CONTEXT_PREFIX")]
+    pub warehouse_context_prefix: Option<String>,
+
+    /// The curators' Slack channel (name or id) the `SLACK_BOT_TOKEN` bot
+    /// posts curation notices to; unset, no notice is sent. Set without
+    /// `SLACK_BOT_TOKEN`, the node refuses to start.
+    #[arg(long, env = "SLACK_CURATION_CHANNEL")]
+    pub slack_curation_channel: Option<String>,
+
+    /// The creators site (an http(s) URL, such as `https://example.org/create`)
+    /// a curation notice links a collection's review page to; its origin also
+    /// links the people it names.
+    #[arg(long, env = "CREATORS_URL")]
+    pub creators_url: Option<String>,
+
+    /// The public origin of the curators' Discourse forum.
+    #[arg(long, env = "FORUM_URL")]
+    pub forum_url: Option<String>,
+
+    /// The forum API key; all four forum settings are required to post.
+    #[arg(long, env = "FORUM_API_KEY", hide_env_values = true)]
+    pub forum_api_key: Option<String>,
+
+    /// The forum account the node posts and replies as.
+    #[arg(long, env = "FORUM_API_USERNAME")]
+    pub forum_api_username: Option<String>,
+
+    /// The numeric category id for collection topics.
+    #[arg(long, env = "FORUM_CATEGORY")]
+    pub forum_category: Option<String>,
+
+    /// The public builder API base for forum item thumbnails.
+    #[arg(long, env = "BUILDER_SERVER_URL")]
+    pub builder_server_url: Option<String>,
+
+    /// The secret the wearable validator signs its claims, lease extensions
+    /// and verdicts with (at least 32 bytes); unset, no automated review is
+    /// requested and the validator routes refuse.
+    #[arg(
+        long,
+        env = "WEARABLE_VALIDATOR_CALLBACK_SECRET",
+        hide_env_values = true
+    )]
+    pub wearable_validator_callback_secret: Option<String>,
 
     /// Bearer of the moderator routes; unset refuses them.
     #[arg(
@@ -102,15 +176,50 @@ mod tests {
     }
 
     #[test]
+    fn forum_settings_are_optional_and_accept_the_deployed_names() {
+        let defaults = parse(&["x", "--database-url", "postgres:///catalyst"]).unwrap();
+        assert!(defaults.create.forum_url.is_none());
+        let configured = parse(&[
+            "x",
+            "--database-url",
+            "postgres:///catalyst",
+            "--forum-url",
+            "https://forum.example.org",
+            "--forum-api-key",
+            "sk-example123",
+            "--forum-api-username",
+            "builder-example",
+            "--forum-category",
+            "12",
+            "--builder-server-url",
+            "https://builder-api.example.org",
+        ])
+        .unwrap();
+        assert_eq!(
+            configured.create.forum_url.as_deref(),
+            Some("https://forum.example.org")
+        );
+        assert_eq!(
+            configured.create.forum_api_key.as_deref(),
+            Some("sk-example123")
+        );
+        assert_eq!(
+            configured.create.forum_api_username.as_deref(),
+            Some("builder-example")
+        );
+        assert_eq!(configured.create.forum_category.as_deref(), Some("12"));
+        assert_eq!(
+            configured.create.builder_server_url.as_deref(),
+            Some("https://builder-api.example.org")
+        );
+    }
+
+    #[test]
     fn create_defaults_are_the_old_bundles_values_and_writes_are_off() {
         let cli = parse(&["x", "--database-url", "postgres:///catalyst"]).unwrap();
         let c = cli;
         assert!(!c.create.create_writes_enabled, "creator writes are opt-in");
-        assert!(
-            c.create.builder_content_bucket_url.is_none()
-                && c.create.builder_asset_packs_bucket_url.is_none()
-                && c.create.builder_polygon_rpc_url.is_none()
-        );
+        assert!(c.create.builder_polygon_rpc_url.is_none());
         assert_eq!(c.create.builder_admin_addresses, "");
         assert!(c.create.catalyrst_builder_admin_token.is_none());
         assert!(
@@ -118,6 +227,12 @@ mod tests {
                 && c.create.newsletter_publication_id.is_none()
                 && c.create.newsletter_service_api_key.is_none()
         );
+        assert!(
+            c.create.warehouse_url.is_none()
+                && c.create.warehouse_token.is_none()
+                && c.create.warehouse_context_prefix.is_none()
+        );
+        assert!(c.create.slack_curation_channel.is_none() && c.create.creators_url.is_none());
         assert!(
             c.create.catalyrst_camera_reel_admin_token.is_none()
                 && c.create.camera_reel_bucket_url.is_none()

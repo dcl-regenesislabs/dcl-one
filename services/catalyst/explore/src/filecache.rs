@@ -11,6 +11,11 @@
 //! memory LRU of served bytes, a per-key single flight so a burst of
 //! requests for one missing object fetches it once, and a short negative
 //! cache of upstream misses.
+//!
+//! A root's counters, eviction passes and sweeps assume no other process
+//! lands in or evicts from it, so each process keeps its own root and runs
+//! its own maintenance. Sharing a root between processes would need that
+//! maintenance run as one leased job.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
@@ -29,6 +34,9 @@ const EVICT_MIN_AGE: Duration = Duration::from_secs(3600);
 const SWEEP_MAX_AGE: Duration = Duration::from_secs(86400);
 const EVICT_MIN_INTERVAL: Duration = Duration::from_secs(60);
 const MAX_DEPTH: usize = 8;
+/// Failed reads in a row after which an entry is taken for unreadable for good.
+const READ_FAILURES_BEFORE_EVICTION: u32 = 3;
+const MAX_TRACKED_READ_FAILURES: usize = 1024;
 
 pub struct FileCache {
     root: PathBuf,
@@ -38,6 +46,8 @@ pub struct FileCache {
     touched: Mutex<HashSet<String>>,
     evicting: AtomicBool,
     last_evict: Mutex<Option<Instant>>,
+    /// Consecutive failed reads per entry, bounded by [`MAX_TRACKED_READ_FAILURES`].
+    read_failures: Mutex<HashMap<String, u32>>,
 }
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -68,6 +78,7 @@ impl FileCache {
             touched: Mutex::new(HashSet::new()),
             evicting: AtomicBool::new(false),
             last_evict: Mutex::new(None),
+            read_failures: Mutex::new(HashMap::new()),
         }
     }
 
@@ -149,20 +160,63 @@ impl FileCache {
         }
     }
 
+    /// The entry's bytes; `None` when absent or unreadable. A failed read
+    /// (which may be transient) keeps the file: a caller that finds the
+    /// bytes bad evicts it ([`Supply::discard`]), and so does the
+    /// [`READ_FAILURES_BEFORE_EVICTION`]th failed read in a row, since an
+    /// entry that never reads (a directory in its place, lost permissions)
+    /// would otherwise fail every request for good.
     pub async fn read_hit(&self, rel: &str) -> Option<Vec<u8>> {
         let path = self.path(rel)?;
         match tokio::fs::read(&path).await {
             Ok(bytes) => {
+                self.read_failures.lock().remove(rel);
                 self.note_access(rel);
                 Some(bytes)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.read_failures.lock().remove(rel);
+                None
+            }
             Err(e) => {
-                tracing::warn!(path = %path.display(), error = %e, "cache entry unreadable, evicting");
-                let _ = self.evict_file(&path);
+                if self.note_read_failure(rel) {
+                    tracing::warn!(path = %path.display(), error = %e, "cache entry unreadable again, evicting");
+                    let _ = self.evict_path(&path);
+                } else {
+                    tracing::warn!(path = %path.display(), error = %e, "cache entry unreadable, answering a miss");
+                }
                 None
             }
         }
+    }
+
+    /// Counts a failed read of `rel`, answering whether it is the one that
+    /// evicts the entry. A full table forgets its counts rather than grow.
+    fn note_read_failure(&self, rel: &str) -> bool {
+        let mut failures = self.read_failures.lock();
+        if failures.len() >= MAX_TRACKED_READ_FAILURES && !failures.contains_key(rel) {
+            failures.clear();
+        }
+        let count = failures.entry(rel.to_string()).or_insert(0);
+        *count += 1;
+        if *count >= READ_FAILURES_BEFORE_EVICTION {
+            failures.remove(rel);
+            return true;
+        }
+        false
+    }
+
+    /// Moves whatever is at `path`, a file or a directory, out of the store
+    /// and removes it.
+    fn evict_path(&self, path: &Path) -> std::io::Result<()> {
+        let target = self.evicted_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::rename(path, &target)?;
+        if target.is_dir() {
+            let _ = std::fs::remove_dir_all(&target);
+        } else {
+            let _ = std::fs::remove_file(&target);
+        }
+        Ok(())
     }
 
     /// Writes `bytes` to a temporary file (fsynced) and renames it into place.
@@ -268,7 +322,13 @@ impl FileCache {
     /// hour protected; answers the total bytes left.
     pub fn evict_pass(&self) -> Result<u64> {
         self.flush_touches();
-        let mut entries = self.scan();
+        Ok(self.evict_scanned(self.scan()))
+    }
+
+    /// An entry gone since the scan (removed by a concurrent pass or a
+    /// quarantine) counts as freed, so the pass does not evict further
+    /// entries for bytes that are already gone.
+    fn evict_scanned(&self, mut entries: Vec<(PathBuf, SystemTime, u64)>) -> u64 {
         let mut total: u64 = entries.iter().map(|e| e.2).sum();
         let mut remaining = entries.len() as u64;
         if total > self.max_bytes {
@@ -281,18 +341,25 @@ impl FileCache {
                 if now.duration_since(mtime).unwrap_or_default() < EVICT_MIN_AGE {
                     continue;
                 }
-                if self.evict_file(&path).is_ok() {
-                    tracing::info!(path = %path.display(), len, "evicted");
-                    total -= len;
-                    remaining -= 1;
+                match self.evict_file(&path) {
+                    Ok(()) => tracing::info!(path = %path.display(), len, "evicted"),
+                    // NotFound also answers a missing `evicted` directory:
+                    // only an entry no longer in the store is freed.
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.exists() => {}
+                    Err(e) => {
+                        tracing::warn!(path = %path.display(), error = %e, "eviction failed");
+                        continue;
+                    }
                 }
+                total -= len;
+                remaining -= 1;
             }
         }
         self.drain_evicted();
         self.bytes.store(total, Ordering::Relaxed);
         self.entries.store(remaining, Ordering::Relaxed);
         *self.last_evict.lock() = Some(Instant::now());
-        Ok(total)
+        total
     }
 
     fn drain_evicted(&self) {
@@ -496,6 +563,17 @@ impl<K: Clone + Hash + Eq> Supply<K> {
         }
     }
 
+    /// Drops an entry its caller found bad, from memory and from the file.
+    pub fn discard(&self, key: &K, rel: &str) {
+        self.bytes.lock().remove(key);
+        if let Some(path) = self.store.path(rel)
+            && let Err(e) = self.store.evict_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(path = %path.display(), error = %e, "evicting a bad cache entry failed");
+        }
+    }
+
     fn cached(&self, key: &K, rel: &str) -> Option<Bytes> {
         let bytes = self.bytes.lock().get(key)?;
         self.store.note_access(rel);
@@ -632,6 +710,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_entry_gone_since_the_scan_counts_as_freed() {
+        let dir = tempdir("evict-gone");
+        let store = cache(&dir, 250);
+        let gone = put(&store, "0/a", 100, Duration::from_secs(4 * 3600));
+        let kept = put(&store, "0/b", 100, Duration::from_secs(3 * 3600));
+        put(&store, "1/c", 100, Duration::from_secs(2 * 3600));
+        let scanned = store.scan();
+        std::fs::remove_file(&gone).unwrap();
+        assert_eq!(store.evict_scanned(scanned), 200);
+        assert!(kept.exists());
+        let usage = store.usage_snapshot();
+        assert_eq!((usage.entries, usage.bytes), (2, 200));
+    }
+
+    #[test]
     fn young_entries_are_protected() {
         let dir = tempdir("young");
         let store = cache(&dir, 50);
@@ -690,6 +783,32 @@ pub(crate) mod tests {
         assert!(store.quarantined_dir().join("0/p").exists());
         assert!(!store.quarantine_entry("0/p").unwrap());
         assert!(store.quarantine_entry("../p").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_failed_read_keeps_the_entry_and_discard_drops_it() {
+        let dir = tempdir("read-error");
+        let store = cache(&dir, u64::MAX);
+        // A directory where the file belongs: the read fails with an error
+        // other than NotFound, as a transient I/O error would.
+        let unreadable = store.path("0/k").unwrap();
+        std::fs::create_dir_all(&unreadable).unwrap();
+        assert!(store.read_hit("0/k").await.is_none());
+        assert!(unreadable.is_dir());
+        // An entry that keeps failing is unreadable for good and goes, so a
+        // refetch can land in its place.
+        for _ in 1..READ_FAILURES_BEFORE_EVICTION {
+            assert!(store.read_hit("0/k").await.is_none());
+        }
+        assert!(!unreadable.exists());
+
+        put(&store, "0/bad", 4, Duration::ZERO);
+        let supply = Supply::<String>::new(store.clone(), MEM);
+        let key = "bad".to_string();
+        assert!(supply.get_local(&key, "0/bad").await.is_some());
+        supply.discard(&key, "0/bad");
+        assert!(!store.path("0/bad").unwrap().exists());
+        assert!(supply.get_local(&key, "0/bad").await.is_none());
     }
 
     const MEM: usize = 64 << 20;

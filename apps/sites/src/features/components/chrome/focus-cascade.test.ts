@@ -10,10 +10,10 @@ import {
 const root = new URL("../../../../../../", import.meta.url);
 const read = (file: string) =>
   readFileSync(fileURLToPath(new URL(file, root)), "utf8");
-// Sites loads the foundations and primitives at its root. Each component paints its focus indicator.
+// Sites loads the foundations and document base rules at its root. Each component paints its focus indicator.
 const css = [
   read("library/ui/foundations/colors/colors.css"),
-  read("library/ui/apps/sites/primitives.css").replace(/^@import .*$/gm, ""),
+  read("apps/sites/src/routes/app.css"),
   read("library/ui/components/InputField/InputField.module.css"),
   read("library/ui/components/PlaceCard/PlaceCard.module.css"),
 ].join("\n");

@@ -281,7 +281,7 @@ they use and the shape of each answer:
 |---|---|
 | `/world_state` | JSON: `inWorld`, `address`, `realmName`, `position` (`[x, y, z]`), `outOfWorld`, `arrivals` |
 | `/pulse_state` | JSON: `state` (`authenticated`, `connecting`, `waiting`, `terminal disconnect`, …), `resyncs`, traffic per second, and `uplink`: `stalled`, `held` (teleport, emote, input), `unacknowledgedReliable`, `probes` |
-| `/connectivity_state` | JSON: `rooms`, each with a `scope` (`realm`, `private_chat`) and a `state` (`connected`, `connecting`, `identity_conflict`, …) |
+| `/connectivity_state` | JSON: `rooms`, each with a `scope` (`realm`, `scene`, `private_chat`, `pulse`) and a `state` (`connected`, `connecting`, `not_connected`, `identity_conflict`, …) |
 | `/transport_state` | JSON: `total` and `transports`, each with a `type` (`Pulse`, `Archipelago`) and its `players` |
 | `/move_player_to x y z [seconds]` | Text. Moves the player at once, which Pulse sees as a teleport, or over the seconds given, which it sees as movement. Preview mode only, so the scenarios that move the player start the explorer with `--preview`. |
 | `/connected_players`, `/player_position`, `/get_user_data` | Text |

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
+import { reviewAttempt } from "@shop/model/review";
 import { join } from "node:path";
 import {
   decodeAbiParameters,
@@ -228,7 +229,7 @@ describe("relaying a meta-transaction", () => {
     const provider = { request: async () => `0x${"22".repeat(64)}01` };
     const fetchImpl = (async () => new Response(JSON.stringify({ ok: true, txHash: `0x${"ab".repeat(32)}` }), { status: 200 })) as unknown as typeof fetch;
     const relay = (code: ChainReader["code"]) =>
-      relayMetaTransaction({ provider, reader: fakeReader({ code }), target, from, functionData: "0x12", relayerUrl: "https://node.example/transactions-api/v1", fetchImpl });
+      relayMetaTransaction({ review: reviewAttempt(), provider, reader: fakeReader({ code }), target, from, functionData: "0x12", relayerUrl: "https://node.example/transactions-api/v1", fetchImpl });
     await expect(relay(async () => "0x6080604052" as Hex)).rejects.toMatchObject({ reason: "contract-account" });
     for (const code of ["0x", "0x0", "0x608", "not-bytecode", ""] as Hex[]) await expect(relay(async () => code)).resolves.toMatchObject({ nonce: 7n });
     await expect(
@@ -252,7 +253,7 @@ describe("relaying a meta-transaction", () => {
       return new Response(JSON.stringify({ ok: true, txHash: `0x${"ab".repeat(32)}` }), { status: 200 });
     }) as unknown as typeof fetch;
     const onSigned = vi.fn();
-    const out = await relayMetaTransaction({
+    const out = await relayMetaTransaction({ review: reviewAttempt(),
       provider,
       reader: fakeReader(),
       target,
@@ -282,7 +283,7 @@ describe("relaying a meta-transaction", () => {
       return new Response(JSON.stringify(answer.body), { status: answer.status });
     }) as unknown as typeof fetch;
     const data = encodeExecuteMetaTransaction("functionData", from, "0x1234", `0x${"22".repeat(64)}1c`);
-    const sent = { from, to: target.address, data, relayerUrl: "https://relay.example/v1/", fetchImpl };
+    const sent = { from, to: target.address, data, relayerUrl: "https://relay.example/v1/", fetchImpl, review: reviewAttempt() };
     expect(await relaySignedMetaTransaction(sent)).toBe(`0x${"ab".repeat(32)}`);
     expect(posts[0]).toEqual({ url: "https://relay.example/v1/transactions", body: { transactionData: { from, params: [target.address, data] } } });
     answer.body = { ok: false, not_sent: true, message: "quota" };
@@ -296,21 +297,21 @@ describe("relaying a meta-transaction", () => {
   it("a declined prompt is a cancellation; a refusal and a dead relay are told apart", async () => {
     const declineProvider = { request: async () => Promise.reject(Object.assign(new Error("User rejected the request"), { code: 4001 })) };
     await expect(
-      relayMetaTransaction({ provider: declineProvider, reader: fakeReader(), target, from, functionData: "0x12" }),
+      relayMetaTransaction({ review: reviewAttempt(), provider: declineProvider, reader: fakeReader(), target, from, functionData: "0x12" }),
     ).rejects.toBeInstanceOf(SignatureDeclinedError);
     const provider = { request: async () => `0x${"22".repeat(65)}` };
     const refused = (async () => new Response(JSON.stringify({ ok: false, message: "gas estimation failed", not_sent: true }), { status: 400 })) as unknown as typeof fetch;
     await expect(
-      relayMetaTransaction({ provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl: refused }),
+      relayMetaTransaction({ review: reviewAttempt(), provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl: refused }),
     ).rejects.toMatchObject({ reason: "relayer-rejected" });
     const dead = (async () => {
       throw new TypeError("Failed to fetch");
     }) as unknown as typeof fetch;
     await expect(
-      relayMetaTransaction({ provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl: dead }),
+      relayMetaTransaction({ review: reviewAttempt(), provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl: dead }),
     ).rejects.toMatchObject({ reason: "relayer-unreachable" });
     await expect(
-      relayMetaTransaction({ provider, reader: fakeReader({ code: async () => "0x6080" }), target, from, functionData: "0x12" }),
+      relayMetaTransaction({ review: reviewAttempt(), provider, reader: fakeReader({ code: async () => "0x6080" }), target, from, functionData: "0x12" }),
     ).rejects.toBeInstanceOf(GaslessUnavailableError);
   });
 
@@ -329,13 +330,13 @@ describe("relaying a meta-transaction", () => {
     }) as unknown as typeof fetch;
     // The contract's nonce reads 7.
     for (const exactNonce of [6n, 8n]) {
-      const moved = relayMetaTransaction({ provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl, exactNonce });
+      const moved = relayMetaTransaction({ review: reviewAttempt(), provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl, exactNonce });
       await expect(moved).rejects.toBeInstanceOf(NonceMovedError);
       await expect(moved).rejects.toMatchObject({ expected: exactNonce, read: 7n });
     }
     expect(asked).toEqual([]);
     expect(posts).toEqual([]);
-    expect(await relayMetaTransaction({ provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl, exactNonce: 7n })).toMatchObject({ nonce: 7n });
+    expect(await relayMetaTransaction({ review: reviewAttempt(), provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl, exactNonce: 7n })).toMatchObject({ nonce: 7n });
     expect(asked).toEqual(["eth_signTypedData_v4"]);
   });
 
@@ -354,7 +355,7 @@ describe("relaying a meta-transaction", () => {
     }) as unknown as typeof fetch;
     // The contract's nonce reads 7. Both options at once, as an untyped caller could pass them.
     const both = (exactNonce: bigint, minNonce: bigint) =>
-      ({ provider, reader: fakeReader(), target, from, functionData: "0x12" as Hex, fetchImpl, exactNonce, minNonce }) as unknown as Parameters<typeof relayMetaTransaction>[0];
+      ({ provider, reader: fakeReader(), target, from, functionData: "0x12" as Hex, fetchImpl, exactNonce, minNonce, review: reviewAttempt() }) as unknown as Parameters<typeof relayMetaTransaction>[0];
     await expect(relayMetaTransaction(both(7n, 8n))).rejects.toBeInstanceOf(RangeError);
     expect(asked).toEqual([]);
     expect(posts).toEqual([]);
@@ -368,7 +369,7 @@ describe("relaying a meta-transaction", () => {
   it("keeps the relay's own word for a refusal: its error code, and when a spent quota frees up", async () => {
     const provider = { request: async () => `0x${"22".repeat(65)}` };
     const answering = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
-    const relay = (fetchImpl: typeof fetch) => relayMetaTransaction({ provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl });
+    const relay = (fetchImpl: typeof fetch) => relayMetaTransaction({ review: reviewAttempt(), provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl });
     const quota = { ok: false, error: "quota_reached", message: "Max amount of transactions reached for address. Quota: 30", not_sent: true, retryAt: 1_767_230_000, quota: 30 };
     await expect(relay(answering(429, quota))).rejects.toMatchObject({ reason: "relayer-rejected", refusal: { error: "quota_reached", retryAt: 1_767_230_000, quota: 30 } });
     await expect(relay(answering(429, { ok: false, error: "relay_budget_spent", message: "spent", not_sent: true }))).rejects.toMatchObject({ refusal: { error: "relay_budget_spent" } });
@@ -393,7 +394,7 @@ describe("relaying a meta-transaction", () => {
     const provider = { request: async () => `0x${"22".repeat(65)}` };
     const answering = (status: number, body: unknown) =>
       (async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status })) as unknown as typeof fetch;
-    const relay = (fetchImpl: typeof fetch) => relayMetaTransaction({ provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl });
+    const relay = (fetchImpl: typeof fetch) => relayMetaTransaction({ review: reviewAttempt(), provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl });
     // The relay marks its refusals before any send, whatever their status.
     for (const [status, error] of [
       [400, "invalid_transaction"],
@@ -430,7 +431,7 @@ describe("relaying a meta-transaction", () => {
     const provider = { request: async () => `0x${"22".repeat(65)}` };
     const answering = (status: number, body: unknown) =>
       (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
-    const relay = (fetchImpl: typeof fetch) => relayMetaTransaction({ provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl });
+    const relay = (fetchImpl: typeof fetch) => relayMetaTransaction({ review: reviewAttempt(), provider, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl });
     // This relay (services/catalyst/shop, evm/tests.rs): refusals before any send carry the evidence.
     const estimateReverted = { ok: false, error: "invalid_transaction", message: "gas estimation reverted: execution reverted", not_sent: true };
     await expect(relay(answering(400, estimateReverted))).rejects.toMatchObject({ reason: "relayer-rejected" });
@@ -488,20 +489,20 @@ describe("the buyer-submitted rail", () => {
   const opts = { from: "0x0000000000000000000000000000000000000b0b", to: "0x0000000000000000000000000000000000000c0c", data: "0x" as Hex, chainId: 137 };
 
   it("refuses the wrong network before prompting", async () => {
-    await expect(sendAndConfirm({ ...opts, provider: provider(1), reader: fakeReader() })).rejects.toMatchObject({ name: "WrongNetworkError" });
+    await expect(sendAndConfirm({ review: reviewAttempt(), ...opts, provider: provider(1), reader: fakeReader() })).rejects.toMatchObject({ name: "WrongNetworkError" });
   });
 
   it("reports the broadcast, then resolves only on a successful receipt", async () => {
     const onBroadcast = vi.fn();
     const ok = fakeReader({ receipt: async (_c, h) => ({ transactionHash: h as Hex, status: "success", blockNumber: 1n }) });
-    await expect(sendAndConfirm({ ...opts, provider: provider(137), reader: ok, onBroadcast })).resolves.toBe(`0x${"cd".repeat(32)}`);
+    await expect(sendAndConfirm({ review: reviewAttempt(), ...opts, provider: provider(137), reader: ok, onBroadcast })).resolves.toBe(`0x${"cd".repeat(32)}`);
     expect(onBroadcast).toHaveBeenCalledWith(`0x${"cd".repeat(32)}`);
     const reverted = fakeReader({ receipt: async (_c, h) => ({ transactionHash: h as Hex, status: "reverted", blockNumber: 1n }) });
-    await expect(sendAndConfirm({ ...opts, provider: provider(137), reader: reverted })).rejects.toBeInstanceOf(TxRevertedError);
+    await expect(sendAndConfirm({ review: reviewAttempt(), ...opts, provider: provider(137), reader: reverted })).rejects.toBeInstanceOf(TxRevertedError);
     const sleep = async () => {};
     let t = 0;
     await expect(
-      sendAndConfirm({ ...opts, provider: provider(137), reader: fakeReader(), wait: { timeoutMs: 10, now: () => (t += 20), sleep } }),
+      sendAndConfirm({ review: reviewAttempt(), ...opts, provider: provider(137), reader: fakeReader(), wait: { timeoutMs: 10, now: () => (t += 20), sleep } }),
     ).rejects.toBeInstanceOf(TxPendingError);
   });
 });

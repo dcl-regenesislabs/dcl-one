@@ -1,6 +1,7 @@
 // The web shell's side of Donate (shell/donate/donation): who may tip, what the panel shows, and what a send's
 // outcome means. Reads, the relay and the chain are fakes here; the guard is the real one, so a send that reaches
 // the fake wallet is one the guard let through.
+import { reviewAttempt } from '@shop/model/review'
 import { describe, expect, it, vi } from 'vitest'
 
 // The relay POST the shell makes through its timed fetch: answered here, never sent.
@@ -11,7 +12,7 @@ import { MANA_TOKEN } from '@shop/market/lib/contracts'
 import { metaTransactionTypedData, MetaTransactionError } from '../../../../sites/src/features/shop/market/lib/metaTx'
 import { signTypedData, TxPendingError, TxRevertedError } from '../../../../sites/src/features/shop/market/lib/tx'
 import type { StoredLogin } from '@explorer-core/features/auth/sso'
-import { CatalystError } from '../data/catalyst/client'
+import { CatalystError } from '@web-core/catalyst/client'
 import { isShellError } from '@explorer-core/lib/shellReply'
 import { DONATE_BUSY, DONATE_EVENT, DONATE_UNAVAILABLE } from '../lib/donateProtocol'
 import { createShellDonate, parsePresets, placeTitle, resolvePlace, weiToMana, type DonateHandlers, type DonateView, type ShellDonateServices } from '../shell/donate/donation'
@@ -67,7 +68,7 @@ function wallet(provider: Eip1193Provider, kind: 'web3' | 'managed' = 'web3', we
 const signThen =
   (after: () => Promise<string>, relay = true) =>
   async (p: Eip1193Provider, token: typeof TOKEN, data: `0x${string}`, f: typeof fetch) => {
-    await signTypedData(p, TIPPER, metaTransactionTypedData(token, 'collection', TIPPER, 1n, data))
+    await signTypedData(p, TIPPER, metaTransactionTypedData(token, 'collection', TIPPER, 1n, data), reviewAttempt())
     if (relay) await f('https://relay.test/transactions', { method: 'POST' })
     return after()
   }
@@ -453,7 +454,7 @@ describe('sending a tip', () => {
     // A sender asking for another recipient: the guard refuses, nothing reaches the wallet.
     const s = setup({
       sendGasless: async (p, token) => {
-        await signTypedData(p, TIPPER, metaTransactionTypedData(token, 'collection', TIPPER, 1n, '0xa9059cbb' + '0'.repeat(24) + 'cc'.repeat(20) + '0'.repeat(64) as `0x${string}`))
+        await signTypedData(p, TIPPER, metaTransactionTypedData(token, 'collection', TIPPER, 1n, '0xa9059cbb' + '0'.repeat(24) + 'cc'.repeat(20) + '0'.repeat(64) as `0x${string}`), reviewAttempt())
         return HASH
       }
     })
@@ -564,7 +565,7 @@ describe('sending a tip', () => {
     const relay = vi.fn(async (p: Eip1193Provider, token: typeof TOKEN, data: `0x${string}`, f: typeof fetch, pinned?: bigint) => {
       const nonce = pinned ?? 1n
       signed.push(nonce)
-      await signTypedData(p, TIPPER, metaTransactionTypedData(token, 'collection', TIPPER, nonce, data))
+      await signTypedData(p, TIPPER, metaTransactionTypedData(token, 'collection', TIPPER, nonce, data), reviewAttempt())
       await f('https://relay.test/transactions', { method: 'POST' })
       throw new MetaTransactionError('Invalid transaction', 'invalid_transaction', 400, true)
     })
@@ -597,7 +598,7 @@ describe('sending a tip', () => {
     const relay = vi.fn(async (p: Eip1193Provider, token: typeof TOKEN, data: `0x${string}`, f: typeof fetch, pinned?: bigint) => {
       const nonce = pinned ?? 1n
       signed.push(nonce)
-      await signTypedData(p, TIPPER, metaTransactionTypedData(token, 'collection', TIPPER, nonce, data))
+      await signTypedData(p, TIPPER, metaTransactionTypedData(token, 'collection', TIPPER, nonce, data), reviewAttempt())
       await f('https://relay.test/transactions', { method: 'POST' })
       throw new MetaTransactionError('Invalid transaction', 'invalid_transaction', 400, true)
     })

@@ -1,5 +1,6 @@
-// Whether the web shell asks before the page goes while a session runs (apps/bevy-explorer/src/play shell/mount.ts):
-// off until the player turns it on in Settings, where the host can ask (CAN_ASK_BEFORE_LEAVING).
+// Whether the web shell asks before the page goes while a session runs
+// (apps/bevy-explorer/src/play/shell/mount.ts): off until the player turns it on in Settings, where
+// the host can ask (CAN_ASK_BEFORE_LEAVING).
 
 import { useSyncExternalStore } from 'react'
 import { PREF, getPref, setPref } from '@explorer-core/lib/prefs'

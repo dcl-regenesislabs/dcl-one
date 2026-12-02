@@ -54,11 +54,12 @@ export function PrimaryListForm({ item, chainId = settlementChainId(), onClose, 
       onSubmit={(e) => {
         e.preventDefault();
         if (!valid) return;
-        void write.run("Enabling sales for this collection…", "On sale.", async (progress) => {
-          await ensureMinter({ provider, contractAddress: item.contractAddress, chainId });
+        void write.run("Enabling sales for this collection…", "On sale.", async (progress, review) => {
+          await ensureMinter({ provider, review, contractAddress: item.contractAddress, chainId });
           progress("Sign the listing in your wallet…");
           const trade = await createPrimaryUsdPeggedListing({
             provider,
+            review,
             item: { contractAddress: item.contractAddress, itemId: item.blockchainItemId, chainId },
             usdCents: value * CENTS_PER_CREDIT,
             uses: item.remainingSupply,

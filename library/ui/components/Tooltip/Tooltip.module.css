@@ -1,5 +1,6 @@
-/* A tip beside its anchor. The host supplies the surface tokens (--panel, --text, --shadow-panel, --font-family,
- * --z-overlay) and may restyle the tip through the --tooltip-* properties on the tip or an ancestor. Not in a
+/* A tip beside its anchor. The host may supply the surface tokens (--panel, --text, --shadow-panel,
+ * --font-family, --z-overlay), as the Explorer HUD does; without them the tip draws the dark surface Sites gives
+ * it. The host may restyle the tip through the --tooltip-* properties on the tip or an ancestor. Not in a
  * cascade layer: consumer rules keep the precedence they had over the stylesheet this replaced. */
 .root {
   position: relative;
@@ -8,20 +9,20 @@
 
 .tip {
   position: absolute;
-  z-index: var(--z-overlay);
+  z-index: var(--z-overlay, 60);
   display: flex;
   align-items: center;
   gap: 4px;
   white-space: nowrap;
   padding: var(--tooltip-pad, 6px 10px);
   border-radius: var(--tooltip-radius, 10px);
-  background: var(--tooltip-bg, var(--panel));
-  color: var(--tooltip-text, var(--text));
-  font-family: var(--font-family);
+  background: var(--tooltip-bg, var(--panel, var(--dcl-neutrals-shadow)));
+  color: var(--tooltip-text, var(--text, var(--dcl-neutrals-snow)));
+  font-family: var(--font-family, Inter, system-ui, sans-serif);
   font-size: var(--tooltip-size, 12px);
   font-weight: var(--tooltip-weight, 600);
   line-height: 15px;
-  box-shadow: var(--tooltip-shadow, var(--shadow-panel));
+  box-shadow: var(--tooltip-shadow, var(--shadow-panel, 0 8px 24px rgba(0, 0, 0, 0.35)));
   opacity: 0;
   pointer-events: none;
   transition:

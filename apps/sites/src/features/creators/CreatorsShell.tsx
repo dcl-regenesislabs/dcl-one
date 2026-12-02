@@ -8,6 +8,7 @@ import { useFailureReports } from './hooks/useFailureReports'
 import { useFeatureFlag } from './hooks/useFeatureFlag'
 import { useWallet } from './store/wallet'
 import { setTrackContext } from '@/data/lib/creators/analytics'
+import { nodeEnvUnknown } from '@/data/lib/creators/config'
 import { FeatureFlag } from '@/data/lib/creators/featureFlags'
 import NotFoundPage from '../not-found/NotFoundPage'
 import './styles/index.css'
@@ -61,13 +62,14 @@ export default function CreatorsShell({ page, sid }: { page: CreatorsPage; sid: 
     return () => setTrackContext(null)
   }, [page, sid])
 
+  const closed = maintenance.enabled || nodeEnvUnknown
   const gated = page === 'livePreview' && !livePreview.enabled
-  const fullscreen = FULLSCREEN.includes(page) && !maintenance.enabled && !gated
+  const fullscreen = FULLSCREEN.includes(page) && !closed && !gated
   const Page = PAGES[page]
 
   let content: ReactNode
   if (!inBrowser || (gated && livePreview.isLoading)) content = <Loading />
-  else if (maintenance.enabled) content = <MaintenancePage />
+  else if (closed) content = <MaintenancePage />
   else if (gated) content = <NotFoundPage />
   else content = <Page />
 

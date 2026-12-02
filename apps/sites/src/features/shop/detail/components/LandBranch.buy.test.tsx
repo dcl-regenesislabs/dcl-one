@@ -35,11 +35,13 @@ const SALE = `0x${"d".repeat(64)}`;
 
 type Listing = "trade" | "legacy order";
 let listing: Listing = "trade";
+/** The seller replaced the listing (another trade or order, another price) since the page was read. */
+let replaced = false;
 
 /** A parcel listed by RESELLER, through a signed trade or a legacy on-chain order. */
 const parcel = (tokenId: string) => ({
   nft: { id: `${BOOK.land}-${tokenId}`, activeOrderId: `order-${tokenId}`, category: "parcel", chainId: 1, contractAddress: BOOK.land, createdAt: 0, data: { parcel: { x: tokenId, y: "-4", description: null, estate: null } }, image: "", issuedId: null, itemId: null, name: `Parcel ${tokenId},-4`, network: "ETHEREUM", openRentalId: null, owner: RESELLER, tokenId, soldAt: 0, updatedAt: 0, url: "" },
-  order: { id: `order-${tokenId}`, marketplaceAddress: `0x${"8".repeat(40)}`, contractAddress: BOOK.land, tokenId, owner: RESELLER, buyer: null, price: PRICE, status: "open", expiresAt: 1_900_000_000_000, createdAt: 1_780_000_000_000, updatedAt: 1_780_000_000_000, network: "ETHEREUM", chainId: 1, issuedId: null, tradeId: listing === "trade" ? `trade-${tokenId}` : null },
+  order: { id: `order-${tokenId}${replaced ? "-b" : ""}`, marketplaceAddress: `0x${"8".repeat(40)}`, contractAddress: BOOK.land, tokenId, owner: RESELLER, buyer: null, price: replaced ? `${PRICE}0` : PRICE, status: "open", expiresAt: 1_900_000_000_000, createdAt: 1_780_000_000_000, updatedAt: 1_780_000_000_000, network: "ETHEREUM", chainId: 1, issuedId: null, tradeId: listing === "trade" ? `trade-${tokenId}${replaced ? "-b" : ""}` : null },
   rental: null,
 });
 
@@ -50,6 +52,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("[]", { status: 200, headers: { "content-type": "application/json" } })));
   invalidateShopQueries();
   reads = {};
+  replaced = false;
 });
 
 afterEach(() => {
@@ -57,7 +60,7 @@ afterEach(() => {
 });
 
 /** The bought parcel's page and its neighbour's, side by side; the buyer opens Buy on the first. */
-async function openBuy() {
+async function openBuy(opts: { press?: boolean } = {}) {
   const wallet = fakeWallet({ chainId: 1 });
   const nfts = (url: URL) => {
     const tokenId = url.searchParams.get("tokenId");
@@ -85,6 +88,7 @@ async function openBuy() {
   await waitFor(() => expect(confirm).toBeEnabled());
   const before = { ...reads };
   expect(before).toEqual({ [BOUGHT]: 1, [NEIGHBOUR]: 1 });
+  if (opts.press === false) return before;
   await act(async () => fireEvent.click(confirm));
   return before;
 }
@@ -101,6 +105,20 @@ function purchaseEnds(how: (opts: { onSubmitted?: (hash: string) => void }) => P
 describe.each<Listing>(["trade", "legacy order"])("a LAND bought from its page through a %s", (kind) => {
   beforeEach(() => {
     listing = kind;
+  });
+
+  it("a listing replaced while its dialog is open: the dialog says so, Buy stays off, and nothing is bought", async () => {
+    await openBuy({ press: false });
+    replaced = true;
+    // The page reads the LAND again in place (its data kept while it does), and finds the new listing.
+    await act(async () => invalidateShopQueries("nothing-cached-under-this"));
+    expect(await screen.findByTestId("purchase-changed")).toHaveTextContent("This listing changed. Close and review it again.");
+    const confirm = screen.getByTestId("order-buy");
+    expect(confirm).toBeDisabled();
+    const executor = vi.mocked(kind === "trade" ? buyTradeWithMana : executeLegacyOrder);
+    const calls = executor.mock.calls.length;
+    await act(async () => fireEvent.click(confirm));
+    expect(executor.mock.calls.length).toBe(calls);
   });
 
   it("keeps its success up, then reads that LAND again once it closes, and not its neighbour", async () => {

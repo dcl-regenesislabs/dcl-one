@@ -148,7 +148,7 @@ describe('buying a pack', () => {
     // the tab is opened before the node answers
     expect(t.tabs).toEqual([{ went: [], closed: false }])
     await t.settled()
-    expect(t.services.checkout).toHaveBeenCalledWith('pack_5', CLIENT)
+    expect(t.services.checkout).toHaveBeenCalledWith('pack_5', CLIENT, expect.objectContaining({ live: expect.any(Function) }))
     expect(t.tabs).toEqual([{ went: [PAY], closed: false }])
     expect(t.steps()).toEqual(['loading', 'packs', 'creating', 'waiting', 'credited'])
     expect(t.views[3]).toMatchObject({ step: 'waiting', url: PAY })

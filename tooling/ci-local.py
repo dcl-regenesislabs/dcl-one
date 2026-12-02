@@ -117,15 +117,12 @@ class Step:
 PLAY_HOST = 'apps/bevy-explorer/src/play'
 
 
-def web_steps(changed_play=True, changed_editor_scene=True):
+def web_steps(changed_play=True):
     install = Step('web install', f'pnpm --dir {PLAY_HOST} install --frozen-lockfile --prefer-offline && '
                    'pnpm --dir apps/sites install --frozen-lockfile --prefer-offline', tools=('pnpm',))
     steps = [install]
     if changed_play:
         steps.append(Step('/play web host unit tests', f'pnpm --dir {PLAY_HOST} test', tools=('pnpm',)))
-    if changed_editor_scene:
-        steps.append(Step('editor scene tests', 'pnpm --dir apps/sites/editor-scene install --frozen-lockfile --prefer-offline && '
-                          'pnpm --dir apps/sites/editor-scene test', tools=('pnpm',)))
     steps.append(Step('sites unit tests', 'pnpm --dir apps/sites test', tools=('pnpm',)))
     return steps
 
@@ -173,11 +170,10 @@ def pre_commit_steps(changed):
     if touches(changed, 'apps/dcl-scene-cli/*', 'library/*', '.cargo/*'):
         steps.append(Step('cargo check (sdk)', 'cd services/catalyst && cargo check --locked -p dcl-scene-cli --all-targets',
                           tools=('cargo',)))
-    editor_scene = touches(changed, 'apps/sites/editor-scene/*', f'{PLAY_HOST}/generated/editor-bus*.ts')
     if touches(changed, *PLAY_SOURCES):
-        steps += web_steps(changed_editor_scene=editor_scene)
+        steps += web_steps()
     elif touches(changed, 'apps/sites/*', 'library/ui/*'):
-        steps += web_steps(changed_play=False, changed_editor_scene=editor_scene)
+        steps += web_steps(changed_play=False)
     return steps
 
 

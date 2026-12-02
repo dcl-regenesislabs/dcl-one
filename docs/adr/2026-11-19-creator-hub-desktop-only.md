@@ -38,7 +38,7 @@ public assets and APIs only it used (`/api/creator-hub/*`, `/api/screens/v1/crea
 
 - No web page creates, edits or publishes a scene.
 - The Explorer's editor host (`library/explorer-core/features/editorHost`), the editor scene
-  (`apps/sites/editor-scene`, served at `/editor-scene/`) and the `dcl-scene-cli start` link to
+  (`apps/ui3/editor-scene`, served at `/editor-scene/`) and the `dcl-scene-cli start` link to
   `/create?projectUrl=` stay until they are removed or repointed with the Explorer and CLI owners.
 
 ## Follow-ups

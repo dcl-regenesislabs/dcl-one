@@ -12,8 +12,8 @@ import {
   chargeForQuote,
   creditsFloor,
   manaForRemainder,
+  splitLeg,
   subCents,
-  wholeCreditsFloor,
   type ManaWei,
   type UsdCents,
 } from "../model/money";
@@ -203,9 +203,8 @@ function optionView(quote: Quote, session: Session, ctx: PaymentContext): Paymen
  * MANA for the remainder, rounded up. Null when credits alone or MANA alone is the whole story.
  */
 function mixedPayment(priceCents: UsdCents, priceWei: ManaWei, ctx: PaymentContext): MixedPayment | null {
-  if (ctx.creditsBalance == null || ctx.creditsBalance <= 0) return null;
-  const leg = wholeCreditsFloor(ctx.creditsBalance);
-  if (leg <= 0 || leg >= priceCents) return null;
+  const leg = splitLeg(ctx.creditsBalance, priceCents);
+  if (leg === null) return null;
   const remainder = subCents(priceCents, leg);
   const manaWei = remainder === null ? null : manaForRemainder(remainder, priceCents, priceWei);
   if (manaWei === null) return null;

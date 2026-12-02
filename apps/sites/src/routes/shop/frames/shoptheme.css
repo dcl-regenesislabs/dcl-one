@@ -4,7 +4,108 @@
          app/src/styles/cta.styles.ts (creditsCtaCss), app/src/components/TopNav/TopNav.styles.ts (the site nav's
          wash and outlined SIGN IN), app/src/styles/index.css (--nav-h) */
 
-/* The Inter faces are global: library/ui/apps/sites/inter.css, through primitives.css. */
+/* The Inter faces are global: the Sites Inter sheet (library/ui/apps/sites/inter.css). */
+
+/* The Shop's legacy tokens are scoped to its chrome and portaled dialogs. Both the Sites document and
+   the native Explorer provide the foundation tokens. */
+.shop-chrome,
+[data-site-layout]:has(.shop-chrome),
+[data-shop-tokens] {
+  --brand: var(--dcl-brand-ruby);
+  --brand-ink: #ff6b87;
+  --on-brand: var(--dcl-neutrals-white);
+  --accent: var(--dcl-brand-orange);
+  --gold: var(--dcl-brand-yellow);
+  --purple: #982de2;
+  --error: var(--dcl-system-red);
+  --warning: var(--dcl-system-orange);
+  --info: var(--dcl-system-blue);
+  --success: var(--dcl-system-green);
+  --text: var(--dcl-neutrals-snow);
+  --panel: var(--dcl-neutrals-shadow);
+  --panel-2: #242129;
+  --fill-1: rgba(255, 255, 255, 0.04);
+  --fill-2: rgba(255, 255, 255, 0.06);
+  --fill-3: rgba(255, 255, 255, 0.08);
+  --fill-4: var(--dcl-transparencies-white-10);
+  --fill-5: rgba(255, 255, 255, 0.12);
+  --line: rgba(255, 255, 255, 0.08);
+  --ink-85: rgba(255, 255, 255, 0.85);
+  --ink-7: rgba(255, 255, 255, 0.7);
+  --ink-6: var(--dcl-transparencies-white-60);
+  --ink-45: rgba(255, 255, 255, 0.5);
+  --scrim: rgba(0, 0, 0, 0.5);
+  --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --modal-grad: linear-gradient(135deg, #3a0653 0%, #341a5c 34%, #2d3753 60%, #1f5b54 86%, #175e52 100%);
+  --lm-bg: var(--dcl-neutrals-shadow);
+  --lm-ink: var(--dcl-neutrals-snow);
+  --lm-ink-2: rgba(255, 255, 255, 0.78);
+  --lm-ink-3: var(--dcl-transparencies-white-60);
+  --lm-line: var(--dcl-transparencies-white-10);
+  --rar-uncommon: var(--dcl-rarities-uncommon);
+  --rar-rare: var(--dcl-rarities-rare);
+  --rar-epic: var(--dcl-rarities-epic);
+  --rar-legendary: #a755f4;
+  --rar-mythic: var(--dcl-rarities-mythic);
+  --font-sans: Inter, system-ui, sans-serif;
+  --fs-11: 11px;
+  --fs-12: var(--dcl-font-size-body-xs);
+  --fs-13: 13px;
+  --fs-14: var(--dcl-font-size-body-sm);
+  --fs-15: 15px;
+  --fs-16: var(--dcl-font-size-body-md);
+  --fs-18: var(--dcl-font-size-body-lg);
+  --fs-20: var(--dcl-font-size-heading-4);
+  --fs-24: var(--dcl-font-size-heading-2);
+  --fs-28: 28px;
+  --fs-34: 34px;
+  --fw-semibold: 600;
+  --lh-tight: 1.15;
+  --lh-ui: 1.45;
+  --s-2: var(--dcl-space-8);
+  --s-3: var(--dcl-space-12);
+  --s-4: var(--dcl-space-16);
+  --s-5: var(--dcl-space-24);
+  --s-6: var(--dcl-space-32);
+  --s-8: var(--dcl-space-48);
+  --r-pill: 999px;
+  --dur-fast: 140ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --z-overlay: 60;
+  --z-modal: 100;
+  --focus-ring-color: var(--dcl-brand-ruby);
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+}
+/* The chrome's control and card radii: ShopChrome's SiteLayout and ChromeBody carry `ui2`. */
+.ui2 {
+  --r-control: var(--dcl-radius-xs);
+  --r-card: var(--dcl-radius-md);
+  --modal-radius: var(--dcl-radius-md);
+}
+/* The page-wide radii, for a Shop surface portaled outside the chrome. */
+[data-shop-tokens]:not(.ui2 *) {
+  --r-control: 10px;
+  --r-card: 14px;
+}
+/* Global classes the Shop's markup still names. u-sr-only: SellerSignIn, CartPage, SettingsPage, ItemCard, kit,
+   FavoriteList, RankingsTable, ImportListings and AcceptBid. u-truncate: NameCard and AssetTile. */
+.u-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.u-truncate {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* `[data-shop-tokens]`: a Shop surface portaled outside the chrome (Buy now's dialog) keeps the same tokens. */
 .shop-chrome,

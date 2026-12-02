@@ -1,6 +1,6 @@
 //! The standard publication attempt (`builder.collection_publications`):
 //! begin a reviewed revision, claim one wallet-signing attempt, record the
-//! submitted transaction, finish with the verified outcome, or cancel an
+//! submitted transaction or the wallet's replacement of it, finish with the verified outcome, or cancel an
 //! unsubmitted attempt. Every transition takes the collection row `FOR
 //! UPDATE` by `(id, eth_address)` first and the items `FOR UPDATE ORDER BY
 //! id` before a snapshot, so two writers over one collection serialise; the
@@ -11,10 +11,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::access::Publisher;
+
+use super::chain_state;
 use super::http::ApiError;
 use super::items::ItemsComponent;
-use super::publication::{PublicationPreparation, SNAPSHOT_QUERY, prepare};
+use super::publication::{
+    PublicationPreparation, SNAPSHOT_QUERY, mark_missing_bytes, prepare, refuse_before_snapshot,
+};
 
+/// A publication attempt: its preparation, `status` (`prepared`, `signing`,
+/// `submitted`, `published` or `reverted`), transaction and deployed
+/// contract.
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "builder/"))]
 pub struct PublicationState {
@@ -37,11 +45,12 @@ fn decode(value: Value) -> Result<PublicationState, ApiError> {
 }
 
 impl ItemsComponent {
+    /// The publisher's attempt, `None` without one.
     pub async fn publication_state(
         &self,
-        signer: &str,
-        id: Uuid,
+        publisher: &Publisher,
     ) -> Result<Option<PublicationState>, ApiError> {
+        let (signer, id) = (publisher.signer(), publisher.id());
         let value: Option<Value> = sqlx::query_scalar(STATE_QUERY)
             .bind(id)
             .bind(signer)
@@ -50,13 +59,16 @@ impl ItemsComponent {
         value.map(decode).transpose()
     }
 
+    /// Begins an attempt for `revision`; 409 when the collection changed
+    /// since it was reviewed or another revision is being published.
     pub async fn begin_publication(
         &self,
-        signer: &str,
-        id: Uuid,
+        publisher: &Publisher,
         revision: &str,
     ) -> Result<PublicationState, ApiError> {
+        let (signer, id) = (publisher.signer(), publisher.id());
         let mut tx = self.pool.begin().await?;
+        let view = chain_state::for_decision(&mut tx, &self.clock, self.network.chain_id).await?;
         let owned: Option<Uuid> = sqlx::query_scalar(LOCK_OWNED)
             .bind(id)
             .bind(signer)
@@ -74,27 +86,27 @@ impl ItemsComponent {
             let prior = decode(prior)?;
             if prior.status != "reverted" {
                 if prior.preparation.revision != revision {
-                    return Err(ApiError::http(
-                        409,
+                    return Err(ApiError::conflict(
                         "A different collection revision is already being published",
                     ));
                 }
                 return Ok(prior);
             }
         }
+        refuse_before_snapshot(&mut tx, &view, id, signer).await?;
         sqlx::query("SELECT id FROM builder.items WHERE collection_id=$1 ORDER BY id FOR UPDATE")
             .bind(id)
             .fetch_all(&mut *tx)
             .await?;
-        let snapshot: Value = sqlx::query_scalar(SNAPSHOT_QUERY)
+        let mut snapshot: Value = sqlx::query_scalar(SNAPSHOT_QUERY)
             .bind(id)
             .bind(signer)
             .fetch_one(&mut *tx)
             .await?;
-        let preparation = prepare(snapshot, signer)?;
+        mark_missing_bytes(&self.blobs, &mut snapshot).await?;
+        let preparation = prepare(snapshot, signer, &self.network)?;
         if preparation.revision != revision {
-            return Err(ApiError::http(
-                409,
+            return Err(ApiError::conflict(
                 "Collection changed. Review its items and fee again before publishing.",
             ));
         }
@@ -114,12 +126,14 @@ impl ItemsComponent {
         })
     }
 
+    /// Claims the prepared attempt of `revision` for one wallet request; 409
+    /// while another one holds it.
     pub async fn claim_publication(
         &self,
-        signer: &str,
-        id: Uuid,
+        publisher: &Publisher,
         revision: &str,
     ) -> Result<(), ApiError> {
+        let (signer, id) = (publisher.signer(), publisher.id());
         let mut tx = self.pool.begin().await?;
         sqlx::query(LOCK_OWNED)
             .bind(id)
@@ -138,8 +152,7 @@ impl ItemsComponent {
         .await?
         .rows_affected();
         if changed != 1 {
-            return Err(ApiError::http(
-                409,
+            return Err(ApiError::conflict(
                 "Another wallet request is already active. Recover its transaction before retrying.",
             ));
         }
@@ -147,7 +160,9 @@ impl ItemsComponent {
         Ok(())
     }
 
-    pub async fn cancel_publication(&self, signer: &str, id: Uuid) -> Result<(), ApiError> {
+    /// Cancels an attempt that has no transaction yet.
+    pub async fn cancel_publication(&self, publisher: &Publisher) -> Result<(), ApiError> {
+        let (signer, id) = (publisher.signer(), publisher.id());
         let mut tx = self.pool.begin().await?;
         let owned: Option<Uuid> = sqlx::query_scalar(LOCK_OWNED)
             .bind(id)
@@ -167,8 +182,7 @@ impl ItemsComponent {
         };
         let state = decode(state)?;
         if state.tx_hash.is_some() && state.status != "reverted" {
-            return Err(ApiError::http(
-                409,
+            return Err(ApiError::conflict(
                 "A submitted publication cannot be canceled here. Wait for its receipt.",
             ));
         }
@@ -184,13 +198,16 @@ impl ItemsComponent {
         Ok(())
     }
 
+    /// Records `hash` as the attempt's transaction, in place of `replaced`
+    /// when that is the one recorded.
     pub(super) async fn record_publication_tx(
         &self,
-        signer: &str,
-        id: Uuid,
+        publisher: &Publisher,
         hash: &str,
+        replaced: Option<&str>,
         revision: &str,
     ) -> Result<(), ApiError> {
+        let (signer, id) = (publisher.signer(), publisher.id());
         let mut tx = self.pool.begin().await?;
         sqlx::query(LOCK_OWNED)
             .bind(id)
@@ -199,11 +216,10 @@ impl ItemsComponent {
             .await?;
         let changed = sqlx::query("UPDATE builder.collection_publications p SET tx_hash=$3, status='submitted', updated_at=timezone('UTC', now()) \
             FROM builder.collections c WHERE c.id=p.collection_id AND c.id=$1 AND c.eth_address=$2 AND c.publication_pending \
-            AND p.status IN ('prepared','signing','submitted') AND (p.tx_hash IS NULL OR p.tx_hash=$3) AND p.preparation->>'revision'=$4")
-            .bind(id).bind(signer).bind(hash).bind(revision).execute(&mut *tx).await?.rows_affected();
+            AND p.status IN ('prepared','signing','submitted') AND (p.tx_hash IS NOT DISTINCT FROM $5 OR p.tx_hash=$3) AND p.preparation->>'revision'=$4")
+            .bind(id).bind(signer).bind(hash).bind(revision).bind(replaced).execute(&mut *tx).await?.rows_affected();
         if changed != 1 {
-            return Err(ApiError::http(
-                409,
+            return Err(ApiError::conflict(
                 "Publication is no longer pending or has another transaction",
             ));
         }
@@ -217,11 +233,11 @@ impl ItemsComponent {
     /// unfreezes the draft. Idempotent once terminal.
     pub(super) async fn finish_publication(
         &self,
-        signer: &str,
-        id: Uuid,
+        publisher: &Publisher,
         hash: &str,
         contract: Option<&str>,
     ) -> Result<PublicationState, ApiError> {
+        let (signer, id) = (publisher.signer(), publisher.id());
         let mut tx = self.pool.begin().await?;
         sqlx::query(LOCK_OWNED)
             .bind(id)
@@ -236,30 +252,57 @@ impl ItemsComponent {
             .ok_or_else(|| ApiError::not_found("Publication not found"))?;
         let mut state = decode(state)?;
         if state.tx_hash.as_deref() != Some(hash) {
-            return Err(ApiError::http(409, "Publication transaction changed"));
+            return Err(ApiError::conflict("Publication transaction changed"));
         }
         if state.status == "published" || state.status == "reverted" {
             return Ok(state);
         }
         if let Some(contract) = contract {
-            for (token, item) in state.preparation.items.iter().enumerate() {
-                let item_id = Uuid::parse_str(&item.id)
-                    .map_err(|_| ApiError::internal("Invalid saved item id"))?;
-                let changed = sqlx::query("UPDATE builder.items SET is_published=true, blockchain_item_id=$2, urn_suffix=$3, \
-                    price=$4, beneficiary=$5, updated_at=timezone('UTC', now()) WHERE id=$1 AND collection_id=$6 AND eth_address=$7 AND NOT is_published")
-                    .bind(item_id).bind(token.to_string()).bind(format!("urn:decentraland:matic:collections-v2:{contract}:{token}"))
-                    .bind(&item.price).bind(&item.beneficiary).bind(id).bind(signer).execute(&mut *tx).await?.rows_affected();
-                if changed != 1 {
-                    return Err(ApiError::http(
-                        409,
-                        "Collection items changed during publication",
-                    ));
-                }
+            let items = &state.preparation.items;
+            let ids = items
+                .iter()
+                .map(|item| Uuid::parse_str(&item.id))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| ApiError::internal("Invalid saved item id"))?;
+            let tokens: Vec<String> = (0..items.len()).map(|token| token.to_string()).collect();
+            let urns: Vec<String> = tokens
+                .iter()
+                .map(|token| self.network.item_urn(contract, token))
+                .collect();
+            let prices: Vec<&str> = items.iter().map(|item| item.price.as_str()).collect();
+            let beneficiaries: Vec<&str> =
+                items.iter().map(|item| item.beneficiary.as_str()).collect();
+            let changed = sqlx::query(
+                "UPDATE builder.items i SET is_published = true, blockchain_item_id = p.token, urn_suffix = p.urn, \
+                 price = p.price, beneficiary = p.beneficiary, updated_at = timezone('UTC', now()) \
+                 FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[]) AS p (id, token, urn, price, beneficiary) \
+                 WHERE i.id = p.id AND i.collection_id = $6 AND i.eth_address = $7 AND NOT i.is_published",
+            )
+            .bind(&ids)
+            .bind(&tokens)
+            .bind(&urns)
+            .bind(&prices)
+            .bind(&beneficiaries)
+            .bind(id)
+            .bind(signer)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            if usize::try_from(changed).ok() != Some(items.len()) {
+                return Err(ApiError::conflict(
+                    "Collection items changed during publication",
+                ));
             }
-            sqlx::query("UPDATE builder.collections SET is_published=true, publication_pending=false, contract_address=$2, \
-                urn_suffix=$3, salt=$4, updated_at=timezone('UTC', now()) WHERE id=$1")
-                .bind(id).bind(contract).bind(format!("urn:decentraland:matic:collections-v2:{contract}"))
-                .bind(&state.preparation.salt).execute(&mut *tx).await?;
+            sqlx::query(
+                "UPDATE builder.collections SET publication_pending=false, contract_address=$2, \
+                urn_suffix=$3, salt=$4, updated_at=timezone('UTC', now()) WHERE id=$1",
+            )
+            .bind(id)
+            .bind(contract)
+            .bind(self.network.collection_urn(contract))
+            .bind(&state.preparation.salt)
+            .execute(&mut *tx)
+            .await?;
             state.status = "published".into();
             state.contract_address = Some(contract.into());
         } else {

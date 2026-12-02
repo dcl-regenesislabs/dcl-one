@@ -80,10 +80,15 @@ and skip when unset. The test binaries run `CATALYST_TEST_JOBS` at a time
 node's integration tests link as a few grouped binaries, each file a module (filter with
 `cargo test --test <group> -- <file>::`); the socket groups (`sockets_*`) share at most
 one test thread per core. The web
-packages run `pnpm test` (`apps/sites`, `apps/sites/editor-scene`, `apps/bevy-explorer/src/play`) and
+packages run `pnpm test` (`apps/sites`, `apps/bevy-explorer/src/play`) and
 `pnpm test` in `rendering/bevy-explorer/source/react-web` after
 `scripts/gen-ts-bindings.sh`; the protocol runs `make -C library/protocol
 test`; the workflow guards run with `python3 -m unittest discover -s tooling/tests`.
+
+On a shared PostgreSQL cluster, set `CATALYST_TEST_RUN_ID` to a fresh ID of
+one to eight ASCII letters or digits. Share it only among this run's processes
+in the same PID namespace. The scratch helper creates and reaps databases
+within that run's namespace.
 
 ## Standards
 

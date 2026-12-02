@@ -67,6 +67,7 @@ export function PublishCollectionModal({
 
   // A record from before step 1 asked for the email can't publish: send the creator back for it.
   const [step, setStep] = useState<Step>(resume?.email ? Step.Payment : Step.Name)
+  const [creditsUnavailable, setCreditsUnavailable] = useState(false)
   const [email, setEmail] = useState(resume?.email ?? '')
   const [error, setError] = useState<PublishCollectionError | null>(null)
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | null>(resume?.paymentMethod ?? null)
@@ -120,6 +121,7 @@ export function PublishCollectionModal({
         onCancel={onClose}
         onRetry={() => {
           setError(null)
+          if (error.reason === 'credits_unavailable') setCreditsUnavailable(true)
           // The server refusing the ToS record most likely means the email: send the creator back to it.
           setStep(error.reason === 'tos_failed' ? Step.Name : Step.Payment)
         }}
@@ -180,6 +182,7 @@ export function PublishCollectionModal({
             session={session}
             paymentMethod={paymentMethod}
             onPaymentMethodChange={setPaymentMethod}
+            creditsUnavailable={creditsUnavailable}
             email={email}
             accepted={termsAccepted}
             onAcceptedChange={setTermsAccepted}

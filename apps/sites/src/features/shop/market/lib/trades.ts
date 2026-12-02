@@ -3,6 +3,7 @@
 //       webapp/src/modules/bid/utils.ts (createBidTrade), webapp/src/modules/order/sagas.ts (createOrder)
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 
+import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import { encodeFunctionData, type Hex } from "viem";
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
@@ -244,13 +245,15 @@ async function draft(
   };
 }
 
-async function sign(provider: Eip1193Provider, signer: string, built: Awaited<ReturnType<typeof draft>>): Promise<TradeCreation> {
-  const signature = await signTypedData(provider, signer, tradeTypedData(built.trade, built.marketplace));
+async function sign(provider: Eip1193Provider, signer: string, built: Awaited<ReturnType<typeof draft>>, review: ReviewToken): Promise<TradeCreation> {
+  const signature = await signTypedData(provider, signer, tradeTypedData(built.trade, built.marketplace), review);
+  // The wallet's wait: a confirmation ended while it asked posts nothing.
+  assertReviewLive(review);
   return { ...built.trade, signature };
 }
 
 export async function createManaListing(
-  opts: { provider: Eip1193Provider; nft: { contractAddress: string; tokenId: string; chainId: ChainId }; priceWei: bigint; expiresAtMs: number; fingerprint?: string },
+  opts: { provider: Eip1193Provider; review: ReviewToken; nft: { contractAddress: string; tokenId: string; chainId: ChainId }; priceWei: bigint; expiresAtMs: number; fingerprint?: string },
   deps: TradeDeps = {},
 ): Promise<TradeCreation> {
   if (opts.priceWei <= 0n) throw new RangeError("A listing needs a positive MANA price");
@@ -265,11 +268,11 @@ export async function createManaListing(
     [{ assetType: TRADE_ASSET.ERC20, contractAddress: manaToken(opts.nft.chainId).address, amount: opts.priceWei.toString(), extra: "", beneficiary: seller }],
     deps,
   );
-  return sign(opts.provider, seller, built);
+  return sign(opts.provider, seller, built, opts.review);
 }
 
 export async function createUsdPeggedListing(
-  opts: { provider: Eip1193Provider; nft: { contractAddress: string; tokenId: string; chainId: ChainId }; usdCents: number; expiresAtMs: number; fingerprint?: string },
+  opts: { provider: Eip1193Provider; review: ReviewToken; nft: { contractAddress: string; tokenId: string; chainId: ChainId }; usdCents: number; expiresAtMs: number; fingerprint?: string },
   deps: TradeDeps = {},
 ): Promise<TradeCreation> {
   const seller = await walletAccount(opts.provider);
@@ -291,11 +294,11 @@ export async function createUsdPeggedListing(
     ],
     deps,
   );
-  return sign(opts.provider, seller, built);
+  return sign(opts.provider, seller, built, opts.review);
 }
 
 export async function createPrimaryUsdPeggedListing(
-  opts: { provider: Eip1193Provider; item: { contractAddress: string; itemId: string; chainId: ChainId }; usdCents: number; expiresAtMs: number; uses?: number },
+  opts: { provider: Eip1193Provider; review: ReviewToken; item: { contractAddress: string; itemId: string; chainId: ChainId }; usdCents: number; expiresAtMs: number; uses?: number },
   deps: TradeDeps = {},
 ): Promise<TradeCreation> {
   const creator = await walletAccount(opts.provider);
@@ -318,12 +321,13 @@ export async function createPrimaryUsdPeggedListing(
     ],
     deps,
   );
-  return sign(opts.provider, creator, built);
+  return sign(opts.provider, creator, built, opts.review);
 }
 
 export async function createBidTrade(
   opts: {
     provider: Eip1193Provider;
+    review: ReviewToken;
     asset: { contractAddress: string; chainId: ChainId } & ({ tokenId: string } | { itemId: string });
     priceWei: bigint;
     expiresAtMs: number;
@@ -347,7 +351,7 @@ export async function createBidTrade(
     [received],
     deps,
   );
-  return sign(opts.provider, bidder, built);
+  return sign(opts.provider, bidder, built, opts.review);
 }
 
 export function onChainTrade(trade: Trade, caller: string) {
@@ -419,14 +423,14 @@ export async function hasApproval(opts: { contractAddress: string; chainId: Chai
   })) as boolean;
 }
 
-export async function ensureApproval(opts: { provider: Eip1193Provider; contractAddress: string; chainId: ChainId; wait?: WaitOptions }): Promise<string | null> {
+export async function ensureApproval(opts: { provider: Eip1193Provider; review: ReviewToken; contractAddress: string; chainId: ChainId; wait?: WaitOptions }): Promise<string | null> {
   const owner = await walletAccount(opts.provider);
   const marketplace = latestOffChainMarketplace(opts.chainId);
   if (await hasApproval({ contractAddress: opts.contractAddress, chainId: opts.chainId, owner, operator: marketplace.address })) return null;
   const data = encodeFunctionData({ abi: ERC721_ABI, functionName: "setApprovalForAll", args: [marketplace.address, true] });
   const hash = isPolygon(opts.chainId)
-    ? await sendMetaTransaction({ provider: opts.provider, contract: collectionV2(opts.chainId, opts.contractAddress), kind: "collection", functionData: data })
-    : await sendCall(opts.provider, {
+    ? await sendMetaTransaction({ review: opts.review, provider: opts.provider, contract: collectionV2(opts.chainId, opts.contractAddress), kind: "collection", functionData: data })
+    : await sendCall(opts.provider, { review: opts.review,
         chainId: opts.chainId,
         to: opts.contractAddress,
         abi: ERC721_ABI,
@@ -447,11 +451,11 @@ export async function isMarketplaceMinter(opts: { contractAddress: string; chain
   })) as boolean;
 }
 
-export async function ensureMinter(opts: { provider: Eip1193Provider; contractAddress: string; chainId: ChainId; wait?: WaitOptions }): Promise<string | null> {
+export async function ensureMinter(opts: { provider: Eip1193Provider; review: ReviewToken; contractAddress: string; chainId: ChainId; wait?: WaitOptions }): Promise<string | null> {
   if (await isMarketplaceMinter(opts)) return null;
   const marketplace = latestOffChainMarketplace(opts.chainId);
   const data = encodeFunctionData({ abi: COLLECTION_V2_ABI, functionName: "setMinters", args: [[marketplace.address], [true]] });
-  const hash = await sendMetaTransaction({ provider: opts.provider, contract: collectionV2(opts.chainId, opts.contractAddress), kind: "collection", functionData: data });
+  const hash = await sendMetaTransaction({ review: opts.review, provider: opts.provider, contract: collectionV2(opts.chainId, opts.contractAddress), kind: "collection", functionData: data });
   return waitForReceipt(opts.chainId, hash, "Enabling sales for this collection", opts.wait);
 }
 
@@ -470,7 +474,7 @@ function tradeMarketplace(trade: Trade): ContractData {
   return found;
 }
 
-export async function cancelTrade(opts: { provider: Eip1193Provider; trade: Trade; mode?: CancelMode; wait?: WaitOptions }): Promise<string> {
+export async function cancelTrade(opts: { provider: Eip1193Provider; review: ReviewToken; trade: Trade; mode?: CancelMode; wait?: WaitOptions }): Promise<string> {
   const { provider, trade, mode = "auto" } = opts;
   const signer = await walletAccount(provider);
   if (signer !== trade.signer.toLowerCase()) throw new Error("Only the account that signed this can cancel it.");
@@ -479,7 +483,7 @@ export async function cancelTrade(opts: { provider: Eip1193Provider; trade: Trad
   if (isPolygon(trade.chainId) && mode !== "direct") {
     try {
       const data = encodeFunctionData({ abi: MARKETPLACE_ABI, functionName: "cancelSignature", args });
-      const hash = await sendMetaTransaction({ provider, contract: marketplace, kind: "offchain", functionData: data });
+      const hash = await sendMetaTransaction({ review: opts.review, provider, contract: marketplace, kind: "offchain", functionData: data });
       return await waitForReceipt(trade.chainId, hash, "The cancellation", opts.wait);
     } catch (e) {
       if (declined(e)) throw e;
@@ -488,7 +492,7 @@ export async function cancelTrade(opts: { provider: Eip1193Provider; trade: Trad
     }
   }
   await requireChain(provider, trade.chainId);
-  const hash = await sendCall(provider, { chainId: trade.chainId, to: marketplace.address, abi: MARKETPLACE_ABI, functionName: "cancelSignature", args });
+  const hash = await sendCall(provider, { review: opts.review, chainId: trade.chainId, to: marketplace.address, abi: MARKETPLACE_ABI, functionName: "cancelSignature", args });
   return waitForReceipt(trade.chainId, hash, "The cancellation", opts.wait);
 }
 
@@ -496,6 +500,8 @@ export const cancelListing = cancelTrade;
 
 export async function acceptTrade(opts: {
   provider: Eip1193Provider;
+  /** The buyer's confirmation (`@shop/model/review`): read right before the wallet is asked. */
+  review: ReviewToken;
   trade: Trade;
   wait?: WaitOptions;
   onSubmitted?: (hash: string) => void;
@@ -504,7 +510,7 @@ export async function acceptTrade(opts: {
 }): Promise<string> {
   const caller = opts.buyer?.toLowerCase() ?? (await walletAccount(opts.provider));
   const marketplace = tradeMarketplace(opts.trade);
-  const hash = await sendCall(opts.provider, {
+  const hash = await sendCall(opts.provider, { review: opts.review,
     chainId: opts.trade.chainId,
     to: marketplace.address,
     abi: MARKETPLACE_ABI,

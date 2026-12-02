@@ -6,6 +6,7 @@
 // the coupon routes as a 503 unavailable envelope until its coupons indexer runs, which the pages show
 // as an outage with its reason.
 
+import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import { encodeAbiParameters, type Hex } from "viem";
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
@@ -179,7 +180,7 @@ export async function readCouponIndexes(couponManager: ContractData, signer: str
 
 /** Upstream `createCollectionSale`: one EIP-712 signature, no transaction. Returns what `POST /v1/coupons` takes. */
 export async function createCollectionSale(
-  opts: { provider: Eip1193Provider; chainId: ChainId } & SaleTerms,
+  opts: { provider: Eip1193Provider; review: ReviewToken; chainId: ChainId } & SaleTerms,
   deps: { readIndexes?: typeof readCouponIndexes; now?: () => number; salt?: () => Hex } = {},
 ): Promise<CouponCreation> {
   const now = deps.now ? deps.now() : Date.now();
@@ -206,7 +207,9 @@ export async function createCollectionSale(
     types: couponTypes(),
     primaryType: "Coupon",
     message: couponTypedValues(checks, contracts.collectionDiscountCoupon, data),
-  });
+  }, opts.review);
+  // The wallet's wait: a confirmation ended while it asked posts nothing.
+  assertReviewLive(opts.review);
   return {
     signer: creator,
     chainId: opts.chainId,
@@ -250,7 +253,7 @@ export function liveSaleStatus(sale: Pick<CreatorSale, "status" | "checks">, now
  * sale was SIGNED against (cancelling on another one changes nothing where the coupon redeems). The wallet
  * must already be on the sale's chain.
  */
-export async function endSale(opts: { provider: Eip1193Provider; sale: CreatorSale; wait?: WaitOptions }): Promise<string> {
+export async function endSale(opts: { provider: Eip1193Provider; review: ReviewToken; sale: CreatorSale; wait?: WaitOptions }): Promise<string> {
   const { sale } = opts;
   const contracts = findCouponContracts(sale.chainId, sale.couponManager);
   if (!contracts) throw new Error(`The sale's coupon manager ${sale.couponManager} is not one this build knows on chain ${sale.chainId}`);
@@ -262,7 +265,7 @@ export async function endSale(opts: { provider: Eip1193Provider; sale: CreatorSa
     data: values.data as Hex,
     callerData: "0x" as Hex,
   };
-  const hash = await sendCall(opts.provider, {
+  const hash = await sendCall(opts.provider, { review: opts.review,
     chainId: sale.chainId,
     to: contracts.couponManager.address,
     abi: COUPON_MANAGER_ABI,

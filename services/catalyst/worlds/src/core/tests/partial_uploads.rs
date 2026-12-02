@@ -648,6 +648,52 @@ async fn an_expired_upload_is_refused_and_reclaimed_by_the_cleanup() {
 }
 
 #[tokio::test]
+async fn cleanup_records_failure_without_advancing_the_last_success() {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let f = fixture_on_pool(
+        pool,
+        PersonalWorldsPolicy::disabled(),
+        None,
+        None,
+        test_settings(),
+        "",
+    )
+    .await;
+    let first = partial::delete_expired_uploads(&f.state).await;
+    assert_eq!(first.outcome, "success");
+    let before: (i64, chrono::NaiveDateTime) = sqlx::query_as(
+        "SELECT attempt, last_success_at FROM worlds.partial_upload_cleanup WHERE singleton",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "CREATE FUNCTION worlds.fail_cleanup_prune() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'cleanup prune fault'; END; $$; \
+         CREATE TRIGGER fail_cleanup_prune BEFORE DELETE ON worlds.partial_upload_rates \
+         FOR EACH STATEMENT EXECUTE FUNCTION worlds.fail_cleanup_prune()",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let failed = partial::delete_expired_uploads(&f.state).await;
+    assert_eq!(failed.outcome, "error");
+    let after: (i64, String, chrono::NaiveDateTime, chrono::NaiveDateTime) = sqlx::query_as(
+        "SELECT attempt, outcome, finished_at, last_success_at \
+         FROM worlds.partial_upload_cleanup WHERE singleton",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert!(after.0 > before.0);
+    assert_eq!(after.1, "error");
+    assert!(after.2 >= before.1);
+    assert_eq!(after.3, before.1);
+}
+
+#[tokio::test]
 async fn one_cleanup_run_reclaims_several_uploads() {
     let Some(f) = fixture().await else { return };
     let (world, owner) = owned(&f).await;
@@ -1113,19 +1159,7 @@ async fn the_cleanup_unlinks_only_what_the_upload_stored() {
     };
     put(&f, &global_file_bytes).await;
     let global = put(&f, &global_bytes).await;
-    let pack_file = put(&f, format!("pack file {tag}").as_bytes()).await;
     let foreign = put(&f, format!("foreign file {tag}").as_bytes()).await;
-    sqlx::query(
-        "INSERT INTO builder.asset_catalog (id, packs, source, built_at) \
-         VALUES (1, $1, 'test', timezone('UTC', now())) \
-         ON CONFLICT (id) DO UPDATE SET packs = builder.asset_catalog.packs || EXCLUDED.packs",
-    )
-    .bind(json!([{ "assets": [{ "contents": { "a.glb": pack_file } }] }]))
-    .execute(&f.pool)
-    .await
-    .unwrap();
-
-    // A manifest naming stored files it never sends, one of its own and one left outstanding.
     let (world, owner) = owned(&f).await;
     let mut u = upload(&world, 2);
     let mut content: Vec<Value> = u
@@ -1134,7 +1168,7 @@ async fn the_cleanup_unlinks_only_what_the_upload_stored() {
         .enumerate()
         .map(|(i, (hash, _))| json!({ "file": format!("f{i}.bin"), "hash": hash }))
         .collect();
-    let named = [&global_file, &global, &pack_file, &foreign];
+    let named = [&global_file, &global, &foreign];
     for (i, hash) in named.iter().enumerate() {
         content.push(json!({ "file": format!("named{i}.bin"), "hash": hash }));
     }
@@ -1158,11 +1192,11 @@ async fn the_cleanup_unlinks_only_what_the_upload_stored() {
     let referenced = catalyst_storage::gc::referenced_among(
         &f.pool,
         gc_pins(&f),
-        &[global_file.clone(), global.clone(), pack_file.clone()],
+        &[global_file.clone(), global.clone()],
     )
     .await
     .unwrap();
-    assert_eq!(referenced.len(), 3, "{referenced:?}");
+    assert_eq!(referenced.len(), 2, "{referenced:?}");
 }
 
 #[tokio::test]
@@ -2142,7 +2176,7 @@ async fn an_upload_expiring_while_it_completes_is_reclaimed_by_a_concurrent_clea
 }
 
 #[tokio::test]
-async fn the_cleanup_keeps_a_file_the_catalogue_names_once_its_run_began() {
+async fn the_cleanup_keeps_a_file_a_row_names_once_its_run_began() {
     let Some(f) = fixture().await else { return };
     let (world, owner) = owned(&f).await;
     let u = upload(&world, 2);
@@ -2150,7 +2184,6 @@ async fn the_cleanup_keeps_a_file_the_catalogue_names_once_its_run_began() {
     let _cleanup = CLEANUP.lock().await;
     age_upload(&f, &u, std::time::Duration::from_secs(2 * 3600)).await;
 
-    // A publish holds the store lock while an import starts naming the upload's file.
     let mut held = f.pool.begin().await.unwrap();
     catalyst_storage::gc::lock_store_shared(&mut held)
         .await
@@ -2159,11 +2192,11 @@ async fn the_cleanup_keeps_a_file_the_catalogue_names_once_its_run_began() {
     let (report, ()) = tokio::join!(partial::delete_expired_uploads(&f.state), async {
         blocked_by(&f.pool, holder, "pg_advisory_xact_lock($1)", 1).await;
         sqlx::query(
-            "INSERT INTO builder.asset_catalog (id, packs, source, built_at) \
-             VALUES (1, $1, 'test', timezone('UTC', now())) \
-             ON CONFLICT (id) DO UPDATE SET packs = builder.asset_catalog.packs || EXCLUDED.packs",
+            "INSERT INTO builder.uploaded_contents (hash, size, uploaded_by) VALUES ($1, $2, $3)",
         )
-        .bind(json!([{ "assets": [{ "contents": { "a.glb": u.files[0].0 } }] }]))
+        .bind(&u.files[0].0)
+        .bind(u.files[0].1.len() as i64)
+        .bind(format!("0x{}", "a".repeat(40)))
         .execute(&f.pool)
         .await
         .unwrap();
@@ -2173,9 +2206,14 @@ async fn the_cleanup_keeps_a_file_the_catalogue_names_once_its_run_began() {
     assert_eq!(pending_count(&f.pool, &u.entity_id).await, 0);
     assert!(
         f.storage.exist(&u.files[0].0).await.unwrap(),
-        "the catalogue names it"
+        "the upload row committed while the cleanup waited names it"
     );
     assert!(!f.storage.exist(&u.entity_id).await.unwrap());
+    sqlx::query("DELETE FROM builder.uploaded_contents WHERE hash = $1")
+        .bind(&u.files[0].0)
+        .execute(&f.pool)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

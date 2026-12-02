@@ -2,6 +2,7 @@
 //       (+Faq.styles.ts, the buyer FAQ in its on-dark skin), app/src/intl/en.json (getCredits.*, faq.buyers.*);
 //       v2 ui3/src/marketplace/pages/MkCreditsHub.tsx, sites marketplace.credits.tsx and marketplace.packs.tsx
 //       (supersedes both)
+import { useReviewAttempts } from "@dcl/one-ui/apps/shop/checkout/useReviewAttempts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -294,6 +295,8 @@ function CreditsScreen() {
   const [canceledNote, setCanceledNote] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const handled = useRef(false);
+  // Each pack bought here is the buyer's confirmation (`@shop/model/review`), ended when the page goes.
+  const packCheckouts = useReviewAttempts();
   const faqRef = useRef<HTMLDivElement>(null);
   const grantedArt = (granted != null ? packs.find((p) => p.credits === granted)?.artUrl : undefined) ?? creditCoin;
 
@@ -393,7 +396,7 @@ function CreditsScreen() {
     clearTopUpHandoffs();
     setPhase("redirecting");
     try {
-      const session = await createPackCheckout(pack.id, services.client);
+      const session = await createPackCheckout(pack.id, packCheckouts.begin(), services.client);
       if (session.url) {
         services.openExternal(session.url);
         return;

@@ -14,6 +14,7 @@
 // A gift sent is kept per account (the browser's storage) with the token's `transferredAt` when it was sent, so the
 // picker leaves it out until the owned catalog shows it gone (gift.pending).
 
+import type { ReviewToken } from '@shop/model/review'
 import { encodeFunctionData } from 'viem'
 import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { fetchProfile, mapProfile, profileFaceUrl } from '@web-core/catalyst/profile'
@@ -85,7 +86,8 @@ export interface ShellGiftServices {
   ownerOf(chainId: ChainId, contract: string, tokenId: bigint): Promise<string>
   nonce(collection: ContractData, account: string): Promise<bigint>
   guard(provider: Eip1193Provider, intent: GiftIntent): Eip1193Provider
-  sendGasless(provider: Eip1193Provider, collection: ContractData, data: `0x${string}`, nonce?: bigint): Promise<string>
+  /** `review`: the gift still open and current (`@shop/model/review`), read before the wallet is asked and before the relay. */
+  sendGasless(provider: Eip1193Provider, collection: ContractData, data: `0x${string}`, nonce: bigint | undefined, review: ReviewToken): Promise<string>
   /** One tab at a time sends an account's gift; null while another holds it. */
   claim(account: string): Promise<(() => void) | null>
   /** Whether this browser has Web Locks: without them nothing proves one tab is the only one. */
@@ -141,7 +143,7 @@ const LIVE: ShellGiftServices = {
   },
   nonce: (collection, account) => readNonce(collection, account),
   guard: guardedGiftProvider,
-  sendGasless: (provider, collection, data, nonce) => sendMetaTransaction({ provider, contract: collection, kind: 'collection', functionData: data, nonce }),
+  sendGasless: (provider, collection, data, nonce, review) => sendMetaTransaction({ provider, contract: collection, kind: 'collection', functionData: data, nonce, review }),
   claim: (account) => webLock(pageLocks(), `dcl-gift:account:${account}`, false),
   locksAvailable: () => pageLocks() != null,
   storage: () => {
@@ -355,7 +357,7 @@ export function createShellGift(deps: ShellGiftDeps): ShellGift {
     // The nonce the wallet signs, read the way the sender reads it, so a refusal can tell whether it was used.
       signedNonce = pinned ?? (await svc.nonce(collection, who))
       const data = encodeFunctionData({ abi: ERC721_ABI, functionName: 'transferFrom', args: [who as `0x${string}`, req.recipient as `0x${string}`, tokenId] })
-      await svc.sendGasless(guarded, collection, data, signedNonce)
+      await svc.sendGasless(guarded, collection, data, signedNonce, { live: () => account() === who && live(s) })
       settle('sent')
     } catch (e) {
       // Nothing signed (declined, refused by the guard, no wallet, a read that failed, closed first): nothing can land.

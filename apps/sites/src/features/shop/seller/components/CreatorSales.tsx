@@ -81,8 +81,8 @@ export function CreatorSaleForm({ collection, chainId = settlementChainId(), onC
     );
 
   const submit = () =>
-    void write.run("Sign the discount in your wallet…", "Discount started.", async (progress) => {
-      const payload = await createCollectionSale({ provider, chainId, collections: [collection.contractAddress], discountPct: pct, endsAtMs: now() + days * DAY, uses: cap ? Number(cap) : undefined });
+    void write.run("Sign the discount in your wallet…", "Discount started.", async (progress, review) => {
+      const payload = await createCollectionSale({ provider, review, chainId, collections: [collection.contractAddress], discountPct: pct, endsAtMs: now() + days * DAY, uses: cap ? Number(cap) : undefined });
       progress("Publishing the discount…");
       try {
         const sale = await postCoupon(payload);
@@ -209,8 +209,8 @@ function SaleRow({ sale, names }: { sale: CreatorSale; names: Record<string, str
           variant="secondary"
           disabled={!provider || write.busy || write.state.kind === "done"}
           onClick={() =>
-            void write.run("Confirm in your wallet…", "Ended.", async () => {
-              const hash = await endSale({ provider: provider!, sale });
+            void write.run("Confirm in your wallet…", "Ended.", async (_progress, review) => {
+              const hash = await endSale({ provider: provider!, review, sale });
               await qc.invalidateQueries({ queryKey: ["creator-sales"] });
               return hash;
             })

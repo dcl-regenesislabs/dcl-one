@@ -1,6 +1,7 @@
 // What the credit authorization helpers send: the line's whole quoted price, and a Credits part only when one is asked
 // for, on the single route and on a one-line group alike.
 
+import { reviewAttempt } from "../model/review";
 import { describe, expect, it } from "vitest";
 
 import type { ShopClient } from "../api/shop";
@@ -23,8 +24,8 @@ function client() {
 describe("authorizing a credit", () => {
   it("the single route sends the whole price, and the Credits part only when asked", async () => {
     const { stub, sent } = client();
-    await authorizeUsdCredit(115, { item: ITEM, creditsCents: 50 }, stub);
-    await authorizeUsdCredit(115, { item: ITEM }, stub);
+    await authorizeUsdCredit(115, { item: ITEM, creditsCents: 50 }, stub, reviewAttempt());
+    await authorizeUsdCredit(115, { item: ITEM }, stub, reviewAttempt());
     expect(sent.map((s) => s.body)).toEqual([
       { usdPriceCents: 115, ...ITEM, creditsCents: 50, source: "website" },
       { usdPriceCents: 115, ...ITEM, source: "website" },
@@ -33,15 +34,15 @@ describe("authorizing a credit", () => {
 
   it("a Credits part is sent with its session signed, on both routes; a whole price needs none", async () => {
     const { stub, sent } = client();
-    await authorizeUsdCredit(115, { item: ITEM, creditsCents: 50, session: { walletKind: "web3" } }, stub);
-    await authorizeUsdCreditGroup([{ usdPriceCents: 115, ...ITEM, creditsCents: 50 }], "client", stub, { walletKind: "web3" });
-    await authorizeUsdCredit(115, { item: ITEM }, stub);
+    await authorizeUsdCredit(115, { item: ITEM, creditsCents: 50, session: { walletKind: "web3" } }, stub, reviewAttempt());
+    await authorizeUsdCreditGroup([{ usdPriceCents: 115, ...ITEM, creditsCents: 50 }], "client", stub, reviewAttempt(), { walletKind: "web3" });
+    await authorizeUsdCredit(115, { item: ITEM }, stub, reviewAttempt());
     expect(sent.map((s) => s.metadata ?? null)).toEqual([{ walletKind: "web3" }, { walletKind: "web3" }, null]);
   });
 
   it("a one-line group carries its line's Credits part to the batch route", async () => {
     const { stub, sent } = client();
-    await authorizeUsdCreditGroup([{ usdPriceCents: 115, ...ITEM, creditsCents: 50 }], "client", stub);
+    await authorizeUsdCreditGroup([{ usdPriceCents: 115, ...ITEM, creditsCents: 50 }], "client", stub, reviewAttempt());
     expect(sent).toEqual([{ route: "group", body: { items: [{ usdPriceCents: 115, ...ITEM, creditsCents: 50 }], source: "client" } }]);
   });
 });

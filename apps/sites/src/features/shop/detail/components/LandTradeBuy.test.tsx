@@ -12,6 +12,7 @@ import { buyTradeWithMana } from "../../market/purchase/executeOrder";
 import type { ManaWei } from "@shop/model/money";
 import { BOOK } from "@shop/payment/fixtures";
 import LandTradeBuy from "./LandTradeBuy";
+import { ReviewEndedError } from "@shop/model/review";
 
 // The wallet's side of the trade is not under test here: it settles at once with one transaction.
 vi.mock("../../market/purchase/executeOrder", async (importOriginal) => ({
@@ -77,6 +78,63 @@ const saleStillConfirming = async (opts: { onSubmitted?: (hash: string) => void 
 };
 
 describe("LandTradeBuy", () => {
+  it("Buy is offered only once the loaded trade is the one the dialog shows, never on an earlier order's", async () => {
+    const demo = createDemo({ session: "web3" });
+    const trade2 = { ...trade, id: "trade-2" } as unknown as Trade;
+    let answerTrade2 = (_: Trade): void => {};
+    const loadTrade = (id: string) => (id === "trade-1" ? Promise.resolve(trade) : new Promise<Trade>((r) => (answerTrade2 = r)));
+    const dialog = (tradeId: string) => (
+      <DemoShell demo={demo} path="/shop/lands">
+        <LandTradeBuy name="Parcel 1,2" tradeId={tradeId} quoted={PRICE as ManaWei} onClose={() => {}} loadTrade={loadTrade} />
+      </DemoShell>
+    );
+    const view = render(dialog("trade-1"));
+    await vi.waitFor(() => expect(screen.getByTestId("order-buy")).toBeEnabled());
+    view.rerender(dialog("trade-2"));
+    expect(screen.getByTestId("order-buy")).toBeDisabled();
+    await act(async () => answerTrade2(trade2));
+    await vi.waitFor(() => expect(screen.getByTestId("order-buy")).toBeEnabled());
+  });
+
+  it("a trade replaced while the wallet handles Buy revokes that press: the sale it held isn't sent, and Buy waits for the new trade", async () => {
+    // The executor holds at the wallet, then sends only if the press's token is still live (as its primitives do).
+    let release = (): void => {};
+    const sent: string[] = [];
+    let token: { live(): boolean } | null = null;
+    vi.mocked(buyTradeWithMana).mockImplementationOnce(async (opts) => {
+      token = opts.review;
+      await new Promise<void>((r) => (release = r));
+      if (!opts.review.live()) throw new ReviewEndedError();
+      sent.push(opts.trade.id);
+      return `0x${"e".repeat(64)}`;
+    });
+    const demo = createDemo({ session: "web3" });
+    const trade2 = { ...trade, id: "trade-2" } as unknown as Trade;
+    let answerTrade2 = (_: Trade): void => {};
+    const loadTrade = (id: string) => (id === "trade-1" ? Promise.resolve(trade) : new Promise<Trade>((r) => (answerTrade2 = r)));
+    const dialog = (tradeId: string, changed: boolean) => (
+      <DemoShell demo={demo} path="/shop/lands">
+        <QueryProbe />
+        <LandTradeBuy name="Parcel 1,2" tradeId={tradeId} quoted={PRICE as ManaWei} onClose={() => {}} loadTrade={loadTrade} changed={changed} />
+      </DemoShell>
+    );
+    const view = render(dialog("trade-1", false));
+    await vi.waitFor(() => expect(screen.getByTestId("order-buy")).toBeEnabled());
+    await act(async () => fireEvent.click(screen.getByTestId("order-buy")));
+    expect(token!.live()).toBe(true);
+    // The page now shows another trade for this LAND: the open dialog is told.
+    view.rerender(dialog("trade-2", true));
+    expect(token!.live()).toBe(false);
+    await act(async () => release());
+    expect(sent).toEqual([]);
+    expect(screen.getByTestId("purchase-changed")).toBeTruthy();
+    // Trade 1 was loaded, trade 2 not yet: nothing is offered for the trade the dialog now shows until it is.
+    expect(screen.getByTestId("order-buy")).toBeDisabled();
+    await act(async () => answerTrade2(trade2));
+    expect(screen.getByTestId("order-buy")).toBeDisabled();
+  });
+
+
   it("a bought LAND trade has the page read its MANA balance again", async () => {
     await buy();
     await vi.waitFor(() => expect(invalidated({ balance: stale.balance })).toEqual({ balance: true }));

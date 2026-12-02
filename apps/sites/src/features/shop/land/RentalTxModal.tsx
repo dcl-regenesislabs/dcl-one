@@ -5,6 +5,7 @@
 // in the network's gas by the owner. A transaction that is sent but not confirmed is shown as pending
 // with its link, and never offered again.
 
+import { useReviewAttempts } from "@dcl/one-ui/apps/shop/checkout/useReviewAttempts";
 import { useState, type RefObject } from "react";
 
 import { Button, Modal } from "@dcl/one-ui";
@@ -43,6 +44,8 @@ export default function RentalTxModal({ kind, asset, rental, account, provider, 
   const [txHash, setTxHash] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<TxOutcome | null>(null);
   const busy = stage !== null && outcome === null;
+  // Each press is the owner's confirmation (`@shop/model/review`), ended when the modal goes.
+  const attempts = useReviewAttempts();
   const sent = txHash !== null;
 
   const title = kind === "claim" ? `Claim ${assetWord}` : "Remove listing";
@@ -52,6 +55,7 @@ export default function RentalTxModal({ kind, asset, rental, account, provider, 
     setStage("awaiting-confirmation");
     const common = {
       provider,
+      review: attempts.begin(),
       account,
       client,
       asset,

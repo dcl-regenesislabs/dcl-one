@@ -127,7 +127,6 @@ class CiLocalTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn('sites unit tests', names({path}))
                 self.assertNotIn('/play web host unit tests', names({path}))
-                self.assertNotIn('editor scene tests', names({path}))
         for path in ('library/ui/apps/shop/ShopChrome.tsx', 'library/ui/apps/hud/Panel.tsx',
                      'library/ui/components/AppChrome/SiteLayout.tsx', 'library/ui/apps/sites/chrome/SitesFooter.tsx',
                      'library/ui/components/NavBar/NavMenuItem.tsx', 'library/ui/components/Button/Button.tsx',
@@ -137,10 +136,6 @@ class CiLocalTest(unittest.TestCase):
                 self.assertIn('/play web host unit tests', names({path}))
                 self.assertIn('sites unit tests', names({path}))
         self.assertNotIn('sites unit tests', names({'docs/README.md'}))
-        for path in ('apps/sites/editor-scene/src/state.ts', 'apps/bevy-explorer/src/play/generated/editor-bus.ts',
-                     'apps/bevy-explorer/src/play/generated/editor-bus-schemas.ts'):
-            with self.subTest(path=path):
-                self.assertIn('editor scene tests', names({path}))
 
     def test_play_web_host_edits_run_its_tests_and_the_sites_tests_before_commit(self):
         names = lambda changed: [step.name for step in ci.pre_commit_steps(changed)]
@@ -178,12 +173,11 @@ class CiLocalTest(unittest.TestCase):
         self.assertFalse(ci.triggered('development.yml', changed, event='push'))
 
     def test_zip_extract_edits_select_the_scenes_that_install_it(self):
-        # The bridge scene and the editor scene copy it (pnpm-workspace.yaml); Creator Hub CI builds neither.
         changed = {'apps/creator-hub/packages/zip-extract/index.js'}
         for event in ('push', 'pull_request'):
             self.assertTrue(ci.triggered('bevy-explorer-ci.yml', changed, event=event))
         self.assertTrue(ci.triggered('apis-sites-images.yml', changed))
-        self.assertTrue(ci.triggered('development.yml', changed, event='push'))
+        self.assertFalse(ci.triggered('development.yml', changed, event='push'))
 
     def test_root_cargo_and_toolchain_edits_select_sites_and_its_web_producer(self):
         for path in ('.cargo/config.toml', 'rust-toolchain', 'rust-toolchain.toml'):

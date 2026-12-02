@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { decodeFunctionData, type Hex } from "viem";
+import { reviewAttempt } from "@shop/model/review";
 import { CREDITS_MANAGER_ABI, OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSplitPaymentForTests } from "@shop/payment/present";
@@ -12,6 +13,8 @@ import type { Session } from "@shop/model/settlement";
 import { presentPayment } from "@shop/payment/present";
 import {
   BOOK,
+  ITEM,
+  bundleOrder,
   CREATOR_COUPON_ADDRESS,
   creatorOrder,
   estateResale,
@@ -36,7 +39,9 @@ import {
 } from "../fakes";
 import { getCouponManagerForTrade } from "../lib/marketplace";
 import { ASSET_TYPE, type ListingCoupon } from "./encoding";
-import { reviewCart, resolveLine, partitionReservations, couponForTrade, classifyTrade, classifyStoreMint, isLineBuyable, tradeManaPrice, type ResolvedLine, type SettlementResolvers } from "./cart";
+import { reviewCart, resolveLine, liveResolvers, partitionReservations, couponForTrade, classifyTrade, classifyStoreMint, isLineBuyable, tradeManaPrice, type ResolvedLine, type SettlementResolvers } from "./cart";
+import { catalogTransport } from "../../../../../../apps/sites/src/features/shop/discovery/fixtures";
+import { createShopClient } from "@shop/api/shop";
 import { ACCOUNT_READ_MS, AFTER_PENDING, resumeCheckout, runGroup, runGroups, splitPriceOf, watchGroup, type CheckoutDeps } from "./executor";
 import { computePaymentOptions, distributeCreditsAcrossUnits, findOption, hasPayableOption } from "@shop/checkout/purchase/payment-options";
 import type { RailContext } from "./rail";
@@ -177,6 +182,101 @@ describe("resolving a line for settlement against the offer the buyer confirmed"
     expect(mint).toMatchObject({ status: "buyable", resolved: { acquisition: "store" } });
   });
 
+  it("an offer for another asset, the same item on the other chain included, is stale: never the line's purchase", async () => {
+    const { lines } = cartWith([{ offer: storeMint(session), name: "Hat" }]);
+    const line = lines[0]!;
+    const elsewhere = { ...storeMint(session), asset: { ...line.asset, chainId: line.asset.chainId === 1 ? 137 : 1 } };
+    expect(await resolveLine(line, elsewhere, session, BOOK.buyer, resolvers())).toEqual({ status: "stale", lineId: line.id, detail: "another item" });
+  });
+
+  it("a signed trade that sells another asset, or a store sale at another chain's store, is stale: never bought", async () => {
+    const { lines } = cartWith([
+      { offer: creatorOrder(session), tradeId: "trade-creator-1", name: "Order" },
+      { offer: storeMint(session), name: "Hat" },
+    ]);
+    const order = lines[0]!;
+    const anotherItem = creatorTrade({ sent: [{ assetType: ASSET_TYPE.COLLECTION_ITEM, contractAddress: BOOK.collection, itemId: "999", extra: "0x" }] });
+    expect(await resolveLine(order, creatorOrder(session), session, BOOK.buyer, resolvers({ trade: async () => anotherItem }))).toEqual({ status: "stale", lineId: order.id, detail: "another item" });
+    const anotherChain = creatorTrade({ chainId: 1 });
+    expect(await resolveLine(order, creatorOrder(session), session, BOOK.buyer, resolvers({ trade: async () => anotherChain }))).toEqual({ status: "stale", lineId: order.id, detail: "another item" });
+    // An Ethereum line whose offer settles at Polygon's store: the mint would be sent on Polygon.
+    const mint = { ...lines[1]!, asset: { ...lines[1]!.asset, chainId: 1 } };
+    expect(await resolveLine(mint, { ...storeMint(session), asset: mint.asset }, session, BOOK.buyer, resolvers())).toEqual({ status: "stale", lineId: mint.id, detail: "settles elsewhere" });
+  });
+
+  it("a quoted bundle settles only as the trade reviewed, whose first asset is the line's: the whole bundle buys, a substituted one never", async () => {
+    const bundle = bundleOrder(session);
+    const { lines } = cartWith([{ offer: bundle, tradeId: "trade-bundle-1", name: "Bundle" }]);
+    const line = lines[0]!;
+    const own = creatorTrade().sent[0]!;
+    const other = { assetType: ASSET_TYPE.COLLECTION_ITEM, contractAddress: BOOK.collection, itemId: "8", extra: "0x" };
+    const whole = creatorTrade({ id: "trade-bundle-1", sent: [own, other] });
+    const stale = { status: "stale", lineId: line.id, detail: "another item" };
+    expect(await resolveLine(line, bundle, session, BOOK.buyer, resolvers({ trade: async () => whole }))).toMatchObject({ status: "buyable" });
+    // Another trade that sends the line's asset among others (one found for the line in place of the reviewed one).
+    expect(await resolveLine(line, bundle, session, BOOK.buyer, resolvers({ trade: async () => ({ ...whole, id: "trade-bundle-2" }) }))).toEqual({ ...stale, detail: "listing replaced" });
+    // The reviewed trade, with another asset first: the node checks the first one.
+    expect(await resolveLine(line, bundle, session, BOOK.buyer, resolvers({ trade: async () => ({ ...whole, sent: [other, own] }) }))).toEqual(stale);
+    // Its availability follows the same rule.
+    expect(classifyTrade(line, whole)).toBe("available");
+    expect(classifyTrade(line, { ...whole, id: "trade-bundle-2" })).toBe("unavailable");
+    // An ordinary offer still takes only a trade of its one asset.
+    const { lines: plain } = cartWith([{ offer: creatorOrder(session), tradeId: "trade-creator-1", name: "Order" }]);
+    const twoAssets = creatorTrade({ sent: [own, other] });
+    expect(await resolveLine(plain[0]!, creatorOrder(session), session, BOOK.buyer, resolvers({ trade: async () => twoAssets }))).toEqual({ status: "stale", lineId: plain[0]!.id, detail: "another item" });
+  });
+
+  describe("a line whose trade is gone", () => {
+    // The $1 creator listing the buyer reviewed, and the same item's new listing at $100: same chain, asset and marketplace.
+    const usdPegged = (dollars: bigint) => [{ assetType: ASSET_TYPE.USD_PEGGED_MANA, contractAddress: BOOK.mana, amount: (dollars * 10n ** 18n).toString(), extra: "0x", beneficiary: BOOK.creator }];
+    const replacement = creatorTrade({ id: "trade-creator-2", received: usdPegged(100n) });
+
+    it("never settles the listing found in its place, paid either way: it is stale until quoted and confirmed", async () => {
+      const { lines } = cartWith([{ offer: creatorOrder(session), tradeId: "trade-creator-1", name: "Order" }]);
+      const replaced = { status: "stale", lineId: lines[0]!.id, detail: "listing replaced" };
+      for (const method of ["credits", "mana"] as const) {
+        expect(await resolveLine({ ...lines[0]!, method }, creatorOrder(session), session, BOOK.buyer, resolvers({ trade: async () => replacement }))).toEqual(replaced);
+      }
+      expect(classifyTrade(lines[0]!, replacement)).toBe("unavailable");
+      // Its own trade still settles.
+      expect(await resolveLine({ ...lines[0]!, method: "mana" }, creatorOrder(session), session, BOOK.buyer, resolvers())).toMatchObject({ status: "buyable" });
+    });
+
+    it("through the live reads: a 404 for its trade and a $100 listing in its place is stale, never a $100 purchase target", async () => {
+      const row = { contractAddress: BOOK.collection, itemId: String(ITEM), chainId: 137, network: "MATIC", listingType: "primary", source: "trade", acquisition: "trade", tradeId: replacement.id };
+      const transport = catalogTransport("ok", {
+        "/v3/catalog/unified": { data: [row], total: 1 },
+        [`/v1/trades/${replacement.id}`]: replacement,
+      });
+      const client = createShopClient({ base: "http://shop.test", mode: "canonical", transport, signer: null });
+      const { lines } = cartWith([{ offer: creatorOrder(session), tradeId: "trade-creator-1", name: "Order" }]);
+      for (const method of ["credits", "mana"] as const) {
+        expect(await resolveLine({ ...lines[0]!, method }, creatorOrder(session), session, BOOK.buyer, liveResolvers(client))).toEqual({ status: "stale", lineId: lines[0]!.id, detail: "listing replaced" });
+      }
+      // The replacement was read: discovery, never settlement.
+      expect(transport.calls.some((c) => c.url.includes(`/v1/trades/${replacement.id}`))).toBe(true);
+    });
+
+    it("a line naming no trade, paid in MANA, whose offer has no Credits quote to hold a USD-pegged price to, is stale", async () => {
+      const offer = creatorOrder(session);
+      const manaOnly: PurchaseOffer = { ...offer, quotes: offer.quotes.filter((q) => q.method === "mana") };
+      const { lines } = cartWith([{ offer: manaOnly, name: "Order" }]);
+      const line = { ...lines[0]!, method: "mana" as const };
+      expect(await resolveLine(line, manaOnly, session, BOOK.buyer, resolvers({ trade: async () => creatorTrade() }))).toEqual({ status: "stale", lineId: line.id, detail: "price moved" });
+      // The line that names its trade settles it: its signed price is the one reviewed.
+      const { lines: named } = cartWith([{ offer: manaOnly, tradeId: "trade-creator-1", name: "Order" }]);
+      expect(await resolveLine({ ...named[0]!, method: "mana" }, manaOnly, session, BOOK.buyer, resolvers())).toMatchObject({ status: "buyable" });
+    });
+
+    it("a USD-pegged trade paid in MANA is held to the USD price the offer was quoted at", async () => {
+      // A line naming no trade takes the one found for its item: its signed price must still be the quoted one.
+      const { lines } = cartWith([{ offer: creatorOrder(session), name: "Order" }]);
+      const line = { ...lines[0]!, method: "mana" as const };
+      expect(await resolveLine(line, creatorOrder(session), session, BOOK.buyer, resolvers({ trade: async () => replacement }))).toEqual({ status: "stale", lineId: line.id, detail: "price moved" });
+      expect(await resolveLine(line, creatorOrder(session), session, BOOK.buyer, resolvers({ trade: async () => creatorTrade() }))).toMatchObject({ status: "buyable" });
+    });
+  });
+
   it("stale price, sold listing, own listing and unsupported settlement are each named, never charged", async () => {
     const { lines } = cartWith([{ offer: creatorOrder(session), tradeId: "trade-creator-1", name: "Order" }]);
     const moved = creatorTrade({ received: [{ assetType: 2, contractAddress: BOOK.mana, amount: (2n * 10n ** 18n).toString() }] });
@@ -253,6 +353,10 @@ describe("resolving a line for settlement against the offer the buyer confirmed"
     expect(classifyTrade({ asset: storeMint(session).asset }, null)).toBe("sold-out");
     expect(classifyTrade({ asset: wearableResale(session).asset }, null)).toBe("unavailable");
     expect(classifyTrade({ asset: wearableResale(session).asset }, resaleTrade({ checks: { ...resaleTrade().checks, expiration: 1 } }))).toBe("unavailable");
+    // A live trade for another asset, the same token on the other chain included, isn't the line's to be available.
+    expect(classifyTrade({ asset: wearableResale(session).asset }, resaleTrade())).toBe("available");
+    expect(classifyTrade({ asset: { ...wearableResale(session).asset, chainId: 1 } }, resaleTrade())).toBe("unavailable");
+    expect(classifyTrade({ asset: wearableResale(session).asset }, resaleTrade({ sent: [{ ...resaleTrade().sent[0]!, tokenId: "43" }] }))).toBe("unavailable");
     expect(classifyStoreMint({ priceWei: "5", available: 0 })).toBe("sold-out");
     expect(couponForTrade(undefined, creatorTrade())).toBeUndefined();
     expect(partitionReservations({ reservations: [{ salt: "a", lineId: "1" }, { salt: "b", lineId: "2" }], spent: new Set(["a"]), settled: new Set(["a"]) })).toEqual({
@@ -302,6 +406,7 @@ async function harness(
   const wallet = createFakeWallet();
   let clock = 0;
   const ctx: RailContext = {
+    review: reviewAttempt(),
     buyer: BOOK.buyer,
     provider: wallet,
     reader: chain,
@@ -527,6 +632,7 @@ async function pairHarness(opts: { confirm?: "success" | "none" } = {}) {
   });
   let clock = 0;
   const ctx: RailContext = {
+    review: reviewAttempt(),
     buyer: BOOK.buyer,
     provider: createFakeWallet(),
     reader: chain,
@@ -1000,6 +1106,23 @@ describe("a relayed MANA group the relay answers", () => {
     expect(await runGroup(web3Wallet.deps, web3Wallet.group, web3Wallet.resolved)).toMatchObject({ status: "confirmed" });
     expect(web3Wallet.relay.posts).toHaveLength(1);
     expect(web3Wallet.wallet.sent).toHaveLength(1);
+  });
+
+  it("a managed wallet's approval signed after the review ended is never relayed, and neither is the sale", async () => {
+    const h = await harness({ method: "mana", session: web2() });
+    // No allowance: the in-app wallet signs the approve itself, with no step of ours.
+    const review = reviewAttempt();
+    const deps = { ...h.deps, ctx: { ...h.deps.ctx, review } };
+    h.wallet.next = "hold";
+    const run = runGroup(deps, h.group, h.resolved);
+    await vi.waitFor(() => expect(h.wallet.requests.some((r) => r.method === "eth_signTypedData_v4")).toBe(true));
+    review.revoke();
+    h.wallet.release();
+    const result = await run;
+    expect(result).toMatchObject({ status: "failed" });
+    // Zero approval posts as well as zero sales.
+    expect(h.relay.posts).toHaveLength(0);
+    expect(h.wallet.sent).toHaveLength(0);
   });
 
   it("an answer after a send attempt (504): it stays pending, and nothing is sent from the wallet", async () => {

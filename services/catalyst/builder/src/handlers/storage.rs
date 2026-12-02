@@ -1,215 +1,246 @@
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderValue, StatusCode, header};
+//! `GET`/`HEAD /v1/storage/contents/{hash}` and its `exists` check: an item
+//! file by hash, to anyone once published and to its signers before.
+
+use axum::Json;
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde::Deserialize;
+use serde_json::json;
 
 use crate::SharedState;
-use dcl_auth::is_canonical_cid;
+use crate::access::{self, FileRead};
+use crate::auth::MaybeSigned;
+use crate::content::formatters::{ParsedRange, parse_range_header};
+use crate::http::ApiError;
+use crate::storage::OpenedContent;
 
-#[derive(Debug, Default, Deserialize)]
-pub struct ContentParams {
-    pub ts: Option<String>,
-}
+const PUBLIC: &str = "public,max-age=31536000,immutable";
+const PRIVATE: &str = "private, no-store";
+const NO_STORE: &str = "no-store";
+const SNIFF_BYTES: u64 = 16;
 
-fn content_url(bucket: &str, hash: &str, params: &ContentParams) -> String {
-    let bucket = bucket.trim_end_matches('/');
-    let mut target = format!("{}/contents/{}", bucket, hash);
-    if let Some(ts) = params.ts.as_deref().filter(|s| !s.is_empty()) {
-        target.push_str("?ts=");
-        target.push_str(ts);
-    }
-    target
-}
-
-const IMMUTABLE: &str = "public,max-age=31536000,immutable";
-
-/// An upload this node accepted streams from the ONE store (PNG sniffed,
-/// `nosniff`, immutable); anything else is the old 301 to the content
-/// bucket with the `?ts=` passthrough, or 404 without a bucket. A hash the
-/// store withholds (`content::Denylist`) is 404 first: the store refuses
-/// its bytes itself, and the check keeps the bucket redirect off it.
-pub async fn get_storage_content(
-    State(state): State<SharedState>,
-    Path(hash): Path<String>,
-    Query(params): Query<ContentParams>,
-) -> Response {
-    if state.denylist.contains(&hash) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    if is_canonical_cid(&hash) {
-        match state.items.open_uploaded_content(&hash).await {
-            Ok(Some(mut opened)) => {
-                let head = match opened.read_range(0, 7).await {
-                    Ok(head) => head,
-                    Err(e) => {
-                        tracing::error!(error = %e, hash, "builder upload read failed");
-                        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-                    }
-                };
-                let mime = if head.starts_with(b"\x89PNG\r\n\x1a\n") {
-                    "image/png"
-                } else {
-                    "application/octet-stream"
-                };
-                let size = opened.size;
-                let mut resp = Response::new(opened.into_body(head));
-                let headers = resp.headers_mut();
-                headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
-                headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
-                headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
-                headers.insert(
-                    header::X_CONTENT_TYPE_OPTIONS,
-                    HeaderValue::from_static("nosniff"),
-                );
-                return resp;
-            }
-            Ok(None) => {}
-            Err(error) => return error.into_response(),
+/// The media type a file's first bytes carry: the binary signatures an item
+/// file holds (images, glTF, video, audio, zip), else
+/// `application/octet-stream`.
+fn detect_content_type(first_bytes: &[u8]) -> &'static str {
+    if first_bytes.len() >= 8 {
+        if first_bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+            return "image/png";
+        }
+        if first_bytes.starts_with(&[0x67, 0x6C, 0x54, 0x46]) {
+            return "model/gltf-binary";
+        }
+        if &first_bytes[4..8] == b"ftyp" {
+            return "video/mp4";
         }
     }
-    let Some(bucket) = state.settings.content_bucket_url.as_deref() else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let target = content_url(bucket, &hash, &params);
-
-    let mut resp = (StatusCode::MOVED_PERMANENTLY, ()).into_response();
-    let headers = resp.headers_mut();
-    if let Ok(v) = HeaderValue::from_str(&target) {
-        headers.insert(header::LOCATION, v);
+    if first_bytes.len() >= 3 && first_bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return "image/jpeg";
     }
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
-    resp
-}
-
-/// Builder stores predate the canonical-CID rule and still hold merely-alphanumeric keys
-/// (shortened digests, uppercase hex); the length window is only a path guard.
-fn is_legacy_storage_key(hash: &str) -> bool {
-    (32..=128).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_alphanumeric())
-}
-
-fn is_valid_content_hash(hash: &str) -> bool {
-    is_canonical_cid(hash) || is_legacy_storage_key(hash)
-}
-
-fn exists_status(ok: bool) -> Response {
-    if ok {
-        StatusCode::OK.into_response()
-    } else {
-        StatusCode::NOT_FOUND.into_response()
+    if first_bytes.starts_with(b"GIF8") {
+        return "image/gif";
     }
+    if first_bytes.starts_with(b"ID3")
+        || (first_bytes.len() >= 2
+            && first_bytes[0] == 0xFF
+            && matches!(first_bytes[1], 0xFB | 0xFA | 0xF3 | 0xF2 | 0xE3 | 0xE2))
+    {
+        return "audio/mpeg";
+    }
+    if first_bytes.starts_with(&[0x50, 0x4B, 0x03, 0x04]) {
+        return "application/zip";
+    }
+    if first_bytes.len() >= 12 && first_bytes.starts_with(b"RIFF") {
+        match &first_bytes[8..12] {
+            b"WEBP" => return "image/webp",
+            b"WAVE" => return "audio/wav",
+            _ => {}
+        }
+    }
+    if first_bytes.starts_with(b"OggS") {
+        return "audio/ogg";
+    }
+    if first_bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        return "video/webm";
+    }
+    "application/octet-stream"
 }
 
-/// `200`/`404`: the local acceptance record first, then a HEAD against the
-/// bucket memoised for five minutes (single-flight per hash); a withheld
-/// hash is 404 like an unknown one.
-pub async fn head_storage_content_exists(
+/// The one refusal of both routes, for a private file as for an absent one.
+fn refused() -> Response {
+    (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, NO_STORE)]).into_response()
+}
+
+/// `GET` and `HEAD /v1/storage/contents/:hash`: a file [`access::read_file`]
+/// grants, streamed from the node's blob store, with `Range`. The type comes
+/// from the file's bytes, never from its upload; a type that isn't a media
+/// type, a document of any kind included, is an attachment, and every answer
+/// is `nosniff` and sandboxed. An unsigned answer is cached publicly (a hash names its bytes
+/// for good); a signed one is `private, no-store`; a refusal is a 404 kept
+/// by no cache.
+pub async fn get_storage_content(
     State(state): State<SharedState>,
+    MaybeSigned(signer): MaybeSigned,
     Path(hash): Path<String>,
-    Query(params): Query<ContentParams>,
+    method: Method,
+    headers: HeaderMap,
 ) -> Response {
-    if !is_valid_content_hash(&hash) || state.denylist.contains(&hash) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-
-    match state.items.uploaded_content_exists(&hash).await {
-        Ok(true) => return exists_status(true),
-        Ok(false) => {}
+    let read = match access::read_file(&state, signer.as_ref(), &hash).await {
+        Ok(Some(read)) => read,
+        Ok(None) => return refused(),
         Err(error) => return error.into_response(),
-    }
-
-    let Some(bucket) = state.settings.content_bucket_url.as_deref() else {
-        return exists_status(false);
     };
-    let target = content_url(bucket, &hash, &params);
-    let http = state.http.clone();
-    let ok = state
-        .exists_memo
-        .get_or_fetch(hash, || async move {
-            Ok::<bool, std::convert::Infallible>(matches!(
-                http.request(reqwest::Method::HEAD, &target).send().await,
-                Ok(r) if r.status().is_success()
-            ))
-        })
+    match state.items.open_file(&read).await {
+        Ok(Some(opened)) => serve(opened, &read, &method, &headers)
+            .await
+            .unwrap_or_else(IntoResponse::into_response),
+        Ok(None) => refused(),
+        Err(error) => error.into_response(),
+    }
+}
+
+async fn serve(
+    mut opened: OpenedContent,
+    read: &FileRead,
+    method: &Method,
+    headers: &HeaderMap,
+) -> Result<Response, ApiError> {
+    let total = opened.size;
+    let internal = |e: crate::storage::StorageError| ApiError::internal(e.to_string());
+    let head = opened
+        .read_range(0, SNIFF_BYTES - 1)
         .await
-        .unwrap_or(false);
-    exists_status(ok)
+        .map_err(internal)?;
+    let content_type = detect_content_type(&head);
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .filter(|r| !reversed(r));
+    let head_only = method == Method::HEAD;
+    let mut response = match parse_range_header(range, Some(total)) {
+        Some(ParsedRange::Unsatisfiable) => {
+            let mut response = (
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [(header::CACHE_CONTROL, NO_STORE)],
+            )
+                .into_response();
+            response.headers_mut().insert(
+                header::CONTENT_RANGE,
+                HeaderValue::from_str(&format!("bytes */{total}")).expect("digits"),
+            );
+            return Ok(response);
+        }
+        Some(ParsedRange::Range { start, end }) => {
+            let body = if head_only {
+                Body::empty()
+            } else {
+                opened.into_range_body(start, end).await.map_err(internal)?
+            };
+            let mut response = (StatusCode::PARTIAL_CONTENT, body).into_response();
+            let headers = response.headers_mut();
+            headers.insert(
+                header::CONTENT_RANGE,
+                HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")).expect("digits"),
+            );
+            headers.insert(header::CONTENT_LENGTH, HeaderValue::from(end - start + 1));
+            response
+        }
+        None => {
+            let body = if head_only {
+                Body::empty()
+            } else {
+                opened.into_body(head)
+            };
+            let mut response = Response::new(body);
+            response
+                .headers_mut()
+                .insert(header::CONTENT_LENGTH, HeaderValue::from(total));
+            response
+        }
+    };
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    if content_type.starts_with("application/") {
+        headers.insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_static("attachment"),
+        );
+    }
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox"),
+    );
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(if read.public() { PUBLIC } else { PRIVATE }),
+    );
+    Ok(response)
+}
+
+/// A `bytes=first-last` range with `last` before `first`, which RFC 9110
+/// makes invalid, so the request is answered whole.
+fn reversed(range: &str) -> bool {
+    let bounds = range.strip_prefix("bytes=").and_then(|r| r.split_once('-'));
+    match bounds.map(|(first, last)| (first.parse::<u64>(), last.parse::<u64>())) {
+        Some((Ok(first), Ok(last))) => last < first,
+        _ => false,
+    }
+}
+
+/// `GET /v1/storage/contents/:hash/exists`: builder-server's `handleExists`
+/// answer, the body always `{"ok":true}` and the status 200 for a file the
+/// caller may read as [`get_storage_content`] would serve it, 404 for any
+/// other.
+pub async fn get_storage_content_exists(
+    State(state): State<SharedState>,
+    MaybeSigned(signer): MaybeSigned,
+    Path(hash): Path<String>,
+) -> Response {
+    let found = match access::read_file(&state, signer.as_ref(), &hash).await {
+        Ok(Some(read)) => match state.items.open_file(&read).await {
+            Ok(opened) => opened.is_some(),
+            Err(error) => return error.into_response(),
+        },
+        Ok(None) => false,
+        Err(error) => return error.into_response(),
+    };
+    exists_status(found)
+}
+
+fn exists_status(found: bool) -> Response {
+    let status = if found {
+        StatusCode::OK
+    } else {
+        StatusCode::NOT_FOUND
+    };
+    (
+        status,
+        [(header::CACHE_CONTROL, NO_STORE)],
+        Json(json!({ "ok": true })),
+    )
+        .into_response()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn accepts_canonical_cidv0() {
-        assert!(is_valid_content_hash(
-            "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG"
-        ));
-    }
-
-    #[test]
-    fn accepts_canonical_cidv1() {
-        assert!(is_valid_content_hash(
-            "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenora7777"
-        ));
-    }
-
-    #[test]
-    fn accepts_legacy_sha256_hex() {
-        assert!(is_valid_content_hash(
-            "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
-        ));
-    }
-
-    #[test]
-    fn accepts_legacy_uppercase_and_short_keys_deployed_stores_still_hold() {
-        assert!(is_valid_content_hash(
-            "A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2"
-        ));
-        assert!(is_valid_content_hash(
-            "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1"
-        ));
-        assert!(is_valid_content_hash(&"a".repeat(40)));
-    }
-
-    #[test]
-    fn rejects_keys_outside_the_legacy_length_window() {
-        assert!(!is_valid_content_hash(&"a".repeat(31)));
-        assert!(!is_valid_content_hash(&"a".repeat(129)));
-    }
-
-    #[test]
-    fn rejects_non_alphanumeric_keys() {
-        assert!(!is_valid_content_hash(&format!("{}/x", "a".repeat(40))));
-        assert!(!is_valid_content_hash(&format!("{}.x", "a".repeat(40))));
-    }
-
-    #[test]
-    fn rejects_path_traversal() {
-        assert!(!is_valid_content_hash("../../../etc/passwd"));
-    }
-
-    #[test]
-    fn rejects_empty() {
-        assert!(!is_valid_content_hash(""));
-    }
-
-    #[test]
-    fn rejects_arbitrary_string() {
-        assert!(!is_valid_content_hash("hello world"));
-    }
-
-    #[test]
-    fn the_redirect_keeps_the_ts_passthrough() {
-        let params = ContentParams {
-            ts: Some("123".into()),
-        };
-        assert_eq!(
-            content_url("https://bucket.test/", "Qm1", &params),
-            "https://bucket.test/contents/Qm1?ts=123"
-        );
-        assert_eq!(
-            content_url("https://bucket.test", "Qm1", &ContentParams::default()),
-            "https://bucket.test/contents/Qm1"
-        );
+    #[tokio::test]
+    async fn the_exists_probe_answers_upstreams_ok_body_with_its_status() {
+        for (found, status) in [(true, StatusCode::OK), (false, StatusCode::NOT_FOUND)] {
+            let resp = exists_status(found);
+            assert_eq!(resp.status(), status);
+            let bytes = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+                serde_json::json!({ "ok": true })
+            );
+        }
     }
 }

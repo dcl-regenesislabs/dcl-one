@@ -2,6 +2,7 @@
 import "../test-setup";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { reviewAttempt } from "@shop/model/review";
 import { createFakeShop } from "@dcl/one-ui/apps/shop/checkout/fakes";
 import { creditsNoun, creditsSrLabel, formatAmount, usdCentsToCredits, usdCentsToCreditsFloor } from "@shop/checkout/lib/currency";
 import {
@@ -107,7 +108,7 @@ describe("the credits account", () => {
     expect(await cancelUsdIntents(["0x1", "0x1", "0x2"], shop.client)).toBe(2);
     expect(await cancelUsdIntents([], shop.client)).toBe(0);
     expect(await reportIntentSubmission(["0x1"], "0xhash", shop.client)).toBe(1);
-    await authorizeUsdCredit(1000, { registeredName: "Nacho" }, shop.client);
+    await authorizeUsdCredit(1000, { registeredName: "Nacho" }, shop.client, reviewAttempt());
     expect(shop.log.map((r) => r.req.url)).toEqual([
       "https://node.test/shop-api/v1/credit-authorizations/cancel",
       "https://node.test/shop-api/v1/credit-authorizations/submitted",
@@ -149,7 +150,7 @@ describe("packs", () => {
       { id: "a", usd: 1, credits: 10, bestValue: true, artUrl: "a.webp" },
       { id: "b", usd: 2, credits: 20 },
     ]);
-    expect(await createPackCheckout("a", shop.client)).toEqual({ orderId: "order-1", url: "https://checkout.stripe.com/c/1", mock: false });
+    expect(await createPackCheckout("a", reviewAttempt(), shop.client)).toEqual({ orderId: "order-1", url: "https://checkout.stripe.com/c/1", mock: false });
     const order = shop.log.find((r) => r.name === "createPackOrder")!;
     expect(order.req.url).toBe("https://node.test/shop-api/v1/pack-orders");
     expect(order.body).toMatchObject({ packId: "a", source: "website" });

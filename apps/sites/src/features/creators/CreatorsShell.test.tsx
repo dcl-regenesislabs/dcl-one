@@ -22,6 +22,14 @@ vi.mock("./components/CollectionsPage", () => ({ CollectionsPage: () => <h1>Coll
 vi.mock("./components/ItemEditorPage", () => ({ ItemEditorPage: () => <h1>Item editor</h1> }));
 vi.mock("@/data/lib/shop/marketplace-access", () => ({ useMarketplaceHere: () => false }));
 
+const env = vi.hoisted(() => ({ nodeEnvUnknown: false }));
+vi.mock("@/data/lib/creators/config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/data/lib/creators/config")>()),
+  get nodeEnvUnknown() {
+    return env.nodeEnvUnknown;
+  },
+}));
+
 function renderShell(page: CreatorsPage) {
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -31,6 +39,10 @@ function renderShell(page: CreatorsPage) {
     </QueryClientProvider>,
   );
 }
+
+beforeEach(() => {
+  env.nodeEnvUnknown = false;
+});
 
 afterEach(() => cleanup());
 
@@ -57,6 +69,18 @@ describe("when a creators page with the site chrome opens", () => {
 
   it("should show the site footer", () => {
     expect(screen.getByRole("contentinfo")).toBeTruthy();
+  });
+});
+
+describe("when the node has not told which network it works on", () => {
+  beforeEach(async () => {
+    env.nodeEnvUnknown = true;
+    renderShell("collections");
+    await screen.findByTestId("maintenance-page");
+  });
+
+  it("should not open the page that would sign for a chain nobody knows", () => {
+    expect(screen.queryByRole("heading", { name: "Collections" })).toBeNull();
   });
 });
 

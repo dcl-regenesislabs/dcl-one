@@ -232,10 +232,13 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     of 0.75 ms and 3%) and still within 110% of it. Where lowering was blocked when the climb
     started (the CPU side is most of the frame, or a hold is running) the frame may stay over
     its target, so a frame that graphics do not shorten does not keep the session lowered.
+  - A climb is tried 5 seconds after a kept climb, or after a lower rung that leaves the frame
+    under 90% of its target (headroom); otherwise after the hold.
   - A trial that is undone is not repeated for a hold that doubles from 30 seconds to 10
-    minutes. A kept climb is undone the same way when a descent from its rung is kept, with no
-    headroom, within a minute: a top rung whose frame time sits between the thresholds would
-    otherwise cycle every 45 seconds or so.
+    minutes. A kept climb is undone the same way when a descent from its rung is kept within a
+    minute: a top rung whose frame time sits between the thresholds would otherwise cycle every
+    45 seconds or so. A provisional climb (kept only because lowering was blocked) is undone
+    when a descent ends below it with no headroom.
   - On the web a frame whose main schedules take longer than one refresh cannot get shorter by
     lowering graphics, which the CPU check covers only when the CPU side is most of the frame.
     That check has a known blind band: the CPU side counts as most of the frame from 85% of it,

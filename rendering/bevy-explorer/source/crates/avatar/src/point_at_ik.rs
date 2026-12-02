@@ -5,7 +5,10 @@ use common::{
 };
 use dcl_component::transform_and_parent::DclTranslation;
 
-use crate::{pause_hidden::PausedAnimation, two_bone_ik::solve_two_bone, AvatarShape};
+use crate::{
+    animate::EmoteProp, find_bone, pause_hidden::PausedAnimation, two_bone_ik::solve_two_bone,
+    AvatarShape,
+};
 
 pub struct PointAtIkPlugin;
 
@@ -148,12 +151,13 @@ const FINGER_CURLS: &[(&str, f32, Vec3)] = &[
     ("avatar_righthandpinky3", 80.0, Vec3::Z),
 ];
 
-fn cache_point_at_rig(
+pub(crate) fn cache_point_at_rig(
     mut commands: Commands,
     needs_rig: Query<Entity, (With<AvatarShape>, Without<PointAtIkRig>)>,
     has_rig: Query<(Entity, &PointAtIkRig), With<AvatarShape>>,
     children_q: Query<&Children>,
     name_q: Query<&Name>,
+    props_q: Query<(), With<EmoteProp>>,
     transforms: Query<&Transform>,
 ) {
     // Invalidate stale cache: bones got despawned by a wearable swap.
@@ -168,14 +172,21 @@ fn cache_point_at_rig(
     }
 
     for avatar in &needs_rig {
-        let upper = find_bone(avatar, "avatar_rightarm", &children_q, &name_q);
-        let lower = find_bone(avatar, "avatar_rightforearm", &children_q, &name_q);
-        let hand = find_bone(avatar, "avatar_righthand", &children_q, &name_q);
+        let upper = find_bone(avatar, "avatar_rightarm", &children_q, &name_q, &props_q);
+        let lower = find_bone(
+            avatar,
+            "avatar_rightforearm",
+            &children_q,
+            &name_q,
+            &props_q,
+        );
+        let hand = find_bone(avatar, "avatar_righthand", &children_q, &name_q, &props_q);
         if let (Some(upper), Some(lower), Some(hand)) = (upper, lower, hand) {
             let curled_fingers: Vec<(Entity, f32, Vec3)> = FINGER_CURLS
                 .iter()
                 .filter_map(|(name, deg, axis)| {
-                    find_bone(avatar, name, &children_q, &name_q).map(|e| (e, *deg, *axis))
+                    find_bone(avatar, name, &children_q, &name_q, &props_q)
+                        .map(|e| (e, *deg, *axis))
                 })
                 .collect();
             debug!(
@@ -478,25 +489,4 @@ fn wrap_180_deg(deg: f32) -> f32 {
         d += 360.0;
     }
     d
-}
-
-fn find_bone(
-    root: Entity,
-    target_lower: &str,
-    children: &Query<&Children>,
-    names: &Query<&Name>,
-) -> Option<Entity> {
-    if let Ok(name) = names.get(root) {
-        if name.as_str().to_lowercase() == target_lower {
-            return Some(root);
-        }
-    }
-    if let Ok(kids) = children.get(root) {
-        for k in kids {
-            if let Some(found) = find_bone(*k, target_lower, children, names) {
-                return Some(found);
-            }
-        }
-    }
-    None
 }

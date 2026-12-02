@@ -10,7 +10,11 @@ use scene_runner::{
 use texture_camera::CameraLayers;
 
 use crate::{
-    animate::ActiveEmote, pause_hidden::PausedAnimation, two_bone_ik::solve_two_bone, AvatarShape,
+    animate::{ActiveEmote, EmoteProp},
+    find_bone,
+    pause_hidden::PausedAnimation,
+    two_bone_ik::solve_two_bone,
+    AvatarShape,
 };
 
 /// World/default render layer. Avatars whose `CameraLayers` doesn't include
@@ -121,13 +125,14 @@ fn foot_ik_console_command(
     }
 }
 
-fn cache_foot_ik_rig(
+pub(crate) fn cache_foot_ik_rig(
     mut commands: Commands,
     config: Res<FootIkConfig>,
     needs_rig: Query<(Entity, Option<&CameraLayers>), (With<AvatarShape>, Without<FootIkRig>)>,
     has_rig: Query<(Entity, &FootIkRig, Option<&CameraLayers>), With<AvatarShape>>,
     children_q: Query<&Children>,
     name_q: Query<&Name>,
+    props_q: Query<(), With<EmoteProp>>,
     globals: Query<&GlobalTransform>,
     mut log_counter: Local<u32>,
 ) {
@@ -158,13 +163,13 @@ fn cache_foot_ik_rig(
         if is_display_only(layers) {
             continue;
         }
-        let hips = find_bone(avatar, "avatar_hips", &children_q, &name_q);
-        let lu = find_bone(avatar, "avatar_leftupleg", &children_q, &name_q);
-        let ll = find_bone(avatar, "avatar_leftleg", &children_q, &name_q);
-        let lf = find_bone(avatar, "avatar_leftfoot", &children_q, &name_q);
-        let ru = find_bone(avatar, "avatar_rightupleg", &children_q, &name_q);
-        let rl = find_bone(avatar, "avatar_rightleg", &children_q, &name_q);
-        let rf = find_bone(avatar, "avatar_rightfoot", &children_q, &name_q);
+        let hips = find_bone(avatar, "avatar_hips", &children_q, &name_q, &props_q);
+        let lu = find_bone(avatar, "avatar_leftupleg", &children_q, &name_q, &props_q);
+        let ll = find_bone(avatar, "avatar_leftleg", &children_q, &name_q, &props_q);
+        let lf = find_bone(avatar, "avatar_leftfoot", &children_q, &name_q, &props_q);
+        let ru = find_bone(avatar, "avatar_rightupleg", &children_q, &name_q, &props_q);
+        let rl = find_bone(avatar, "avatar_rightleg", &children_q, &name_q, &props_q);
+        let rf = find_bone(avatar, "avatar_rightfoot", &children_q, &name_q, &props_q);
 
         if let (Some(hips), Some(lu), Some(ll), Some(lf), Some(ru), Some(rl), Some(rf)) =
             (hips, lu, ll, lf, ru, rl, rf)
@@ -224,27 +229,6 @@ fn collect_descendant_names(
             collect_descendant_names(*k, children, names, out, depth + 1);
         }
     }
-}
-
-fn find_bone(
-    root: Entity,
-    target_lower: &str,
-    children: &Query<&Children>,
-    names: &Query<&Name>,
-) -> Option<Entity> {
-    if let Ok(name) = names.get(root) {
-        if name.as_str().to_lowercase() == target_lower {
-            return Some(root);
-        }
-    }
-    if let Ok(kids) = children.get(root) {
-        for k in kids {
-            if let Some(found) = find_bone(*k, target_lower, children, names) {
-                return Some(found);
-            }
-        }
-    }
-    None
 }
 
 struct LegPlan {

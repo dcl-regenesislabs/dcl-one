@@ -144,7 +144,7 @@ use scene_runner::{
 };
 
 use crate::{
-    animate::{AvatarAnimPlayer, LOWER_BODY_BONES, LOWER_BODY_MASK_GROUP},
+    animate::{AvatarAnimPlayer, EmoteProp, LOWER_BODY_BONES, LOWER_BODY_MASK_GROUP},
     material_cache::{bounds_bits, AvatarMaskKey, AvatarMatKey, BoundsBits},
 };
 #[cfg(feature = "explorer")]
@@ -2505,6 +2505,34 @@ fn scale_below(
         current = parent.parent();
     }
     Some(scale)
+}
+
+/// The first entity under `root`, `root` included, whose lowercased name is `target_lower`,
+/// depth first and past the emote props under it (`EmoteProp`), which carry an armature of their
+/// own: how the IK rigs find the avatar's bones.
+pub(crate) fn find_bone(
+    root: Entity,
+    target_lower: &str,
+    children: &Query<&Children>,
+    names: &Query<&Name>,
+    props: &Query<(), With<EmoteProp>>,
+) -> Option<Entity> {
+    if props.contains(root) {
+        return None;
+    }
+    if let Ok(name) = names.get(root) {
+        if name.as_str().to_lowercase() == target_lower {
+            return Some(root);
+        }
+    }
+    if let Ok(kids) = children.get(root) {
+        for k in kids {
+            if let Some(found) = find_bone(*k, target_lower, children, names, props) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 /// How far a skinned mesh reaches above the head bone, along that bone and in its units, read

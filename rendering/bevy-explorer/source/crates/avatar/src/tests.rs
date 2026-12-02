@@ -1794,3 +1794,181 @@ fn a_wearable_opts_out_of_the_hover_glow() {
         );
     }
 }
+
+/// An emote GLB that carries a prop, as the loader gives it: the avatar's clip named
+/// `avatar_clip`, the prop's clip, and a default scene with the prop's animation player at a root
+/// and the avatar's armature beside it.
+fn prop_emote_gltf(world: &mut World, avatar_clip: &str) -> Gltf {
+    let mut clip = AnimationClip::default();
+    clip.set_duration(1.0);
+    let mut clips = world.resource_mut::<Assets<AnimationClip>>();
+    let avatar = clips.add(clip.clone());
+    let prop = clips.add(clip);
+    let mut scene = World::new();
+    scene.spawn((
+        Name::new("Glider"),
+        Transform::default(),
+        Visibility::default(),
+        AnimationPlayer::default(),
+    ));
+    scene.spawn((
+        Name::new("Avatar_Hips"),
+        Transform::default(),
+        Visibility::default(),
+    ));
+    let scene = world.resource_mut::<Assets<Scene>>().add(Scene::new(scene));
+    let mut gltf = gltf_with_scene(Some(scene));
+    gltf.meshes.push(Handle::default());
+    gltf.animations = vec![avatar.clone(), prop.clone()];
+    gltf.named_animations.insert(avatar_clip.into(), avatar);
+    gltf.named_animations.insert("Glider_Prop".into(), prop);
+    gltf
+}
+
+/// The play systems.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct Play;
+
+/// The play systems in their frame order, and the player with a body animation player and no
+/// emote yet.
+fn app_with_emote_player() -> (App, Entity, Entity) {
+    let mut app = app_with_avatar_scenes();
+    app.init_asset::<AnimationClip>()
+        .init_asset::<bevy_kira_audio::AudioSource>()
+        .init_resource::<common::structs::SceneDrivenAnimationFeedback>()
+        .register_type::<AnimationPlayer>()
+        .add_systems(Update, animate::play_systems().in_set(Play));
+    let world = app.world_mut();
+    let player = spawn_preloading_player(world, &[], TEST_BODY_SHAPE);
+    let graph = world
+        .resource_mut::<Assets<AnimationGraph>>()
+        .add(AnimationGraph::new());
+    let body = world
+        .spawn((
+            AnimationPlayer::default(),
+            AnimationTransitions::new(),
+            common::structs::Clips::default(),
+            AnimationGraphHandle(graph),
+            ChildOf(player),
+        ))
+        .id();
+    world
+        .entity_mut(player)
+        .insert((Transform::default(), AvatarAnimPlayer(body)));
+    (app, player, body)
+}
+
+/// Ask the player for `urn` from the top on the next frame.
+fn request_emote(app: &mut App, player: Entity, urn: &EmoteUrn) {
+    let mut request = crate::animate::ActiveEmote::default();
+    request.urn = urn.clone();
+    request.restart = true;
+    app.world_mut().entity_mut(player).insert(request);
+}
+
+/// The wrappers of the props that play a clip, and their visibility.
+fn playing_props(world: &mut World, body: Entity) -> Vec<(Entity, Visibility)> {
+    let wrappers: Vec<Entity> = world
+        .query::<(Entity, &AnimationPlayer, &ChildOf)>()
+        .iter(world)
+        .filter(|(entity, player, _)| *entity != body && player.playing_animations().count() > 0)
+        .map(|(_, _, wrapper)| wrapper.parent())
+        .collect();
+    wrappers
+        .into_iter()
+        .map(|wrapper| (wrapper, *world.get::<Visibility>(wrapper).unwrap()))
+        .collect()
+}
+
+/// a prop playing under the avatar is not searched for the avatar's bones: a body rebuilt while
+/// the prop plays (an outfit change), after the prop under the avatar, has its own bones taken by
+/// the IK rigs, not the prop's armature
+#[test]
+fn the_ik_rigs_take_the_bodys_bones_with_a_prop_under_the_avatar() {
+    let (mut app, player, body) = app_with_emote_player();
+    let world = app.world_mut();
+    let glide = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:2").unwrap();
+    let gltf = prop_emote_gltf(world, "Glide_Avatar");
+    let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
+    register_test_emote_gltf(world, glide.as_str(), gltf);
+    request_emote(&mut app, player, &glide);
+    for _ in 0..3 {
+        app.update();
+    }
+    let props = playing_props(app.world_mut(), body);
+    assert_eq!(props.len(), 1, "the prop plays");
+
+    // the prop's armature has the bones the IK rigs look for, as an emote GLB's does
+    let world = app.world_mut();
+    let prop = props[0].0;
+    for name in [
+        "Avatar_LeftUpLeg",
+        "Avatar_LeftLeg",
+        "Avatar_LeftFoot",
+        "Avatar_RightUpLeg",
+        "Avatar_RightLeg",
+        "Avatar_RightFoot",
+        "Avatar_RightArm",
+        "Avatar_RightForeArm",
+        "Avatar_RightHand",
+    ] {
+        world.spawn((Name::new(name), Transform::default(), ChildOf(prop)));
+    }
+    // the rebuilt body's armature, after the prop
+    let bone = |world: &mut World, name: &str| {
+        world
+            .spawn((
+                Name::new(name.to_owned()),
+                Transform::default(),
+                GlobalTransform::default(),
+                ChildOf(player),
+            ))
+            .id()
+    };
+    let hips = bone(world, "Avatar_Hips");
+    let legs = [
+        "Avatar_LeftUpLeg",
+        "Avatar_LeftLeg",
+        "Avatar_LeftFoot",
+        "Avatar_RightUpLeg",
+        "Avatar_RightLeg",
+        "Avatar_RightFoot",
+    ]
+    .map(|name| bone(world, name));
+    let arm = ["Avatar_RightArm", "Avatar_RightForeArm", "Avatar_RightHand"]
+        .map(|name| bone(world, name));
+
+    world
+        .run_system_once(crate::point_at_ik::cache_point_at_rig)
+        .unwrap();
+    let rig = world
+        .get::<crate::point_at_ik::PointAtIkRig>(player)
+        .expect("the point-at rig");
+    assert_eq!([rig.upper, rig.lower, rig.hand], arm, "the body's arm");
+
+    #[cfg(feature = "explorer")]
+    {
+        world.init_resource::<crate::foot_ik::FootIkConfig>();
+        world
+            .run_system_once(crate::foot_ik::cache_foot_ik_rig)
+            .unwrap();
+        let rig = world
+            .get::<crate::foot_ik::FootIkRig>(player)
+            .expect("the foot rig");
+        assert_eq!(
+            (
+                rig.hips,
+                [
+                    rig.left.upper,
+                    rig.left.lower,
+                    rig.left.foot,
+                    rig.right.upper,
+                    rig.right.lower,
+                    rig.right.foot
+                ]
+            ),
+            (hips, legs),
+            "the body's hips and legs"
+        );
+    }
+}

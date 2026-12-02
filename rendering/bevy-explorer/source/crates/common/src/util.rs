@@ -806,8 +806,8 @@ pub async fn assert_public_url(url_str: &str, allow_private: bool) -> Result<(),
 /// unique-local. Deliberately EXCLUDES link-local (`169.254/16`, `fe80::/10`) so cloud
 /// metadata (`169.254.169.254` and `fd00:ec2::254`) stays unreachable even where local
 /// network access is permitted. This is the set that `allow_private` opens up.
-/// Embedded IPv4 forms are not decoded: preview refuses them, and DNS64 never synthesizes
-/// the well-known prefix for private IPv4 (RFC 6052 Â§3.1).
+/// Preview recognizes IPv4-mapped addresses. Other embedded IPv4 forms do not
+/// qualify for local network access.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn is_private_lan(ip: &std::net::IpAddr) -> bool {
     use std::net::IpAddr;
@@ -841,7 +841,7 @@ impl std::fmt::Display for NonPublicAddress {
 impl std::error::Error for NonPublicAddress {}
 
 /// Reject the set unless EVERY address is public (or, under `allow_private`, on the local
-/// network) with [`NonPublicAddress`]. Whole-set rejection is deliberate â€” see
+/// network) with [`NonPublicAddress`]. Whole-set rejection is deliberate — see
 /// [`resolve_public_addrs`]. This is the pure validation step, shared by the fetch resolver
 /// and the scene WebSocket, which re-validates its resolver's answer before dialling it.
 #[cfg(not(target_arch = "wasm32"))]
@@ -986,7 +986,7 @@ mod tests {
     }
 
     /// The egress policy hinges on this split: `allow_private` opens loopback and
-    /// the local network, but link-local â€” including cloud metadata `169.254.169.254` â€” is
+    /// the local network, but link-local — including cloud metadata `169.254.169.254` — is
     /// NOT `is_private_lan`, so it stays `is_forbidden_ip` and is refused in every mode.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -1001,7 +1001,7 @@ mod tests {
         assert!(is_private_lan(&"fc00::1".parse().unwrap()));
         assert!(!is_private_lan(&"fe80::1".parse().unwrap()));
 
-        // the metadata endpoint: never local network, always forbidden â€” so a preview
+        // the metadata endpoint: never local network, always forbidden — so a preview
         // `allow_private` skip never reaches it.
         for address in ["169.254.169.254", "::ffff:169.254.169.254", "fd00:ec2::254"] {
             let meta: IpAddr = address.parse().unwrap();

@@ -880,11 +880,13 @@ pub fn avatar_hash(avatar: &Value) -> String {
 )]
 pub(super) mod tests;
 
-#[cfg(test)]
+// `#[cfg(test)]` stands directly above the module so the spawn guard
+// (`shared::routing::guard`) reads the file as test code.
 #[allow(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::cast_precision_loss,
     reason = "a hand-run benchmark"
 )]
+#[cfg(test)]
 mod bench;

@@ -2458,8 +2458,7 @@ async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() 
     // and BOB for the Polygon mints, including those CARL signed for them.
     let (code, daily) = get_json(&app, "/v1/rankings/creators/day?sortBy=most_sales").await;
     assert_eq!(code, StatusCode::OK, "{daily}");
-    let alice_daily =
-        json!({"id":ALICE,"sales":3,"earned":"120","uniqueCollectors":2,"collections":3});
+    let alice_daily = json!({"id":ALICE,"sales":3,"earned":"120","uniqueCollectors":2,"collections":3});
     assert_eq!(daily["data"], json!([alice_daily, bob]));
     let (code, counts) = get_json(&app, &count_path).await;
     assert_eq!(code, StatusCode::OK, "{counts}");

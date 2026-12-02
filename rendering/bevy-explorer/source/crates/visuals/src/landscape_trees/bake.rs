@@ -735,7 +735,7 @@ fn drive_bake(
             };
             if view == 0 {
                 // the pass starts once this view has held still
-                let drawn = shot.chunks_exact(4).any(|pixel| pixel[3] != 0);
+                let drawn = shot.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0);
                 match &bake.settled {
                     Some((last, since)) if drawn && *last == shot => {
                         if since.elapsed() < SETTLE {
@@ -797,8 +797,12 @@ fn drive_bake(
             match pass {
                 Pass::Colour => {
                     place_tile(&mut baking.colour, &colour_tile(&shot, tile), view, tile);
-                    baking.masks[view as usize] =
-                        shot.chunks_exact(4).map(|pixel| pixel[3]).collect();
+                    baking.masks[view as usize] = shot
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|pixel| pixel[3])
+                        .collect();
                 }
                 Pass::Normal => {
                     let texels = normal_tile(&shot, &baking.masks[view as usize], tile);

@@ -1583,6 +1583,7 @@ mod tests {
         );
         for image in [
             "https://images.example.org/banner.jpg",
+            "https://images.example.org/caf%C3%A9.jpg?w=1&h=2",
             "/images/places/banner.jpg",
         ] {
             assert_eq!(
@@ -1601,6 +1602,12 @@ mod tests {
             json!(""),
             json!("http://example.org/a.jpg"),
             json!("//example.org/a.jpg"),
+            json!("/\\evil.example/a.jpg"),
+            json!("https://\\evil.example/a.jpg"),
+            json!("/\u{0}a.jpg"),
+            json!("/images/a\u{0}.jpg"),
+            json!("/images/a\tb.jpg"),
+            json!("/images/caf\u{e9}.jpg"),
             json!("images/a.jpg"),
             json!("/images/a b.jpg"),
             json!("https://"),
@@ -3655,6 +3662,20 @@ mod tests {
             "isAdmin after a valid body, before the row"
         );
         for (image, expected) in [
+            (
+                json!("/\\cdn.example.org/a.jpg"),
+                (
+                    StatusCode::BAD_REQUEST,
+                    json!(validate::GATSBY_INVALID_DATA),
+                ),
+            ),
+            (
+                json!("/images/a\u{0}.jpg"),
+                (
+                    StatusCode::BAD_REQUEST,
+                    json!(validate::GATSBY_INVALID_DATA),
+                ),
+            ),
             (
                 json!("//cdn.example.org/a.jpg"),
                 (

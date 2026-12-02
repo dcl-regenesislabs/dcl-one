@@ -992,9 +992,11 @@ pub static UPDATE_RANKING_BODY: LazyLock<ObjectSchema> = LazyLock::new(|| {
 });
 
 /// An operator's `highlighted_image`: an `https://` URL or a root-relative
-/// path (`/images/...`, served by the places site), never protocol-relative
-/// (`//host`) and without whitespace.
-pub const HIGHLIGHTED_IMAGE_PATTERN: &str = r"^(https://[^\s/]|/[^\s/])\S*$";
+/// path (`/images/...`, served by the places site), in printable ASCII
+/// (percent-encode anything else). The character after the prefix is
+/// neither `/` nor `\`, so it is never protocol-relative (`//host`, or `/\host`,
+/// which browsers read the same way).
+pub const HIGHLIGHTED_IMAGE_PATTERN: &str = r"^(https://|/)[!-.0-\[\]-~][!-~]*$";
 pub const HIGHLIGHTED_IMAGE_MAX_LENGTH: usize = 2048;
 
 /// `highlighted_image`: a URL, or `null` to clear it.

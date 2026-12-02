@@ -8,8 +8,8 @@
 import {
   addCents,
   addMana,
+  splitLeg,
   subCents,
-  wholeCreditsFloor,
   ZERO_CENTS,
   ZERO_MANA,
   type ManaWei,
@@ -159,11 +159,13 @@ export function planCartSplit(priced: PricedLine[], session: Session, balances: 
       continue;
     }
     const quote = entry.offer ? offerQuote(entry.offer, "credits") : null;
-    const leg = wholeCreditsFloor(left);
-    if (lineUnits(entry.line) === 1 && entry.offer?.splittable === true && quote?.method === "credits" && leg > 0 && leg < quote.quoted) {
-      split = { lineId: entry.line.id, legCents: leg, priceCents: quote.quoted };
-      left = subCents(left, leg)!;
-      continue;
+    if (lineUnits(entry.line) === 1 && entry.offer?.splittable === true && quote?.method === "credits") {
+      const leg = splitLeg(left, quote.quoted);
+      if (leg !== null) {
+        split = { lineId: entry.line.id, legCents: leg, priceCents: quote.quoted };
+        left = subCents(left, leg)!;
+        continue;
+      }
     }
     mana.push(entry);
   }

@@ -3,10 +3,11 @@
 //! stopped thread may hold any lock; the stack is unwound and symbolized afterwards, on the
 //! watchdog thread.
 //!
-//! - Unix: the watchdog signals the main thread, whose handler stores the interrupted program
-//!   counter into a static buffer and, on macOS, which keeps frame pointers, follows the
-//!   frame-pointer chain with plain loads inside its own stack. Linux builds keep no frame
-//!   pointers, so a chain there could hold stack data, and the sample is the program counter.
+//! - macOS, which keeps frame pointers: the watchdog signals the main thread, whose handler follows
+//!   the frame-pointer chain from the interrupted registers into a static buffer with plain loads
+//!   inside its stack. Linux is not sampled: its builds keep no frame pointers, so the sample would
+//!   be the program counter alone, and the signal would interrupt the main thread's blocking calls
+//!   that `SA_RESTART` does not restart.
 //! - Windows x86_64: the watchdog suspends the main thread, copies its registers and the used part
 //!   of its stack, resumes it, and unwinds the copy with the unwind tables.
 
@@ -89,11 +90,11 @@ fn module_of(_ip: usize) -> Option<(String, usize)> {
     None
 }
 
-#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
-pub use unix::MainThread;
+#[cfg(target_os = "macos")]
+pub use macos::MainThread;
 
-#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
-mod unix {
+#[cfg(target_os = "macos")]
+mod macos {
     use std::{
         sync::atomic::{AtomicU8, AtomicUsize, Ordering},
         time::Duration,
@@ -116,7 +117,8 @@ mod unix {
     static PHASE: AtomicU8 = AtomicU8::new(IDLE);
     static FRAME_COUNT: AtomicUsize = AtomicUsize::new(0);
     static FRAMES: [AtomicUsize; MAX_FRAMES] = [const { AtomicUsize::new(0) }; MAX_FRAMES];
-    /// The main thread's stack's highest address; the handler reads nothing at or above it.
+    /// The main thread's stack, `[low, high)`; the handler reads nothing outside it.
+    static STACK_LOW: AtomicUsize = AtomicUsize::new(0);
     static STACK_HIGH: AtomicUsize = AtomicUsize::new(0);
 
     pub struct MainThread(libc::pthread_t);
@@ -135,7 +137,15 @@ mod unix {
         pub fn current() -> Result<Self, String> {
             // SAFETY: always safe to call.
             let thread = unsafe { libc::pthread_self() };
-            STACK_HIGH.store(stack_high(thread)?, Ordering::Relaxed);
+            // SAFETY: `thread` is the calling thread.
+            let (high, size) = unsafe {
+                (
+                    libc::pthread_get_stackaddr_np(thread) as usize,
+                    libc::pthread_get_stacksize_np(thread),
+                )
+            };
+            STACK_LOW.store(high.saturating_sub(size), Ordering::Relaxed);
+            STACK_HIGH.store(high, Ordering::Relaxed);
             // SAFETY: a zeroed `sigaction` is a valid output buffer.
             let mut existing: libc::sigaction = unsafe { std::mem::zeroed() };
             // SAFETY: only reads the installed action into a live local.
@@ -161,8 +171,8 @@ mod unix {
             Ok(Self(thread))
         }
 
-        /// The main thread's program counter, then, on macOS, the return addresses of its
-        /// frame-pointer chain.
+        /// The main thread's program counter, its link register on arm64, then the return
+        /// addresses of its frame-pointer chain.
         pub fn sample(&self) -> Result<Vec<usize>, String> {
             // SAFETY: a zeroed `sigaction` is a valid output buffer.
             let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
@@ -208,121 +218,94 @@ mod unix {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    fn stack_high(thread: libc::pthread_t) -> Result<usize, String> {
-        // SAFETY: `thread` is the calling thread.
-        Ok(unsafe { libc::pthread_get_stackaddr_np(thread) } as usize)
-    }
-
-    #[cfg(target_os = "linux")]
-    fn stack_high(thread: libc::pthread_t) -> Result<usize, String> {
-        // SAFETY: the attribute is initialized by `pthread_getattr_np` and destroyed after use.
-        unsafe {
-            let mut attr: libc::pthread_attr_t = std::mem::zeroed();
-            if libc::pthread_getattr_np(thread, &mut attr) != 0 {
-                return Err("the main thread's stack could not be read".to_owned());
-            }
-            let mut low = std::ptr::null_mut();
-            let mut size = 0;
-            let read = libc::pthread_attr_getstack(&attr, &mut low, &mut size);
-            libc::pthread_attr_destroy(&mut attr);
-            if read != 0 {
-                return Err("the main thread's stack could not be read".to_owned());
-            }
-            Ok(low as usize + size)
-        }
-    }
-
-    /// The interrupted program counter, frame pointer and stack pointer.
+    /// The interrupted program counter, frame pointer, stack pointer and, on arm64, link
+    /// register.
     ///
     /// # Safety
     /// `context` is the `ucontext_t` the kernel passed to the handler.
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    unsafe fn registers(context: *const libc::ucontext_t) -> (usize, usize, usize) {
+    #[cfg(target_arch = "aarch64")]
+    unsafe fn registers(context: *const libc::ucontext_t) -> (usize, usize, usize, Option<usize>) {
         // SAFETY: as the caller guarantees.
         let state = unsafe { &(*(*context).uc_mcontext).__ss };
         (
             state.__pc as usize,
             state.__fp as usize,
             state.__sp as usize,
+            Some(state.__lr as usize),
         )
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    unsafe fn registers(context: *const libc::ucontext_t) -> (usize, usize, usize) {
+    #[cfg(target_arch = "x86_64")]
+    unsafe fn registers(context: *const libc::ucontext_t) -> (usize, usize, usize, Option<usize>) {
         // SAFETY: as the caller guarantees.
         let state = unsafe { &(*(*context).uc_mcontext).__ss };
         (
             state.__rip as usize,
             state.__rbp as usize,
             state.__rsp as usize,
+            None,
         )
     }
 
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    unsafe fn registers(context: *const libc::ucontext_t) -> (usize, usize, usize) {
-        // SAFETY: as the caller guarantees.
-        let registers = unsafe { &(*context).uc_mcontext.gregs };
-        (
-            registers[libc::REG_RIP as usize] as usize,
-            registers[libc::REG_RBP as usize] as usize,
-            registers[libc::REG_RSP as usize] as usize,
-        )
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-    unsafe fn registers(context: *const libc::ucontext_t) -> (usize, usize, usize) {
-        // SAFETY: as the caller guarantees.
-        let state = unsafe { &(*context).uc_mcontext };
-        (
-            state.pc as usize,
-            state.regs[29] as usize,
-            state.sp as usize,
-        )
-    }
-
-    /// Strips the pointer authentication bits that arm64 macOS may sign return addresses with.
+    /// Strips the pointer authentication bits that arm64 may sign return addresses with.
     fn code_address(address: usize) -> usize {
-        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        if cfg!(target_arch = "aarch64") {
             address & ((1 << 47) - 1)
         } else {
             address
         }
     }
 
-    /// Stores the interrupted program counter into [`FRAMES`], then, on macOS, follows the
-    /// interrupted thread's frame-pointer chain. Each record is two
+    /// Stores the interrupted program counter into [`FRAMES`] and, when the interrupted stack
+    /// pointer is on the main thread's stack, follows its frame-pointer chain. Each record is two
     /// words, the caller's frame pointer then the return address; a record is read only when it
-    /// lies between the interrupted stack pointer and [`STACK_HIGH`], and each must be above the
-    /// one before, so the walk reads only this thread's live stack and always ends.
+    /// lies between the stack pointer and the stack's top, and each must be above the one before,
+    /// so the walk reads only the live stack and always ends. On arm64 the link register comes
+    /// first when it differs from the chain's first return address: it holds the caller of a
+    /// function interrupted before its frame record was stored.
     extern "C" fn on_signal(_: libc::c_int, _: *mut libc::siginfo_t, context: *mut libc::c_void) {
         if PHASE.load(Ordering::Acquire) != REQUESTED {
             return;
         }
         // SAFETY: the kernel passes the interrupted `ucontext_t` to an SA_SIGINFO handler.
-        let (pc, mut fp, sp) = unsafe { registers(context as *const libc::ucontext_t) };
-        let high = STACK_HIGH.load(Ordering::Relaxed);
+        let (pc, mut fp, sp, lr) = unsafe { registers(context as *const libc::ucontext_t) };
+        let (low, high) = (
+            STACK_LOW.load(Ordering::Relaxed),
+            STACK_HIGH.load(Ordering::Relaxed),
+        );
         let word = size_of::<usize>();
+        let on_stack = |fp: usize| {
+            fp >= sp && fp % word == 0 && fp.checked_add(2 * word).is_some_and(|end| end <= high)
+        };
         FRAMES[0].store(pc, Ordering::Relaxed);
         let mut count = 1;
-        while cfg!(target_os = "macos")
-            && count < MAX_FRAMES
-            && fp >= sp
-            && fp % word == 0
-            && fp.checked_add(2 * word).is_some_and(|end| end <= high)
-        {
-            // SAFETY: `[fp, fp + 2 words)` lies inside this thread's live stack, checked above.
-            let (caller_fp, return_address) =
-                unsafe { (*(fp as *const usize), *((fp + word) as *const usize)) };
-            if return_address == 0 {
-                break;
+        if (low..high).contains(&sp) {
+            if let Some(lr) = lr.map(code_address).filter(|&lr| lr != 0) {
+                let first = if on_stack(fp) {
+                    // SAFETY: `[fp, fp + 2 words)` lies inside the live stack, checked above.
+                    code_address(unsafe { *((fp + word) as *const usize) })
+                } else {
+                    0
+                };
+                if lr != first {
+                    FRAMES[1].store(lr, Ordering::Relaxed);
+                    count = 2;
+                }
             }
-            FRAMES[count].store(code_address(return_address), Ordering::Relaxed);
-            count += 1;
-            if caller_fp <= fp {
-                break;
+            while count < MAX_FRAMES && on_stack(fp) {
+                // SAFETY: `[fp, fp + 2 words)` lies inside the live stack, checked above.
+                let (caller_fp, return_address) =
+                    unsafe { (*(fp as *const usize), *((fp + word) as *const usize)) };
+                if return_address == 0 {
+                    break;
+                }
+                FRAMES[count].store(code_address(return_address), Ordering::Relaxed);
+                count += 1;
+                if caller_fp <= fp {
+                    break;
+                }
+                fp = caller_fp;
             }
-            fp = caller_fp;
         }
         FRAME_COUNT.store(count, Ordering::Relaxed);
         PHASE.store(ANSWERED, Ordering::Release);
@@ -503,18 +486,10 @@ mod windows_x64 {
 }
 
 /// Where the main thread's stack cannot be sampled.
-#[cfg(not(any(
-    target_os = "macos",
-    all(target_os = "linux", target_env = "gnu"),
-    all(windows, target_arch = "x86_64")
-)))]
+#[cfg(not(any(target_os = "macos", all(windows, target_arch = "x86_64"))))]
 pub struct MainThread;
 
-#[cfg(not(any(
-    target_os = "macos",
-    all(target_os = "linux", target_env = "gnu"),
-    all(windows, target_arch = "x86_64")
-)))]
+#[cfg(not(any(target_os = "macos", all(windows, target_arch = "x86_64"))))]
 impl MainThread {
     pub fn current() -> Result<Self, String> {
         Err("stack sampling is not supported on this platform".to_owned())

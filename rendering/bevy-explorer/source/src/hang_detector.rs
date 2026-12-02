@@ -29,21 +29,18 @@ use common::sync::MutexExt;
 use sample::MainThread;
 use watch::{Poll, Step, Watch, POLL_INTERVAL};
 
-/// The largest stack text one report carries.
-const MAX_REPORTED_STACK_BYTES: usize = 24_000;
+/// The largest serialized report, leaving room within Segment's 32 kB per event for the common
+/// fields.
+const MAX_REPORT_BYTES: usize = 28_000;
 /// The most hangs one run reports and writes minidumps for; later ones are only logged and
 /// counted.
 const MAX_REPORTS_PER_RUN: u32 = 10;
 
 /// Watches the main loop from its own thread. Added on the main thread, which it samples.
-pub struct HangDetectorPlugin {
-    /// Registers `/hang`, which freezes the main loop to test the detector.
-    pub preview: bool,
-}
+pub struct HangDetectorPlugin;
 
 impl Plugin for HangDetectorPlugin {
     fn build(&self, app: &mut App) {
-        minidump::remove_old();
         let shared = Arc::new(Shared::default());
         let (main_thread, sampling_error) = match MainThread::current() {
             Ok(main_thread) => (Some(main_thread), None),
@@ -75,9 +72,7 @@ impl Plugin for HangDetectorPlugin {
             Last,
             stop_watchdog_on_exit_system.run_if(on_event::<AppExit>),
         )
-        .add_plugins(debug_panel::HangDebugPanelPlugin {
-            preview: self.preview,
-        });
+        .add_plugins(debug_panel::HangDebugPanelPlugin);
     }
 }
 
@@ -96,7 +91,7 @@ pub struct Capture {
     pub threshold: Duration,
     /// The symbolized stack, or why there is none.
     pub stack: Result<String, String>,
-    /// The minidump's path or why there is none; `None` where minidumps are not written.
+    /// The minidump's path or why there is none; `None` where no dump was attempted.
     pub minidump: Option<Result<PathBuf, String>>,
 }
 
@@ -126,6 +121,7 @@ struct RawCapture {
 }
 
 fn run_watchdog(shared: &Shared, main_thread: Option<&MainThread>) {
+    minidump::remove_old();
     let mut watch = Watch::default();
     let mut last_beat = 0;
     let mut hangs = 0;
@@ -268,18 +264,33 @@ fn hang_report(hang: &MainLoopHang) -> SegmentEventExplorerError {
             Err(e) => writeln!(stack, "main thread at {seconds:.2} s: no stack: {e}\n"),
         };
     }
-    if stack.len() > MAX_REPORTED_STACK_BYTES {
-        let mut end = MAX_REPORTED_STACK_BYTES;
-        while !stack.is_char_boundary(end) {
-            end -= 1;
-        }
-        stack.truncate(end);
-    }
-    SegmentEventExplorerError {
+    let mut report = SegmentEventExplorerError {
         error_type: "Hang".to_owned(),
         error_message: message,
         error_stack: stack,
+    };
+    // serializing only grows the stack, so first cut its text to the limit at a line, then drop
+    // its last lines until the serialized report fits
+    if report.error_stack.len() > MAX_REPORT_BYTES {
+        let keep = report.error_stack.as_bytes()[..MAX_REPORT_BYTES]
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .map_or(0, |at| at + 1);
+        report.error_stack.truncate(keep);
     }
+    while serde_json::to_string(&report).map_or(0, |json| json.len()) > MAX_REPORT_BYTES {
+        let keep = report
+            .error_stack
+            .trim_end_matches('\n')
+            .rfind('\n')
+            .unwrap_or(0);
+        if keep == 0 {
+            report.error_stack.clear();
+            break;
+        }
+        report.error_stack.truncate(keep + 1);
+    }
+    report
 }
 
 #[cfg(test)]
@@ -287,7 +298,8 @@ mod tests {
     use super::*;
 
     // The report names the hang's length, each capture's stack or why it has none, and only the
-    // file name of a minidump, and stays within its size whatever the stacks' length.
+    // file name of a minidump; serialized, it stays within its size whatever the stacks' length,
+    // cut at a line.
     #[test]
     fn a_hang_report_carries_each_capture() {
         let hang = MainLoopHang {
@@ -306,7 +318,7 @@ mod tests {
                 },
                 Capture {
                     threshold: Duration::from_millis(5000),
-                    stack: Ok("é".repeat(MAX_REPORTED_STACK_BYTES)),
+                    stack: Ok("  1: \\path\\é\n".repeat(MAX_REPORT_BYTES / 4)),
                     minidump: None,
                 },
             ],
@@ -320,6 +332,7 @@ mod tests {
         assert!(report.error_stack.starts_with(
             "main thread at 2.50 s:\n  0: main\n\nmain thread at 3.75 s: no stack: not answered\n\nmain thread at 5.00 s:\n"
         ));
-        assert!(report.error_stack.len() <= MAX_REPORTED_STACK_BYTES);
+        assert!(serde_json::to_string(&report).unwrap().len() <= MAX_REPORT_BYTES);
+        assert!(report.error_stack.ends_with('\n'));
     }
 }

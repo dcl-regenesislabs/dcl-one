@@ -1,5 +1,5 @@
-//! The hang detector's debug panel section and, in preview, `/hang`, which freezes the main loop
-//! to test it.
+//! The hang detector's debug panel section and, in preview, `/hang` and `/hang_worker`, which
+//! freeze the main loop from the main thread and from a system the executor may run on a worker.
 
 use std::time::Duration;
 
@@ -13,16 +13,17 @@ use super::{minidump, watch::CAPTURE_THRESHOLDS, HangDetector, MainLoopHang};
 /// The longest freeze `/hang` makes.
 const MAX_HANG_SECONDS: f32 = 30.0;
 
-pub(super) struct HangDebugPanelPlugin {
-    pub preview: bool,
-}
+pub(super) struct HangDebugPanelPlugin;
 
 impl Plugin for HangDebugPanelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HangHistory>()
+            .insert_non_send_resource(MainThreadOnly)
             .add_systems(Update, record_hangs_system)
             .add_console_command::<HangStateCommand, _>(hang_state)
-            .add_debug_section(DebugSection {
+            .add_preview_console_command::<HangCommand, _>(hang)
+            .add_preview_console_command::<HangWorkerCommand, _>(hang_worker)
+            .add_preview_debug_inputs(DebugSection {
                 title: "Hang detector",
                 query: "/hang_state",
                 fields: &[
@@ -33,20 +34,12 @@ impl Plugin for HangDebugPanelPlugin {
                     ("Last hang stack frames per capture", "lastHang.frames"),
                     ("Last hang minidumps", "lastHang.minidumps"),
                 ],
-                actions: &[],
+                actions: &[
+                    ("Freeze the main thread for 6 s", "/hang 6"),
+                    ("Freeze a worker system for 6 s", "/hang_worker 6"),
+                ],
                 inputs: &[],
             });
-        if self.preview {
-            app.insert_non_send_resource(MainThreadOnly)
-                .add_preview_console_command::<HangCommand, _>(hang)
-                .add_debug_section(DebugSection {
-                    title: "Hang detector test",
-                    query: "/hang_state",
-                    fields: &[],
-                    actions: &[("Freeze the main loop for 6 s", "/hang 6")],
-                    inputs: &[],
-                });
-        }
     }
 }
 
@@ -83,6 +76,26 @@ fn hang(mut cmd: ConsoleCommand<HangCommand>, _: NonSend<MainThreadOnly>) {
     }
     std::thread::sleep(Duration::from_secs_f32(seconds));
     cmd.reply_ok(format!("the main loop was blocked for {seconds} s"));
+}
+
+/// Block the main loop from an ordinary system, which the executor may run on a worker thread.
+#[derive(clap::Parser, ConsoleCommand)]
+#[command(name = "/hang_worker")]
+struct HangWorkerCommand {
+    /// Seconds, at most 30.
+    seconds: f32,
+}
+
+fn hang_worker(mut cmd: ConsoleCommand<HangWorkerCommand>) {
+    let Some(Ok(HangWorkerCommand { seconds })) = cmd.take() else {
+        return;
+    };
+    if !(0.0..=MAX_HANG_SECONDS).contains(&seconds) {
+        cmd.reply_failed(format!("seconds must be within 0 and {MAX_HANG_SECONDS}"));
+        return;
+    }
+    std::thread::sleep(Duration::from_secs_f32(seconds));
+    cmd.reply_ok(format!("a system blocked the main loop for {seconds} s"));
 }
 
 /// The hang detector's state and the last hang of this run.

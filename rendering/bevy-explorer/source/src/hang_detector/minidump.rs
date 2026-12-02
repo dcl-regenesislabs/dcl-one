@@ -1,5 +1,5 @@
 //! Minidumps of the whole process, written on Windows only into `hang-dumps` beside the session
-//! logs. A run removes the dumps older than [`KEPT_FOR`] when it starts, so an earlier run's
+//! logs. The watchdog removes the dumps older than three days when it starts, so an earlier run's
 //! dumps outlive its crash report and a second instance's dumps are kept.
 //! The dump keeps every thread's stack, handles and unloaded modules, and no heap memory.
 //! `MiniDumpWriteDump` runs in this process, so it can deadlock on a loader lock that a suspended
@@ -10,11 +10,7 @@ use std::{path::PathBuf, time::Duration};
 /// Whether this platform writes minidumps.
 pub const SUPPORTED: bool = cfg!(windows);
 
-/// How long a dump is kept.
-#[cfg_attr(not(windows), allow(dead_code))]
-const KEPT_FOR: Duration = Duration::from_secs(3 * 24 * 60 * 60);
-
-/// Removes the dumps older than [`KEPT_FOR`].
+/// Removes the dumps older than three days.
 pub fn remove_old() {
     #[cfg(windows)]
     windows_dumps::remove_old();
@@ -48,6 +44,9 @@ mod windows_dumps {
         },
     };
 
+    /// How long a dump is kept.
+    const KEPT_FOR: Duration = Duration::from_secs(3 * 24 * 60 * 60);
+
     fn dir() -> Option<PathBuf> {
         platform::project_directories().map(|dirs| dirs.data_local_dir().join("hang-dumps"))
     }
@@ -67,7 +66,7 @@ mod windows_dumps {
                 .and_then(|metadata| metadata.modified())
                 .ok()
                 .and_then(|modified| modified.elapsed().ok())
-                .is_some_and(|age| age > super::KEPT_FOR);
+                .is_some_and(|age| age > KEPT_FOR);
             if old && path.extension().is_some_and(|ext| ext == "dmp") {
                 if let Err(e) = std::fs::remove_file(&path) {
                     warn!("failed to remove an old hang minidump: {e}");

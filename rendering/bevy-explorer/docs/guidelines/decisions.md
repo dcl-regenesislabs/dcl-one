@@ -1505,10 +1505,22 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 - **A hang is reported when the main loop runs again (#2631).** Unity's watchdog reports once
   its third capture is in, even while the main thread is still stuck. Here the report goes through
   the engine's Segment queue, which only the main loop sends, and a loop that never runs again
-  reaches the next run's crash report through the logged captures instead. Windows writes one
-  minidump per hang, at 2.5 s, not one per threshold, and none past the 10th hang of a run: each
-  dump suspends every thread of the hung process. From a signal handler, macOS samples the main
-  thread's stack and Linux its program counter, where Unity captures nothing.
+  reaches the next run's crash report through the logged captures instead. The rest follows from
+  the engine's shape:
+  - Only the main thread is sampled, as in Unity, but Unity runs its frame there, while the
+    multi-threaded executor runs most systems on the compute pool's workers. A hang in such a
+    system shows the main thread waiting in the executor; the Windows minidump holds every
+    thread's stack.
+  - Windows writes one minidump per hang, at 2.5 s, not one per threshold, and none past the 10th
+    hang of a run: each in-process dump suspends every thread of the hung process. Dumps are kept
+    three days rather than cleared at start, so a crash report that names one can still find it.
+  - macOS samples the main thread's stack from a signal handler, where Unity captures nothing.
+    Linux is not sampled: its builds keep no frame pointers, so a sample would hold the program
+    counter alone, and the signal would interrupt blocking calls that `SA_RESTART` does not
+    restart.
+  - A capture's own time counts toward the stall while the loop is still stuck, so the 3.75 s and
+    5 s captures come at those stall lengths. At most 10 hangs a run are reported, and a report's
+    stack is cut at a line to keep the serialized event within Segment's 32 kB.
 
 ## Deliberate choices that look like mistakes
 

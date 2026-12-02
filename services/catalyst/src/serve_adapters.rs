@@ -1,14 +1,14 @@
-//! What `serve` hands Shop from Social, Shop's answer Comms asks for, the
-//! live participants Comms gives Explore, Shop's LAND listings Explore's
-//! map grid reads and Shop's catalogue Social's first-wear notices read:
-//! those crates build without each other, so these wrappers connect them
-//! here.
+//! What `serve` hands Shop from Social and from Builder, Shop's answer Comms
+//! asks for, the live participants Comms gives Explore, Shop's LAND listings
+//! Explore's map grid reads and Shop's catalogue Social's first-wear notices
+//! read: those crates build without each other, so these wrappers connect
+//! them here.
 
 use std::sync::Arc;
 
 use crate::shared::identity::Address;
 use crate::shared::notifications::SendFailure;
-use crate::{comms, explore, shop, social};
+use crate::{builder, comms, explore, shop, social};
 
 /// Fan out durable room input. Both receivers deduplicate the webhook ID,
 /// so a failed second write is safe to retry after the first has committed.
@@ -71,6 +71,18 @@ impl explore::places::live::Participants for CommsParticipants {
     }
 }
 
+/// Shop's refusal as the map's.
+fn land_market_error(
+    e: shop::market::land_map::LandMarketError,
+) -> explore::api::map::LandMarketError {
+    use explore::api::map::LandMarketError as Map;
+    use shop::market::land_map::LandMarketError as Shop;
+    match e {
+        Shop::Unready(source, why) => Map::Unready(source, why),
+        Shop::Failed(e) => Map::Failed(e),
+    }
+}
+
 /// Shop's LAND and Estate orders, trades, names and rentals as the map
 /// grid's [`explore::api::map::LandMarket`].
 pub(super) struct ShopLandMarket(pub(super) Arc<shop::market::MarketplaceState>);
@@ -92,12 +104,7 @@ impl explore::api::map::LandMarket for ShopLandMarket {
         Box::pin(async move {
             let m = land_map::land_market(&self.0, conn, chain_id, land, estate, now)
                 .await
-                .map_err(|e| match e {
-                    land_map::LandMarketError::Unready(source, why) => {
-                        build::LandMarketError::Unready(source, why)
-                    }
-                    land_map::LandMarketError::Failed(e) => build::LandMarketError::Failed(e),
-                })?;
+                .map_err(land_market_error)?;
             // Every field named on both sides: one added to either fails to build.
             let land_map::LandMarket {
                 orders,
@@ -209,13 +216,32 @@ impl explore::api::map::LandMarket for ShopLandMarket {
             let land_map::LandMarketMarks { ready, marks } =
                 land_map::land_market_marks(&self.0, conn, chain_id, land, estate, now)
                     .await
-                    .map_err(|e| match e {
-                        land_map::LandMarketError::Unready(source, why) => {
-                            build::LandMarketError::Unready(source, why)
-                        }
-                        land_map::LandMarketError::Failed(e) => build::LandMarketError::Failed(e),
-                    })?;
+                    .map_err(land_market_error)?;
             Ok(build::Marks { ready, marks })
+        })
+    }
+
+    fn parcel_data<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        chain_id: i64,
+        land: &'a str,
+        token_id: &'a str,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> futures::future::BoxFuture<
+        'a,
+        Result<Option<explore::api::map::ParcelData>, explore::api::map::LandMarketError>,
+    > {
+        use explore::api::map::build;
+        use shop::market::land_map;
+        Box::pin(async move {
+            let data = land_map::parcel_data(conn, chain_id, land, token_id, now)
+                .await
+                .map_err(land_market_error)?;
+            Ok(data.map(|d| {
+                let land_map::ParcelData { name, description } = d;
+                build::ParcelData { name, description }
+            }))
         })
     }
 }
@@ -277,6 +303,94 @@ pub(super) struct ShopNameOwners(pub(super) Arc<shop::market::MarketplaceState>)
 impl comms::interfaces::NameOwnerReader for ShopNameOwners {
     async fn name_owner(&self, name: &str) -> Result<Option<Address>, String> {
         self.0.name_owner(name).await
+    }
+}
+
+/// Builder's publication fee as what a publication paid with Shop credits
+/// costs and whose it is.
+pub(super) struct BuilderPublications(pub(super) builder::SharedState);
+
+#[async_trait::async_trait]
+impl shop::credits::publication::Publications for BuilderPublications {
+    async fn quote(
+        &self,
+        signer: &crate::shared::signed_fetch::Signer,
+        data: &[u8],
+    ) -> Result<shop::credits::publication::PublicationQuote, shop::credits::errors::ApiError> {
+        use shop::credits::errors::ApiError;
+        let fee = builder::publication_fee::for_call(&self.0, signer, data)
+            .await
+            .map_err(publication_refusal)?;
+        let contract = shop::EvmAddress::parse(&fee.contract)
+            .map_err(|e| ApiError::Internal(format!("the collection's contract: {e}")))?;
+        Ok(shop::credits::publication::PublicationQuote {
+            contract,
+            usd_cents: fee.usd_cents,
+            mana_wei: fee.mana_wei,
+        })
+    }
+}
+
+/// A builder refusal as the credits route answers it: each status stays
+/// itself, so a collection the node is already publishing reaches the app as
+/// locked rather than as a conflict it can only call generic.
+fn publication_refusal(refusal: builder::http::ApiError) -> shop::credits::errors::ApiError {
+    use shop::credits::errors::ApiError;
+    let message = refusal.to_string();
+    match refusal.status() {
+        400 => ApiError::bad_request(message),
+        401 | 403 => ApiError::forbidden(message),
+        404 => ApiError::not_found(message),
+        409 => ApiError::conflict(message),
+        423 => ApiError::locked(message),
+        429 | 503 => ApiError::service_unavailable(message),
+        _ => ApiError::Internal(message),
+    }
+}
+
+#[cfg(test)]
+mod publication_refusal_tests {
+    use super::*;
+    use builder::http::{ApiError as BuilderError, Subject};
+
+    /// Each refusal the fee reader can answer keeps its status on the way to
+    /// the credits route, so the app tells a locked collection, a conflict
+    /// and a source it must wait for apart.
+    #[test]
+    fn a_builder_refusal_keeps_its_status_for_the_credits_route() {
+        for (case, refusal, status) in [
+            (
+                "a collection the node is publishing",
+                BuilderError::locked_subject(Subject::Collection, "c1", "published"),
+                423,
+            ),
+            (
+                "a price the chain gave that is not a number",
+                BuilderError::service_unavailable("The price of the rarity rare is not a number."),
+                503,
+            ),
+            (
+                "a call that is not a publication",
+                BuilderError::bad_request("The call is not a publication"),
+                400,
+            ),
+            (
+                "another wallet's draft",
+                BuilderError::forbidden("The publication names another wallet as its creator"),
+                403,
+            ),
+            (
+                "no collection of the signer's",
+                BuilderError::not_found("No collection of yours publishes with this call"),
+                404,
+            ),
+        ] {
+            assert_eq!(
+                publication_refusal(refusal).status().as_u16(),
+                status,
+                "{case}"
+            );
+        }
     }
 }
 
@@ -351,6 +465,87 @@ mod credits_revenue_events_tests {
             )
         );
         assert_eq!(posted[1]["body"]["orderId"], "ord_1");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use alloy_sol_types::SolCall;
+
+    use super::BuilderPublications;
+    use crate::shared::signed_fetch::test_support::signer;
+    use crate::shop::credits::errors::ApiError;
+    use crate::shop::credits::publication::{Publications, createCollectionCall};
+    use crate::{builder, http, storage};
+
+    const CREATOR: &str = "0x00000000000000000000000000000000000000c1";
+
+    async fn publications(pool: sqlx::PgPool) -> BuilderPublications {
+        let dir = std::env::temp_dir().join(format!(
+            "catalyst-publication-fee-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let storage = Arc::new(storage::Storage::from_config(&dir).await.unwrap());
+        BuilderPublications(Arc::new(
+            builder::State::new(
+                pool,
+                storage.clone(),
+                storage.denylist().clone(),
+                http::Outbound::for_tests(),
+                http::Outbound::for_tests(),
+                None,
+                None,
+                std::sync::Arc::default(),
+                builder::Settings::default(),
+            )
+            .unwrap(),
+        ))
+    }
+
+    #[tokio::test]
+    async fn shop_is_refused_a_publication_the_builder_refuses_with_the_builders_reason() {
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            return;
+        };
+        let builder = publications(pool).await;
+
+        let refused = builder
+            .quote(&signer(CREATOR), &[0u8; 7])
+            .await
+            .expect_err("bytes that are no createCollection arguments");
+        assert!(matches!(refused, ApiError::BadRequest(_)), "{refused:?}");
+
+        let network = builder::network::POLYGON;
+        let unknown = createCollectionCall {
+            forwarder: network.forwarder.parse().unwrap(),
+            factory: network.collection_factory.parse().unwrap(),
+            salt: Default::default(),
+            name: "No such draft".into(),
+            symbol: "DCL-NSCHDRFT".into(),
+            baseURI: network.base_uri.into(),
+            creator: CREATOR.parse().unwrap(),
+            items: Vec::new(),
+        };
+        let refused = builder
+            .quote(&signer(CREATOR), &unknown.abi_encode()[4..])
+            .await
+            .expect_err("a publication without items");
+        assert!(matches!(refused, ApiError::BadRequest(_)), "{refused:?}");
+
+        let mut one_item = unknown.clone();
+        one_item.items = vec![crate::shop::credits::publication::PublicationItem {
+            rarity: "common".into(),
+            price: Default::default(),
+            beneficiary: Default::default(),
+            metadata: "1:w:Hat::hat:BaseMale".into(),
+        }];
+        let refused = builder
+            .quote(&signer(CREATOR), &one_item.abi_encode()[4..])
+            .await
+            .expect_err("a publication of no stored draft");
+        assert!(matches!(refused, ApiError::NotFound(_)), "{refused:?}");
     }
 }
 

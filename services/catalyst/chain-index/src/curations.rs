@@ -248,7 +248,10 @@ impl RepairCounts {
     /// Whether every candidate is settled: none row-less, unresolved or
     /// unchecked. The posture that drops the collections subgraph URLs, and
     /// the Builder queue's move to the native curation read (#2806 step B),
-    /// must refuse while it is false.
+    /// must refuse while it is false. Decide it on counts read live
+    /// ([`repair_counts`]), or on the repair's status summary only while it
+    /// is fresh and counted on the current walk: a stale, foreign or absent
+    /// summary never satisfies it.
     pub fn complete(&self) -> bool {
         self.rowless == 0 && self.unresolved == 0 && self.unchecked == 0
     }

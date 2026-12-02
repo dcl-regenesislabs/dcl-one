@@ -3152,18 +3152,14 @@ fn display_names_drop_invisible_characters_and_never_carry_another_wallet() {
 
 /// A streamer identity of `place` whose token was minted `age_ms` ago, as
 /// `streamer_token` mints them (a version 7 UUID carries the time).
-fn streamer_minted_ago(place: &str, age_ms: i64) -> String {
+fn streamer_minted_ago(place: &str, access: Uuid, age_ms: i64) -> String {
     let mut bytes = *Uuid::new_v4().as_bytes();
     let ms = u64::try_from(chrono::Utc::now().timestamp_millis() - age_ms)
         .unwrap()
         .to_be_bytes();
     bytes[..6].copy_from_slice(&ms[2..]);
     bytes[6] = (bytes[6] & 0x0f) | 0x70;
-    format!(
-        "stream:{place}:{}:{}",
-        Uuid::new_v4(),
-        Uuid::from_bytes(bytes)
-    )
+    format!("stream:{place}:{access}:{}", Uuid::from_bytes(bytes))
 }
 
 #[tokio::test]
@@ -3185,12 +3181,18 @@ async fn streamer_presenters_stay_bounded_and_follow_the_streamers_session() {
         chrono::Duration::days(1),
     )
     .await;
+    let access: Uuid =
+        sqlx::query_scalar("SELECT id FROM social.scene_stream_access WHERE streaming_key=$1")
+            .bind(&key)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     // Ten ids whose token expired unused, 32 recent ones (the first connected), and a wallet.
     let expired: Vec<String> = (0..10)
-        .map(|_| streamer_minted_ago(&scene.place_id, 10 * 60 * 1000))
+        .map(|_| streamer_minted_ago(&scene.place_id, access, 10 * 60 * 1000))
         .collect();
     let recent: Vec<String> = (0..32)
-        .map(|_| streamer_minted_ago(&scene.place_id, 60 * 1000))
+        .map(|_| streamer_minted_ago(&scene.place_id, access, 60 * 1000))
         .collect();
     let admin = address_of(KEY);
     let mut listed: Vec<Value> = expired.iter().chain(&recent).map(|id| json!(id)).collect();

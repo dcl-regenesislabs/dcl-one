@@ -484,29 +484,48 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
                             && host_dependency.areas.iter().any(|area| area == "core"))
                 })
         };
-        let rows: Vec<[String; 5]> = manifest
+        let checked: Vec<(&HostDependency, HostDependencyStatus, String)> = manifest
             .host_dependencies
             .iter()
             .filter(|host_dependency| selected(host_dependency))
             .map(|host_dependency| {
                 let (status, found) = host_dependency.status(root_path);
-                let hint = if status == HostDependencyStatus::Installed {
-                    String::new()
-                } else {
-                    host_dependency.hint_text(status)
-                };
+                (host_dependency, status, found)
+            })
+            .collect();
+        let rows: Vec<[String; 4]> = checked
+            .iter()
+            .map(|(host_dependency, status, found)| {
                 [
                     host_dependency.name.clone(),
                     host_dependency.version_requirement().describe(),
-                    found,
+                    found_cell(found).to_string(),
                     status.label().to_string(),
-                    hint,
                 ]
             })
             .collect();
-        print_table(&["tool", "required", "found", "status", "install"], &rows);
-        let count = |status: HostDependencyStatus| {
-            rows.iter().filter(|row| row[3] == status.label()).count()
+        print_table(&["tool", "required", "found", "status"], &rows);
+        // Each tool to fix gets its own lines below the table, so a long reason or install
+        // command wraps there instead of widening every row.
+        let failing: Vec<_> = checked
+            .iter()
+            .filter(|(_, status, _)| *status != HostDependencyStatus::Installed)
+            .collect();
+        if !failing.is_empty() {
+            println!();
+        }
+        for (host_dependency, status, found) in &failing {
+            println!("{}:", host_dependency.name);
+            if found_cell(found) != found.as_str() {
+                println!("  {found}");
+            }
+            println!("  {}", host_dependency.hint_text(*status));
+        }
+        let count = |wanted: HostDependencyStatus| {
+            failing
+                .iter()
+                .filter(|(_, status, _)| *status == wanted)
+                .count()
         };
         let installable =
             count(HostDependencyStatus::Missing) + count(HostDependencyStatus::Broken);
@@ -522,7 +541,7 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
             );
         }
         if unconfigured > 0 {
-            println!("\n{unconfigured} unconfigured. Follow the hint in its row; installing does not change it.");
+            println!("\n{unconfigured} unconfigured. Follow its hint above; installing does not change it.");
         }
         Ok(ExitCode::FAILURE)
     }
@@ -652,6 +671,20 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
         } else {
             ExitCode::SUCCESS
         })
+    }
+
+    /// The longest `found` text the check table shows; the pinned CEF build, the longest version,
+    /// fits.
+    const FOUND_CELL_LIMIT: usize = 42;
+
+    /// The check table's `found` cell: the text itself when short, else a pointer to the full text
+    /// printed below the table.
+    fn found_cell(found: &str) -> &str {
+        if found.chars().count() > FOUND_CELL_LIMIT {
+            "see below"
+        } else {
+            found
+        }
     }
 
     fn print_table<const N: usize>(header: &[&str; N], rows: &[[String; N]]) {
@@ -1356,6 +1389,15 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
             let names = ["10.0.19041.0", "10.0.26100.0", "10.0.22621.0", "wdf"].map(String::from);
             assert_eq!(newest_sdk(&names), Some("10.0.26100.0"));
             assert_eq!(newest_sdk(&["wdf".to_string()]), None);
+        }
+
+        #[test]
+        fn keeps_the_found_cell_short() {
+            let cef = "139.0.40+g465474a+chromium-139.0.7258.139";
+            assert_eq!(found_cell(cef), cef);
+            assert_eq!(found_cell("-"), "-");
+            let reason = r"D:\src\dcl-one\rendering\bevy-explorer\source\target is longer than 40 characters";
+            assert_eq!(found_cell(reason), "see below");
         }
 
         #[test]

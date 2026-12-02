@@ -519,6 +519,7 @@ ash = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 # the hang detector's stack sampling and minidumps
 windows = { workspace = true, features = [
+  "Win32_Foundation",
   "Win32_Storage_FileSystem",
   "Win32_System_Diagnostics_Debug",
   "Win32_System_Kernel",

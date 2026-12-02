@@ -1,5 +1,6 @@
 //! Minidumps of the whole process, written on Windows only into `hang-dumps` beside the session
-//! logs. A run removes the dumps of earlier runs when it starts, so the folder holds one run's.
+//! logs. A run removes the dumps older than [`KEPT_FOR`] when it starts, so an earlier run's
+//! dumps outlive its crash report and a second instance's dumps are kept.
 //! The dump keeps every thread's stack, handles and unloaded modules, and no heap memory.
 //! `MiniDumpWriteDump` runs in this process, so it can deadlock on a loader lock that a suspended
 //! thread holds.
@@ -9,10 +10,14 @@ use std::{path::PathBuf, time::Duration};
 /// Whether this platform writes minidumps.
 pub const SUPPORTED: bool = cfg!(windows);
 
-/// Removes the dumps of earlier runs.
-pub fn clear() {
+/// How long a dump is kept.
+#[cfg_attr(not(windows), allow(dead_code))]
+const KEPT_FOR: Duration = Duration::from_secs(3 * 24 * 60 * 60);
+
+/// Removes the dumps older than [`KEPT_FOR`].
+pub fn remove_old() {
     #[cfg(windows)]
-    windows_dumps::clear();
+    windows_dumps::remove_old();
 }
 
 /// Writes a dump for a stall that reached `threshold`: its path, or why there is none; `None`
@@ -47,13 +52,26 @@ mod windows_dumps {
         platform::project_directories().map(|dirs| dirs.data_local_dir().join("hang-dumps"))
     }
 
-    pub fn clear() {
+    pub fn remove_old() {
         let Some(dir) = dir() else {
             return;
         };
-        if let Err(e) = std::fs::remove_dir_all(&dir) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                warn!("failed to clear the earlier runs' hang minidumps: {e}");
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        for path in entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+        {
+            let old = std::fs::metadata(&path)
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age > super::KEPT_FOR);
+            if old && path.extension().is_some_and(|ext| ext == "dmp") {
+                if let Err(e) = std::fs::remove_file(&path) {
+                    warn!("failed to remove an old hang minidump: {e}");
+                }
             }
         }
     }

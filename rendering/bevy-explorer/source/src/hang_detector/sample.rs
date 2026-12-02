@@ -3,9 +3,10 @@
 //! stopped thread may hold any lock; the stack is unwound and symbolized afterwards, on the
 //! watchdog thread.
 //!
-//! - Unix: the watchdog signals the main thread, whose handler follows the frame-pointer chain
-//!   from the interrupted registers into a static buffer with plain loads inside its own stack.
-//!   macOS keeps frame pointers; on Linux the chain ends at the first function built without one.
+//! - Unix: the watchdog signals the main thread, whose handler stores the interrupted program
+//!   counter into a static buffer and, on macOS, which keeps frame pointers, follows the
+//!   frame-pointer chain with plain loads inside its own stack. Linux builds keep no frame
+//!   pointers, so a chain there could hold stack data, and the sample is the program counter.
 //! - Windows x86_64: the watchdog suspends the main thread, copies its registers and the used part
 //!   of its stack, resumes it, and unwinds the copy with the unwind tables.
 
@@ -135,6 +136,13 @@ mod unix {
             // SAFETY: always safe to call.
             let thread = unsafe { libc::pthread_self() };
             STACK_HIGH.store(stack_high(thread)?, Ordering::Relaxed);
+            // SAFETY: a zeroed `sigaction` is a valid output buffer.
+            let mut existing: libc::sigaction = unsafe { std::mem::zeroed() };
+            // SAFETY: only reads the installed action into a live local.
+            unsafe { libc::sigaction(SIGNAL, std::ptr::null(), &mut existing) };
+            if existing.sa_sigaction != libc::SIG_DFL && existing.sa_sigaction != handler() {
+                return Err("another handler holds the sampling signal".to_owned());
+            }
             // SAFETY: a zeroed `sigaction` is a valid empty action, filled in before use.
             let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
             action.sa_sigaction = handler();
@@ -153,8 +161,8 @@ mod unix {
             Ok(Self(thread))
         }
 
-        /// The main thread's program counter, then the return addresses of its frame-pointer
-        /// chain.
+        /// The main thread's program counter, then, on macOS, the return addresses of its
+        /// frame-pointer chain.
         pub fn sample(&self) -> Result<Vec<usize>, String> {
             // SAFETY: a zeroed `sigaction` is a valid output buffer.
             let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
@@ -282,7 +290,8 @@ mod unix {
         }
     }
 
-    /// Follows the interrupted thread's frame-pointer chain into [`FRAMES`]. Each record is two
+    /// Stores the interrupted program counter into [`FRAMES`], then, on macOS, follows the
+    /// interrupted thread's frame-pointer chain. Each record is two
     /// words, the caller's frame pointer then the return address; a record is read only when it
     /// lies between the interrupted stack pointer and [`STACK_HIGH`], and each must be above the
     /// one before, so the walk reads only this thread's live stack and always ends.
@@ -296,7 +305,8 @@ mod unix {
         let word = size_of::<usize>();
         FRAMES[0].store(pc, Ordering::Relaxed);
         let mut count = 1;
-        while count < MAX_FRAMES
+        while cfg!(target_os = "macos")
+            && count < MAX_FRAMES
             && fp >= sp
             && fp % word == 0
             && fp.checked_add(2 * word).is_some_and(|end| end <= high)

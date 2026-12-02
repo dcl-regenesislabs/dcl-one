@@ -50,16 +50,14 @@ impl Plugin for HangDebugPanelPlugin {
     }
 }
 
-/// The hangs of this run.
+/// The last hang of this run.
 #[derive(Resource, Default)]
 struct HangHistory {
-    hangs: u32,
     last: Option<MainLoopHang>,
 }
 
 fn record_hangs_system(mut hangs: EventReader<MainLoopHang>, mut history: ResMut<HangHistory>) {
-    for hang in hangs.read() {
-        history.hangs += 1;
+    if let Some(hang) = hangs.read().last() {
         history.last = Some(hang.clone());
     }
 }
@@ -114,7 +112,7 @@ fn hang_state(
             .iter()
             .filter_map(|capture| capture.minidump.as_ref())
             .map(|dump| match dump {
-                Ok(path) => json!(path.display().to_string()),
+                Ok(path) => json!(super::file_name(path)),
                 Err(e) => json!(e),
             })
             .collect();
@@ -141,7 +139,7 @@ fn hang_state(
         json!({
             "stackSampling": detector.sampling_error.as_deref().unwrap_or("available"),
             "thresholdsMs": thresholds,
-            "hangs": history.hangs,
+            "hangs": history.last.as_ref().map_or(0, |hang| hang.number),
             "lastHang": last_hang.unwrap_or(Value::Null),
             "unavailable": unavailable,
         })

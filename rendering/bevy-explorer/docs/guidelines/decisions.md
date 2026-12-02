@@ -1502,6 +1502,13 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   `ParticipantRemoved`, which unity-explorer also reads as another device, stays a retryable drop
   here: Pulse's `DuplicateSession` is what tells this client. The dialog is drawn as
   unity-explorer's error popup with its connection-lost icon.
+- **A hang is reported when the main loop runs again (#2631).** Unity's watchdog reports once
+  its third capture is in, even while the main thread is still stuck. Here the report goes through
+  the engine's Segment queue, which only the main loop sends, and a loop that never runs again
+  reaches the next run's crash report through the logged captures instead. Windows writes one
+  minidump per hang, at 2.5 s, not one per threshold, and none past the 10th hang of a run: each
+  dump suspends every thread of the hung process. From a signal handler, macOS samples the main
+  thread's stack and Linux its program counter, where Unity captures nothing.
 
 ## Deliberate choices that look like mistakes
 

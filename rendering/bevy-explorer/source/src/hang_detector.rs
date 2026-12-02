@@ -1,6 +1,6 @@
 //! The desktop hang detector. A watchdog thread polls the main loop's heartbeat every 250 ms
-//! and, while it stalls, captures the main thread's stack (and on Windows a minidump of the
-//! process) at 2.5 s, 3.75 s and 5 s. When the loop runs again the hang is reported once, as an
+//! and, while it stalls, captures the main thread's stack at 2.5 s, 3.75 s and 5 s, and on
+//! Windows a minidump of the process at the first of them. When the loop runs again the hang is reported once, as an
 //! `Explorer Error` of type `Hang`, and sent as [`MainLoopHang`]. Each capture is also logged, so
 //! a hang the process never comes back from reaches the next run's crash report through the log.
 
@@ -31,7 +31,8 @@ use watch::{Poll, Step, Watch, POLL_INTERVAL};
 
 /// The largest stack text one report carries.
 const MAX_REPORTED_STACK_BYTES: usize = 24_000;
-/// The most hangs one run reports; later ones are only logged and counted.
+/// The most hangs one run reports and writes minidumps for; later ones are only logged and
+/// counted.
 const MAX_REPORTS_PER_RUN: u32 = 10;
 
 /// Watches the main loop from its own thread. Added on the main thread, which it samples.
@@ -42,12 +43,12 @@ pub struct HangDetectorPlugin {
 
 impl Plugin for HangDetectorPlugin {
     fn build(&self, app: &mut App) {
-        minidump::clear();
+        minidump::remove_old();
         let shared = Arc::new(Shared::default());
         let (main_thread, sampling_error) = match MainThread::current() {
             Ok(main_thread) => (Some(main_thread), None),
             Err(e) => {
-                warn!("hang reports will carry no stack: {e}");
+                info!("hang reports will carry no stack: {e}");
                 (None, Some(e))
             }
         };
@@ -83,6 +84,8 @@ impl Plugin for HangDetectorPlugin {
 /// The main loop ran again after a hang: how long it stalled and what was captured meanwhile.
 #[derive(Event, Clone)]
 pub struct MainLoopHang {
+    /// The hang's place among this run's hangs, from 1.
+    pub number: u32,
     pub stalled_for: Duration,
     pub captures: Vec<Capture>,
 }
@@ -125,7 +128,8 @@ struct RawCapture {
 fn run_watchdog(shared: &Shared, main_thread: Option<&MainThread>) {
     let mut watch = Watch::default();
     let mut last_beat = 0;
-    let mut captures = Vec::new();
+    let mut hangs = 0;
+    let mut captures: Vec<RawCapture> = Vec::new();
     loop {
         std::thread::sleep(POLL_INTERVAL);
         if shared.stopped.load(Ordering::Relaxed) {
@@ -143,9 +147,15 @@ fn run_watchdog(shared: &Shared, main_thread: Option<&MainThread>) {
         match watch.advance(poll) {
             Step::Nothing => {}
             Step::Capture { threshold } => {
+                // one dump per hang, at its first capture, and none past the report cap: each
+                // dump suspends every thread of the hung process
+                let write_dump = captures.is_empty() && hangs < MAX_REPORTS_PER_RUN;
                 let started = Instant::now();
-                captures.push(capture(threshold, main_thread));
-                watch.extend_stall(started.elapsed());
+                captures.push(capture(threshold, main_thread, write_dump));
+                // the capture's time is stall time only if the loop is still stalled
+                if shared.beats.load(Ordering::Relaxed) == last_beat {
+                    watch.extend_stall(started.elapsed());
+                }
             }
             Step::Ended { stalled_for } => {
                 info!(
@@ -160,7 +170,9 @@ fn run_watchdog(shared: &Shared, main_thread: Option<&MainThread>) {
                         minidump: raw.minidump,
                     })
                     .collect();
+                hangs += 1;
                 shared.ended.lock_ignore_poison().push(MainLoopHang {
+                    number: hangs,
                     stalled_for,
                     captures,
                 });
@@ -169,27 +181,32 @@ fn run_watchdog(shared: &Shared, main_thread: Option<&MainThread>) {
     }
 }
 
-/// Samples the main thread and writes a minidump where supported, and logs both: the stack as
-/// function names only, the dump by its file name.
-fn capture(threshold: Duration, main_thread: Option<&MainThread>) -> RawCapture {
+/// Samples the main thread and logs its stack as function names only, then, when `write_dump`,
+/// writes a minidump and logs its file name. The stack is logged first: an in-process dump can
+/// deadlock, and the log is what reaches the next run's crash report then.
+fn capture(threshold: Duration, main_thread: Option<&MainThread>, write_dump: bool) -> RawCapture {
     let ips = match main_thread {
         Some(main_thread) => main_thread.sample(),
         None => Err("stack sampling is unavailable".to_owned()),
     };
-    let minidump = minidump::write(threshold);
-    let stack = match &ips {
-        Ok(ips) => sample::symbolicate(ips, false),
-        Err(e) => format!("no stack: {e}"),
+    let seconds = threshold.as_secs_f32();
+    match &ips {
+        Ok(ips) => warn!(
+            "the main loop has not responded for {seconds:.2} s; main thread:\n{}",
+            sample::symbolicate(ips, false)
+        ),
+        Err(e) => warn!("the main loop has not responded for {seconds:.2} s; no stack: {e}"),
+    }
+    let minidump = if write_dump {
+        minidump::write(threshold)
+    } else {
+        None
     };
-    let dump = match &minidump {
-        Some(Ok(path)) => format!("; minidump {}", file_name(path)),
-        Some(Err(e)) => format!("; no minidump: {e}"),
-        None => String::new(),
-    };
-    warn!(
-        "the main loop has not responded for {:.2} s{dump}; main thread:\n{stack}",
-        threshold.as_secs_f32()
-    );
+    match &minidump {
+        Some(Ok(path)) => warn!("hang minidump at {seconds:.2} s: {}", file_name(path)),
+        Some(Err(e)) => warn!("no hang minidump at {seconds:.2} s: {e}"),
+        None => {}
+    }
     RawCapture {
         threshold,
         ips,
@@ -210,13 +227,11 @@ fn main_loop_heartbeat_system(
     mut hangs: EventWriter<MainLoopHang>,
     mut metrics: ResMut<SegmentMetricsEvents>,
     config: Res<SegmentConfig>,
-    mut reported: Local<u32>,
 ) {
     detector.shared.beats.fetch_add(1, Ordering::Relaxed);
     let ended = std::mem::take(&mut *detector.shared.ended.lock_ignore_poison());
     for hang in ended {
-        if *reported < MAX_REPORTS_PER_RUN {
-            *reported += 1;
+        if hang.number <= MAX_REPORTS_PER_RUN {
             metrics.add_event(
                 SegmentEvent::ExplorerError(hang_report(&hang)),
                 config.common(),
@@ -276,6 +291,7 @@ mod tests {
     #[test]
     fn a_hang_report_carries_each_capture() {
         let hang = MainLoopHang {
+            number: 1,
             stalled_for: Duration::from_millis(5250),
             captures: vec![
                 Capture {

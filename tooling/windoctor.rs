@@ -817,35 +817,49 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
     }
 
     fn cef_build(pinned_build: &str) -> ProbeResult {
-        let Some(dir) = cef_directory() else {
-            return ProbeResult::Absent;
-        };
+        match cef_directory() {
+            Some(dir) => cef_build_in(
+                &dir,
+                pinned_build,
+                env::var_os("CEF_PATH").is_some_and(|path| !path.is_empty()),
+            ),
+            None => ProbeResult::Absent,
+        }
+    }
+
+    /// Only a path that does not exist, an empty directory, or a directory holding a CEF build is
+    /// left to the installer, which replaces its destination; anything else is unconfigured.
+    fn cef_build_in(dir: &Path, pinned_build: &str, cef_path_set: bool) -> ProbeResult {
         let not_a_cef_directory = || {
             ProbeResult::Unconfigured(format!(
-                "{} is not a CEF install; point CEF_PATH at an empty or CEF directory",
+                "{} is not a CEF install; point CEF_PATH at a CEF directory, an empty one, or a path that does not exist yet",
                 dir.display()
             ))
         };
-        // Neither is offered to the installer, which replaces its destination.
-        if dir.parent().is_none() {
+        if dir.parent().is_none() || dir.is_file() {
             return not_a_cef_directory();
         }
-        if !dir.is_dir() {
+        let Ok(mut entries) = fs::read_dir(dir) else {
+            return ProbeResult::Absent;
+        };
+        if entries.next().is_none() {
             return ProbeResult::Absent;
         }
-        let Ok(archive) = fs::read_to_string(dir.join("archive.json")) else {
+        let Some(build) = fs::read_to_string(dir.join("archive.json"))
+            .ok()
+            .and_then(|archive| cef_archive_build(&archive).map(str::to_string))
+        else {
             return not_a_cef_directory();
         };
-        match cef_archive_build(&archive) {
-            None => ProbeResult::Unusable("archive.json names no CEF build".into()),
-            Some(build) if build != pinned_build => ProbeResult::Version(build.to_string()),
-            Some(build) if env::var_os("CEF_PATH").is_none_or(|path| path.is_empty()) => {
-                ProbeResult::Unconfigured(format!(
-                    "CEF_PATH is not set ({} holds {build})",
-                    dir.display()
-                ))
-            }
-            Some(build) => ProbeResult::Version(build.to_string()),
+        if build != pinned_build {
+            ProbeResult::Version(build)
+        } else if !cef_path_set {
+            ProbeResult::Unconfigured(format!(
+                "CEF_PATH is not set ({} holds {build})",
+                dir.display()
+            ))
+        } else {
+            ProbeResult::Version(build)
         }
     }
 
@@ -1245,6 +1259,55 @@ Exit codes: 0 every checked tool is installed, 1 a tool is not installed or an i
                 Some("139.0.40+g465474a+chromium-139.0.7258.139")
             );
             assert_eq!(cef_archive_build("{}"), None);
+        }
+
+        #[test]
+        fn leaves_only_cef_directories_to_the_installer() {
+            let pinned = "139.0.40+g465474a+chromium-139.0.7258.139";
+            let archive = |build: &str| {
+                format!(
+                    r#"{{"type": "minimal", "name": "cef_binary_{build}_windows64_minimal.tar.bz2"}}"#
+                )
+            };
+            let root = env::temp_dir().join(format!("windoctor-cef-test-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).unwrap();
+            let outcome = |name: &str, cef_path_set: bool| -> &'static str {
+                match cef_build_in(&root.join(name), pinned, cef_path_set) {
+                    ProbeResult::Absent => "absent",
+                    ProbeResult::Unusable(_) => "unusable",
+                    ProbeResult::Unconfigured(_) => "unconfigured",
+                    ProbeResult::Version(build) if build == pinned => "pinned",
+                    ProbeResult::Version(_) => "other version",
+                }
+            };
+            fs::create_dir(root.join("empty")).unwrap();
+            fs::create_dir(root.join("unrelated")).unwrap();
+            fs::write(root.join("unrelated").join("notes.txt"), "keep me").unwrap();
+            fs::create_dir(root.join("foreign-archive")).unwrap();
+            fs::write(root.join("foreign-archive").join("archive.json"), "{}").unwrap();
+            fs::create_dir(root.join("pinned")).unwrap();
+            fs::write(root.join("pinned").join("archive.json"), archive(pinned)).unwrap();
+            fs::create_dir(root.join("older")).unwrap();
+            fs::write(
+                root.join("older").join("archive.json"),
+                archive("138.0.1+gabc+chromium-138.0.1.1"),
+            )
+            .unwrap();
+            fs::write(root.join("a-file"), "").unwrap();
+            assert_eq!(outcome("does-not-exist", true), "absent");
+            assert_eq!(outcome("empty", true), "absent");
+            assert_eq!(outcome("unrelated", true), "unconfigured");
+            assert_eq!(outcome("foreign-archive", true), "unconfigured");
+            assert_eq!(outcome("a-file", true), "unconfigured");
+            assert_eq!(outcome("pinned", true), "pinned");
+            assert_eq!(outcome("pinned", false), "unconfigured");
+            assert_eq!(outcome("older", false), "other version");
+            assert!(matches!(
+                cef_build_in(Path::new(r"C:\"), pinned, true),
+                ProbeResult::Unconfigured(_)
+            ));
+            fs::remove_dir_all(&root).unwrap();
         }
 
         #[test]

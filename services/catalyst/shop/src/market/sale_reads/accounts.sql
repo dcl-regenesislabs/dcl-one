@@ -42,7 +42,21 @@
         (CASE WHEN n.kind='transfer' THEN nullif(n.from_address,'0x0000000000000000000000000000000000000000') END)
     ) w(address)
     WHERE n.kind IN ('transfer','issue_v1','name_registered') AND n.block_number<=p.block_number
-      AND w.address IS NOT NULL AND (cardinality($7::text[])=0 OR w.address=ANY($7))
+      AND w.address IS NOT NULL AND cardinality($7::text[])=0
+    UNION
+    -- Up to 50 wallets. Probe each event index at its network's published prefix.
+    SELECT p.network,w.address
+    FROM prefix p CROSS JOIN unnest($7::text[]) w(address)
+    WHERE EXISTS (
+        SELECT FROM shop.nft_event n WHERE n.network=p.network AND n.kind='transfer'
+          AND n.to_address=w.address AND n.block_number<=p.block_number
+    ) OR (w.address<>'0x0000000000000000000000000000000000000000' AND EXISTS (
+        SELECT FROM shop.nft_event n WHERE n.network=p.network AND n.kind='transfer'
+          AND n.from_address=w.address AND n.block_number<=p.block_number
+    )) OR EXISTS (
+        SELECT FROM shop.nft_event n WHERE n.network=p.network AND n.kind IN ('issue_v1','name_registered')
+          AND n.to_address=w.address AND n.block_number<=p.block_number
+    )
     UNION
     SELECT m.network,m.buyer FROM shop.sale_event m JOIN prefix p USING(network)
     WHERE m.kind='mint' AND m.block_number<=p.block_number

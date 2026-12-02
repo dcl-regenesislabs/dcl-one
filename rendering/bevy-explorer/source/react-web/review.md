@@ -51,7 +51,15 @@ and scoped access messages. Runtime verification reads `/connectivity_state`, us
 `Exit Application`, and status `Multiplayer status`. The engine's Connectivity debug section exposes the
 same safe snapshot and Retry action. Preview, held-world and terminal access failures must
 never become an offline alert. A reachable network with a failed or disconnected room shows its
-room status. An initial `connecting` room stays quiet during ordinary scene crossings.
+room status. An initial `connecting` room stays quiet during ordinary scene crossings; one the
+engine reports `not_connected` (still connecting after 30 s) shows as "not connected", and so does
+the avatar connection (`pulse`, "Avatars"), without blocking. `?mockconnectivity=not-connected`
+shows both in the mock HUD.
+The same popup carries the loading's failures (`library/ui/apps/hud/test/hosted/loadingFailure.test.tsx`):
+Connection Error after the loading screen has gone 2 minutes without moving forward, with
+`Exit Application` and, on the web, `Continue` back to the lobby; and Session Ended when the
+engine reports `sessionEnded`, with `Exit Application` only, which stays once shown.
+`?mockconnectivity=session-ended` opens Session Ended in the mock HUD.
 
 | Tier | Command | What it proves | Engine? | Deterministic? |
 |------|---------|----------------|---------|----------------|
@@ -107,6 +115,10 @@ Retry then loads the grid. Its contract is tier-1: `backpackStates.test.tsx` and
 Not yet baselined: the Credits balance (`features/credits`: the lobby's Credits button, which changes the `lobby`
 baseline in `?mock=1`, and the amount in the navigation bar's Shop panel). Its contract is tier-1:
 `library/ui/apps/hud/test/credits.test.tsx` and `shopPanel.test.tsx`.
+
+Not yet baselined: the loading's Connection Error and Session Ended (`features/error/LoadingFailure.tsx`,
+on the shared `ErrorPopup`; `?mockconnectivity=session-ended` opens Session Ended in `?mock=1`, and
+Connection Error needs its 2 minutes). Their contract is tier-1, in `library/ui/apps/hud/test/hosted/loadingFailure.test.tsx`.
 
 Not yet baselined: the integrated-GPU guide (`features/gate/IntegratedGpuGuide.tsx`, opened over the
 lobby or world when the pre-boot probe sees an Intel adapter on Windows; `?mock=1&gpuGuide=1` forces
@@ -365,11 +377,12 @@ from HUD-side key matching. The rules:
   messages (dispatcher in `useEngineSession`); add a `case` there. Cancel/close behaviour
   for leaf UI (a lightbox, an open dropdown) = register on the **cancel-layer stack**
   (`library/explorer-core/lib/cancelLayers.ts`) while open — the dispatcher peels popup → layer → panels, one
-  per press, keyboard and gamepad alike.
+  per press, keyboard and gamepad alike. One exception, owned by the session: the cancel key on
+  a focused slider (stated in `library/ui/apps/hud/lib/bindingLabels.ts`). Do not add another.
 - **The only DOM key handling allowed is inside a focused text field** (chat, map search),
   where the engine deliberately resolves nothing (`UiText`). There: match with
   `isCancelKey`, and `stopPropagation()` anything you consumed so the blur rule doesn't
-  also fire on the same press.
+  also fire on the same press. The blur rule's one addition is the slider exception above.
 - **One exception: moving the focus inside an open menu** (`role="menu"`, the shared
   `ContextMenu` and its `Submenu`, `AnchoredMenu` and the chat's `useAnchoredMenu`). Up and Down,
   Home and End move between rows, Right opens a row's list or page and Left closes it, Space and
@@ -385,9 +398,12 @@ from HUD-side key matching. The rules:
   groups) already does; it still resolves no HUD action twice. Menu code adds no
   other key, and a host with cancel layers never handles Escape in the DOM.
 - **What counts as a text field is one rule in two places**: `isEditableTarget` (the HUD's
-  `text` focus) and the engine page's key forwarding (`isTextField` in
-  `../deploy/web/engine/boot.js`). A checkbox (every switch) or a radio is not one: Escape and
-  movement still reach the engine from it, and Space and Enter press it. Change both together;
+  `text` focus, stated in `library/ui/apps/hud/lib/bindingLabels.ts`) and the engine page's key
+  forwarding (`isTextField` in `../deploy/web/engine/boot.js`). A slider (a range input) keeps
+  its keys like one, so its arrows, Home, End and Page keys never move the avatar; it types
+  nothing, so its cancel key closes the top layer on the first press (the exception above).
+  A checkbox (every switch) or a radio is not one: Escape and movement still reach the engine
+  from it, and Space and Enter press it. Change both together;
   `src/test/bootKeyForwarding.test.ts` fails when they disagree.
 - **A new panel/popup/overlay must be visible to `uiFocus`** — panels via the session's
   `anyPanelOpen`, dialogs via the popup stack (`openPopup`), full-screen input freezes via

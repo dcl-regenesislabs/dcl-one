@@ -71,7 +71,8 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
 
   let frame: HTMLIFrameElement | null = null
   let mounting = false
-  // Set by the app's sign-out: the old app's URL sync must not write its place back before the reload.
+  // Set by the app's sign-out and its return to the lobby: the old app's URL sync must not write its
+  // place back before the reload.
   let signedOut = false
   // Back, a closed tab or a typed address would drop the session: while the app says one runs
   // (bevy-shell:session, said only when the player turned Ask Before Leaving the Page on in
@@ -303,6 +304,13 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
           f.contentWindow?.postMessage({ type: 'bevy-shell:sign-out-failed' }, location.origin)
           break
         }
+        dropDestination()
+        leave(reloadPage)
+        break
+      // Connection Error's Continue (library/ui/apps/hud/features/gate/returnToLobby.ts): the place in
+      // the address bar goes and the page loads again with the stored sign-in, on the lobby
+      case 'bevy-shell:lobby':
+        signedOut = true
         dropDestination()
         leave(reloadPage)
         break

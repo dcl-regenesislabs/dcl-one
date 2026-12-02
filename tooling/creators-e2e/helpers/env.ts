@@ -6,6 +6,8 @@ export const BASE = `http://localhost:${PORT}`
 export const APP_PATH = '/create'
 /** A host nothing answers: the page's telemetry is read off the requests it makes there. */
 export const SEGMENT_HOST = 'segment.e2e.invalid'
+/** The CreditsManager a dcl-one node settles through on Amoy, which this build names as its own. */
+export const CREDITS_MANAGER = '0xb65fd692d15c30c3adcacdd5ccf80e1facecfc7c'
 
 /**
  * The env the e2e dev server runs with. Vite loads `.env*` files in every mode and they win over
@@ -15,6 +17,8 @@ export function hermeticEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
     VITE_CREATORS_ENV: 'dev',
+    VITE_SHOP_CHAIN_ID: '80002',
+    VITE_SHOP_CREDITS_MANAGER: CREDITS_MANAGER,
     VITE_FEATURE_FLAG_OVERRIDES: '',
     VITE_SEGMENT_WRITE_KEY: 'e2e-write-key',
     VITE_SEGMENT_API_HOST: SEGMENT_HOST

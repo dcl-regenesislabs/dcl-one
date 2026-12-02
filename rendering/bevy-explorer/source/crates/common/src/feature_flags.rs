@@ -49,12 +49,14 @@ use crate::{
 /// the quests' among them (`restricted_actions::flagged_portables`). `alfa-lobby-backgrounds`
 /// names the lobby backgrounds on offer and the default one
 /// (`system_ui::lobby_stage::presets::availability`).
+/// `alfa-stop-on-duplicate-identity` turns on the HUD's Session Ended dialog (`comms::connectivity`).
 pub const FLAGS: &[&str] = &[
     "bevy-test",
     "alfa-official-wallets",
     "bevy-variants-endpoint",
     "alfa-global-portable-experiences",
     "alfa-lobby-backgrounds",
+    "alfa-stop-on-duplicate-identity",
 ];
 
 /// The application's prefix on every key of the file.

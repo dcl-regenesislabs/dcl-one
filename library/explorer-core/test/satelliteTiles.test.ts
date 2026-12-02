@@ -49,13 +49,22 @@ describe('base64ToBlob', () => {
 })
 
 describe('SatelliteDetail', () => {
-  it('asks for nothing at the base level or without a view', async () => {
+  it('asks for nothing without a view', async () => {
     const { store, fetchTile } = setup()
-    store.setView(view(around(0, 0, 2), 0))
     store.setView(null)
     await settle()
     expect(fetchTile).not.toHaveBeenCalled()
     expect(store.getSnapshot()).toEqual([])
+  })
+
+  it('asks for the level-3 tile at the base zoom', async () => {
+    const { store, requests } = setup()
+    store.setView(view(around(0, 0, 2), 0))
+    await settle()
+    expect(requests.map((r) => r.path)).toEqual(['sections/3%2C3/v1/3/3%2C3.ktx2'])
+    requests[0].resolve('AAAA')
+    await settle()
+    expect(store.getSnapshot().map((t) => t.level)).toEqual([3])
   })
 
   it('keeps at most four requests in flight and sends the tile nearest the centre first', async () => {
@@ -92,7 +101,7 @@ describe('SatelliteDetail', () => {
     await settle()
     expect(requests).toHaveLength(4)
 
-    store.setView(view(around(0, 0, 2), 0))
+    store.setView(null)
     for (const r of [...requests]) r.resolve('AAAA')
     await settle()
     expect(requests).toHaveLength(4)

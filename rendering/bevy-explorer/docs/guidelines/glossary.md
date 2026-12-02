@@ -30,7 +30,7 @@
   the isolated iframe that runs the HUD and engine.
 - **HUD**: the user interface. `react-web` is the React implementation, rendered as DOM on
   web and through CEF on native. Sites' `/play` mounts an adapted copy of it,
-  `apps/ui3/src/play`. **System UI**: the older in-engine bevy UI in `system_ui` and
+  `apps/bevy-explorer/src/play`. **System UI**: the older in-engine bevy UI in `system_ui` and
   `ui_core`.
 - **CEF**: Chromium Embedded Framework, which renders the HUD into a texture on native.
 - **Imposter** (boimp): a baked billboard stand-in for a distant scene, rendered instead of

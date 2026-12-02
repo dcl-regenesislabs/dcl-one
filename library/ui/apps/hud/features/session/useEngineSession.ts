@@ -275,6 +275,10 @@ export interface BackpackState {
   /** Zoom the preview avatar's camera: `zoom` × the framing in use, 1 to PREVIEW_MAX_ZOOM, keeping the height
    *  `anchor` (0 top, 1 bottom of the camera's view) where it is (the wheel over it). */
   zoom: (zoom: number, anchor: number) => void
+  /** The wheel over the Backpack's preview avatar (previewScroll). */
+  scroll: (delta: number) => void
+  /** The right button's drag over the Backpack's preview avatar (previewPan). */
+  pan: (dy: number) => void
   /** Categories shown even though an equipped item hides them. */
   forceRender: string[]
   /** Replace the force-render list (shown at once, deployed with the look on close). */
@@ -303,6 +307,8 @@ export interface BackpackState {
   previewOutfit: (slot: number) => void
   /** Put back the look from before the first outfit preview, unless an outfit was equipped since. */
   restoreOutfitPreview: () => void
+  /** Tell the scene whether Saved Outfits are on screen; it pictures outfits without one meanwhile. */
+  showOutfits: (shown: boolean) => void
   /** The randomize bar's state for this Backpack session. */
   outfitHistory: OutfitHistory
   /** Put a random look from the owned and base wearables on (keeps body shape and colors). */
@@ -4336,6 +4342,12 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const zoomPreview = useCallback((zoom: number, anchor: number) => {
     driverRef.current?.send({ kind: 'previewZoom', zoom, anchor })
   }, [])
+  const scrollPreview = useCallback((delta: number) => {
+    driverRef.current?.send({ kind: 'previewScroll', delta })
+  }, [])
+  const panPreview = useCallback((dy: number) => {
+    driverRef.current?.send({ kind: 'previewPan', dy })
+  }, [])
   const setForceRender = useCallback((categories: string[]) => {
     setForceRenderState(categories)
     driverRef.current?.send({ kind: 'setForceRender', categories })
@@ -4413,6 +4425,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   }, [])
   const restoreOutfitPreview = useCallback(() => {
     driverRef.current?.send({ kind: 'restoreOutfitPreview' })
+  }, [])
+  const showOutfits = useCallback((shown: boolean) => {
+    driverRef.current?.send({ kind: 'showOutfits', shown })
   }, [])
   // The bridge re-emits the full `wearables` set after each step, like equipOutfit.
   const randomizeOutfit = useCallback(() => {
@@ -5275,8 +5290,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     settleHudLogin(new Error(fatalError.message))
   }, [fatalError, settleHudLogin, restoreHudSignIn])
 
-  // The shell's question before the page goes (apps/ui3 shell/mount.ts) is for a session (the
-  // start screen has none to lose), and only for a player who turned it on in Settings.
+  // The shell's question before the page goes (apps/bevy-explorer/src/play/shell/mount.ts) is for
+  // a session (the start screen has none to lose), and only for a player who turned it on in
+  // Settings.
   const askBeforeLeaving = useAskBeforeLeaving()
   const sessionLive = phase !== 'login' && askBeforeLeaving
   useEffect(() => {
@@ -5751,9 +5767,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     queryGifting,
     backpack: {
       list: catalogItems, total: catalogTotal, loading: catalogLoading, failed: catalogFailed, query: queryCatalog, retry: retryCatalog,
-      equipped: equippedWearables, open: backpackOpen, toggle: toggleBackpack, bodyShape, colors: avatarColors, setColor: setAvatarColor, equip: equipWearables, saveError, retrySave, revertSave, preview: previewWearables, focus: focusPreview, stage: stagePreview, nametag: nametagPreview, emote: emotePreview, rotate: rotatePreview, zoom: zoomPreview, forceRender, setForceRender,
+      equipped: equippedWearables, open: backpackOpen, toggle: toggleBackpack, bodyShape, colors: avatarColors, setColor: setAvatarColor, equip: equipWearables, saveError, retrySave, revertSave, preview: previewWearables, focus: focusPreview, stage: stagePreview, nametag: nametagPreview, emote: emotePreview, rotate: rotatePreview, zoom: zoomPreview, scroll: scrollPreview, pan: panPreview, forceRender, setForceRender,
       outfits: outfits.outfits, outfitSlots: extraOutfitSlots ? 10 : 5, outfitsLoaded, outfitOperation, outfitEquipping, warnAboutClearingExtraOutfits,
-      saveOutfit, deleteOutfit, outfitError, dismissOutfitError, equipOutfit, previewOutfit, restoreOutfitPreview,
+      saveOutfit, deleteOutfit, outfitError, dismissOutfitError, equipOutfit, previewOutfit, restoreOutfitPreview, showOutfits,
       outfitHistory, randomizeOutfit, undoOutfit, redoOutfit
     },
     communities: { list: communities, browse: communityBrowse, loadBrowse: loadCommunityBrowse, loadMoreBrowse: loadMoreCommunityBrowse, open: communitiesOpen, toggle: toggleCommunities, create: createCommunity, update: updateCommunity, remove: deleteCommunity, deleted: deletedCommunity, save: communitySave, clearSave: clearCommunitySave, placeOptions: communityPlaceOptions, loadPlaceOptions: loadCommunityPlaceOptions, clearPlaceOptions: clearCommunityPlaceOptions, removePlace: removeCommunityPlace, memberAction: communityMemberAction, join: joinCommunity, requestToJoin: requestToJoinCommunity, cancelRequest: cancelJoinRequest, leave: leaveCommunity, error: communityError, detail: communityDetail, loadDetail: loadCommunityDetail, cards: communityCards, fetch: fetchCommunity, invites: communityInvites, loadInvites: loadCommunityInvites, pendingCount, loadInvitesCount: loadCommunityInvitesCount, manageRequest: manageCommunityRequest, memberSections, cardOpen: setOpenCard, loadMemberSection, invitable, loadInvitable, invite: inviteToCommunity, unban: unbanCommunityMember, posts: communityPosts, loadPosts: loadCommunityPosts, loadMorePosts: loadMoreCommunityPosts, createPost: createCommunityPost, deletePost: deleteCommunityPost, likePost: likeCommunityPost },

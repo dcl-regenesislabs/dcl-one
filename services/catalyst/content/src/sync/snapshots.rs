@@ -23,7 +23,7 @@ use crate::auth::{HashV1Writer, is_canonical_cid};
 use crate::batch_deployer::{BatchDeployer, DeploymentReport};
 use crate::deploy_remote_entity::{BodyStats, DecodedSink, stream_body};
 use crate::http::read_body_capped;
-use crate::storage::{StagingGuard, Storage, create_staging_file, resolve_file_path, staging_path};
+use crate::storage::{StagingGuard, Storage, create_staging_file, resolve_file_path};
 
 /// Cap on a snapshot body, wire and decoded, enforced as it streams to disk.
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024 * 1024;
@@ -58,8 +58,6 @@ fn entry_preview(item: &serde_json::Value) -> String {
     preview.truncate(preview.floor_char_boundary(SNAPSHOT_PREVIEW_BYTES));
     preview
 }
-
-static SPOOL_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// The stored snapshot as a byte stream. Snapshot files are gzip on the wire (peers serve them
 /// stored) and are unwrapped on the way; a plain file passes through. The caller bounds the
@@ -711,7 +709,7 @@ pub async fn deploy_entities_from_snapshot(
     };
 
     tokio::pin!(cancelled);
-    let file = tokio::select! {
+    let mut file = tokio::select! {
         biased;
         _ = &mut cancelled => return Err(SyncError::Stopped),
         result = download_snapshot_file(
@@ -723,6 +721,8 @@ pub async fn deploy_entities_from_snapshot(
             retry_wait_ms,
         ) => result?,
     };
+    // Reading it can outlast the staging sweep's age floor on a first sync.
+    file.keep_fresh();
     if storage.withholds(snapshot_hash) {
         return Err(SyncError::EntityNotFound {
             entity_id: snapshot_hash.to_string(),
@@ -868,8 +868,9 @@ impl DecodedSink for SnapshotSpool {
 }
 
 /// A snapshot body streamed into a staging file and hashed as it is decoded.
-/// The reader owns the guard, which unlinks the file when reading ends. The
-/// store's startup sweep reclaims abandoned staging files after a crash.
+/// The reader owns the guard, which keeps the file young while it is read
+/// and unlinks it when reading ends. The store's leased staging sweep
+/// reclaims abandoned staging files after a crash.
 struct SpooledSnapshot {
     guard: StagingGuard,
     stats: BodyStats,
@@ -889,12 +890,9 @@ async fn spool_snapshot(
             .await
             .map_err(|e| format!("creating {}: {e}", dir.display()))?;
     }
-    let seq = SPOOL_SEQ.fetch_add(1, Ordering::Relaxed);
-    let (file, guard) = create_staging_file(staging_path(
-        &final_path.with_file_name("peer-snapshot"),
-        "peer-snapshot",
-        seq,
-    ))
+    let (file, guard) = create_staging_file(
+        storage.staging_path(&final_path.with_file_name("peer-snapshot"), "peer-snapshot"),
+    )
     .await
     .map_err(|e| e.to_string())?;
     let mut sink = SnapshotSpool { file, hasher };

@@ -76,6 +76,8 @@ pub mod sync;
 
 // The other direction: the time-windowed snapshots peers sync from this node.
 pub mod snapshot_gen;
+// The instant a read of deployments by `local_timestamp` is complete as of.
+pub mod read_horizon;
 pub mod time_range;
 
 // Read-through: a local miss filled from the sync sources, verified, stored as synced

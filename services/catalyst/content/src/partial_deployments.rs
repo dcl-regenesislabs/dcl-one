@@ -1862,8 +1862,9 @@ struct Reclaimed {
 /// project file uploads before committing the rows that name their blobs.
 /// So either such a writer has committed its rows and the check keeps the
 /// blob, or it finds the blob gone: a local deploy answers 503 for a retry
-/// that uploads it again, the sync flush leaves that entity out and records
-/// it for the retry worker, which downloads it again, and builder stores it
+/// that uploads it again, the sync flush stores a missing entity file again
+/// and otherwise leaves that entity out and records it for the retry worker,
+/// which downloads it again, and builder stores it
 /// again. Another upload's receipts are written before its blobs, so a
 /// staged blob it claims is kept (an expired one's too, until its own
 /// cleanup); one it found stored may go between its existence check and its

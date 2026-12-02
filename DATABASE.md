@@ -101,6 +101,18 @@ Peer downloads use temporary staging. The blob collector can reclaim old
 peer snapshot files once their final owning reference is gone. A local
 published snapshot continues to retain its blob.
 
+Several processes can share one blob store. Each store writes staging files
+under a name with a random token of its own (`<cid>.<token>.<seq>.tmp`), so
+two processes never pick the same staging file, and a hash that is already
+stored with the expected length is kept in place, with its modified time set
+to now, rather than replaced. Opening the store sweeps nothing: the leased
+`storage-staging-sweep` job, run by `serve` every six hours (by one process
+per lease namespace; with leases off, by every `serve` that runs fleet
+jobs), removes staging
+files older than an hour. A process that keeps a staging file open longer,
+as the sync leader does with a peer snapshot while it reads it, refreshes
+its modified time every ten minutes so the sweep leaves it.
+
 New local deployments require an array when `content` is present. Peer replay
 reads an explicit null as an empty list for compatibility with legacy manifests.
 Both paths accept at most 25,000 declarations per entity, counted before hashes
@@ -175,9 +187,23 @@ take that lock's shared side in their write transaction and re-check every
 file they name, so an unlink batch never removes a file such a deployment
 references; a content deploy waits at most 5 s for it and answers 503 past
 that. The peer-sync flush (read-through's too) takes the shared side in its
-batch transaction and probes the batch's distinct files there; an entity
-whose file is gone is left out and recorded in `content.failed_deployments`
-for the retry worker, and the rest commits. So the unlinks that skip the age
+batch transaction and probes the batch's distinct files there. A missing
+entity file is stored again from the bytes the buffered entity was validated
+from, unless the denylist withholds the entity; an entity whose file stays
+gone is left out and recorded in `content.failed_deployments` for the retry
+worker, and the rest commits.
+Content's two entity-file evictions run in any `serve` process under the
+exclusive lock, waiting at most 1 s and keeping the file past that: a
+refused or undecided read-through copy is unlinked only if no reference
+names it (its own `content.failed_deployments` rows aside, since a retry
+fetches the entity again), and a corrupt entity file is moved aside and its
+moved bytes re-verified there before they are unlinked (a valid moved copy
+goes back unless a newer one took the path), so a valid copy another
+process stores without the lock meanwhile stays. After a corrupt-file
+eviction finds the lock busy, its process leaves that entity's file for 5
+minutes. So neither removes a valid entity
+file of a deployment another process committed, and a sync leader that buffered
+the entity stores it again in its flush. So the unlinks that skip the age
 floor never remove a file a content deployment commits: the history prune
 and content's partial-upload cleanup, which deletes up to 20 expired
 uploads' `content.pending_deployments` rows and unlinks the files they wrote
@@ -196,8 +222,13 @@ writers that commit a row naming a blob do the same through
 unless present, in the row's transaction): the asset-pack catalogue build
 (which re-checks every walked file and stores a removed one again), the
 camera-reel import, community thumbnails and contents, MLS blobs, cached
-profile images, worlds settings thumbnails, event posters and outfit
-thumbnails. A worlds mirror pass re-checks the blobs its rows name under
+profile images, worlds settings thumbnails, event posters, outfit
+thumbnails and the snapshot generator's window files (stored first, then
+checked again with the `content.snapshots` row, the shared side taken after
+the snapshot rows lock so a wait behind the deleter repair holds no store
+lock). One collector run at a time
+holds the run lock across the fleet; `POST /gc` answers busy and
+`catalyst storage gc` exits with an error while another run holds it. A worlds mirror pass re-checks the blobs its rows name under
 the shared side and fails when one is gone, for the next pass to fetch
 again. Camera-reel uploads and player report evidence commit their row
 before storing the blob, so an unlink batch's reference read keeps it.
@@ -754,6 +785,60 @@ stored client-supplied sale category never establishes eligibility.
 - Prefer stable keyset pagination for new feeds and mirror scans; keep
   required offset APIs. Define tie-breaking, replay windows and deletion
   handling; a cursor alone does not give snapshot consistency.
+
+### Content pointer-changes read horizon
+
+`GET /pointer-changes` pages `content.deployments` by `local_timestamp` (or
+`entity_timestamp`) with a `(timestamp, lower(entity_id))` keyset; peers resume
+from the newest row they saw. `local_timestamp` is the writing transaction's
+`now()`, its start, fixed before the writer waits on the store lock and the
+pointer locks, so writers on several processes commit out of timestamp order.
+Invariant: a page never serves a row stamped after one that may still commit.
+Before the page query, in its own statement (as part of the same statement
+the page's snapshot would come first and a commit between the two would be
+missed by both), `content::read_horizon::writer_horizon` takes the oldest
+`xact_start` in `pg_stat_activity` among the database's client backends that
+are younger than 120 s, hold or await the store lock's shared side, or hold
+`RowExclusiveLock` on `content.deployments`; the page then serves only rows
+with `local_timestamp` at or before a millisecond before it, or before now with
+none open. `filters.to`, the `next` link and `moreData` stay those of the
+capped rows, so a reader paging by `local_timestamp` gets a row past the
+horizon on a later poll and never skips it. The guarantee covers
+`local_timestamp` paging only. The cap applies to an `entity_timestamp` page as
+well, but the signer sets that timestamp, so a deployment can arrive at any
+time with one behind a reader's cursor; paging by it can still skip rows.
+
+The pool is shared with every area's jobs, several of which keep a transaction
+open for many minutes (statement timeouts up to an hour), and with migrations
+and sessions left idle in a transaction (ended by the pool's 30 s
+`idle_in_transaction_session_timeout`). Counting every transaction, as the
+snapshot generator's horizon does, would stall the feed for as long as the
+longest of them. Every writer of a deployment row requests the store lock
+within two statements of `BEGIN`, so the 120 s grace covers the moment before
+its lock shows in `pg_locks`. Until that request nothing marks a transaction
+as a writer: every area shares the pool and its role with no
+`application_name`, and a writer's last statement is `BEGIN` or `SET LOCAL
+lock_timeout`, so neither the session nor the query text tells it apart. The
+grace therefore counts any young transaction on the database. Freshness cost
+for feed consumers: a deployment reaches `/pointer-changes` up to 120 s after
+it commits while any other transaction of that age is open, typically well
+under that, as request transactions last milliseconds; a peer that polls
+every few seconds sees new deployments that much later. The other holders
+of the store lock's shared side (world deploys and mirror passes, builder
+blob writes, the profile-render repair) commit a few database statements
+after taking it. The horizon never trails the database clock by
+more than 10 minutes: a writer open longer than that (every writer statement
+runs under the 60 s `statement_timeout`) is passed, and a reader paging by
+`local_timestamp` can skip its rows until its next full resync. The trade-off favours
+a moving feed over that skip. A long deleter repair, which updates
+`content.deployments` in one transaction, holds the feed back for its duration
+up to that bound. `content_pointer_changes_horizon_lag_seconds` reports the
+last lag, and a warning (at most once a minute) names a horizon held past the
+grace or cut at the bound. `xact_start` is visible only for sessions of the
+reading role, or to a role with `pg_read_all_stats`; every writer runs as the
+pool's role. The horizon read is one scan of `pg_stat_activity` and
+`pg_locks` per page request, which the 5 s deployments memo shares across
+identical polls.
 
 The anonymous Registry `GET /denylist` feed reads `content.denylist` through the
 existing content pool: `id`, `added_by` and `added_at`, ordered newest first.
@@ -2083,6 +2168,61 @@ recorded for a lease another claim took over changes nothing. The bootstrap
 defines the table; an existing database gains it from the object pass, so no
 step exists.
 
+## Shop broadcast control and pack admission
+
+The operator's broadcast admission control is one `shop.relayer_control` row,
+keyed by the checked `singleton = true` primary key. `enabled`,
+`signer_preference` (`auto`, `oz`, `direct`) and `revision` are read together
+by the relayer, broker, escrow and NAME paths on every replica.
+`shop::credits::settlement::Revoker` uses its own signer independently of this
+control. Reads occur at new broadcast authorization and operator status
+requests; edits are low-rate operator actions. The expected relation size is
+one row, with no secondary index. Production rates and latency are unmeasured.
+Reads and edits have a three-second client deadline. Each transaction sets a
+two-second SQL lock timeout and a 2.5-second statement timeout; these settings
+end with the transaction and do not affect the next pool borrower. Missing
+authority or database failure refuses new authorization.
+
+An edit locks the row, changes only its requested field, increments its
+revision and writes an `ops.admin_audit` record with domain `economy` through
+`shared::audit::record` in the same transaction. Concurrent toggle and preference
+edits cannot replace one another. The audit actor is the authenticated bearer
+principal `token:economy-admin`; caller-supplied identity headers are ignored.
+An audit insert failure aborts the transaction. An unconfirmed commit may have
+taken effect: the error instructs operators to re-read `GET /v1/admin/relayer`
+before retrying. The bootstrap seeds enabled and auto only when the table is
+created; the additive object pass does the same for an existing database and
+never resets an existing choice. No importer reads or writes this table.
+
+The toggle and signer routes deliberately remain emergency controls with both
+`DATA_WRITES_ENABLED=false` and `OPS_WRITES_ENABLED=false`. The economy admin
+bearer is still required. Their control and audit writes affect every replica
+sharing the database; a process must lack the economy credential to lack this
+operator authority. The write gates alone do not remove it.
+
+The successful read admits an operation; an off switch does not retract
+already-authorized external calls or chain transactions. The meta-transaction
+handler captures its provider once after quota reservation and uses that
+choice for dispatch. A refused control read releases the reservation and
+answers `not_sent`. Broker, escrow and NAME routes check enabled and retain
+their required direct signer. A local meta-transaction provider requires RPC
+signature verification regardless of the current control value.
+
+`credits.packs` remains the authority for pack admission. Each new Checkout
+Session, PaymentIntent or mock purchase selects its active `sku` by primary
+key. The read has a three-second client deadline, a 2.5-second statement limit
+and a two-second lock limit. SQL limits apply only to the read transaction,
+which ends before any Stripe request and restores the connection's settings.
+Unavailable authority refuses admission. That read admits the returned price,
+currency and credits; later edits do not change those terms. PaymentIntent
+responses include those admitted terms for clients to display before confirming
+payment. Display listings retain their independent memo. Settlement reads
+`credits.purchases` and checks the stored accepted amount, preserving earlier
+offers after repricing or deactivation. The Stripe request and purchase
+insertion order and idempotency keys stay unchanged. This adds one indexed
+lookup per admission, with no additional table or index. Production admission
+rates and latency are unmeasured.
+
 ## Credits checkout and broker claim edges
 
 A credits checkout line buys through the shop broker under the claim key
@@ -2111,6 +2251,37 @@ compensation is reversing), then the claims; a transaction that locks a
 checkout and a claim takes the checkout first, so the edges add no lock
 cycle. Changing the
 key format, the frozen statuses or either statement updates this section.
+
+## Relayer nonce lock
+
+Every Shop direct signer (`shop/src/evm/signer.rs`: the relay and broker signer,
+the NAMEs signer and the credits revoker) allocates a nonce under
+`pg_advisory_xact_lock(hashtextextended('relayer-nonce:<chain id>:<lowercase
+address>', 0))`. The lock is held in a transaction of its own, on one connection
+of the shared pool, from the `pending` nonce read through signing, the caller's
+`record` step and `eth_sendRawTransaction`. The transaction touches no rows and
+sets `idle_in_transaction_session_timeout` to 5 minutes, above the critical
+section's worst case. See the
+[ADR](docs/adr/2026-12-01-relayer-nonce-lock.md).
+
+The re-send of a recorded transaction (`rebroadcast`) takes the same lock
+around its send. Under the lock it does not send the recorded bytes when the
+`pending` count has passed their nonce and the node does not know them.
+
+Workload: one lock transaction per relayed, signed or re-sent transaction. Each
+signer has at most one transaction open or waiting per process, because the
+signer's process mutex is taken first. Invariant: processes that share a key and
+read one consistent RPC endpoint never sign two transactions with one nonce on
+one chain, and never re-send a recorded transaction beside another one at its
+nonce. No nonce is stored, so the invariant holds only while the node's
+`pending` count includes every transaction it has accepted. A load-balanced
+endpoint whose backends lag one another can still return a stale count. A
+stored last nonce, used as `max(pending, last + 1)`, would remove that
+dependency. The `record` step of any `send_direct_call_recorded` caller runs
+under the lock and writes its claim row through the pool, on a second
+connection. It must wait on no other send of the same signer, so it cannot
+deadlock against the lock. Changing the key text, what the lock covers or its
+timeout updates this section and the ADR.
 
 ## Daily MANA/USD closes
 
@@ -3417,6 +3588,17 @@ windows of at most 10,000. Completion:
 SELECT position, ceiling FROM shop.worker_progress
 WHERE worker = 'ethereum_bid_history' AND scope = 1;
 
+The completing refold runs inline after publication and holds the Ethereum
+sales cursor through commit. The supervisor runs one task per projection
+at a time. Completion therefore extends this close once and delays the
+start of the next pass. At 24,875 Ethereum bid keys on PostgreSQL 17.6,
+the refold took 3.405 s cold and a median 5.454 s warm (maximum 8.271 s).
+A process taking over the lease needs the same cursor lock to claim its
+generation and can hit the claim's 1.5 s lock timeout. Resumable bid-key
+batches could bound both the close extension and the lock hold, at the
+cost of keeping the bid book gated across more passes.
+See the [completion measurement](METRICS.md#ethereum-bid-history-completion).
+
 With `INDEX_METRICS_BIND` set, each index process reads these bounded cursor
 tables once per minute. It samples the height, stored history mode, fold
 publication and quarantine from `shop.chain_cursor` and the height, replay
@@ -3963,7 +4145,84 @@ The curator follows the subgraph's rule:
 - any other call names the meta-transaction's signer, the 20 bytes 32 hex
   digits after the first `0c53c51c` in the input.
 
-Another call gives no curator (NULL), so the event is no curation.
+The gate reads the rule strictly (`curations::committee_call`). An event
+is settled only when that is proven:
+- a committee call naming a curator resolves it with that curator;
+- a well-formed transaction that calls no committee function resolves it
+  with no curator (NULL), so it is no curation.
+
+Either way the row is marked `strict`. Anything else settles nothing: the row
+stays unresolved and its collection reads unknown. That covers a committee
+call the rule names no curator for (the input too short for the signer),
+and an answer that is not well-formed (an envelope without a result, no
+hash or a hash that is no transaction hash, or a sender or input that is
+not hex of the right shape). The row is deferred on its own backoff,
+like a failed read. Its `reason` (`undecodable`, `malformed`, `other_tx`,
+`no_tx` or `rpc`) says why, and `/v1/indexes` counts each. The other events
+of the transaction are resolved with it only when it settles.
+
+**Rows resolved before the strict rule.** Older binaries stored both "calls
+no committee function" and "a committee call the rule cannot read" as a NULL
+curator, and an existing row cannot tell the two apart. Such a row (resolved,
+NULL, not `strict`) reads as unknown until the gate checks it again:
+- **How.** A step of the gate, before the resolution, reads each one's
+  transaction by its stored position through the walk's RPC, with the
+  resolver's pacing, and checks it against its hash.
+- **Outcomes.** A transaction that calls no committee function keeps the
+  row and marks it `strict`. Anything else returns the row to unresolved, so
+  the resolver reads it under the strict rule: a committee call, with a
+  curator or without one, an answer not well-formed, or another transaction
+  or none at the position (the index is then forgotten and found again in
+  the logs). A failed request leaves the row unchecked and backs it off, so
+  the next attempt reads the rows behind it.
+- **Siblings.** The transaction's other unchecked rows at its position are
+  read with it: the selection takes them, each with its version, and each
+  takes the verdict through its own write. Every write, theirs included,
+  requires the row's position, hash and version as read; a row written since
+  (a rewind, a replacement) is left alone and read again.
+- **Fenced and idempotent.** Every write requires the row as it was read. A
+  checked row is `strict` or unresolved, so it is never read again, and a
+  restart goes on with the rows left.
+- **Its share of the gate.** The check takes a third of the curation budget.
+  Its work is positions, one read each: it picks up to 100 due positions
+  (half the resolver's page), the least tried first, then the oldest, by
+  their first due row, and adds the other unchecked rows at each, due or
+  not, for the fence. A due row another writer holds is not picked while it
+  is held (`SKIP LOCKED`). An attempt holds 200 rows at most: the rows picked
+  come first, then their positions' other due rows (a row another writer
+  holds among them), then rows waiting their retry, so no other row pushes a
+  picked one out, and a position with more due rows than that is taken
+  alone, up to it. Rows past the bound wait for a later attempt and are
+  logged at info. It reads 10 positions per chunk. The share bounds it whole:
+  - its requests stop a quarter of the share before its end, each waiting a
+    quarter of the share at most, so a stalled batch and a stalled request
+    still leave time for the requests after them and for the save;
+  - every transaction's lock and statement waits end with the share, and the
+    step is cut there.
+
+  The resolver then reads with the rest, and reads the events never tried
+  first (a returned row counts one attempt). So no number of old rows, no
+  stalled position and no lock on one holds new events back.
+- **Rolling deploys.** A binary without the rule never marks a row, so the
+  rows it resolves get checked too. A returned row keeps its `attempts` (one
+  at least), and one an immediate read cannot settle (`undecodable`,
+  `malformed`) waits its backoff, so a row an older binary resolves again
+  comes back on that backoff. The counts below can still count such a row
+  more than once while two versions run.
+- **After the deploy.** `unknownCollections` rises at once: every collection
+  with an unchecked row reads unknown until the check reaches it, and falls
+  as the check goes. Nothing reads the native curations in production before
+  step B, but an alert on that count should expect the jump.
+- **Rows that stay unknown.** A committee call the rule names no curator for
+  stays unresolved for good, read again on its backoff (6 hours at most),
+  and keeps `complete()` false: the native read must answer unknown for its
+  collection, and the repair writes no row over an existing one. Step B needs
+  an operator decision for each such row (`reasons.undecodable` in
+  `/v1/indexes` counts them) before it can go ahead.
+- **Counts.** `shop.curation_recheck` keeps the step's counts across
+  restarts, raised with the rows: `checked`, `kept`, `flipped`, and
+  `unclassifiable` (flipped on an answer not well-formed, another
+  transaction or none). Each attempt that does something logs them at info.
 
 **Where the rows come from.** The walk writes them, with the events it
 inserts, each carrying the hash of the log it read the event from: the walked
@@ -4015,8 +4274,14 @@ correctly indexed view of the same Polygon deployment.
   still covered, and only for these can it tell a unique curation, or
   none. Every write for an event (its row, a negative's included, a
   dispute, a deferral, its staging, its kept log) requires the scan's
-  coverage of it, as it was judged, in the same statement, so an event
-  replaced during a read gets nothing from the old scan. An event the walk
+  coverage of it, as it was judged (its pinned checked identity), in the
+  same statement, so an event replaced during a read gets nothing from the
+  old scan: the replacement's coverage went with the old event. Coverage is
+  per checked identity as judged, not the stored event's fields at the
+  moment of a write: an event changed in place after an attempt drops
+  coverage is caught by the next attempt's drop. The row and the kept log
+  also require the stored event to be the one judged; nothing in production
+  changes an event in place. An event the walk
   stores, changes or drops out of the rule during a scan may have its
   curation on a page read without it: whether before its curation's page,
   after it, or after the last page but before the negatives, that scan
@@ -4054,7 +4319,11 @@ correctly indexed view of the same Polygon deployment.
   and kept so, until a refused height is asked alone. That height's events
   then wait their own backoff, unproven, while the other heights go on; the
   repair itself does not back off for it, unless every height an attempt
-  asked alone was refused and none proven (an outage). The event and its transaction are
+  asked alone was refused and the subgraph has proven no height of the scan,
+  in that attempt or an earlier one (an outage). Once it has proven one, it
+  is not taken for down again during that scan: a later outage costs each
+  due height one query asked alone per backoff period (30 seconds doubling,
+  at most an hour), and disputes nothing. The event and its transaction are
   then confirmed as above. Only a well-formed transaction calling no committee
   function is resolved with no curator. A committee call contradicts the
   subgraph, whether the rule can read its curator or not, and a sender or
@@ -4070,11 +4339,23 @@ correctly indexed view of the same Polygon deployment.
   deferred on its own backoff (`shop.curation_attestation_retry`, 30 seconds
   doubling, at most an hour). The confirmation takes the least tried events
   first, so one deferred event holds back no other, positive or negative.
+  The one exception is a block the chain answers with no log at all ten
+  reads in a row, about three hours of backoff: that is recorded as a
+  `missing:` disagreement, so an event that is not on the chain as stored
+  (or a backend that lacks the block) shows in the counts instead of being
+  deferred for good. Only empty answers count, in a run kept apart from the
+  deferral's attempts (`shop.curation_attestation_absent`): other missing
+  evidence before them counts for nothing, and a read with any other
+  outcome ends the run. The next scan reads the event again. Within a scan
+  a dispute is final: an answer still in flight for a disputed event (or
+  one given its row meanwhile) writes neither a run nor a deferral. In the
+  counts an event with a dispute standing is disputed, not deferred, even
+  while a later scan's re-read of it is deferred.
 - **Fences.** A scan belongs to the walk it was pinned on: its owner
   generation and epoch are stored with the pin, and once either moves a new
   scan is pinned, in one transaction that drops the old scan's staging,
-  deferrals, proven heights, kept logs and coverage, clears its search
-  mark, and counts no failure. An unfinished scan is also pinned again after three failed
+  deferrals, runs of empty log answers, proven heights, kept logs and
+  coverage, clears its search mark, and counts no failure. An unfinished scan is also pinned again after three failed
   attempts in a row, since its pin may be one the subgraph no longer
   serves. Every write first locks the scan's row, then takes the walk's
   reads lock, shared (a rewind holds it exclusive), and requires the same
@@ -4134,11 +4415,20 @@ correctly indexed view of the same Polygon deployment.
   nothing, and the native curation read answers None for collections with
   pre-upgrade curations. A node that owns the Polygon catalogue logs an
   error-level line at startup while any remain. Dropping the subgraph URLs
-  waits for both counts below to reach 0.
+  (#2806 step B, with the Builder queue's move to the native curation read)
+  must refuse while `RepairCounts::complete()` is false: while any candidate
+  is row-less, unresolved or unchecked (`rowless`, `unresolved`, `unchecked`
+  below all 0).
 - **Counts.** `/v1/indexes` reports `curations`, read in one snapshot:
   - `rowless`: candidates with no row;
   - `unresolved`: candidates with a row not resolved;
-  - `unknownCollections`: the collections either leaves unknown;
+  - `unchecked`: candidates resolved with a NULL curator before the strict
+    rule, not checked again yet;
+  - `unknownCollections`: the collections any of them leaves unknown;
+  - `reasons`: the rows whose last read settled nothing, by reason
+    (`undecodable`, `malformed`, `other_tx`, `no_tx`, `rpc`), 0 included;
+  - `recheck`: the check's cumulative `checked`, `kept`, `flipped` and
+    `unclassifiable`;
   - `disagreed`;
   - `deferred`;
   - the scan.
@@ -4198,8 +4488,17 @@ correctly indexed view of the same Polygon deployment.
   means a Merkle proof of the block in its checkpoint (`bor_getRootHash` over
   sub-ranges), then receipt-trie and transaction-trie proofs.
 
-**Resolution.** The gate then reads the unresolved rows, up to 200 per
-attempt, the least tried first, then the oldest:
+**Resolution.** The gate then reads the unresolved rows. Its work is
+transactions, one read each however many events they carry: it picks up to
+200 due transactions per attempt, the least tried first, then the oldest, by
+their first due row. A due row another writer holds is not picked while it
+is held (`SKIP LOCKED`), so it never sits at the head of the line. With each
+transaction picked come its other unresolved rows in its block, due or not,
+each with its version: one read of a transaction serves all its rows. An
+attempt holds 400 rows at most: the rows picked come first, then their
+transactions' other due rows (a row another writer holds among them), then
+rows waiting their retry, so no other row pushes a picked one out, and a
+transaction with more due rows than that is taken alone, up to it. Rows past the bound wait for a later attempt and are logged at info.
 - A row without the transaction's index gets it from its block's
   `eth_getLogs`: the log at the event's index, from its collection, of its
   kind, and with its hash. Once found, the index is kept on the row, so a
@@ -4216,19 +4515,26 @@ attempt, the least tried first, then the oldest:
   each checked against its own hash.
 - The save requires the row to be the version read (`xmin`) and its hash
   unchanged: a rewind or a replacement between the read and the save leaves
-  the event unresolved, to be read again. The read transaction's other
-  unresolved rows in its block, outside the batch, resolve with it.
+  the event unresolved, to be read again. There is no other write: a
+  transaction's other rows resolve only through their own fenced writes.
+- A save first locks its rows with `FOR UPDATE SKIP LOCKED`: a row another
+  writer holds is skipped, never waited on, and read again by a later
+  attempt. A row taken while its retry was ahead keeps its retry state when
+  its transaction's read fails.
 - Each row has its own outcome, and every write to it is fenced by its
   version and hash, deferrals included. Only a row whose own request failed,
   timed out, or was answered without it has its `attempts` raised, so the
   others go first, and its next read put off (`retry_after`: 30 seconds,
   doubling per attempt, at most 6 hours), so a row that keeps failing does
   not take the gate's time on every attempt. The gate warns at its 1st, 2nd,
-  4th, 8th... attempt. A batch whose save fails is put off whole.
-- Rows are read and saved 10 at a time, and no request starts after 15
-  seconds. Each batch of reads is sent as one JSON-RPC batch, then, if the
-  endpoint refuses or stalls on it, as plain requests one by one, each
-  waiting 5 seconds at most: a stalled request fails on its own, and the
+  4th, 8th... attempt. A chunk whose save fails has its due rows put off.
+- Transactions are read and saved 10 at a time, with all their rows. The
+  resolution has what the check leaves of the 15-second budget (10 seconds
+  at least). No request starts in the last tenth of that window, which is
+  kept for the save, and every transaction's lock and statement waits end
+  with the window. Each batch of reads is sent as one JSON-RPC batch, then,
+  if the endpoint refuses or stalls on it, as plain requests one by one,
+  each waiting 5 seconds at most: a stalled request fails on its own, and the
   rows read with it are saved. A row not reached before the deadline, or
   whose request the deadline cut short, is left as it was, and what was
   read before it is saved, so the walk waits no longer and every attempt
@@ -6017,6 +6323,58 @@ hashes. Both indexes contain only pending and sent rows. The partial index adds 
 work when revocations enter or leave those states. See [the measured query
 plans](METRICS.md#credit-revocation-sweep).
 
+### Recorded escrow actions and NAME transfers
+
+`shop.escrow_actions` and `shop.name_transfers` record each transaction
+before it is broadcast (`shop/src/checkout/recorded.rs`), as
+`shop.broker_purchases` does. Workload: one row per escrow reclaim or
+release and per NAME transfer out of custody, written by the admin routes,
+the credits escrow release worker and the admin grant routes; the reconciler
+reads the due `sent` rows (the sweep above, through the existing
+`*_unsettled_idx` partial indexes) and updates them by primary key.
+
+Invariants:
+
+- The record (`status` `pending` to `sent`, with `tx_hash` and `signed_tx`)
+  is fenced on the row still being `pending` with no `tx_hash` and its
+  `updated_at` still the caller's claim time. A caller whose row another
+  caller re-armed since records nothing and sends nothing. A failure before
+  the record marks the row `error` under the same fence; after it, the row
+  stays `sent`.
+- An action without an idempotency key is inserted `pending` first, so it is
+  recorded before its send too.
+- The reconciler re-sends a `sent` row's `signed_tx` and never signs a new
+  transaction for it. A look that finds the transaction can never mine (a
+  finalized transaction holds its nonce, and neither its receipt nor the
+  transaction is found) sets `dead_seen_at` once, from the database clock;
+  a look that finds it alive clears it. When a look at least ten minutes
+  after the first agrees (both timed by the database clock, so replica clock
+  skew cannot shorten the gap), and the transaction was recorded
+  (`recorded_at`, set with each record) at most seven days earlier, the row
+  goes back to `error` with `tx_hash`, `signed_tx` and `recorded_at` cleared
+  and the hash appended to `released_tx_hashes`. A row without `signed_tx` (recorded before these
+  columns) is settled from its receipt alone and never released.
+- Every reconciler transition is fenced on `status = 'sent'` and the
+  `tx_hash` the pass read, so an overlapping pass during a lease takeover
+  never settles or releases a row that now holds another transaction.
+- The re-armed claim checks `released_tx_hashes` before signing: a released
+  transaction with a successful receipt is recorded again (`sent`) instead
+  of sending another.
+- A NAME transfer's `error` row is re-armed only by a request for the same
+  `registrar`, `token_id` and `to_address`; another request with that key
+  is refused.
+
+Checkout writes `shop.usage_grants` on one more edge. The credits release
+worker (key `release:grant:{id}`) and the admin grant release (key
+`admin:release:{escrow_ref}`) mark a grant `released` once its release is
+sent, fenced on that `shop.escrow_actions` row still being `sent` or
+`confirmed`: a release released as dead between the send and the mark leaves
+the grant `active`. The statement that releases a dead escrow `release` row also sets
+that grant (matched by that key and by its `collection` and `token_id`) from
+`released` back to `active`, so the worker releases the item again under the
+same key. A dead reclaim leaves its grant `revoked`; the admin reclaim
+resumes from there with its own key.
+
 The object pass creates the index in the migration transaction, which blocks
 writes to `credits.revocations` until commit. On a busy database it can be
 built before migration using the schema definition:
@@ -6028,6 +6386,58 @@ CREATE INDEX CONCURRENTLY revocations_chain_hash_idx ON credits.revocations
 
 Verify the definition and `pg_index.indisvalid` before running migrate.
 The object pass checks its name. Drop an invalid index before retrying.
+
+### Credit revocation sends
+
+The `credits-settlement` job is leased, but two passes can overlap while a
+lease changes hands or a pass outlives its lease, and both can read the same
+`credits.revocations` page. The row itself is therefore the send's claim.
+Invariants:
+
+- A `pending` row is sent only after its signed transaction is recorded:
+  one `UPDATE` sets `status = 'sent'`, `tx_hash`, `signed_tx` and `sent_at`
+  `WHERE credit_hash = $1 AND status = 'pending'`. The pass whose update
+  matches no row sends nothing, so overlapping passes broadcast one
+  transaction per row. A failure before the record notes `last_error` and
+  spends an attempt, fenced on `pending`.
+- Every later write is fenced on `status = 'sent' AND tx_hash` as the pass
+  read them: `confirmed` and `failed` from the receipt, error notes, the dead
+  look and its release. A stale pass cannot move a row backwards, and a
+  reverted receipt of another hash cannot overwrite a confirmed row.
+- A `sent` row without a receipt re-sends `signed_tx`. A send that can never
+  mine (a finalized transaction holds its nonce, and neither receipt nor
+  transaction is found) is noted in `dead_seen_at` (`COALESCE`, the first
+  look kept); a look that finds it alive clears it. Only a second dead look
+  at least 600 s after the first returns the row to `pending`, clearing
+  `tx_hash`, `signed_tx`, `sent_at` and `dead_seen_at`, and the next pass
+  signs a new transaction. A send recorded more than 7 days ago is never
+  released (nodes may prune their transaction index); each dead look at it
+  spends an attempt, so it leaves the sweep at the attempt limit and keeps
+  `sent` with a `last_error` for manual reconciliation.
+- A failed send of recorded bytes, re-sends, finality waits and dead looks at
+  a recent send spend no attempt, so a recorded row stays in the sweep until
+  its receipt settles it; a failed send after the record still notes
+  `last_error` (fenced on `sent` and `tx_hash`). A receipt read error spends
+  one, as do recorded bytes that cannot be re-sent (not hex, or hashing to
+  another hash than `tx_hash`), so such a row leaves the sweep at the limit.
+- A row sent before migration `0096` has no `signed_tx`; it is polled for its
+  receipt only. If its transaction was dropped it stays `sent`: once a block
+  explorer shows no transaction at that hash and the relayer's finalized
+  nonce has passed it, reset the row by hand so the next pass signs again
+  (`revokeCredits` of an already revoked hash is a no-op on chain):
+
+  ```sql
+  UPDATE credits.revocations
+     SET status = 'pending', tx_hash = NULL, signed_tx = NULL, sent_at = NULL,
+         dead_seen_at = NULL, attempts = 0,
+         last_error = 'manual reset: recorded send never mined',
+         updated_at = timezone('UTC', now())
+   WHERE credit_hash = '<credit hash>' AND status = 'sent'
+     AND tx_hash = '<dropped tx hash>' AND signed_tx IS NULL;
+  ```
+
+The writes are single-row primary-key updates on the rows the page read; the
+three nullable columns add no index and no rewrite.
 
 Escrow reconciliation applies its missing-grant `NOT EXISTS` predicate
 before `LIMIT 500`. Any grant with that reference satisfies the check. Catalogue

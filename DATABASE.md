@@ -5349,6 +5349,32 @@ identities (100 per network). No production rate is measured.
   replica waits on the row, finds it fulfilled and answers 410. A request
   expires 5 minutes after its creation. Reads answer 404 after expiry, and
   the periodic sweep deletes expired rows.
+- `auth_request_relays`: the one relayed call of a request whose call goes
+  through the node's transactions relay, keyed by the request (a foreign key,
+  `ON DELETE CASCADE`: it goes with the request, swept or evicted). The relay
+  (Shop) writes it and the auth API reads it, both through
+  `catalyst_shared::auth_relays`, the only code that touches it. A relay post
+  names its request in `X-Auth-Request-Id`; the relay locks the request row
+  (`SELECT ... FOR UPDATE`) and, before any quota reservation or send, inserts
+  the row only for the request's own sender, a pending request and the call it
+  reviewed (`params[0].to`, any case, and `params[0].data`, byte for byte,
+  against the meta-transaction's contract and inner call). Every other post
+  for the request is answered from the row and sends nothing: the first call's
+  hash once it is `sent` (`deduplicated`), or 409 `relay_in_flight` /
+  `relay_unknown`; a request answered without a relay gets 409
+  `request_answered` with `not_sent`. The relay settles the row as it settles
+  the call's quota slot, fenced by its session's `token`: `sent` with the
+  hash, deleted when the error proves nothing went out (the request can be
+  relayed again), `unknown` otherwise (an indeterminate send, a 5xx or 504
+  from the upstream, a 2xx without a hash), which is never released. A row
+  still `in_flight` past `in_flight_until` (the claim time plus the relay's
+  send ceiling, from its OZ and upstream settings) reads as `unknown`. The
+  auth API stores an outcome under the same row lock, so a claim and an
+  answer for one request are ordered: while a row is `in_flight` it takes no
+  outcome, once `sent` only `result` equal to the hash, once `unknown` any
+  (409, `already has a response`, otherwise). `GET /v2/requests/{id}` shows
+  the row as `relay`. One row per relayed request, a few hundred bytes; at
+  most one insert, one or two updates and a read per relayed post.
 - `auth_identities`: one row per parked identity, keyed by its UUID, holding
   the identity document with its ephemeral private key for at most an hour.
   The key is stored in clear, as the upstream auth server keeps it in Redis:
@@ -5438,8 +5464,8 @@ than a day. Each row is deleted once across replicas. The expiry indexes
 `auth_identity_tombstones_created_idx`,
 `magic_deletion_attempts_requested_idx`) serve those deletes. The Magic
 admission's hourly count reads that last index too. Every other read and
-write is by primary key. Nothing references these rows and they
-reference nothing: no FK. The bootstrap defines the tables; an existing
+write is by primary key. Only `auth_request_relays` references another row
+(its request's, `ON DELETE CASCADE`); nothing else here has a foreign key. The bootstrap defines the tables; an existing
 database gains them from the object pass, so no step exists. A restart of
 every replica keeps the relay's state.
 

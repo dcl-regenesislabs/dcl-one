@@ -108,6 +108,10 @@ pub fn now() -> NaiveDateTime {
     chrono::Utc::now().naive_utc()
 }
 
+/// [`Settings::relay_send_ceiling`]'s room for the reads and the quota reservation around a
+/// send (the relayer-list wait, the nonce and signature checks, the RPC's own timeouts).
+pub const RELAY_SEND_MARGIN: Duration = Duration::from_secs(60);
+
 /// The old crate's env table, filled by `main.rs` from `Config` (the secrets
 /// through `<NAME>_FILE`). No `Debug`: three fields are credentials.
 #[derive(Clone)]
@@ -337,6 +341,20 @@ impl Settings {
         self.trial_buyers
             .as_ref()
             .filter(|_| !self.trial_relay_all_wallets)
+    }
+
+    /// The longest a relay can be sending one call: the OZ relayer's status checks
+    /// (`sleep × checks`) or the upstream forward's timeout, whichever is longer, after the
+    /// first read of the relayer accounts, with [`RELAY_SEND_MARGIN`] for the reads and the
+    /// reservation around the send. A direct signer answers once its transaction is sent,
+    /// well within it. An approval request's claim still in flight past it is read as
+    /// unknown: the session that took it is no longer sending.
+    pub fn relay_send_ceiling(&self) -> Duration {
+        self.oz_sleep_between_checks
+            .saturating_mul(self.oz_max_status_checks)
+            .max(self.transactions_upstream_timeout)
+            .saturating_add(self.oz_accounts_first_wait)
+            .saturating_add(RELAY_SEND_MARGIN)
     }
 
     pub fn has_direct_broadcast(&self) -> bool {

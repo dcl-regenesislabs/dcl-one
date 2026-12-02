@@ -7,6 +7,7 @@ import { MetaTransactionError } from "@/data/lib/creators/chain/metaTransaction"
 import { MANA_ABI } from "./auth-relay-abis";
 import { POLYGON, type RpcCall } from "./auth-relay-contracts";
 import { exactNonceWord, relayReviewedCall } from "./auth-request-relay";
+import { isAlreadyAnswered } from "./auth-api-client";
 import { inAppRequestProvider, magicRequestProvider } from "./auth-request-signer";
 import { routeTransaction } from "./auth-request-route";
 
@@ -319,6 +320,58 @@ describe("relayReviewedCall", () => {
       expect(error.indeterminate, what).toBe(indeterminate);
       expect(error.code, what).toBe(envelope.code);
       expect(error.message, what).toBe(envelope.message);
+    }
+  });
+});
+
+// The node's answers to a second post for an approval request it already relays (catalyst/shop's `POST /transactions` with
+// `X-Auth-Request-Id`, shared::auth_relays), read by this page as it is, before it names its request: the pages already
+// deployed must never sign or post again on them. In flight and unknown carry no `not_sent`, so they are indeterminate (the
+// "unknown" ending, which never resubmits); an answered request carries `not_sent`, an ordinary failure; a call already sent
+// is answered with its hash.
+describe("an unchanged page reading the node's answers for a request another device relays", () => {
+  it("never takes them for a call to sign or send again", async () => {
+    const provider = { request: vi.fn(async () => SIGNATURE) };
+    const relay = async () =>
+      relayReviewedCall(await tipRoute(), SENDER, { provider, rpc: chain(), beforeSign: () => {} }).then(
+        (hash) => hash,
+        (err: unknown) => err as MetaTransactionError,
+      );
+    const cases: Array<[string, Record<string, unknown>, boolean]> = [
+      [
+        "in flight from another post",
+        { ok: false, error: "relay_in_flight", message: "The approval request is being sent by another post. This call was not sent.", code: "relay_in_flight" },
+        true,
+      ],
+      [
+        "of unknown outcome from another post",
+        { ok: false, error: "relay_unknown", message: "The approval request was relayed by another post whose outcome is unknown.", code: "relay_unknown" },
+        true,
+      ],
+      [
+        "answered without a relay",
+        { ok: false, not_sent: true, error: "request_answered", message: "The approval request was already answered. Nothing was sent.", code: "request_answered" },
+        false,
+      ],
+    ];
+    for (const [what, envelope, indeterminate] of cases) {
+      const posted = relayer(envelope, 409);
+      const error = await relay();
+      expect(error, what).toBeInstanceOf(MetaTransactionError);
+      expect((error as MetaTransactionError).indeterminate, what).toBe(indeterminate);
+      expect((error as MetaTransactionError).code, what).toBe(envelope.code);
+      expect(posted, what).toHaveLength(1);
+    }
+
+    const posted = relayer({ ok: true, txHash: TX_HASH, deduplicated: true, same_call: false });
+    expect(await relay(), "a call another post already sent").toBe(TX_HASH);
+    expect(posted).toHaveLength(1);
+  });
+
+  it("reads the auth API's refusal of an outcome while the call is relayed as an answered request", () => {
+    // auth_api::relayed_outcome_refusal: 409 with this `error`, its `code` and, once sent, the hash.
+    for (const why of ["its relayed call is being sent", "its relayed call was sent"]) {
+      expect(isAlreadyAnswered(`Request with id "0b9c" already has a response: ${why}`), why).toBe(true);
     }
   });
 });

@@ -112,6 +112,27 @@ CREATE TABLE explore_api.auth_requests (
 
 CREATE INDEX auth_requests_expiration_idx ON explore_api.auth_requests (expiration);
 
+-- The one relayed call of an approval request whose call goes through the
+-- node's transactions relay: of the posts for one request, from any device,
+-- only the one that takes this row is ever submitted. The relay writes it
+-- through catalyst-shared's auth_relays; the auth API reads it. It goes with
+-- its request (DATABASE.md, "Auth API relay state workload").
+CREATE TABLE explore_api.auth_request_relays (
+    request_id text PRIMARY KEY
+        REFERENCES explore_api.auth_requests (request_id) ON DELETE CASCADE,
+    -- keccak256 of the signed call: its sender, contract and calldata.
+    call_hash text NOT NULL,
+    -- The relay session that took it: only that session settles it.
+    token text NOT NULL,
+    state text NOT NULL CHECK (state IN ('in_flight', 'sent', 'unknown')),
+    tx_hash text,
+    claimed_at timestamp without time zone NOT NULL,
+    -- Past it, a claim still in flight reads as unknown: the session that
+    -- took it can no longer be sending.
+    in_flight_until timestamp without time zone NOT NULL,
+    CHECK ((state = 'sent') = (tx_hash IS NOT NULL))
+);
+
 -- A signed identity parked for one pickup within an hour; the pickup deletes
 -- the row. It holds an ephemeral private key, never logged: like every row it
 -- reaches the WAL, the replicas and the backups (DATABASE.md, "Auth API relay

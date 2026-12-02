@@ -988,6 +988,12 @@ fn hex_to_bytes(s: &str) -> Option<Vec<u8>> {
     crate::auth::decode_hex_0x(s).ok()
 }
 
+/// The call an `executeMetaTransaction` calldata executes (its `functionSignature` or
+/// `functionData`), either overload; `None` when it is not one.
+pub(crate) fn meta_tx_inner_call(calldata: &str) -> Option<Vec<u8>> {
+    abi::decode_meta_tx_full(&hex_to_bytes(calldata)?).map(|call| call.function_signature)
+}
+
 /// [`next_slot_at`] for a refusal already decided: a failed read is logged and leaves the 429
 /// without `retryAt` rather than turning it into a 500.
 pub(super) async fn retry_at<'e>(

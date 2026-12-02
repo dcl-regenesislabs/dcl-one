@@ -20,6 +20,12 @@ pub mod code {
     pub const HIGH_CONGESTION: &str = "high_congestion";
     pub const EXPECTATION_FAILED: &str = "expectation_failed";
     pub const CONFLICT: &str = "conflict";
+    /// Another post's call for the same approval request is being sent.
+    pub const RELAY_IN_FLIGHT: &str = "relay_in_flight";
+    /// Another post's call for the same approval request may have been sent.
+    pub const RELAY_UNKNOWN: &str = "relay_unknown";
+    /// The approval request was answered without a relayed call.
+    pub const REQUEST_ANSWERED: &str = "request_answered";
     pub const PAYMENT_RULE: &str = crate::guards::ERROR_CODE;
 }
 
@@ -80,6 +86,15 @@ pub enum ApiError {
     NotImplemented(String),
     #[error("{0}")]
     Conflict(String),
+    /// The approval request's call is being sent by another post: this one is not sent.
+    #[error("{0}")]
+    RelayInFlight(String),
+    /// The approval request's call may have been sent by another post: this one is not sent.
+    #[error("{0}")]
+    RelayUnknown(String),
+    /// The approval request was answered without a relayed call: nothing is sent.
+    #[error("{0}")]
+    RequestAnswered(String),
     /// The Shop payment rule refused the operation (`shop::guards::Refused`,
     /// its own envelope: 422, or 503 naming the missing source).
     #[error("{0}")]
@@ -112,6 +127,9 @@ impl ApiError {
             ApiError::MalformedBody(_) => (400, None),
             ApiError::NotImplemented(_) => (501, Some(code::UNKNOWN)),
             ApiError::Conflict(_) => (409, Some(code::CONFLICT)),
+            ApiError::RelayInFlight(_) => (409, Some(code::RELAY_IN_FLIGHT)),
+            ApiError::RelayUnknown(_) => (409, Some(code::RELAY_UNKNOWN)),
+            ApiError::RequestAnswered(_) => (409, Some(code::REQUEST_ANSWERED)),
             ApiError::PaymentRule(refused) => (refused.status().as_u16(), Some(code::PAYMENT_RULE)),
             ApiError::Database(_) => (500, Some(code::UNKNOWN)),
             ApiError::RelayerFailed(_) => (500, Some(code::UNKNOWN)),

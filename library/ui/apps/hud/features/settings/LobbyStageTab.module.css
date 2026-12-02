@@ -13,10 +13,34 @@
   color: var(--white);
 }
 .preview {
+  position: relative;
   width: 356px;
   height: 200px;
   border-radius: var(--r-sm);
+  overflow: hidden;
+}
+.previewPicture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
+}
+.previewIncoming {
+  animation: previewFadeIn 150ms linear both;
+}
+@keyframes previewFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .previewIncoming {
+    animation: none;
+  }
 }
 .options {
   display: flex;

@@ -1,19 +1,48 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import checkmark from '../../assets/lobby/checkmark-green.png'
 import { lobbyStagePreset } from '@explorer-core/engine/lobbyStage'
 import { STAGE_BACKDROPS } from '../lobby/stageBackdrops'
 import { moveFocus } from '../../lib/arrowKeys'
 import styles from './LobbyStageTab.module.css'
 
+/** As `previewFadeIn` in the stylesheet. */
+const PREVIEW_FADE_MS = 150
+
+type PreviewFade = { target: string | null; base: string | null; incoming: string | null }
+
+/** The preview fading to another look: `incoming` fades in over `base`. A fade cut short leaves its
+ *  picture whole as the base of the next, and nothing fades from or to an empty preview. */
+export function fadeTo(fade: PreviewFade, target: string | null): PreviewFade {
+  if (target === fade.target) return fade
+  const base = fade.incoming ?? fade.base
+  if (base == null || target == null) return { target, base: target, incoming: null }
+  return { target, base, incoming: target }
+}
+
 export function LobbyStageTab({ preset, offered, onPick }: { preset: string | null; offered: readonly string[]; onPick: (id: string) => void }): React.JSX.Element {
   const looks = offered.map((id) => lobbyStagePreset(id))
   const chosen = looks.find((p) => p.id === preset)?.id ?? looks[0]?.id ?? null
   const [hovered, setHovered] = useState<string | null>(null)
   const shown = hovered ?? chosen
+  const [fade, setFade] = useState<PreviewFade>({ target: shown, base: shown, incoming: null })
+  if (fade.target !== shown) setFade(fadeTo(fade, shown))
+  const incoming = fade.incoming
+  useEffect(() => {
+    if (incoming == null) return
+    const settle = setTimeout(() => setFade((now) => (now.incoming !== incoming ? now : { target: now.target, base: incoming, incoming: null })), PREVIEW_FADE_MS)
+    return () => clearTimeout(settle)
+  }, [incoming])
   return (
     <div className={styles.tab}>
       <h2 className={styles.title}>Background</h2>
-      {shown != null && <img className={styles.preview} src={STAGE_BACKDROPS[shown]} alt={lobbyStagePreset(shown).name} />}
+      {fade.base != null && shown != null && (
+        <div className={styles.preview} role="img" aria-label={lobbyStagePreset(shown).name}>
+          <img className={styles.previewPicture} src={STAGE_BACKDROPS[fade.base]} alt="" />
+          {fade.incoming != null && (
+            <img key={fade.incoming} className={`${styles.previewPicture} ${styles.previewIncoming}`} src={STAGE_BACKDROPS[fade.incoming]} alt="" />
+          )}
+        </div>
+      )}
       <div
         className={styles.options}
         role="radiogroup"

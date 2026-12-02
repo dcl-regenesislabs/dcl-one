@@ -14518,11 +14518,11 @@
     },
     {
       "path": "library/ui/apps/hud/features/settings/LobbyStageTab.module.css",
-      "sha256": "5a2842224e1ad99488a29fdd4ea506d24f4fca13c178210cfb87897cc1d38351"
+      "sha256": "194664d93601a3359ac767ce099f463bf43cc7099bcdac29be14b59f4576876b"
     },
     {
       "path": "library/ui/apps/hud/features/settings/LobbyStageTab.tsx",
-      "sha256": "97c11227963e3bb71ed48b1e2d11fee8c1bf71b976e22dc5f9d0808bf8d1c69c"
+      "sha256": "080e501da72f53419aa6c6c5fd8201c5d37d8b67e423d57a65be484e63455d52"
     },
     {
       "path": "library/ui/apps/hud/features/settings/SettingsPanel.module.css",
@@ -15190,7 +15190,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/lobbyStageTab.test.tsx",
-      "sha256": "ae69fb60eaefe3f2ff3a044e1c76a6d5c29604c0bf83fbbee948ce40daf420af"
+      "sha256": "b162992448ee0dab7cd8a1fa01a90e6efe656fbf7e4e0e678dcf3b9b20ec3b62"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/lobbyTravel.test.tsx",

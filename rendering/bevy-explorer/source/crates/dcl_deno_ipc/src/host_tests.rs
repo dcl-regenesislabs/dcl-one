@@ -172,7 +172,8 @@ async fn deferred_calls_leave_ticks_live_and_follow_engine_acknowledgement() {
     SCENE_CHANNELS.set(SceneChannels::with_host_limit(2, 1));
     let scene = |bits| SceneId(bevy::ecs::entity::Entity::from_raw(bits));
     let (first, waiting, independent) = (scene(1), scene(2), scene(3));
-    assert!(SCENE_CHANNELS.with_borrow_mut(|channels| channels.open(first.0.to_bits(), 1..2)));
+    assert!(SCENE_CHANNELS
+        .with_borrow_mut(|channels| channels.open_with_priority(first.0.to_bits(), false, 1..2)));
     let _runtimes: Vec<_> = ACTIVE_SCENES.with_borrow_mut(|scenes| {
         [first, waiting, independent]
             .into_iter()
@@ -461,7 +462,8 @@ async fn a_tick_over_the_scene_reply_limit_ends_only_its_source() {
     SCENE_CHANNELS.set(SceneChannels::with_limits(3, 2, 1));
     let first = SceneId(bevy::ecs::entity::Entity::from_raw(1));
     let neighbor = SceneId(bevy::ecs::entity::Entity::from_raw(2));
-    assert!(SCENE_CHANNELS.with_borrow_mut(|channels| channels.open(first.0.to_bits(), 1..2)));
+    assert!(SCENE_CHANNELS
+        .with_borrow_mut(|channels| channels.open_with_priority(first.0.to_bits(), false, 1..2)));
     let _runtimes: Vec<_> = ACTIVE_SCENES.with_borrow_mut(|scenes| {
         [first, neighbor]
             .into_iter()

@@ -75,14 +75,16 @@ merge or sort over entities composes with the system that already does it
 
 ### Security and untrusted input
 
-**R4. The security model · P0.** Apply every rule in [security](security.md#rules). In
-particular: a new scene-facing capability goes over `SystemApi`, never `RpcCalls`, and no JS
-allowlist or op filter stands in for a Rust check; ask what stops the op in Rust if the scene
-reaches it directly. Scenes reach the engine only through `SystemApi` and `RpcCalls`; a new
-route between them is a finding. No path hands a scene, the sidecar or the app page anything
-derived from the signing key. External components are joined with `join_relative`, never
-`Path::join`. A capability the scene server can never use is excluded from the headless build
-in code. Security paths fail closed.
+**R4. The security model · P0.** Apply every rule in [security](security.md#rules). Run the
+[scene sandbox checks](security.md#reviewing-the-scene-sandbox) when a change affects scene
+execution or how its protections are built, launched or verified. Report
+[review evidence](security.md#review-evidence) separately from findings. Anything a scene must
+not be able to do by default goes over `SystemApi`, never `RpcCalls`. A JS allowlist or op filter
+cannot stand in for a Rust check. Ask what stops the op in Rust if the scene reaches it directly.
+Scenes reach the engine only through `SystemApi` and `RpcCalls`; a new route between them is a
+finding. No path hands a scene, the sidecar or the app page anything derived from the signing key.
+External components are joined with `join_relative`, never `Path::join`. A capability the scene
+server can never use is excluded from the headless build in code. Security paths fail closed.
 
 **R5. Untrusted input is bounded · P0 / P1.** Scene data, content-server responses and peer
 messages never take the client down: code handling them warns and skips, with no `unwrap` or

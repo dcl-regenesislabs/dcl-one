@@ -4527,6 +4527,8 @@ Lifetime primary sorts include a collection founder with delegated mints even wh
 
 Collector rankings count a priced purchase and its spend when the seller is unknown. Only identified sellers contribute to the distinct supported count. Market volume counts published priced assets and sums the recorded, allocated creator and protocol payouts. Missing payment splits leave those earnings amounts partial until the fold repairs them. Wallet proceeds retain their seller and payment proof requirements. Seller-filtered sales and wallet proceeds (page and summary) require published items and collections on every requested network. Either catalogue can link a wallet to a sale with an unresolved seller.
 
+`shop.sale_analytics_day.unallocated_executions` counts distinct executions with consideration that could not be allocated to a priced asset or NAME fee, once per network, UTC day and payment currency. An execution with multiple unallocated legs in one currency counts once. An execution can be counted in more than one currency. These diagnostics contribute no sales, gross volume or payouts. Refolding a day replaces its counters. The fold records diagnostic coverage in `shop.sale_exclusion_coverage`, one row per network containing the public block number and generation. It fills historical counts when the coverage is absent or an older writer has advanced the block or replaced its generation. The coverage and counts commit with the public ledger. The public sale version stays at 5, so a version 5 API can serve the page and a version 5 writer can resume from that block.
+
 Accounts read `shop.sale_account_total` for monetary totals. The sale fold credits net proceeds to the public seller, including the first same-currency consideration beneficiary of a mediated bid. Sale pages, seller evidence, account rollups and first purchases use `shop.sale_seller` for that identity. Payout recipients retain their separate fee and royalty amounts. The publication upgrade repairs the UTC days containing affected bids from stored evidence before readers use those totals.
 
 The special-execution index supports scans of store, trade and NAME-fee executions by network, kind and published block. The unresolved-asset index bounds the seller-evidence scans to priced bids and assets whose seller is missing. Token history uses the priced token lookup, with contract as a further constraint, and sale-type pages use the priced kind and block lookup. The creator ranking uses `collection_event_creatorship_position_idx` to find the transfer before or after a mint. The index adds one entry per creatorship transfer.
@@ -5576,9 +5578,10 @@ into `shop.committee_event` over the `TRADE_RPC_URLS` 137 entry, else on
 mainnet `RPC_ENDPOINT_POLYGON`, once the endpoint answers chain id 137 (tens of
 rows, appended with the cursor advance in `shop.chain_cursor`, deleted past a
 reorg rewind). The testnet pair schedules no committee walk. When Polygon is in
-scope, Shop accounts require a fresh committee fold covering the published
-sales block and include every indexed member through that block, including
-former members. The builder reads neither table for the committee.
+scope, including the default two-network request, `GET /v1/accounts` returns
+HTTP 503 `committee-index` if its committee gate is disabled or lacks a fresh
+fold covering the published sales block. The page includes every indexed
+member through that block, including former members. The builder reads neither table for the committee.
 
 ## Third-party registry
 

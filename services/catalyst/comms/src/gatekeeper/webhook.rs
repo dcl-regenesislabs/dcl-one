@@ -755,6 +755,37 @@ pub mod test_support {
     use hmac::{Hmac, KeyInit, Mac};
     use sha2::{Digest, Sha256};
 
+    /// Test-owned live roster, updated when the fixture connects a physical session.
+    #[cfg(test)]
+    pub(crate) async fn live_participants(
+        state: &mut super::CommsState,
+    ) -> std::sync::Arc<parking_lot::Mutex<std::collections::HashMap<String, serde_json::Value>>>
+    {
+        let roster = std::sync::Arc::new(parking_lot::Mutex::new(std::collections::HashMap::<
+            String,
+            serde_json::Value,
+        >::new()));
+        let current = roster.clone();
+        let app = axum::Router::new().route(
+            "/twirp/livekit.RoomService/ListParticipants",
+            axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+                let values: Vec<_> = current
+                    .lock()
+                    .get(body["room"].as_str().unwrap())
+                    .cloned()
+                    .into_iter()
+                    .collect();
+                async move { axum::Json(serde_json::json!({"participants":values})) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        state.livekit.api_url = url.clone();
+        state.settings.livekit_live_participants_api_url = Some(url);
+        roster
+    }
+
     /// Mints what LiveKit actually sends: an HS256 JWT over the body digest,
     /// bounded by `exp`/`nbf`. Sign with the wrong `secret` to mint the
     /// token a 401 needs.

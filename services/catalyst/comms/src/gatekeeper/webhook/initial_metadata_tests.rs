@@ -247,6 +247,8 @@ async fn resolving_state() -> Option<(SharedState, Arc<ResolvingScenes>)> {
         fail: AtomicBool::new(false),
     });
     Arc::get_mut(&mut state).unwrap().scenes = scenes.clone();
+    let roster = test_support::live_participants(Arc::get_mut(&mut state).unwrap()).await;
+    roster.lock().insert("scene:main:OriginalSceneHash".into(),serde_json::json!({"identity":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sid":"PA_RM_second","state":"ACTIVE"}));
     Some((state, scenes))
 }
 
@@ -415,6 +417,10 @@ async fn room_api() -> (Arc<RoomApi>, String, tokio::task::JoinHandle<()>) {
             let api = captured.clone();
             async move {
                 api.requests.lock().push((method.clone(), body.clone()));
+                if method == "ListParticipants" {
+                    let participants:Vec<_> = api.rooms.lock().get(body["room"].as_str().unwrap()).map(|room| serde_json::json!({"identity":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sid":format!("PA_{}",room["sid"].as_str().unwrap()),"state":"ACTIVE"})).into_iter().collect();
+                    return (StatusCode::OK, Json(serde_json::json!({"participants":participants})));
+                }
                 if method == "ListRooms" {
                     let rooms = api.rooms.lock();
                     let selected: Vec<Value> = body["names"]
@@ -683,6 +689,7 @@ async fn initial_metadata_scratch_first_join_recreation_burst_and_scene_authorit
         );
         state.livekit.configured = true;
         state.livekit.api_url = url.clone();
+        state.settings.livekit_live_participants_api_url = Some(url.clone());
         state.livekit.api_key = "key".into();
         state.livekit.api_secret = "secret".into();
         state.settings.lease_authorizations_url = Some(format!("{url}/leases"));

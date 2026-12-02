@@ -83,7 +83,7 @@ async fn fixture() -> (Arc<CommsState>, Arc<Source>, tokio::task::JoinHandle<()>
                     });
                 }
                 let values = source.rooms.lock().iter().find(|(name,_,_)| Some(name.as_str()) == body["room"].as_str())
-                    .map(|(_,_,people)| people.iter().map(|(identity,sid)| json!({"identity":identity,"sid":sid})).collect::<Vec<_>>()).unwrap_or_default();
+                    .map(|(_,_,people)| people.iter().map(|(identity,sid)| json!({"identity":identity,"sid":sid,"state":"ACTIVE"})).collect::<Vec<_>>()).unwrap_or_default();
                 Json(json!({"participants":values})).into_response()
             }
         }
@@ -99,6 +99,7 @@ async fn fixture() -> (Arc<CommsState>, Arc<Source>, tokio::task::JoinHandle<()>
 fn replica(api_url: &str, bus: Arc<dyn crate::gatekeeper::bus::NatsBus>) -> Arc<CommsState> {
     let mut settings = Settings::for_tests();
     settings.livekit.api_url = api_url.to_owned();
+    settings.livekit_live_participants_api_url = Some(api_url.to_owned());
     Arc::new(
         CommsState::new(
             sqlx::PgPool::connect_lazy("postgres://postgres@127.0.0.1:1/postgres").unwrap(),
@@ -1486,7 +1487,7 @@ fn passes(jobs: &crate::jobs::Jobs) -> u64 {
 async fn webhook(app: &Router, id: &str, kind: &str, sid: &str) {
     use tower::ServiceExt;
     let settings = Settings::for_tests();
-    let body = serde_json::to_vec(&json!({ "id": id, "createdAt": 1718900000, "event": kind, "room": { "name": "world-foo.dcl.eth" }, "participant": { "identity": WORLD_WALLET, "sid": sid } })).unwrap();
+    let body = serde_json::to_vec(&json!({ "id": id, "createdAt": 1718900000, "event": kind, "room": { "name": "world-foo.dcl.eth","sid":"RM_1" }, "participant": { "identity": WORLD_WALLET, "sid": sid } })).unwrap();
     let jwt = crate::gatekeeper::webhook::test_support::webhook_jwt(
         &body,
         &settings.livekit.api_key,
@@ -1529,10 +1530,16 @@ async fn world_events_reach_every_replica_at_once_and_complete_reads_correct_dri
         vec![(GENESIS_WALLET.into(), "PA_genesis".into())],
     ));
     let bus = Arc::new(crate::gatekeeper::bus::InProcessBus::new());
-    let replicas = [
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let mut replicas = [
         replica(&first.livekit.api_url, bus.clone()),
         replica(&first.livekit.api_url, bus.clone()),
     ];
+    for replica in &mut replicas {
+        Arc::get_mut(replica).unwrap().pool = pool.clone();
+    }
     let topologies = replicas.each_ref().map(|replica| {
         let topology = Arc::new(crate::topology::Topology::default());
         replica.presence.attach_topology(topology.clone());

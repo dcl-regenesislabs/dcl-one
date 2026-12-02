@@ -3134,24 +3134,30 @@ async fn room_event_store_app() -> Option<(WebhookPost, Arc<AccessLogSink>, Arc<
     let pool = crate::db::scratch::isolated_pool(4).await?;
     let sink = Arc::new(AccessLogSink::default());
     let store = Arc::new(RecordingStore::default());
-    let state = Arc::new(
-        CommsState::new(
-            pool,
-            Outbound::for_tests(),
-            settings,
-            None,
-            None,
-            Arc::new(StubPolicy::default()),
-            Arc::new(known_lobby_scenes("alice.dcl.eth")),
-            Arc::new(crate::presence::Presence::new()),
-            Arc::new(crate::interfaces::test_support::StubDirectory::default()),
-        )
-        .with_room_event_sink(sink.clone())
-        .with_room_event_store(store.clone()),
-    );
+    let mut state = CommsState::new(
+        pool,
+        Outbound::for_tests(),
+        settings,
+        None,
+        None,
+        Arc::new(StubPolicy::default()),
+        Arc::new(known_lobby_scenes("alice.dcl.eth")),
+        Arc::new(crate::presence::Presence::new()),
+        Arc::new(crate::interfaces::test_support::StubDirectory::default()),
+    )
+    .with_room_event_sink(sink.clone())
+    .with_room_event_store(store.clone());
+    let roster = super::webhook::test_support::live_participants(&mut state).await;
+    let state = Arc::new(state);
     let app = super::router(state);
     let post: WebhookPost = Box::new(move |id, kind, sid, at| {
-        let body = serde_json::to_vec(&serde_json::json!({ "id": id, "createdAt": at, "event": kind, "room": { "name": room }, "participant": { "identity": "0xabc", "sid": sid, "metadata": "{}" } })).unwrap();
+        if kind == "participant_joined" {
+            roster.lock().insert(
+                room.clone(),
+                serde_json::json!({"identity":"0xabc","sid":sid,"state":"ACTIVE"}),
+            );
+        }
+        let body = serde_json::to_vec(&serde_json::json!({ "id": id, "createdAt": at, "event": kind, "room": { "name": room,"sid":"RM_store" }, "participant": { "identity": "0xabc", "sid": sid, "metadata": "{}" } })).unwrap();
         let jwt = webhook_jwt(&body, &key, &secret);
         let app = app.clone();
         Box::pin(async move { post_webhook(&app, Some(&jwt), &body).await })
@@ -3248,7 +3254,15 @@ async fn the_room_event_store_retries_failed_leaves_and_skips_duplicates() {
         StatusCode::OK
     );
     assert_eq!(leaves(), 1, "only once");
-    assert_eq!(stored(), 4);
+    assert_eq!(
+        store.events.lock().as_slice(),
+        &[
+            ("a-join".into(), "PA_a".into()),
+            ("b-join".into(), "PA_b".into()),
+            ("a-leave".into(), "PA_a".into()),
+        ],
+        "the failed attempt stores nothing and each accepted event is stored once"
+    );
 
     assert_eq!(
         post("c-join", "participant_joined", "PA_c", 1718900004).await,
@@ -3284,7 +3298,7 @@ async fn webhook_invalidates_occupancy_and_preserves_access_log_ordering() {
     use crate::world_identity::WorldName;
     let room = crate::rooms::worlds_service_world_room(&WorldName::parse("alice.dcl.eth").unwrap());
     let event = |kind: &str, identity: &str| {
-        serde_json::to_vec(&serde_json::json!({ "id": format!("{kind}:{identity}"), "createdAt": 1718900000, "event": kind, "room": { "name": room }, "participant": { "identity": identity, "sid": format!("PA_{identity}"), "metadata": "{}" } })).unwrap()
+        serde_json::to_vec(&serde_json::json!({ "id": format!("{kind}:{identity}"), "createdAt": 1718900000, "event": kind, "room": { "name": room,"sid":"RM_occupancy" }, "participant": { "identity": identity, "sid": format!("PA_{identity}"), "metadata": "{}" } })).unwrap()
     };
     let settings = Settings::for_tests();
     let (key, secret) = (
@@ -3295,20 +3309,20 @@ async fn webhook_invalidates_occupancy_and_preserves_access_log_ordering() {
         return;
     };
     let sink = Arc::new(AccessLogSink::default());
-    let state = Arc::new(
-        CommsState::new(
-            pool,
-            Outbound::for_tests(),
-            settings,
-            None,
-            None,
-            Arc::new(StubPolicy::default()),
-            Arc::new(known_lobby_scenes("alice.dcl.eth")),
-            Arc::new(crate::presence::Presence::new()),
-            Arc::new(crate::interfaces::test_support::StubDirectory::default()),
-        )
-        .with_room_event_sink(sink.clone()),
-    );
+    let mut state = CommsState::new(
+        pool,
+        Outbound::for_tests(),
+        settings,
+        None,
+        None,
+        Arc::new(StubPolicy::default()),
+        Arc::new(known_lobby_scenes("alice.dcl.eth")),
+        Arc::new(crate::presence::Presence::new()),
+        Arc::new(crate::interfaces::test_support::StubDirectory::default()),
+    )
+    .with_room_event_sink(sink.clone());
+    let roster = super::webhook::test_support::live_participants(&mut state).await;
+    let state = Arc::new(state);
     let app = super::router(state.clone());
     let row = |action: &str, identity: &str| {
         (
@@ -3372,7 +3386,7 @@ async fn webhook_invalidates_occupancy_and_preserves_access_log_ordering() {
     // An unseen join from the same second cannot resurrect a SID that left.
     let stale = serde_json::to_vec(&serde_json::json!({"id": "late-join",
         "createdAt": 1718900000, "event": "participant_joined",
-        "room": {"name": room}, "participant": {"identity": "0xabc", "sid": "PA_0xabc", "metadata": "{}"}}))
+        "room": {"name": room,"sid":"RM_occupancy"}, "participant": {"identity": "0xabc", "sid": "PA_0xabc", "metadata": "{}"}}))
     .unwrap();
     assert_eq!(
         post_webhook(&app, Some(&webhook_jwt(&stale, &key, &secret)), &stale).await,
@@ -3439,7 +3453,7 @@ async fn webhook_invalidates_occupancy_and_preserves_access_log_ordering() {
     }
     // SID ordering still gates sink delivery. No webhook alone establishes
     // a successful complete membership observation.
-    // Equal-second joins choose the same current SID in either arrival order.
+    // Positive current-session evidence selects PA_B in either delivery order.
     for (case, deliveries) in [
         vec![
             ("join-a", "participant_joined", "PA_A", 100),
@@ -3460,9 +3474,10 @@ async fn webhook_invalidates_occupancy_and_preserves_access_log_ordering() {
     .into_iter()
     .enumerate()
     {
+        roster.lock().insert(room.clone(),serde_json::json!({"identity":format!("wallet{case}"),"sid":format!("PA_B-{case}"),"state":"ACTIVE"}));
         for (id, kind, sid, at) in deliveries {
             let body = serde_json::to_vec(&serde_json::json!({"id": format!("case{case}-{id}"), "createdAt": at,
-                "event": kind, "room": {"name": room}, "participant": {"identity": format!("wallet{case}"), "sid": format!("{sid}-{case}")}})).unwrap();
+                "event": kind, "room": {"name": room,"sid":"RM_occupancy"}, "participant": {"identity": format!("wallet{case}"), "sid": format!("{sid}-{case}")}})).unwrap();
             assert_eq!(
                 post_webhook(&app, Some(&webhook_jwt(&body, &key, &secret)), &body).await,
                 StatusCode::OK
@@ -3470,7 +3485,7 @@ async fn webhook_invalidates_occupancy_and_preserves_access_log_ordering() {
             assert_eq!(state.presence.world_participant_count("alice.dcl.eth"), 0);
         }
         let end = serde_json::to_vec(&serde_json::json!({"id": format!("end{case}"), "createdAt": 500,
-            "event": "participant_left", "room": {"name": room}, "participant": {"identity": format!("wallet{case}"), "sid": format!("PA_B-{case}")}})).unwrap();
+            "event": "participant_left", "room": {"name": room,"sid":"RM_occupancy"}, "participant": {"identity": format!("wallet{case}"), "sid": format!("PA_B-{case}")}})).unwrap();
         assert_eq!(
             post_webhook(&app, Some(&webhook_jwt(&end, &key, &secret)), &end).await,
             StatusCode::OK
@@ -3485,9 +3500,12 @@ async fn webhook_invalidates_occupancy_and_preserves_access_log_ordering() {
         (2, "participant_left", "authoritative-server", 0),
         (3, "participant_left", "AUTHORITATIVE-SERVER", 0),
     ] {
+        if kind == "participant_joined" {
+            roster.lock().insert(room.clone(),serde_json::json!({"identity":identity,"sid":format!("PA_case_{identity}"),"state":"ACTIVE"}));
+        }
         let body = serde_json::to_vec(&serde_json::json!({
             "id": format!("case-collision-{index}"), "createdAt": 1718900010 + index,
-            "event": kind, "room": {"name": room},
+            "event": kind, "room": {"name": room,"sid":"RM_occupancy"},
             "participant": {"identity": identity, "sid": format!("PA_case_{identity}"), "metadata": "{}"}
         })).unwrap();
         assert_eq!(
@@ -4650,6 +4668,14 @@ async fn webhook_community_notification_failure_keeps_rows_for_complete_retry() 
         "event": "participant_left", "room": {"name": crate::rooms::community_voice_chat_room_name(&community)},
         "participant": {"identity": moderator.as_str(), "sid": "PA_end", "disconnectReason": "ROOM_DELETED"}})).unwrap();
     let app = super::router(state.clone());
+    let mut joined: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    joined["id"] = serde_json::json!("community-end-joined");
+    joined["event"] = serde_json::json!("participant_joined");
+    let joined = serde_json::to_vec(&joined).unwrap();
+    assert_eq!(
+        post_webhook(&app, Some(&webhook_jwt(&joined, &key, &secret)), &joined).await,
+        StatusCode::OK
+    );
     let jwt = webhook_jwt(&body, &key, &secret);
     assert_eq!(
         post_webhook(&app, Some(&jwt), &body).await,
@@ -4886,10 +4912,12 @@ async fn a_verified_room_event_is_applied_and_published_and_a_refused_publish_is
         settings.livekit.api_secret.clone(),
     );
     let bus = Arc::new(super::bus::InProcessBus::new());
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
     let state = Arc::new(
         CommsState::new(
-            PgPool::connect_lazy("postgres://postgres@127.0.0.1:1/postgres")
-                .expect("a lazy pool never connects"),
+            pool,
             Outbound::for_tests(),
             settings,
             None,
@@ -4936,38 +4964,42 @@ async fn a_verified_room_event_is_applied_and_published_and_a_refused_publish_is
 }
 
 /// One replica whose webhook feeds an attached online view over `bus`.
-fn presence_webhook_state(
+type LiveRoster = Arc<parking_lot::Mutex<std::collections::HashMap<String, serde_json::Value>>>;
+
+async fn presence_webhook_state(
     bus: Arc<super::bus::InProcessBus>,
     scenes: Arc<dyn crate::interfaces::SceneIdentity>,
-) -> (
+) -> Option<(
     axum::Router,
     Arc<crate::topology::Topology>,
     Arc<RecordingSink>,
-) {
+    LiveRoster,
+)> {
     let sink = Arc::new(RecordingSink::default());
-    let state = Arc::new(
-        CommsState::new(
-            PgPool::connect_lazy("postgres://postgres@127.0.0.1:1/postgres")
-                .expect("a lazy pool never connects"),
-            Outbound::for_tests(),
-            Settings::for_tests(),
-            None,
-            None,
-            Arc::new(StubPolicy::default()),
-            scenes,
-            Arc::new(crate::presence::Presence::new()),
-            Arc::new(crate::interfaces::test_support::StubDirectory::default()),
-        )
-        .with_bus(bus)
-        .with_room_event_sink(sink.clone()),
-    );
+    let pool = crate::db::scratch::isolated_pool(4).await?;
+    let mut state = CommsState::new(
+        pool,
+        Outbound::for_tests(),
+        Settings::for_tests(),
+        None,
+        None,
+        Arc::new(StubPolicy::default()),
+        scenes,
+        Arc::new(crate::presence::Presence::new()),
+        Arc::new(crate::interfaces::test_support::StubDirectory::default()),
+    )
+    .with_bus(bus)
+    .with_room_event_sink(sink.clone());
+    let roster = super::webhook::test_support::live_participants(&mut state).await;
+    let state = Arc::new(state);
     let topology = Arc::new(crate::topology::Topology::default());
     state.presence.attach_topology(topology.clone());
-    (super::router(state), topology, sink)
+    Some((super::router(state), topology, sink, roster))
 }
 
 async fn signed_participant_event(
     app: &axum::Router,
+    roster: &LiveRoster,
     id: &str,
     kind: &str,
     room: &str,
@@ -4976,7 +5008,10 @@ async fn signed_participant_event(
 ) {
     use super::webhook::test_support::webhook_jwt;
     let settings = Settings::for_tests();
-    let body = serde_json::to_vec(&serde_json::json!({ "id": id, "createdAt": at, "event": kind, "room": { "name": room }, "participant": { "identity": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "sid": sid } })).unwrap();
+    if kind == "participant_joined" {
+        roster.lock().insert(room.into(),serde_json::json!({"identity":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sid":sid,"state":"ACTIVE"}));
+    }
+    let body = serde_json::to_vec(&serde_json::json!({ "id": id, "createdAt": at, "event": kind, "room": { "name": room,"sid":"RM_presence" }, "participant": { "identity": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "sid": sid } })).unwrap();
     let jwt = webhook_jwt(
         &body,
         &settings.livekit.api_key,
@@ -4993,11 +5028,15 @@ async fn a_superseded_late_leave_is_published_and_the_reconnected_wallet_stays_o
     use crate::protocol::bus::room_events::{RoomEvent, RoomEventKind, SUBJECT};
     let wallet = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let bus = Arc::new(super::bus::InProcessBus::new());
-    let (app, topology, _) =
-        presence_webhook_state(bus.clone(), Arc::new(known_lobby_scenes("w.dcl.eth")));
+    let Some((app, topology, _, roster)) =
+        presence_webhook_state(bus.clone(), Arc::new(known_lobby_scenes("w.dcl.eth"))).await
+    else {
+        return;
+    };
     let room = "world-w.dcl.eth";
     signed_participant_event(
         &app,
+        &roster,
         "join-a",
         "participant_joined",
         room,
@@ -5007,6 +5046,7 @@ async fn a_superseded_late_leave_is_published_and_the_reconnected_wallet_stays_o
     .await;
     signed_participant_event(
         &app,
+        &roster,
         "join-b",
         "participant_joined",
         room,
@@ -5016,6 +5056,7 @@ async fn a_superseded_late_leave_is_published_and_the_reconnected_wallet_stays_o
     .await;
     signed_participant_event(
         &app,
+        &roster,
         "late-leave-a",
         "participant_left",
         room,
@@ -5084,9 +5125,14 @@ async fn an_event_in_a_room_reads_refuse_is_neither_applied_nor_published() {
         }
     }
     let bus = Arc::new(super::bus::InProcessBus::new());
-    let (app, topology, sink) = presence_webhook_state(bus.clone(), Arc::new(Renamed));
+    let Some((app, topology, sink, roster)) =
+        presence_webhook_state(bus.clone(), Arc::new(Renamed)).await
+    else {
+        return;
+    };
     signed_participant_event(
         &app,
+        &roster,
         "legacy-join",
         "participant_joined",
         "scene-w.dcl.eth-bafylegacy",

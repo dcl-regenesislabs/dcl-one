@@ -9,7 +9,7 @@
 // Every page inlines its CSS, the --dcl-* tokens that CSS reads (from library/ui/foundations), the logo,
 // the art, fonts and scripts (as data: URIs or inline), so it renders even when nothing behind nginx is reachable.
 //
-// The output is not committed: scripts/sync-ui3-public.mts runs this after it fills public/ (predev,
+// The output is not committed: scripts/prepare-public.mts runs this after it copies the fonts (predev,
 // prebuild, the Nix sites package), so every build renders the pages from the current sources.
 //
 //   node scripts/gen-error-pages.mts [--check]

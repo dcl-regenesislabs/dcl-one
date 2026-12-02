@@ -277,7 +277,7 @@ class DevCiTest(unittest.TestCase):
     def test_files_that_rust_sources_name_run_the_rust_tests(self):
         references = self.scanned_once()
         # The event poster default that the backend embeds.
-        self.assertIn('apps/ui3/public/assets/event-default.webp', references)
+        self.assertIn('apps/sites/public/assets/event-default.webp', references)
         for reference in references:
             with self.subTest(reference=reference):
                 # One name alone counts only when a path is built on it.

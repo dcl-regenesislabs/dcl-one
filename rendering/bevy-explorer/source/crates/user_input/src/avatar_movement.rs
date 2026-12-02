@@ -13,7 +13,7 @@ use common::{
     structs::{
         avatar_tilt_quat, AppConfig, AvatarDynamicState, EngineMovementControl, LocomotionSpeeds,
         PlayerModifiers, PrimaryPlayerRes, PrimaryUser, SceneDrivenAnim,
-        SceneDrivenAnimationFeedback, SceneDrivenAnimationRequest,
+        SceneDrivenAnimationFeedback, SceneDrivenAnimationRequest, EMOTE_TRANSITION_SECONDS,
     },
 };
 use dcl_component::{
@@ -239,7 +239,7 @@ fn update_scene_driven_animation(
             r#loop: anim.r#loop,
             speed: anim.speed,
             idle: anim.idle,
-            transition_seconds: anim.transition_seconds.unwrap_or(0.2),
+            transition_seconds: anim.transition_seconds.unwrap_or(EMOTE_TRANSITION_SECONDS),
             seek: anim.playback_time,
             sounds,
             movement_scene: is_startup_portable(ctx, &portables),

@@ -100,7 +100,7 @@ fn broadcast_position(
     // broadcast cadence skipped the frame it was published on.
     if let Some(seek) = scene_anim
         .and_then(|s| s.active.as_ref())
-        .and_then(|a| a.seek)
+        .and_then(|a| a.usable_seek())
     {
         last_anim.pending_seek = Some(seek);
     }
@@ -194,8 +194,9 @@ fn broadcast_position(
             Announcement::Nothing => (None, None),
         };
 
-    let speed = active_anim.map(|a| a.speed);
-    let transition_seconds = active_anim.map(|a| a.transition_seconds);
+    // as this client plays them, so another player's client can play them too
+    let speed = active_anim.map(|a| a.usable_speed());
+    let transition_seconds = active_anim.map(|a| a.usable_transition_seconds());
     let r#loop = active_anim.map(|a| a.r#loop);
     let idle = active_anim.map(|a| a.idle);
     // Render-only lean, carried so remotes can bank a tilted avatar. Rides along with an
@@ -348,4 +349,103 @@ fn broadcast_position(
     *last_head_sync = head_sync;
     *last_point_at = point_at;
     pacer.record_send(time);
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::time::TimePlugin;
+    use common::structs::SceneDrivenAnimationRequest;
+    use prost::Message as _;
+    use tokio::sync::mpsc;
+
+    use super::*;
+    use crate::TransportType;
+
+    /// The scene animation the player's client sends other players when its scene asks for
+    /// `request`.
+    fn sent_animation(request: SceneDrivenAnimationRequest) -> rfc4::SceneDrivenAnimation {
+        let mut app = App::new();
+        app.add_plugins(TimePlugin)
+            .init_resource::<Wallet>()
+            .add_plugins(BroadcastPositionPlugin);
+        let context = app.world_mut().spawn_empty().id();
+        let (sender, mut sent) = mpsc::channel(16);
+        app.world_mut().spawn(Transport {
+            transport_type: TransportType::Livekit,
+            sender,
+            control: None,
+            context,
+        });
+        app.world_mut().spawn((
+            PrimaryUser::default(),
+            GlobalTransform::default(),
+            AvatarDynamicState::default(),
+            SceneDrivenAnim {
+                active: Some(SceneDrivenAnimationRequest {
+                    scene_hash: "bafyscene".to_owned(),
+                    content_hash: "bafywalk".to_owned(),
+                    r#loop: true,
+                    ..request
+                }),
+            },
+        ));
+        app.update();
+
+        std::iter::from_fn(|| sent.try_recv().ok())
+            .filter_map(|message| message.message.to_rfc4())
+            .filter_map(|bytes| rfc4::Packet::decode(bytes.as_slice()).ok())
+            .find_map(|packet| match packet.message {
+                Some(rfc4::packet::Message::SceneDrivenAnimation(anim)) => Some(anim),
+                _ => None,
+            })
+            .expect("the scene animation goes out")
+    }
+
+    /// a transition time no `Duration` holds goes out as one that does, so another player's
+    /// client can play it: the default for NaN, an infinite one or one too long to hold, a cut
+    /// for a negative one; a long one goes out as it is
+    #[test]
+    fn a_scene_animations_unusable_transition_time_goes_out_usable() {
+        for (asked, expected) in [
+            (f32::NAN, 0.2),
+            (-1.0, 0.0),
+            (f32::NEG_INFINITY, 0.0),
+            (f32::INFINITY, 0.2),
+            (f32::MAX, 0.2),
+            (30.0, 30.0),
+            (0.4, 0.4),
+        ] {
+            let sent = sent_animation(SceneDrivenAnimationRequest {
+                speed: 1.0,
+                transition_seconds: asked,
+                ..Default::default()
+            });
+            assert_eq!(sent.transition_seconds, Some(expected), "{asked}");
+        }
+    }
+
+    /// a NaN or infinite speed goes out as 1, and a NaN or negative seek as the top, as this client
+    /// plays them
+    #[test]
+    fn a_scene_animations_unusable_speed_and_seek_go_out_usable() {
+        for (speed, seek, expected) in [
+            (f32::NAN, None, (Some(1.0), None)),
+            (f32::INFINITY, None, (Some(1.0), None)),
+            (0.5, Some(f32::NAN), (Some(0.5), Some(0.0))),
+            (0.5, Some(-1.0), (Some(0.5), Some(0.0))),
+            (0.5, Some(0.25), (Some(0.5), Some(0.25))),
+        ] {
+            let sent = sent_animation(SceneDrivenAnimationRequest {
+                speed,
+                transition_seconds: 0.2,
+                seek,
+                ..Default::default()
+            });
+            assert_eq!(
+                (sent.speed, sent.playback_time),
+                expected,
+                "speed {speed}, seek {seek:?}"
+            );
+        }
+    }
 }

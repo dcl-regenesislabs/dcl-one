@@ -1794,3 +1794,154 @@ fn a_wearable_opts_out_of_the_hover_glow() {
         );
     }
 }
+
+/// An emote GLB without a prop: an avatar clip and nothing else.
+fn plain_emote_gltf(world: &mut World) -> Gltf {
+    let mut clip = AnimationClip::default();
+    clip.set_duration(1.0);
+    let clip = world.resource_mut::<Assets<AnimationClip>>().add(clip);
+    let mut gltf = gltf_with_scene(None);
+    gltf.animations = vec![clip.clone()];
+    gltf.named_animations.insert("Walk_Avatar".into(), clip);
+    gltf
+}
+
+/// The play systems.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct Play;
+
+/// The play systems in their frame order, and the player with a body animation player and no
+/// emote yet.
+fn app_with_emote_player() -> (App, Entity, Entity) {
+    let mut app = app_with_avatar_scenes();
+    app.init_asset::<AnimationClip>()
+        .init_asset::<bevy_kira_audio::AudioSource>()
+        .init_resource::<common::structs::SceneDrivenAnimationFeedback>()
+        .register_type::<AnimationPlayer>()
+        .add_systems(Update, animate::play_systems().in_set(Play));
+    let world = app.world_mut();
+    let player = spawn_preloading_player(world, &[], TEST_BODY_SHAPE);
+    let graph = world
+        .resource_mut::<Assets<AnimationGraph>>()
+        .add(AnimationGraph::new());
+    let body = world
+        .spawn((
+            AnimationPlayer::default(),
+            AnimationTransitions::new(),
+            common::structs::Clips::default(),
+            AnimationGraphHandle(graph),
+            ChildOf(player),
+        ))
+        .id();
+    world
+        .entity_mut(player)
+        .insert((Transform::default(), AvatarAnimPlayer(body)));
+    (app, player, body)
+}
+
+/// Whether the body runs `urn`'s clip as its main animation.
+fn body_plays(world: &World, body: Entity, urn: &EmoteUrn) -> bool {
+    let node = world
+        .get::<common::structs::Clips>(body)
+        .and_then(|clips| clips.named.get(urn.as_str()))
+        .map(|(node, _)| *node);
+    let main = world
+        .get::<AnimationTransitions>(body)
+        .and_then(AnimationTransitions::get_main_animation);
+    node.is_some() && main == node
+}
+
+/// The player playing a walk clip that a scene asks for with `request`'s loop, speed, transition
+/// time and seek, after the frame it is asked for; and its body.
+fn play_scene_walk(request: common::structs::SceneDrivenAnimationRequest) -> (App, Entity, Entity) {
+    let walk = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:4").unwrap();
+    let case = format!("{request:?}");
+    let (mut app, player, body) = app_with_emote_player();
+    app.add_event::<common::structs::EmoteLifecycleEvent>()
+        .add_systems(Update, animate::animate.before(Play));
+    let world = app.world_mut();
+    let gltf = plain_emote_gltf(world);
+    let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
+    register_test_emote_gltf(world, walk.as_str(), gltf);
+    world
+        .entity_mut(player)
+        .insert(common::structs::AvatarDynamicState::default());
+    // the avatar's animation state is set up
+    app.update();
+
+    app.world_mut()
+        .entity_mut(player)
+        .insert(common::structs::SceneDrivenAnim {
+            active: Some(common::structs::SceneDrivenAnimationRequest {
+                src: "assets/walk.glb".to_owned(),
+                urn: walk.as_str().to_owned(),
+                ..request
+            }),
+        });
+    app.update();
+    assert!(
+        body_plays(app.world(), body, &walk),
+        "{case}: the clip plays"
+    );
+    (app, player, body)
+}
+
+/// a scene animation whose transition time no `Duration` holds plays with a usable one: the
+/// default for NaN, an infinite one or one too long to hold, a cut for a negative one; a long one
+/// is kept
+#[test]
+fn a_scene_animation_with_an_unusable_transition_time_plays_with_a_usable_one() {
+    for (asked, expected) in [
+        (f32::NAN, 0.2),
+        (-1.0, 0.0),
+        (f32::NEG_INFINITY, 0.0),
+        (f32::INFINITY, 0.2),
+        (f32::MAX, 0.2),
+        (30.0, 30.0),
+    ] {
+        let (app, player, _) = play_scene_walk(common::structs::SceneDrivenAnimationRequest {
+            r#loop: true,
+            speed: 1.0,
+            transition_seconds: asked,
+            ..Default::default()
+        });
+
+        let active = app.world().get::<animate::ActiveEmote>(player).unwrap();
+        assert_eq!(active.transition_seconds(), expected, "{asked}");
+    }
+}
+
+/// a scene animation asked for at a NaN speed plays at 1, and a NaN or negative seek starts it
+/// from the top: the avatar moves, and the scene reads a speed and a playback time back
+#[test]
+fn a_scene_animation_with_a_nan_speed_or_seek_plays_from_a_usable_one() {
+    for (speed, seek) in [(f32::NAN, None), (1.0, Some(f32::NAN)), (1.0, Some(-1.0))] {
+        let (app, _, body) = play_scene_walk(common::structs::SceneDrivenAnimationRequest {
+            r#loop: true,
+            speed,
+            transition_seconds: 0.2,
+            seek,
+            ..Default::default()
+        });
+
+        let world = app.world();
+        let case = format!("speed {speed}, seek {seek:?}");
+        let feedback = world
+            .resource::<common::structs::SceneDrivenAnimationFeedback>()
+            .state
+            .clone()
+            .expect("the scene reads its animation back");
+        assert_eq!(
+            (feedback.speed, feedback.playback_time),
+            (1.0, 0.0),
+            "{case}: the scene reads"
+        );
+        let player = world.get::<AnimationPlayer>(body).unwrap();
+        let (_, animation) = player.playing_animations().next().unwrap();
+        assert_eq!(
+            (animation.speed(), animation.seek_time()),
+            (1.0, 0.0),
+            "{case}: the body plays"
+        );
+    }
+}

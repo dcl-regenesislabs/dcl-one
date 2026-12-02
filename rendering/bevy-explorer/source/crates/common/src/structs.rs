@@ -372,6 +372,10 @@ pub fn avatar_tilt_quat(pitch_deg: f32, roll_deg: f32) -> bevy::math::Quat {
     )
 }
 
+/// A triggered emote's crossfade: the full-body one when nothing asks for another (and for a
+/// scene's one that no `Duration` holds), and the upper-body one, in and out.
+pub const EMOTE_TRANSITION_SECONDS: f32 = 0.2;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SceneDrivenAnimationRequest {
     // scene-relative path (e.g. "assets/walk.glb") — used for feedback to the controlling
@@ -398,6 +402,37 @@ pub struct SceneDrivenAnimationRequest {
     // The scene is a startup portable, as the movement scene is, so the clip's file name says the
     // avatar's motion (`ClipMotion::of_clip`). False for remote requests.
     pub movement_scene: bool,
+}
+
+/// The request as this client plays it, wherever it came from (a scene, another player), and as
+/// it goes out to other players.
+impl SceneDrivenAnimationRequest {
+    /// The full-body transition time as a `Duration` holds it: a negative one cuts, and NaN, an
+    /// infinite one or one too long to hold take the default; the rest is kept.
+    pub fn usable_transition_seconds(&self) -> f32 {
+        let seconds = self.transition_seconds;
+        if seconds < 0.0 {
+            0.0
+        } else if std::time::Duration::try_from_secs_f32(seconds).is_ok() {
+            seconds
+        } else {
+            EMOTE_TRANSITION_SECONDS
+        }
+    }
+
+    /// The speed: NaN or an infinite one plays at 1, as a clip with no speed does.
+    pub fn usable_speed(&self) -> f32 {
+        if self.speed.is_finite() {
+            self.speed
+        } else {
+            1.0
+        }
+    }
+
+    /// The seek, in seconds: a NaN or negative one is the top.
+    pub fn usable_seek(&self) -> Option<f32> {
+        self.seek.map(|seek| if seek >= 0.0 { seek } else { 0.0 })
+    }
 }
 
 // Current scene-driven animation playback state, written by `play_current_emote` in

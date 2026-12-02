@@ -6,8 +6,7 @@ export default mergeConfig(
   defineConfig({
     test: {
       css: { include: [/\/shop\/.*\.css(?:\?.*)?$/, /\/ParcelAtlas\/InteractiveParcelMap\.module\.css(?:\?.*)?$/] },
-      // The editor scene runs its own tests (editor-scene/test/run.mjs).
-      exclude: ["**/node_modules/**", "**/dist/**", "test/e2e/**", "editor-scene/**"],
+      exclude: ["**/node_modules/**", "**/dist/**", "test/e2e/**"],
       // three loads as its ES build, so a test's vi.mock("three") can spread the real module (avatar preview tests).
       server: { deps: { inline: [/\/node_modules\/three\//] } },
       projects: [
@@ -15,7 +14,7 @@ export default mergeConfig(
           extends: true,
           test: {
             name: "sites",
-            exclude: ["**/node_modules/**", "**/dist/**", "test/e2e/**", "editor-scene/**", "src/**/*.browser.test.ts"],
+            exclude: ["**/node_modules/**", "**/dist/**", "test/e2e/**", "src/**/*.browser.test.ts"],
           },
         },
         {

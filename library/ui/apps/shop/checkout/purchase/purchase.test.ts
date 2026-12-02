@@ -40,7 +40,6 @@ import {
 import { getCouponManagerForTrade } from "../lib/marketplace";
 import { ASSET_TYPE, type ListingCoupon } from "./encoding";
 import { reviewCart, resolveLine, liveResolvers, partitionReservations, couponForTrade, classifyTrade, classifyStoreMint, isLineBuyable, tradeManaPrice, type ResolvedLine, type SettlementResolvers } from "./cart";
-import { catalogTransport } from "../../../../../../apps/sites/src/features/shop/discovery/fixtures";
 import { createShopClient } from "@shop/api/shop";
 import { ACCOUNT_READ_MS, AFTER_PENDING, resumeCheckout, runGroup, runGroups, splitPriceOf, watchGroup, type CheckoutDeps } from "./executor";
 import { computePaymentOptions, distributeCreditsAcrossUnits, findOption, hasPayableOption } from "@shop/checkout/purchase/payment-options";
@@ -244,17 +243,25 @@ describe("resolving a line for settlement against the offer the buyer confirmed"
 
     it("through the live reads: a 404 for its trade and a $100 listing in its place is stale, never a $100 purchase target", async () => {
       const row = { contractAddress: BOOK.collection, itemId: String(ITEM), chainId: 137, network: "MATIC", listingType: "primary", source: "trade", acquisition: "trade", tradeId: replacement.id };
-      const transport = catalogTransport("ok", {
-        "/v3/catalog/unified": { data: [row], total: 1 },
-        [`/v1/trades/${replacement.id}`]: replacement,
+      const replacementPath = `/shop-api/v1/trades/${replacement.id}`;
+      const requests: string[] = [];
+      const client = createShopClient({
+        base: "http://shop.test", mode: "canonical", signer: null,
+        transport: async ({ url }) => {
+          const path = new URL(url).pathname;
+          requests.push(path);
+          if (path === "/shop-api/v3/catalog/unified") return { status: 200, body: JSON.stringify({ data: [row], total: 1 }) };
+          if (path === replacementPath) return { status: 200, body: JSON.stringify(replacement) };
+          if (path === "/shop-api/v1/trades/trade-creator-1") return { status: 404, body: "{}" };
+          throw new Error("Unexpected checkout request: " + path);
+        },
       });
-      const client = createShopClient({ base: "http://shop.test", mode: "canonical", transport, signer: null });
       const { lines } = cartWith([{ offer: creatorOrder(session), tradeId: "trade-creator-1", name: "Order" }]);
       for (const method of ["credits", "mana"] as const) {
         expect(await resolveLine({ ...lines[0]!, method }, creatorOrder(session), session, BOOK.buyer, liveResolvers(client))).toEqual({ status: "stale", lineId: lines[0]!.id, detail: "listing replaced" });
       }
       // The replacement was read: discovery, never settlement.
-      expect(transport.calls.some((c) => c.url.includes(`/v1/trades/${replacement.id}`))).toBe(true);
+      expect(requests).toContain(replacementPath);
     });
 
     it("a line naming no trade, paid in MANA, whose offer has no Credits quote to hold a USD-pegged price to, is stale", async () => {

@@ -106,7 +106,7 @@ jobs:
           PROFILE_IMAGES_BENCH_CEILINGS: ${{ inputs.ceilings || '1,3,5' }}
           # A software renderer draws an avatar faster alone than in a batch, so both are measured.
           PROFILE_IMAGES_BENCH_BATCHES: ${{ inputs.batches || '8,1' }}
-          # A software renderer needs longer than the two minutes a run of one avatar gets by default.
+          # Under a software renderer a batched run needs longer than its default limit (225 s for eight).
           PROFILE_IMAGES_RENDER_TIMEOUT_SECONDS: '900'
         run: |
           set -o pipefail

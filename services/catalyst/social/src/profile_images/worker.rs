@@ -20,7 +20,8 @@
 //! wrote nothing for runs again alone, uncounted, whether the renderer
 //! refused an avatar, ran out of time or crashed; alone, a job is retried
 //! with a growing delay and then ends `failed`. Only a renderer that could
-//! not start gives its jobs back uncounted: no avatar is to blame. A step
+//! not start, or a worker that is stopped, gives its jobs back uncounted: no
+//! avatar is to blame. A step
 //! that fails for one job (a read, a store) fails that job alone.
 //!
 //! Several workers on one database are safe: a claim is a lease
@@ -37,6 +38,7 @@ use std::time::{Duration, Instant};
 
 use dcl_metrics::{Descriptor, Unit};
 use futures::FutureExt;
+use futures::stream::{FuturesUnordered, StreamExt};
 use parking_lot::Mutex;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -273,12 +275,20 @@ impl Worker {
                     }
                 }
             }
+            // Asked to stop while this pass waited on the database: no new
+            // claim, no new renderer.
+            if cancel.is_cancelled() {
+                break;
+            }
             let limit = ceiling.now();
             if let Err(e) = self.fill(&mut runs, &mut slots, limit).await {
                 tracing::warn!(error = %e, "claiming profile image jobs failed");
             }
             self.report(&slots, limit, &mut reported).await;
             tokio::select! {
+                // The stop first: a run that ended at the same moment must
+                // not send the loop round to claim again.
+                biased;
                 () = cancel.cancelled() => break,
                 Some(ended) = runs.join_next_with_id(), if !runs.is_empty() => {
                     let (id, fault) = match ended {
@@ -335,32 +345,40 @@ impl Worker {
     async fn give_back_held(&self) -> u64 {
         let held: Vec<(uuid::Uuid, Vec<String>)> = self.holding.lock().drain().collect();
         let now = jobs::now();
-        let backs = held.iter().map(|(claim, entities)| {
-            jobs::put_back(
-                &self.pool,
-                entities,
-                *claim,
-                false,
-                Duration::ZERO,
-                STOPPED,
-                now,
-            )
-        });
-        let Ok(backs) =
-            tokio::time::timeout(GIVE_BACK_LIMIT, futures::future::join_all(backs)).await
-        else {
-            tracing::warn!(
-                runs = held.len(),
-                "giving the stopped runs' profile image jobs back took too long; those still held return when their leases end"
-            );
-            return 0;
-        };
+        let mut backs: FuturesUnordered<_> = held
+            .iter()
+            .map(|(claim, entities)| async move {
+                let back = jobs::put_back(
+                    &self.pool,
+                    entities,
+                    *claim,
+                    false,
+                    Duration::ZERO,
+                    STOPPED,
+                    now,
+                );
+                (entities.len(), back.await)
+            })
+            .collect();
+        let limit = tokio::time::sleep(GIVE_BACK_LIMIT);
+        tokio::pin!(limit);
         let mut given = 0;
-        for (back, (_, entities)) in backs.into_iter().zip(&held) {
-            match back {
-                Ok(jobs) => given += jobs,
-                Err(e) => {
-                    tracing::warn!(jobs = entities.len(), error = %e, "giving a stopped run's profile image jobs back failed; they return when their lease ends");
+        loop {
+            tokio::select! {
+                biased;
+                back = backs.next() => match back {
+                    None => break,
+                    Some((_, Ok(jobs))) => given += jobs,
+                    Some((jobs, Err(e))) => {
+                        tracing::warn!(jobs, error = %e, "giving a stopped run's profile image jobs back failed; they return when their lease ends");
+                    }
+                },
+                () = &mut limit => {
+                    tracing::warn!(
+                        runs = backs.len(),
+                        "giving the stopped runs' profile image jobs back took too long; those not given back yet return when their leases end"
+                    );
+                    break;
                 }
             }
         }

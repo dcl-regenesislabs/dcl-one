@@ -67,9 +67,10 @@ event bus and no separate service for social events.
   holds an avatar it refuses, and nothing when it crashes. Each entry of such a shared run
   runs again alone, uncounted. Alone, a job is retried after 60 s, then 120 s, and ends
   `failed` after the third claim; a reader reopens a failed job after an hour, for one more
-  attempt. Only a renderer that could not start gives its jobs back uncounted. A read or a
-  store that fails for one job fails that job, not the others of its run. What a run wrote
-  before its time limit is kept; stopping the worker kills every process a run started.
+  attempt. Only a renderer that could not start, or a worker that is stopped, gives its jobs
+  back uncounted. A read or a store that fails for one job fails that job, not the others
+  of its run. What a run wrote before its time limit is kept; stopping the worker kills
+  every process a run started.
 
 ## Rejected options
 

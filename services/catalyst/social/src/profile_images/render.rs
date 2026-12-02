@@ -59,7 +59,9 @@ const STALE_WORKDIR_AGE: Duration = Duration::from_secs(60 * 60);
 
 /// The age past which a work directory is no live run's: [`STALE_WORKDIR_AGE`],
 /// or twice the time limit of the longest run where the settings make that
-/// longer, so another worker's run that is still loading is never swept.
+/// longer, so a run that is still loading in another worker with the same
+/// settings is not swept. Workers that share a work directory root are
+/// expected to share the run limit too.
 fn stale_workdir_age(longest_run: Duration) -> Duration {
     STALE_WORKDIR_AGE.max(longest_run.saturating_mul(2))
 }

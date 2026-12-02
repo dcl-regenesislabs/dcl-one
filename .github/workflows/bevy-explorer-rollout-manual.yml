@@ -41,4 +41,5 @@ permissions:
   deployments: write
 concurrency:
   group: bevy-explorer-cdn-rollout
+  queue: max
   cancel-in-progress: false

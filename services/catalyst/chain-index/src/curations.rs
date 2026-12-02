@@ -19,9 +19,13 @@
 //!
 //! The walk keeps each `SetApproved` and `RescueItem` log's transaction hash
 //! with the event, and the collections gate resolves the curator from the
-//! transaction. A read answers each collection on its own: its curations
-//! once every such event of it is resolved, unknown until then
-//! ([`curations`], [`latest_curations`]).
+//! transaction ([`committee_call`]): an event is settled once its transaction
+//! names a curator, or is proven to call no committee function (`strict`). A
+//! committee call the rule names no curator for, or an answer that proves
+//! nothing, leaves it unsettled; so does a NULL curator resolved before the
+//! strict rule, until the gate checks it again. A read answers each
+//! collection on its own: its curations once every such event of it is
+//! settled, unknown until then ([`curations`], [`latest_curations`]).
 
 use std::collections::HashMap;
 
@@ -228,22 +232,40 @@ pub async fn rowless_candidates(
 }
 
 /// How far the curation history is from complete, at or below a block: the
-/// candidates with no row, those with a row not resolved yet, and the
-/// collections either leaves unknown.
+/// candidates with no row, those with a row not resolved yet, those resolved
+/// with a NULL curator before the strict rule and not checked again yet, and
+/// the collections any of them leaves unknown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepairCounts {
     pub rowless: i64,
     pub unresolved: i64,
+    pub unchecked: i64,
     pub unknown_collections: i64,
 }
+
+impl RepairCounts {
+    /// Whether every candidate is settled: none row-less, unresolved or
+    /// unchecked. The posture that drops the collections subgraph URLs, and
+    /// the Builder queue's move to the native curation read (#2806 step B),
+    /// must refuse while it is false.
+    pub fn complete(&self) -> bool {
+        self.rowless == 0 && self.unresolved == 0 && self.unchecked == 0
+    }
+}
+
+/// A row's settlement in the read: resolved with a curator, or with a NULL
+/// curator proven under the strict rule. A row resolved NULL before it (not
+/// `strict`) is unsettled until the gate checks it again.
+const SETTLED: &str = "(x.resolved AND (x.curator IS NOT NULL OR x.strict))";
 
 static COUNTS_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "WITH {} \
          SELECT count(*) FILTER (WHERE x.network IS NULL) AS rowless, \
                 count(*) FILTER (WHERE x.network IS NOT NULL AND NOT x.resolved) AS unresolved, \
-                count(DISTINCT c.contract_address) FILTER (WHERE x.resolved IS NOT TRUE) AS unknown_collections \
+                count(*) FILTER (WHERE x.resolved AND x.curator IS NULL AND NOT x.strict) AS unchecked, \
+                count(DISTINCT c.contract_address) FILTER (WHERE {SETTLED} IS NOT TRUE) AS unknown_collections \
          FROM candidates c \
          LEFT JOIN shop.collection_event_tx x \
            ON x.network = 'matic' AND x.block_number = c.block_number AND x.log_index = c.log_index",
@@ -266,6 +288,7 @@ pub async fn repair_counts(
     Ok(RepairCounts {
         rowless: row.try_get("rowless")?,
         unresolved: row.try_get("unresolved")?,
+        unchecked: row.try_get("unchecked")?,
         unknown_collections: row.try_get("unknown_collections")?,
     })
 }
@@ -273,7 +296,8 @@ pub async fn repair_counts(
 /// The curations of the collections in `$2`, at or below block `$3`, by the
 /// rules above (`$1` is [`rescue_start`]), and the collections whose
 /// curations are unknown: those with an event that can be one (a
-/// candidate) without a resolved transaction, as rows with `unknown` set.
+/// candidate) without a settled transaction ([`SETTLED`]), as rows with
+/// `unknown` set.
 /// The other collections' curations follow, each collection's newest first
 /// in the subgraph's order. Every row, and the one row there is when no
 /// collection has any, carries `walked`: the chain the collections index
@@ -282,7 +306,7 @@ static CURATIONS_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| 
     format!(
         "WITH {}, \
     joined AS ( \
-        SELECT c.*, x.tx_hash, x.curator, x.resolved \
+        SELECT c.*, x.tx_hash, x.curator, {SETTLED} AS resolved \
         FROM candidates c \
         LEFT JOIN shop.collection_event_tx x \
           ON x.network = 'matic' AND x.block_number = c.block_number AND x.log_index = c.log_index \
@@ -329,9 +353,11 @@ pub enum CurationsError {
 /// under the caller's own spelling (an address is matched lowercased):
 ///
 /// - `None` while one of its events at or below `through` that can be a
-///   curation by the rules above has no resolved transaction (the gate is
-///   still reading it, or the walk has not read it with its hash): its
-///   curator is unknown, so no list of its curations is known complete. A
+///   curation by the rules above has no settled transaction (the gate is
+///   still reading it, cannot read its curator, has not checked a NULL
+///   curator resolved before the strict rule, or the walk has not read it
+///   with its hash): its curator is unknown, so no list of its curations is
+///   known complete. A
 ///   `SetApproved` past the rescue start, or a `RescueItem` that changes
 ///   nothing, never makes it unknown, and another collection's never does.
 /// - Otherwise its curations, newest first, as the subgraph orders a

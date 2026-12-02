@@ -124,6 +124,10 @@ export interface SceneStateReport {
   texturePreloads: number
   /** `--wait` commands still waiting for a scene to settle */
   settleWaits: number
+  /** The latest arrival (`WorldState.arrivals`) whose nine parcels around the player have been
+   *  ready, and the milliseconds since they were; `null` before one. Absent on a client that
+   *  predates it. */
+  firstRing?: { arrival: number; sinceReadyMs: number } | null
 }
 
 /**

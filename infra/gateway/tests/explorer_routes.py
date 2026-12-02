@@ -35,7 +35,7 @@ HUD = """
     globalThis.location = globalThis.window.location;
     const module = host === 'react-web'
         ? resolve(root, 'rendering/bevy-explorer/source/react-web/src/lib/baseDomain.ts')
-        : resolve(root, 'apps/ui3/src/play/lib/baseDomain.ts');
+        : resolve(root, 'apps/bevy-explorer/src/play/lib/baseDomain.ts');
     const hud = await import(pathToFileURL(module));
     const { SERVICES } = await import(pathToFileURL(resolve(core, 'engine/generated/serviceTable.ts')));
     const urls = Object.fromEntries(SERVICES.map((s) => [s.name, hud.serviceUrl(s.name)]));

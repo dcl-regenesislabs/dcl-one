@@ -7,6 +7,7 @@
 // differing only in the message field's name. A relay refusal is an answer with its code; a declined
 // signature is the owner's answer and is never retried as a gas-paying transaction.
 
+import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import { encodeFunctionData, parseAbi, recoverTypedDataAddress } from "viem";
 
 import type { Eip1193Provider } from "../../../data/auth/wallet";
@@ -114,6 +115,11 @@ export async function sendMetaTransaction(opts: {
   account?: string;
   /** Bound on the account and nonce reads before the prompt: a late answer ends the write unprompted and unposted. */
   readTimeoutMs?: number;
+  /**
+   * The confirmation this write is for (`@shop/model/review`): read after the account and nonce reads, before the wallet is
+   * asked to sign, and again once it has signed, before anything is posted. Ended, nothing is signed for or posted.
+   */
+  review: ReviewToken;
 }): Promise<string> {
   const read = <T>(r: Promise<T>) => (opts.readTimeoutMs !== undefined ? bounded(r, opts.readTimeoutMs) : r);
   const from = await read(walletAccount(opts.provider));
@@ -121,12 +127,14 @@ export async function sendMetaTransaction(opts: {
   if (expected && from !== expected) throw new WalletAccountChangedError();
   const nonce = opts.nonce ?? (await read(readNonce(opts.contract, from)));
   const typed = metaTransactionTypedData(opts.contract, opts.kind, from, nonce, opts.functionData);
-  const signature = await signTypedData(opts.provider, from, typed);
+  const signature = await signTypedData(opts.provider, from, typed, opts.review);
   if (expected) {
     const signer = await recoverTypedDataAddress({ ...typed, signature } as Parameters<typeof recoverTypedDataAddress>[0]);
     if (signer.toLowerCase() !== expected) throw new WalletAccountChangedError();
   }
   const txData = executeMetaTransactionData(opts.kind, from, signature, opts.functionData);
+  // The wallet's wait: the confirmation may have ended while it asked.
+  assertReviewLive(opts.review);
   const res = await (opts.fetchImpl ?? fetch)(`${relayBase()}/transactions`, {
     method: "POST",
     headers: { "content-type": "application/json" },

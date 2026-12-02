@@ -86,6 +86,7 @@ pub mod contracts;
 pub mod curation_attestation;
 pub mod definitions;
 pub mod ethereum_bid_history;
+mod ethereum_bid_refold;
 pub mod ethereum_sales;
 pub mod features;
 pub mod federation;

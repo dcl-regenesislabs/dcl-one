@@ -421,7 +421,6 @@ const mockSettings: Setting[] = [
   choice('HDR', 'graphics', ON_OFF, 1),
   choice('Bloom', 'graphics', ON_OFF, 1),
   choice('Avatar Outline', 'graphics', ON_OFF, 1),
-  level('Scene Distance', 'graphics', 100, 100, 20),
   level('Landscape Distance', 'graphics', 7000, 7000, 1000, 0.5),
   choice('Sun Shadows', 'graphics', ON_OFF, 1),
   choice('Sun Lens Flare', 'graphics', ON_OFF, 1),
@@ -1520,7 +1519,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     }
     if (msg.kind === 'previewFocus') return
     // No engine in mock mode — the Shop's stage, emote try-on, turning and zoom have no avatar to show on.
-    if (msg.kind === 'previewStage' || msg.kind === 'previewEmote' || msg.kind === 'previewRotate' || msg.kind === 'previewZoom') return
+    if (msg.kind === 'previewStage' || msg.kind === 'previewEmote' || msg.kind === 'previewRotate' || msg.kind === 'previewZoom' || msg.kind === 'previewScroll' || msg.kind === 'previewPan') return
     if (msg.kind === 'previewAvatar') {
       // No engine in mock mode — avatar preview has nothing to render.
       return

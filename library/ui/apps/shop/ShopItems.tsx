@@ -2,7 +2,7 @@
 // entity (description, hides), its price as the web Shop's card rule sets it and its category glyph.
 
 import { cardPrice } from '@shop/discovery/cardPrice'
-import type { CatalogItem } from '@shop/discovery/lib/catalogItem'
+import { catalogNetwork, type CatalogItem } from '@shop/discovery/lib/catalogItem'
 import { MAX_SUPPLY } from '@shop/discovery/lib/rarity'
 import { saleDiscountPct } from '@shop/discovery/lib/sale'
 import { parseManaWei } from '@shop/model/money'
@@ -18,6 +18,11 @@ import { buyableInWorld, PriceTag, ShopCardActions, ShopItemPanel, type PressedW
 
 const CATEGORY_NAMES: Record<string, string> = { hands_wear: 'Handwear', body_shape: 'Body shape', upper_body: 'Upper body', lower_body: 'Lower body', top_head: 'Top head', facial_hair: 'Facial hair' }
 const categoryName = (c: string): string => CATEGORY_NAMES[c] ?? c.replace(/[_-]+/g, ' ')
+
+/** The network an item's MANA price is in, for its MANA mark: Ethereum for an Ethereum item, Polygon otherwise. */
+function manaNetwork(item: CatalogItem): 'ethereum' | 'polygon' {
+  return catalogNetwork(item) === 'ETHEREUM' ? 'ethereum' : 'polygon'
+}
 
 /** An item's category glyph: the emote mark, or its wearable category's. */
 function itemIcon(item: CatalogItem, size: number): React.ReactNode {
@@ -63,7 +68,7 @@ export function ShopCard({
       image={item.thumbnail}
       rarity={item.rarity ?? 'base'}
       creator={{ name: creatorName, picture: creator?.picture }}
-      price={<PriceTag price={price} size={16} />}
+      price={<PriceTag price={price} size={16} network={manaNetwork(item)} />}
       discount={discount}
       categoryIcon={item.category === 'emote' || item.wearableCategory != null ? itemIcon(item, 16) : undefined}
       selected={selected || triedOn}
@@ -132,6 +137,7 @@ export function SelectedItemPanel({
       rarity={rarity}
       icon={itemIcon(item, 28)}
       price={cardPrice(item, SIGNED_OUT)}
+      network={manaNetwork(item)}
       manaPrice={showMana ? parseManaWei(item.manaWei ?? null) : null}
       stock={item.available != null && max != null ? `${item.available}/${max}` : undefined}
       creator={{ name: creatorName, picture: creator?.picture, color: userColor(item.creator, creatorName, creator?.hasClaimedName) }}

@@ -39,17 +39,21 @@ pub fn verify_zip(bytes: &[u8], key: &ImposterKey) -> Result<()> {
     Ok(())
 }
 
-pub fn extract_spec(bytes: &[u8], key: &ImposterKey) -> Result<Vec<u8>> {
+/// The spec member's bytes; `Ok(None)` for a readable zip without it, an
+/// error for bytes that are no readable zip or a member that fails to read.
+pub fn extract_spec(bytes: &[u8], key: &ImposterKey) -> Result<Option<Vec<u8>>> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).context("unreadable zip")?;
     let name = key.spec_member_name();
-    let mut member = archive
-        .by_name(&name)
-        .with_context(|| format!("missing zip member {name}"))?;
+    let mut member = match archive.by_name(&name) {
+        Ok(member) => member,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("opening zip member {name}")),
+    };
     let mut buf = Vec::new();
     member
         .read_to_end(&mut buf)
         .context("reading spec member")?;
-    Ok(buf)
+    Ok(Some(buf))
 }
 
 pub fn stored_zip_bytes(members: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
@@ -108,8 +112,17 @@ mod tests {
     #[test]
     fn extracts_spec_member() {
         let key = ImposterKey::new(0, 0, 100, 3504527830).unwrap();
-        let spec = extract_spec(&test_zip_bytes(0, 100, 3504527830), &key).unwrap();
+        let spec = extract_spec(&test_zip_bytes(0, 100, 3504527830), &key)
+            .unwrap()
+            .unwrap();
         let value: serde_json::Value = serde_json::from_slice(&spec).unwrap();
         assert_eq!(value["crc"].as_u64(), Some(3504527830));
+        let other = ImposterKey::new(0, 0, 0, 1).unwrap();
+        assert!(
+            extract_spec(&test_zip_bytes(0, 100, 3504527830), &other)
+                .unwrap()
+                .is_none()
+        );
+        assert!(extract_spec(b"not a zip", &key).is_err());
     }
 }

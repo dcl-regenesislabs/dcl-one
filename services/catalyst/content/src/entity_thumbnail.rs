@@ -962,8 +962,9 @@ mod tests {
         assert_eq!(first.headers()[header::CONTENT_TYPE], "image/gif");
 
         // Other bytes of the same size under the same key (a test can store them; a real key
-        // cannot change).
+        // cannot change). The store keeps a present blob of the same length, so remove it first.
         let bmp = file(b"BM\x36\x00\x00\x00");
+        node.state.storage.delete_strict(TEST_CID).await.unwrap();
         node.store(TEST_CID, bmp.clone()).await;
         for (method, headers, mime) in [
             (Method::GET, HeaderMap::new(), "image/gif"),

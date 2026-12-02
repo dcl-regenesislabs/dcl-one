@@ -4,6 +4,8 @@
 //! (bounded by the PURCHASE through `revoked_credits <= credits`, never by
 //! spend rows) and the completion-based event de-duplication.
 
+use std::time::Duration;
+
 use serde_json::Value as JsonValue;
 use sqlx::Row;
 
@@ -232,6 +234,17 @@ pub struct OrderRow {
     pub failure_reason: Option<String>,
 }
 
+macro_rules! active_pack_sql {
+    ($tail:literal) => {
+        concat!(
+            "SELECT sku, title, credits::text AS credits, price_cents, currency, sort_order \
+             FROM credits.packs WHERE active = TRUE ",
+            $tail
+        )
+    };
+}
+const PACK_AUTHORITY_DEADLINE: Duration = Duration::from_secs(3);
+
 impl Credits {
     pub async fn list_active_packs(&self) -> Result<Vec<PackRow>, ApiError> {
         self.packs
@@ -240,23 +253,45 @@ impl Credits {
     }
 
     async fn list_active_packs_uncached(&self) -> Result<Vec<PackRow>, ApiError> {
-        let rows = sqlx::query(
-            "SELECT sku, title, credits::text AS credits, price_cents, currency, sort_order \
-             FROM credits.packs WHERE active = TRUE \
-             ORDER BY sort_order, price_cents, sku",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = sqlx::query(active_pack_sql!("ORDER BY sort_order, price_cents, sku"))
+            .fetch_all(&self.pool)
+            .await?;
         Ok(rows.into_iter().map(map_pack).collect())
     }
 
-    /// An active pack by sku, served from the same memoized row set as the listing.
+    /// The current active offer at purchase admission. Display lists may be
+    /// cached; a new purchase always reads its terms from PostgreSQL.
+    /// Changes committed after this read do not alter the admitted terms.
     pub async fn get_pack(&self, sku: &str) -> Result<Option<PackRow>, ApiError> {
-        Ok(self
-            .list_active_packs()
-            .await?
-            .into_iter()
-            .find(|p| p.sku == sku))
+        let read = async {
+            let mut tx = self.pool.begin().await?;
+            // Server bounds also release a backend after client cancellation.
+            // Transaction-local settings never change the next pool borrower's limits.
+            sqlx::query("SET LOCAL statement_timeout = '2500ms'")
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("SET LOCAL lock_timeout = '2000ms'")
+                .execute(&mut *tx)
+                .await?;
+            let row = sqlx::query(active_pack_sql!("AND sku = $1"))
+                .bind(sku)
+                .fetch_optional(&mut *tx)
+                .await?;
+            // Release the connection before contacting the payment provider.
+            tx.commit().await?;
+            Ok::<_, sqlx::Error>(row.map(map_pack))
+        };
+        match tokio::time::timeout(PACK_AUTHORITY_DEADLINE, read).await {
+            Ok(Ok(pack)) => Ok(pack),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "pack authority read failed");
+                Err(ApiError::service_unavailable("pack authority unavailable"))
+            }
+            Err(_) => {
+                tracing::warn!("pack authority read timed out");
+                Err(ApiError::service_unavailable("pack authority timed out"))
+            }
+        }
     }
 
     pub(crate) fn invalidate_packs(&self) {

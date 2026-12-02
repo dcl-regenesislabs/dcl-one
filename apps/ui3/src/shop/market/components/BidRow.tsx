@@ -44,8 +44,8 @@ export default function BidRow({ bid, viewer, archived = false }: { bid: Bid; vi
             variant="secondary"
             disabled={!provider || write.busy || write.state.kind === "done"}
             onClick={() =>
-              void write.run("Cancelling your bid…", "Bid cancelled.", async () => {
-                const hash = await cancelBid({ provider: provider!, bid });
+              void write.run("Cancelling your bid…", "Bid cancelled.", async (_progress, review) => {
+                const hash = await cancelBid({ provider: provider!, review, bid });
                 await qc.invalidateQueries({ queryKey: ["bids-by-address"] });
                 return hash;
               })

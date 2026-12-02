@@ -133,8 +133,9 @@ failed, 2 usage or manifest error.";
         name: String,
         areas: Vec<String>,
         version: String,
-        #[serde(rename = "match", default)]
-        matching: Match,
+        /// None: exact.
+        #[serde(rename = "match")]
+        version_match: Option<VersionMatch>,
         probe: Option<String>,
         probe_dir: Option<String>,
         kind: Option<String>,
@@ -153,22 +154,41 @@ failed, 2 usage or manifest error.";
     }
 
     /// The manifest's `match`.
-    #[derive(Deserialize, Default, Clone, Copy)]
+    #[derive(Deserialize, Clone, Copy)]
     #[serde(rename_all = "kebab-case")]
-    enum Match {
-        #[default]
+    enum VersionMatch {
         Exact,
         AtLeast,
-        Major,
+        #[serde(rename = "major")]
+        SameMajor,
     }
 
-    /// How a found version is compared with the pin.
-    #[derive(Clone, Copy)]
-    enum Rule {
+    /// The versions a host dependency accepts.
+    enum VersionRequirement {
         Any,
-        Exact,
-        AtLeast,
-        Major,
+        Exact(String),
+        AtLeast(String),
+        SameMajor(String),
+    }
+
+    impl VersionRequirement {
+        fn describe(&self) -> String {
+            match self {
+                VersionRequirement::Any => "any".into(),
+                VersionRequirement::Exact(version) => version.clone(),
+                VersionRequirement::AtLeast(version) => format!(">= {version}"),
+                VersionRequirement::SameMajor(version) => format!("{}.x", major(version)),
+            }
+        }
+
+        fn accepts(&self, found: &str) -> bool {
+            match self {
+                VersionRequirement::Any => true,
+                VersionRequirement::Exact(version) => found == version,
+                VersionRequirement::AtLeast(version) => numbers(found) >= numbers(version),
+                VersionRequirement::SameMajor(version) => major(found) == major(version),
+            }
+        }
     }
 
     impl HostDependenciesManifest {
@@ -239,30 +259,13 @@ failed, 2 usage or manifest error.";
     }
 
     impl HostDependency {
-        fn rule(&self) -> Rule {
-            match (self.version.as_str(), self.matching) {
-                ("any", _) => Rule::Any,
-                (_, Match::Exact) => Rule::Exact,
-                (_, Match::AtLeast) => Rule::AtLeast,
-                (_, Match::Major) => Rule::Major,
-            }
-        }
-
-        fn required(&self) -> String {
-            match self.rule() {
-                Rule::Any => "any".into(),
-                Rule::Exact => self.version.clone(),
-                Rule::AtLeast => format!(">= {}", self.version),
-                Rule::Major => format!("{}.x", major(&self.version)),
-            }
-        }
-
-        fn accepts(&self, found: &str) -> bool {
-            match self.rule() {
-                Rule::Any => true,
-                Rule::Exact => found == self.version,
-                Rule::AtLeast => numbers(found) >= numbers(&self.version),
-                Rule::Major => major(found) == major(&self.version),
+        fn version_requirement(&self) -> VersionRequirement {
+            let version = self.version.clone();
+            match (self.version.as_str(), self.version_match) {
+                ("any", _) => VersionRequirement::Any,
+                (_, None | Some(VersionMatch::Exact)) => VersionRequirement::Exact(version),
+                (_, Some(VersionMatch::AtLeast)) => VersionRequirement::AtLeast(version),
+                (_, Some(VersionMatch::SameMajor)) => VersionRequirement::SameMajor(version),
             }
         }
 
@@ -270,7 +273,7 @@ failed, 2 usage or manifest error.";
             match self.probe(root_path) {
                 ProbeResult::Absent => (HostDependencyStatus::Missing, "-".into()),
                 ProbeResult::Unusable(reason) => (HostDependencyStatus::Broken, reason),
-                ProbeResult::Version(version) if self.accepts(&version) => {
+                ProbeResult::Version(version) if self.version_requirement().accepts(&version) => {
                     (HostDependencyStatus::Installed, version)
                 }
                 ProbeResult::Version(version) => (HostDependencyStatus::Broken, version),
@@ -409,7 +412,7 @@ failed, 2 usage or manifest error.";
                 };
                 [
                     host_dependency.name.clone(),
-                    host_dependency.required(),
+                    host_dependency.version_requirement().describe(),
                     found,
                     status.label().to_string(),
                     hint,
@@ -487,7 +490,7 @@ failed, 2 usage or manifest error.";
                 "\n{}: {} (required {}, found {found})",
                 host_dependency.name,
                 status.label(),
-                host_dependency.required()
+                host_dependency.version_requirement().describe()
             );
             let Some(command) = host_dependency.install_command() else {
                 println!(
@@ -524,7 +527,7 @@ failed, 2 usage or manifest error.";
                         HostDependencyStatus::Broken => {
                             println!(
                                 "  It installed {found}, but {} is required. {}",
-                                host_dependency.required(),
+                                host_dependency.version_requirement().describe(),
                                 host_dependency.expand_placeholders(&host_dependency.hint)
                             );
                             return Ok(ExitCode::FAILURE);
@@ -990,8 +993,14 @@ failed, 2 usage or manifest error.";
                 .map(|host_dependency| host_dependency.name.as_str())
                 .collect();
             assert_eq!((areas, tools), (vec!["core", "web"], vec!["b", "a"]));
-            assert!(matches!(manifest.host_dependencies[0].rule(), Rule::Major));
-            assert!(matches!(manifest.host_dependencies[1].rule(), Rule::Any));
+            assert!(matches!(
+                manifest.host_dependencies[0].version_requirement(),
+                VersionRequirement::SameMajor(_)
+            ));
+            assert!(matches!(
+                manifest.host_dependencies[1].version_requirement(),
+                VersionRequirement::Any
+            ));
             let entry = "[areas]\n[tools.x]\nareas = []\nversion = \"1\"\n";
             assert!(HostDependenciesManifest::parse(&format!("{entry}instal = \"x\"\n")).is_err());
             assert!(

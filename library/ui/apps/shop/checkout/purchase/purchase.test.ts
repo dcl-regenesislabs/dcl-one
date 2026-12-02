@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "../../test-setup";
 import { decodeFunctionData, type Hex } from "viem";
 import { CREDITS_MANAGER_ABI, OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,15 +33,15 @@ import {
   creatorTrade,
   resaleTrade,
   type FakeHandlers,
-} from "@dcl/one-ui/apps/shop/checkout/fakes";
-import { getCouponManagerForTrade } from "@dcl/one-ui/apps/shop/checkout/lib/marketplace";
-import { ASSET_TYPE, type ListingCoupon } from "@dcl/one-ui/apps/shop/checkout/purchase/encoding";
-import { reviewCart, resolveLine, partitionReservations, couponForTrade, classifyTrade, classifyStoreMint, isLineBuyable, tradeManaPrice, type ResolvedLine, type SettlementResolvers } from "@dcl/one-ui/apps/shop/checkout/purchase/cart";
-import { ACCOUNT_READ_MS, AFTER_PENDING, resumeCheckout, runGroup, runGroups, splitPriceOf, watchGroup, type CheckoutDeps } from "@dcl/one-ui/apps/shop/checkout/purchase/executor";
+} from "../fakes";
+import { getCouponManagerForTrade } from "../lib/marketplace";
+import { ASSET_TYPE, type ListingCoupon } from "./encoding";
+import { reviewCart, resolveLine, partitionReservations, couponForTrade, classifyTrade, classifyStoreMint, isLineBuyable, tradeManaPrice, type ResolvedLine, type SettlementResolvers } from "./cart";
+import { ACCOUNT_READ_MS, AFTER_PENDING, resumeCheckout, runGroup, runGroups, splitPriceOf, watchGroup, type CheckoutDeps } from "./executor";
 import { computePaymentOptions, distributeCreditsAcrossUnits, findOption, hasPayableOption } from "@shop/checkout/purchase/payment-options";
-import type { RailContext } from "@dcl/one-ui/apps/shop/checkout/purchase/rail";
+import type { RailContext } from "./rail";
 import { createSpendGuard } from "@shop/checkout/purchase/spend-guard";
-import { RefusedBeforeWallet } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
+import { RefusedBeforeWallet } from "../chain/wallet";
 
 function memoryStorage(): CartStorage & { data: Map<string, string> } {
   const data = new Map<string, string>();

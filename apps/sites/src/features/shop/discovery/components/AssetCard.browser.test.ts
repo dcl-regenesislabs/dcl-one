@@ -33,10 +33,10 @@ it.each([360, 390])("keeps the alternate MANA price clear of the cart button at 
   expect(layout.gap).toBeGreaterThanOrEqual(layout.requiredGap - 0.5);
 }, 30_000);
 
-it("keeps the shared wearable icon within its category chip on desktop", async () => {
+it("keeps the shared wearable icon within its gender chip on desktop", async () => {
   await page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await page.load();
-  const selector = ".shop-card__chip[data-variant=icon] .shop-ico";
+  const selector = "[data-testid=chip-gender] .shop-ico";
   await page.until(`document.querySelector('${selector}')`);
   const glyph = await page.evaluate<{ width: number; height: number; background: string }>(`(() => {
     const icon = document.querySelector('${selector}');

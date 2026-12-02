@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "../../test-setup";
 // The split sale hold every surface shares: one claim per account and line at a time, the record read inside the claim,
 // writes and clears scoped to their attempt, and what settles a hold.
 
@@ -8,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHAIN } from "@shop/model/chain";
 import { itemAsset } from "@shop/model/asset";
 import { BOOK } from "@shop/payment/fixtures";
-import { createFakeChain, createFakeLocks, createFakeShop, splitSaleTransaction } from "@dcl/one-ui/apps/shop/checkout/fakes";
+import { createFakeChain, createFakeLocks, createFakeShop, splitSaleTransaction } from "../fakes";
 import {
   claimSplitHold,
   clearSettledSplitHold,
@@ -31,8 +30,8 @@ import {
   writeSplitHold,
   readerFinalizedTime,
   type SplitHold,
-} from "@dcl/one-ui/apps/shop/checkout/purchase/splitHold";
-import { splitEnvelope, type SplitSale } from "@dcl/one-ui/apps/shop/checkout/purchase/splitEvidence";
+} from "./splitHold";
+import { splitEnvelope, type SplitSale } from "./splitEvidence";
 
 afterEach(() => {
   localStorage.clear();
@@ -505,7 +504,7 @@ describe("what settles a hold", () => {
       throw new Error("rate limited");
     };
     expect(await settleSplitHold(hold(past), d)).toBeNull();
-    const { finalizedTime: _none, ...withoutTime } = chain;
+    const withoutTime = { ...chain, finalizedTime: undefined };
     expect(await settleSplitHold(hold(past), { ...d, reader: withoutTime })).toBeNull();
   });
 

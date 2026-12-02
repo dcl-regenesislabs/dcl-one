@@ -10,6 +10,7 @@ export default defineConfig({
   resolve: {
     alias: [
       validateImplAlias(),
+      { find: /^@play\/shop\/api$/, replacement: at("./shop/api/index.ts") },
       { find: "@catalyst-api", replacement: library("catalyst-api") },
       { find: "@shop", replacement: library("shop") },
       { find: "@web-core", replacement: library("web-core") },
@@ -29,7 +30,7 @@ export default defineConfig({
   },
   // The HUD UI, the Sites assets (the bar's wordmark) and the shared images (AnimatedBackground's) live outside this
   // package; their assets load through the dev server.
-  server: { fs: { allow: [".", library("ui/apps/hud"), library("explorer-core"), library("web-core"), library("ui/apps/sites/assets"), library("ui/apps/shop/assets"), library("ui/assets")] } },
+  server: { fs: { allow: [".", library("ui/apps/hud"), library("explorer-core"), library("web-core"), library("ui/apps/sites/assets"), library("ui/apps/shop"), library("ui/assets")] } },
   plugins: [react()],
   test: {
     environment: "jsdom",
@@ -74,12 +75,12 @@ export default defineConfig({
         },
       },
       {
-        // The Shop's portable core (library/shop), which every Shop host shares.
+        // The portable Shop core and the checkout suites shared by its browser hosts.
         extends: true,
         test: {
           name: "shop-core",
-          dir: library("shop"),
-          include: ["**/*.test.ts"],
+          dir: library("."),
+          include: ["shop/**/*.test.ts", "ui/apps/shop/checkout/**/*.test.ts"],
           environment: "node",
         },
       },

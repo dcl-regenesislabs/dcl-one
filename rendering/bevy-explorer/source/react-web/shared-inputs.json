@@ -1091,6 +1091,10 @@
           "kind": "regular"
         },
         {
+          "name": "api.test.ts",
+          "kind": "regular"
+        },
+        {
           "name": "api.ts",
           "kind": "regular"
         },

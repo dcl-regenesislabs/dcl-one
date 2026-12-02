@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "../../test-setup";
 // The shared MANA approval path's amounts: a grant is in full unless an exact amount is named (the CreditsManager a
 // credits + MANA split pays through), a revoke is always zero, and an exact amount is only ever a positive allowance.
 
@@ -9,12 +8,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ERC20_ABI } from "@shop/checkout/chain/abi";
 import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
-import { requireContracts } from "@dcl/one-ui/apps/shop/checkout/chain/contracts";
-import type { ChainReader } from "@dcl/one-ui/apps/shop/checkout/chain/rpc";
+import { requireContracts } from "../chain/contracts";
+import type { ChainReader } from "../chain/rpc";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
-import { createFakeChain, createFakeLocks, createFakeRelay, createFakeWallet, relayedApproval } from "@dcl/one-ui/apps/shop/checkout/fakes";
-import { encodeExecuteMetaTransaction } from "@dcl/one-ui/apps/shop/checkout/chain/metatx";
-import { TxRevertedError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
+import { createFakeChain, createFakeLocks, createFakeRelay, createFakeWallet, relayedApproval } from "../fakes";
+import { encodeExecuteMetaTransaction } from "../chain/metatx";
+import { TxRevertedError } from "../chain/wallet";
 import {
   AuthorizationKind,
   AuthorizationPendingError,
@@ -32,7 +31,7 @@ import {
   readPendingGrant,
   setAuthorization,
   type ShopAuthorization,
-} from "@dcl/one-ui/apps/shop/checkout/lib/authorizations";
+} from "./authorizations";
 
 const MANAGER = requireContracts(CHAIN.POLYGON).creditsManager!.address;
 const allowance = getManaSpendingAuthorization(CHAIN.POLYGON, MANAGER);

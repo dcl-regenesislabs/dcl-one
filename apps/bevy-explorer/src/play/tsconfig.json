@@ -8,6 +8,7 @@
       "dcl-validate-impl": ["../../../../library/web-core/validate/checked.ts"],
       "@web-core/*": ["../../../../library/web-core/*"],
       "@catalyst-api/*": ["../../../../library/catalyst-api/*"],
+      "@play/shop/api": ["./shop/api/index.ts"],
       "@shop/*": ["../../../../library/shop/*"],
       // The Explorer HUD UI both HUD hosts compile, and the behaviours this host supplies to it.
       "@hud/*": ["../../../../library/ui/apps/hud/*"],
@@ -61,6 +62,6 @@
   // library/shop's and library/web-core's tests, which this package runs (each library's own profile is its
   // tsconfig.json), and the web Shop preview's iframe tests, which run under library/ui's Vitest, whose bound
   // tsconfig.json leaves out apps/.
-  "include": [".", "../../../../library/shop/**/*.test.ts", "../../../../library/web-core/**/*.test.ts", "../../../../library/ui/apps/shop/preview/*.test.tsx"],
+  "include": [".", "../../../../library/shop/**/*.test.ts", "../../../../library/web-core/**/*.test.ts", "../../../../library/ui/apps/shop/preview/*.test.tsx", "../../../../library/ui/apps/shop/checkout/**/*.test.ts"],
   "exclude": ["node_modules"]
 }

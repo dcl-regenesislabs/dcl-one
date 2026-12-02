@@ -294,19 +294,19 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
         badges={
           <>
             {item.isSmart ? (
-              <span className={`${styles.chip} shop-card__chip`} data-variant="smart" data-testid="chip-smart">
+              <span className={styles.chip} data-variant="smart" data-testid="chip-smart">
                 <Icon name="smart" size={13} />
                 {t("assetCard.smart")}
               </span>
             ) : null}
             {genderIco ? (
-              <span className={`${styles.chip} shop-card__chip`} data-variant="icon">
+              <span className={styles.chip} data-testid="chip-gender" data-variant="icon">
                 <Icon name={genderIco} />
               </span>
             ) : null}
             {item.emoteLoop !== undefined ? (
               <span
-                className={`${styles.chip} shop-card__chip`}
+                className={styles.chip}
                 data-variant="icon"
                 data-testid="chip-play-mode"
                 title={item.emoteLoop ? t("itemDetail.playLoop") : t("itemDetail.playOnce")}

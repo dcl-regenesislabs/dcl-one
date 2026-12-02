@@ -23,7 +23,7 @@ import type { UnifiedListingRaw } from "@shop/discovery/api";
 import { resetShopQueries } from "@shop/discovery/queryCache";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 import type { RawCollectionItem } from "@shop/discovery/lib/catalogItem";
-import { setShopClient } from "../../../../../bevy-explorer/src/play/shop/api";
+import { setShopClient } from "@play/shop/api";
 
 export type CatalogScenario = "ok" | "empty" | "error" | "outage" | "loading";
 

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "../../test-setup";
 // The MANA allowances the rails approve, on the fake chain and relay: a venue (here the CollectionStore) is approved in
 // full as before; the CreditsManager a credits + MANA split pays through is approved exactly the gap, or nothing when its
 // allowance already covers it; and the split encodes the credit's value and the gap apart.
@@ -10,14 +9,14 @@ import { describe, expect, it } from "vitest";
 import { CREDITS_MANAGER_ABI, OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
 import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
-import { requireContracts } from "@dcl/one-ui/apps/shop/checkout/chain/contracts";
-import { GaslessUnavailableError, provedNotSent } from "@dcl/one-ui/apps/shop/checkout/chain/metatx";
-import { createFakeChain, createFakeLocks, createFakeRelay, createFakeShop, createFakeWallet, creatorTrade, relayedApproval } from "@dcl/one-ui/apps/shop/checkout/fakes";
-import { buildGroupUseCreditsArgs, groupPurchases } from "@dcl/one-ui/apps/shop/checkout/purchase/credits";
-import type { SpendableCredit } from "@dcl/one-ui/apps/shop/checkout/purchase/encoding";
-import { tradeManaPrice } from "@dcl/one-ui/apps/shop/checkout/purchase/cart";
-import { buyMintWithCreditsAndMana, buyMintWithMana, buyWithCreditsAndMana, SaleCancelledError, splitTerms, type MintToBuy, type SplitDispatch } from "@dcl/one-ui/apps/shop/checkout/purchase/mana";
-import type { RailContext } from "@dcl/one-ui/apps/shop/checkout/purchase/rail";
+import { requireContracts } from "../chain/contracts";
+import { GaslessUnavailableError, provedNotSent } from "../chain/metatx";
+import { createFakeChain, createFakeLocks, createFakeRelay, createFakeShop, createFakeWallet, creatorTrade, relayedApproval } from "../fakes";
+import { buildGroupUseCreditsArgs, groupPurchases } from "./credits";
+import type { SpendableCredit } from "./encoding";
+import { tradeManaPrice } from "./cart";
+import { buyMintWithCreditsAndMana, buyMintWithMana, buyWithCreditsAndMana, SaleCancelledError, splitTerms, type MintToBuy, type SplitDispatch } from "./mana";
+import type { RailContext } from "./rail";
 
 const MANA = 10n ** 18n;
 const STORE = requireContracts(CHAIN.POLYGON).collectionStore!.address.toLowerCase();

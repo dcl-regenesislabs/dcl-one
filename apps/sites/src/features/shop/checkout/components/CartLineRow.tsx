@@ -11,7 +11,7 @@ import { CreditsAmount } from "../../discovery/components/PriceTag";
 import { categoryIcon } from "../../discovery/lib/itemIcons";
 import { rarityCardPalette } from "@shop/discovery/lib/rarity";
 import { DetailCreator } from "../../detail/components/DetailBadges";
-import { shopClient } from "@shop-host";
+import { shopClient } from "@play/shop/api";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";
 import { shopFavorites, useFavorites } from "../../market/store/favorites";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";

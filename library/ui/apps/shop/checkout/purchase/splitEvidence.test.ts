@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
-import "../../test-setup";
 import { describe, expect, it } from 'vitest'
 import { decodeFunctionData, type Hex } from 'viem'
 import { OFFCHAIN_META_TX_ABI } from '@shop/checkout/chain/abi'
 import { BOOK, ITEM } from '@shop/payment/fixtures'
-import { encodeExecuteMetaTransaction } from '@dcl/one-ui/apps/shop/checkout/chain/metatx'
-import { buildStoreBuyCalldata, buildStoreUseCreditsArgs, encodeUseCredits, type SpendableCredit, type StoreItemToBuy } from '@dcl/one-ui/apps/shop/checkout/purchase/encoding'
-import { carriesSale, isSplitSale, splitEnvelope, splitExecution, SPLIT_TX_RETRY_MS, type SplitSale } from '@dcl/one-ui/apps/shop/checkout/purchase/splitEvidence'
+import { encodeExecuteMetaTransaction } from '../chain/metatx'
+import { buildStoreBuyCalldata, buildStoreUseCreditsArgs, encodeUseCredits, type SpendableCredit, type StoreItemToBuy } from './encoding'
+import { carriesSale, isSplitSale, splitEnvelope, splitExecution, SPLIT_TX_RETRY_MS, type SplitSale } from './splitEvidence'
 
 const BUYER = BOOK.buyer.toLowerCase()
 const MANAGER = '0x8b3a40ca1b6f5cafc99d112a4d02e897d1fd8cc5'
@@ -67,7 +66,8 @@ describe('which transaction is an in-world split purchase', () => {
     expect(isSplitSale(group)).toBe(true)
     expect(await splitExecution(evidenceOf({ to: MANAGER, input }, 'success') as never, group, '0xabc')).toBe('bought')
     // Read with the cap as the credit's value, the same call carries other terms.
-    const { creditValueWei: _, ...capped } = group
+    const capped = { ...group }
+    delete capped.creditValueWei
     expect(await splitExecution(evidenceOf({ to: MANAGER, input }, 'success') as never, capped, '0xabc')).toBe('other')
     expect(isSplitSale({ ...group, creditValueWei: '1.5' })).toBe(false)
   })

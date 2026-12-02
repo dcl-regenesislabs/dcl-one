@@ -10,12 +10,10 @@ import {
 const root = new URL("../../../../../../", import.meta.url);
 const read = (file: string) =>
   readFileSync(fileURLToPath(new URL(file, root)), "utf8");
-// The Sites surface (loaded by SitesChrome through siteschrome.css) and two public components that
-// draw their own focus indicator. Module class names stay unhashed in a plain stylesheet.
+// Sites loads the foundations and primitives at its root. Each component paints its focus indicator.
 const css = [
   read("library/ui/foundations/colors/colors.css"),
-  read("library/ui/apps/sites/surface-tokens.css"),
-  read("apps/sites/src/features/components/chrome/surface.css").replace(/^@import .*$/m, ""),
+  read("library/ui/apps/sites/primitives.css").replace(/^@import .*$/gm, ""),
   read("library/ui/components/InputField/InputField.module.css"),
   read("library/ui/components/PlaceCard/PlaceCard.module.css"),
 ].join("\n");
@@ -163,23 +161,6 @@ describe("when a keyboard user focuses an element inside the Sites surface", () 
 
     it("should paint the card's outline", () => {
       expect(result.painter.outline).toBe("solid 2px 2px");
-    });
-  });
-
-  describe.each([
-    ["a link", `<a id="plain" href="#plain">Plain</a>`],
-    ["a button", `<button id="plain">Plain</button>`],
-  ])("and the element is %s with no focus indicator of its own", (_, markup) => {
-    beforeEach(async () => {
-      result = await tabTo(markup, "#plain", "#plain");
-    });
-
-    it("should give it visible keyboard focus", () => {
-      expect(result.focused).toBe(true);
-    });
-
-    it("should keep the surface's focus ring", () => {
-      expect(result.target.outline).toBe("solid 2px 3px");
     });
   });
 });

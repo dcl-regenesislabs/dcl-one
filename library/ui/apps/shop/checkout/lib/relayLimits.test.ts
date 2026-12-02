@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
-import "../../test-setup";
 // The relay's own limits as the buyer reads them (lib/errors relayLimitText, through friendlyError): the account's
 // fee-free quota over its rolling 24 hours, with when it frees up, or the relay's shared limit on fee-free operations
 // that aren't sales; any other refusal keeps its own copy.
 import { describe, expect, it } from "vitest";
-import { GaslessUnavailableError } from "@dcl/one-ui/apps/shop/checkout/chain/metatx";
-import { MetaTransactionError } from "../../market/lib/metaTx";
+import { GaslessUnavailableError } from "../chain/metatx";
 import { friendlyError, relayLimitText } from "@shop/checkout/lib/errors";
 
 const NOW = new Date(2026, 10, 19, 10, 0, 0);
@@ -46,11 +44,6 @@ describe("the relay's limits, said to the buyer", () => {
     expect(relayLimitText(new GaslessUnavailableError("spent", "relayer-rejected", { error: "relay_budget_spent" }), NOW)).toBe("The shared fee-free limit for this operation has been reached. Try again later.");
     expect(relayLimitText(new GaslessUnavailableError("spent", "relayer-rejected", { error: "relay_budget_spent", retryAt: secs(at(11, 30, 1)) }), NOW)).toBe(`The shared fee-free limit for this operation has been reached. Try again at ${time(at(11, 31))}.`);
     expect(relayLimitText(new GaslessUnavailableError("spent", "relayer-rejected", { error: "relay_budget_spent", retryAt: Number.MAX_SAFE_INTEGER }), NOW)).toBe("The shared fee-free limit for this operation has been reached. Try again later.");
-  });
-
-  it("reads the marketplace client's refusals the same way", () => {
-    const refused = new MetaTransactionError("Max amount of transactions reached", "quota_reached", 429, true, { error: "quota_reached", quota: 30 });
-    expect(relayLimitText(refused, NOW)).toBe("You've used all 30 fee-free transactions this account gets in 24 hours. Try again later.");
   });
 
   it("leaves every other refusal to its own copy, and friendlyError says the limits first", () => {

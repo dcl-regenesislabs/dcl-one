@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "../../test-setup";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -18,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CHAIN } from "@shop/model/chain";
 import { COLLECTION_STORE_ABI, CREDITS_MANAGER_ABI, MARKETPLACE_ABI, NATIVE_META_TX_ABI, OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
-import { chainContracts, contractAt, replacedCreditsManager, requireContracts } from "@dcl/one-ui/apps/shop/checkout/chain/contracts";
+import { chainContracts, contractAt, replacedCreditsManager, requireContracts } from "./contracts";
 import {
   chainIdSalt,
   encodeExecuteMetaTransaction,
@@ -31,11 +30,11 @@ import {
   relayRefusal,
   relaySignedMetaTransaction,
   SignatureDeclinedError,
-} from "@dcl/one-ui/apps/shop/checkout/chain/metatx";
-import { createRpcReader, defaultSleep, waitForReceipt, type ChainReader } from "@dcl/one-ui/apps/shop/checkout/chain/rpc";
-import { accountCodeKind, isWalletRefusal, sendAndConfirm, TxPendingError, TxRevertedError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
+} from "./metatx";
+import { createRpcReader, defaultSleep, waitForReceipt, type ChainReader } from "./rpc";
+import { accountCodeKind, isWalletRefusal, sendAndConfirm, TxPendingError, TxRevertedError } from "./wallet";
 
-const FIXTURES = join(__dirname, "../../../../../../../services/catalyst/tests/fixtures/shop");
+const FIXTURES = join(__dirname, "../../../../../../services/catalyst/tests/fixtures/shop");
 const read = (p: string) => readFileSync(join(FIXTURES, p), "utf8");
 
 const selectors = JSON.parse(read("offchain-marketplace-contract@87350c63e/derived/selectors.json")) as Record<

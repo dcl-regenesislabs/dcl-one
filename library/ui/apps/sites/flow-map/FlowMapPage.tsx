@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import type { ComponentType, ReactNode } from 'react'
+import type { ComponentType, PointerEvent, ReactNode } from 'react'
 import { Button } from '../../../components/Button/Button'
 import { Tooltip } from '../../../components/Tooltip/Tooltip'
 
@@ -342,7 +342,7 @@ function SectionView({
                   keepInViewport
                   maxWidth={420}
                 >
-                  <code className={styles.machine} tabIndex={0}>
+                  <code className={styles.machine} tabIndex={0} data-machine-tip={id}>
                     {m}
                   </code>
                 </Tooltip>
@@ -507,9 +507,20 @@ export default function FlowMapPage({
 }: FlowMapPageProps) {
   const [active, setActive] = useState<string | null>(null)
   const [openTip, setOpenTip] = useState<string | null>(null)
+  const keyboardChip = useRef<HTMLElement | null>(null)
   const onTipChange = (id: string, open: boolean) => {
     if (open) setOpenTip(id)
     else setOpenTip((current) => (current === id ? null : current))
+  }
+  function restoreFocusedTip(event: PointerEvent<HTMLElement>) {
+    const chip = event.target
+    if (!(chip instanceof HTMLElement) || !chip.dataset.machineTip) return
+    const focused = keyboardChip.current
+    if (!focused || focused !== document.activeElement) return
+    const restore = focused.dataset.machineTip
+    const leaving = chip.dataset.machineTip
+    if (restore && restore !== leaving)
+      setOpenTip((current) => (current === leaving ? restore : current))
   }
   const ctx = useMemo(() => ({ active, setActive }), [active])
 
@@ -563,7 +574,13 @@ export default function FlowMapPage({
 
           <SectionNav sections={sections} />
 
-          <main className={styles.map}>
+          <main
+            className={styles.map}
+            onFocus={(event) => {
+              keyboardChip.current = event.target.matches(':focus-visible') ? event.target : null
+            }}
+            onPointerOut={restoreFocusedTip}
+          >
             {sections.map((s) => (
               <SectionView
                 key={s.id}

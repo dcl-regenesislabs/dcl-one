@@ -226,9 +226,9 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   two-second windows and the CPU timers of the frame-time breakdown; a GPU time is not
   available, or not reliable, on every platform. With the frame over 110% of its target and
   the CPU side under 85% of it, it lowers rung by rung until the frame is shorter than at the
-  rung it started from (by 1.5 ms or 6%) or at its target, in two readings in a row, and goes
+  rung it started from (by the larger of 1.5 ms and 6%) or at its target, in two readings in a row, and goes
   back if the bottom brings neither. It tries one rung up after 30 seconds and keeps it if the
-  frame is at its target, or no longer (0.75 ms or 3%) and still within 110% of it; where
+  frame is at its target, or no longer (by no more than the larger of 0.75 ms and 3%) and still within 110% of it; after a kept climb, or a rung that leaves the frame under 90% of its target, the next climb comes after 5 seconds, not 30; where
   lowering was blocked when the climb started (the CPU side is most of the frame, or a hold is
   running) the frame may stay over its target, so a frame that graphics do not shorten does not
   keep the session lowered. A trial that is undone is not repeated

@@ -161,7 +161,7 @@ pub(crate) struct PerformanceMeasurementPlugin;
 
 impl Plugin for PerformanceMeasurementPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<common::perf::FocusPause>()
+        app.init_resource::<common::perf::SamplingPause>()
             .insert_resource(frame_inputs::FrameInputs::new())
             .insert_resource(populating_sample::PerformancePopulatingSample::new())
             .insert_resource(frame_time_breakdown::MainWorldFrameTimer::new())

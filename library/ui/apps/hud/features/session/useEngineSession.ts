@@ -3540,16 +3540,14 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   // Re-read on every open: the engine changes settings itself (the DM privacy slot follows the
   // social service), and settings are local, so there is nothing to spare by caching.
   const toggleSettings = useCallback(() => exclusive(setSettingsOpen, () => send('getSettings')), [exclusive, send])
-  const settingsOpenRef = useRef(settingsOpen)
-  settingsOpenRef.current = settingsOpen
   const openSettingsOn = useCallback(
     (tab: string) => {
       // Read at call time: a modal popup (permission dialog, password, Connection Lost) must not get Settings opened beneath it.
       if (hasOpenPopup()) return
       setSettingsTab(tab)
-      if (!settingsOpenRef.current) toggleSettings()
+      showOnly(setSettingsOpen, () => send('getSettings'))
     },
-    [toggleSettings]
+    [showOnly, send]
   )
   const toggleProfile = useCallback(() => exclusive(setProfileOpen, () => ensure('getProfile')), [exclusive, ensure])
   const toggleNotifications = useCallback(() => exclusive(setNotificationsOpen, () => send('getNotifications')), [exclusive, send])

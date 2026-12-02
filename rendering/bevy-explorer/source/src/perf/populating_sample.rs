@@ -10,8 +10,8 @@
 
 use bevy::prelude::*;
 use common::perf::{
-    hiccup_threshold_ms, FocusPause, FrameTimeSampleSummary, HudMainThreadCostDataPoint,
-    PerformanceSnapshot, SamplingPausedReason, SamplingStatus, SAMPLE_DURATION_SECONDS,
+    hiccup_threshold_ms, FrameTimeSampleSummary, HudMainThreadCostDataPoint, PerformanceSnapshot,
+    SamplingPause, SamplingPausedReason, SamplingStatus, SAMPLE_DURATION_SECONDS,
 };
 use perf_output::gpu::RING as GPU_FRAME_TIME_RING;
 
@@ -74,15 +74,15 @@ impl PerformancePopulatingSample {
         self.used_peak_bytes
     }
 
-    /// Advances by one frame: sets the status from the session signals, counts the frame when
+    /// Advances by one frame: sets the status from the pause reason, counts the frame when
     /// sampled, and returns the snapshot when the sample is complete, having started the next
     /// sample.
     pub fn advance(
         &mut self,
         inputs: &FrameInputs,
-        focus_paused: Option<SamplingPausedReason>,
+        paused: Option<SamplingPausedReason>,
     ) -> Option<PerformanceSnapshot> {
-        let next = sampling_status(inputs.session, focus_paused);
+        let next = paused.map_or(SamplingStatus::Sampling, SamplingStatus::Paused);
         let resumed = next.is_sampling() && !self.status.is_sampling();
         self.status = next;
         if resumed {
@@ -174,12 +174,12 @@ pub fn sampling_status(
 /// resource and sent as an event.
 pub(crate) fn advance_populating_sample_system(
     inputs: Res<FrameInputs>,
-    focus_pause: Res<FocusPause>,
+    sampling_pause: Res<SamplingPause>,
     mut sample: ResMut<PerformancePopulatingSample>,
     mut snapshots: EventWriter<PerformanceSnapshot>,
     mut commands: Commands,
 ) {
-    let Some(snapshot) = sample.advance(&inputs, focus_pause.0) else {
+    let Some(snapshot) = sample.advance(&inputs, sampling_pause.0) else {
         return;
     };
     snapshots.write(snapshot.clone());
@@ -199,9 +199,8 @@ mod tests {
         }
     }
 
-    fn frame(session: SessionSignals, delta_seconds: f64, gpu_ms: Option<f32>) -> FrameInputs {
+    fn frame(delta_seconds: f64, gpu_ms: Option<f32>) -> FrameInputs {
         let mut inputs = FrameInputs::new();
-        inputs.session = session;
         inputs.frame_delta_seconds = delta_seconds;
         inputs.new_gpu_frame_time_ms = gpu_ms;
         inputs
@@ -253,14 +252,10 @@ mod tests {
     {
         let mut sample = PerformancePopulatingSample::new();
         let unfocused = Some(SamplingPausedReason::WindowUnfocused);
-        assert!(sample
-            .advance(&frame(in_world(), 5.0, Some(9.0)), unfocused)
-            .is_none());
+        assert!(sample.advance(&frame(5.0, Some(9.0)), unfocused).is_none());
         assert!(!sample.frame_sampled());
         // the resume frame: its delta spans the pause
-        assert!(sample
-            .advance(&frame(in_world(), 5.0, Some(9.0)), None)
-            .is_none());
+        assert!(sample.advance(&frame(5.0, Some(9.0)), None).is_none());
         assert!(!sample.frame_sampled());
         assert_eq!(sample.sampled_seconds(), 0.0);
 
@@ -270,7 +265,7 @@ mod tests {
         let mut snapshot = None;
         let mut sampled_frames = 0;
         while snapshot.is_none() {
-            snapshot = sample.advance(&frame(in_world(), delta, Some(4.0)), None);
+            snapshot = sample.advance(&frame(delta, Some(4.0)), None);
             assert!(sample.frame_sampled());
             sampled_frames += 1;
         }
@@ -286,9 +281,7 @@ mod tests {
         );
         // the next sample starts empty
         assert_eq!(sample.sampled_seconds(), 0.0);
-        assert!(sample
-            .advance(&frame(in_world(), delta, None), None)
-            .is_none());
+        assert!(sample.advance(&frame(delta, None), None).is_none());
         assert_eq!(sample.sampled_seconds(), delta);
     }
 }

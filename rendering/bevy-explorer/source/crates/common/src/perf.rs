@@ -20,11 +20,12 @@ pub enum SamplingPausedReason {
     ViewportInactive,
 }
 
-/// While the web viewport is inactive or the client window lacks focus, the reason; `None`
-/// otherwise. Written once per frame by the frame inputs, read by whatever must not treat the
-/// frames of a pause as a measurement.
+/// Why the frames are not a measurement right now (not in the world, the loading screen, an
+/// inactive viewport, an unfocused window), in that order of precedence; `None` while they are.
+/// Written once per frame by the frame inputs, read by whatever must not treat the frames of a
+/// pause as a measurement.
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FocusPause(pub Option<SamplingPausedReason>);
+pub struct SamplingPause(pub Option<SamplingPausedReason>);
 
 /// Whether frames are being sampled right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -17,7 +17,7 @@
 use bevy::prelude::*;
 use bevy_console::ConsoleCommand;
 use common::{
-    perf::{FocusPause, FrameTimeBreakdown},
+    perf::{FrameTimeBreakdown, SamplingPause},
     structs::{
         AppConfig, AutoGraphics, BloomSetting, GraphicsSettings, SessionGraphics, ShadowSetting,
         UNCAPPED_FPS,
@@ -174,7 +174,8 @@ impl Controller {
         self.phase
     }
 
-    /// The frames of a pause (an inactive viewport, an unfocused window) are not a measurement:
+    /// The frames of a pause (not in the world, the loading screen, an inactive viewport, an
+    /// unfocused window) are not a measurement:
     /// the reading in progress is dropped and the next one waits for the frames to settle.
     fn pause(&mut self, now: f64) {
         self.clear_window();
@@ -390,9 +391,9 @@ pub(crate) struct AutoGraphicsPlugin;
 
 impl Plugin for AutoGraphicsPlugin {
     fn build(&self, app: &mut App) {
-        // `FocusPause` is written by the frame inputs; without them nothing pauses
+        // `SamplingPause` is written by the frame inputs; without them nothing pauses
         app.init_resource::<AutoGraphicsState>()
-            .init_resource::<FocusPause>()
+            .init_resource::<SamplingPause>()
             .add_plugins(AutoGraphicsStreamPlugin)
             .add_systems(Update, auto_adjust_graphics)
             .add_console_command::<AutoGraphicsStateCommand, _>(auto_graphics_state)
@@ -543,7 +544,7 @@ fn auto_adjust_graphics(
     mut session: ResMut<SessionGraphics>,
     breakdown: Res<FrameTimeBreakdown>,
     scene_loop: Option<Res<SceneLoopTiming>>,
-    focus_pause: Res<FocusPause>,
+    sampling_pause: Res<SamplingPause>,
     mut state: ResMut<AutoGraphicsState>,
     mut notices: EventWriter<AutoGraphicsRaised>,
 ) {
@@ -566,21 +567,24 @@ fn auto_adjust_graphics(
             // the player changed a setting the ladder is built from: start from their settings
             let ladder = ladder(&config.graphics);
             let top = ladder.len() as i32 - 1;
+            let mut controller = Controller::new(top);
+            // the frames where the player's graphics come back are not a measurement
+            controller.pause(time.elapsed_secs_f64());
             state.running = Some(Running {
                 inputs,
                 ladder,
-                controller: Controller::new(top),
+                controller,
                 announced: top,
                 settled: None,
             });
-            // the frames where the player's graphics come back are not a measurement
-            if let Some(running) = state.running.as_mut() {
-                running.controller.pause(time.elapsed_secs_f64());
+            // the player's settings are in effect from here, also while a pause skips the rest
+            if session.auto.is_adjusted() {
+                session.auto = AutoGraphics::default();
             }
         }
     }
     let now = time.elapsed_secs_f64();
-    if focus_pause.0.is_some() {
+    if sampling_pause.0.is_some() {
         let running = state.running.as_mut().unwrap();
         running.controller.pause(now);
         return;
@@ -1080,7 +1084,7 @@ mod tests {
             )))
             .insert_resource(config)
             .init_resource::<SessionGraphics>()
-            .init_resource::<FocusPause>()
+            .init_resource::<SamplingPause>()
             .init_resource::<AutoGraphicsState>()
             .insert_resource(FrameTimeBreakdown {
                 whole_frame_wall_ms: 0.0,
@@ -1174,6 +1178,16 @@ mod tests {
         let rungs = ladder(&app.world().resource::<AppConfig>().graphics).len();
         let state = app.world().resource::<AutoGraphicsState>();
         assert_eq!(state.rung(), Some((rungs - 1, rungs)));
+        assert!(!app.world().resource::<SessionGraphics>().auto.is_adjusted());
+    }
+
+    #[test]
+    fn rebuilding_the_ladder_while_paused_gives_the_players_graphics_back() {
+        let mut app = lowered_app();
+        app.world_mut().resource_mut::<SamplingPause>().0 =
+            Some(common::perf::SamplingPausedReason::LoadingScreen);
+        app.world_mut().resource_mut::<AppConfig>().graphics.bloom = BloomSetting::Off;
+        app.update();
         assert!(!app.world().resource::<SessionGraphics>().auto.is_adjusted());
     }
 }

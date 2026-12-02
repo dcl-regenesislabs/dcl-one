@@ -14,7 +14,7 @@ use bevy::{
 use common::{
     gpu_time::{GpuFrameTimeUnreliable, GPU_FRAME_TIME},
     memory::{MemoryReading, MemoryStatus},
-    perf::{FocusPause, HudMainThreadCostDataPoint, JsHeapDataPoint, SamplingPausedReason},
+    perf::{HudMainThreadCostDataPoint, JsHeapDataPoint, SamplingPause, SamplingPausedReason},
     structs::{
         AppConfig, ClientWindowFocus, CurrentRealm, OutOfWorld, PrimaryUser, SessionGraphics,
         WorldHold, UNCAPPED_FPS,
@@ -23,6 +23,8 @@ use common::{
 use ipfs::bevy_variants::{VariantLoadCounts, VARIANT_LOAD_COUNT_DIAGNOSTICS};
 use scene_runner::{renderer_context::RendererSceneContext, SceneLoopTiming};
 use wallet::Wallet;
+
+use super::populating_sample::sampling_status;
 
 /// What the frame brought, as of `First`.
 #[derive(Resource, Debug)]
@@ -46,8 +48,6 @@ pub struct FrameInputs {
     /// The effective frame-rate target: the session override, else the configured target;
     /// `None` with vsync on or uncapped.
     pub target_fps: Option<f32>,
-    /// The session and focus signals the sampling status follows.
-    pub session: SessionSignals,
     /// The HUD cost window the page stored since the last frame (web); `None` on native or
     /// when none arrived.
     pub hud_main_thread_cost_window: Option<HudMainThreadCostDataPoint>,
@@ -68,12 +68,6 @@ impl FrameInputs {
             entity_count: None,
             bevy_variant_load_counts: None,
             target_fps: None,
-            session: SessionSignals {
-                signed_in: false,
-                world_held: false,
-                realm_connected: false,
-                out_of_world: None,
-            },
             hud_main_thread_cost_window: None,
             last_hud_main_thread_cost_window: None,
         }
@@ -111,7 +105,7 @@ pub(crate) fn collect_frame_inputs_system(
     player: Query<Has<OutOfWorld>, With<PrimaryUser>>,
     client_window_focus: Res<ClientWindowFocus>,
     scene_loop: Option<Res<SceneLoopTiming>>,
-    mut focus_pause: ResMut<FocusPause>,
+    mut sampling_pause: ResMut<SamplingPause>,
 ) {
     #[cfg(target_arch = "wasm32")]
     let viewport_paused =
@@ -122,7 +116,6 @@ pub(crate) fn collect_frame_inputs_system(
         (*client_window_focus == ClientWindowFocus::NoFocus)
             .then_some(SamplingPausedReason::WindowUnfocused)
     });
-    focus_pause.set_if_neq(FocusPause(focus_paused));
     #[cfg(target_arch = "wasm32")]
     let hud_main_thread_cost_window = crate::web::take_hud_main_thread_cost_window();
     #[cfg(not(target_arch = "wasm32"))]
@@ -144,7 +137,7 @@ pub(crate) fn collect_frame_inputs_system(
         session_graphics.as_deref(),
         scene_loop.and_then(|timing| timing.refresh_hz),
     );
-    inputs.session = SessionSignals {
+    let session = SessionSignals {
         signed_in: wallet
             .as_ref()
             .is_some_and(|wallet| wallet.address().is_some()),
@@ -152,6 +145,9 @@ pub(crate) fn collect_frame_inputs_system(
         realm_connected: realm.as_ref().is_some_and(|realm| realm.connected),
         out_of_world: player.single().ok(),
     };
+    sampling_pause.set_if_neq(SamplingPause(
+        sampling_status(session, focus_paused).paused_reason(),
+    ));
     inputs.hud_main_thread_cost_window = hud_main_thread_cost_window;
     if hud_main_thread_cost_window.is_some() {
         inputs.last_hud_main_thread_cost_window = hud_main_thread_cost_window;

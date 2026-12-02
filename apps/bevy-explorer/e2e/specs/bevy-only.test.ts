@@ -13,8 +13,8 @@
 // | Cel shading                   | none: the setting was replaced by Jiggle Bones (#1079)             | Gap     |
 // | Avatar outline                | the switch flips and the engine takes it (`/debug_settings`)       | Partial |
 // | Avatar ghosts                 | the switch flips and the engine takes it                           | Partial |
-// | Imposters                     | none: the Distant Scene Rendering select became a loading ring     | Gap     |
-// |                               | the graphics presets set (#2542)                                   |         |
+// | Imposters                     | Distant Scene Rendering (Performance tab since #2542) goes to Off  | Partial |
+// |                               | and the engine takes it                                            |         |
 // | Parcel grass                  | Empty Parcel Props goes to another density and the engine takes it | Partial |
 // | FPS meter                     | none: the meter is `aria-hidden`                                    | Gap     |
 // | Crash modal                   | none: a chat `/world` to a missing world answers in a chat line     | Gap     |
@@ -93,14 +93,14 @@ async function closeMenuPage(explorer: Explorer, marker: Selector): Promise<void
   await explorer.hud.waitHidden(marker, PAGE_TIMEOUT_MS)
 }
 
-/** One engine value of the Graphics category changes, to `value` when given. */
-async function engineTook(explorer: Explorer, before: Values, what: string, value?: number): Promise<void> {
-  const after = await until(() => engineValues(explorer, 'Graphics'), (values) => changedKeys(before, values).length > 0, {
+/** One engine value of the category changes, to `value` when given. */
+async function engineTook(explorer: Explorer, before: Values, what: string, value?: number, category = 'Graphics'): Promise<void> {
+  const after = await until(() => engineValues(explorer, category), (values) => changedKeys(before, values).length > 0, {
     timeoutMs: APPLY_TIMEOUT_MS,
-    what: `the engine's Graphics settings to take ${what}`
+    what: `the engine's ${category} settings to take ${what}`
   })
   const changed = changedKeys(before, after)
-  assert.equal(changed.length, 1, `one Graphics setting should change, ${what}: ${changed.join(', ')} did`)
+  assert.equal(changed.length, 1, `one ${category} setting should change, ${what}: ${changed.join(', ')} did`)
   if (value !== undefined) assert.equal(after[changed[0]!], value, `the engine's ${what} should be ${value}`)
 }
 
@@ -180,13 +180,24 @@ for (const name of ['Avatar Outline', 'Avatar Ghosts']) {
   })
 }
 
-/** Choose another option of a Graphics select; the engine's value is the option's index. */
-async function chooseGraphics(explorer: Explorer, restore: (undo: () => Promise<void>) => void, name: string, wanted: (options: string[], shown: string) => string): Promise<void> {
+/** Choose another option of a select in a Settings category (its tab and its `/debug_settings`
+ *  category share the name); the engine's value is the option's index. */
+async function chooseSetting(
+  explorer: Explorer,
+  restore: (undo: () => Promise<void>) => void,
+  category: 'Graphics' | 'Performance',
+  name: string,
+  wanted: (options: string[], shown: string) => string
+): Promise<void> {
   const control: Selector = { name, role: 'button' }
   restore(() => closeMenuPage(explorer, SETTINGS_HEADING))
   await openGraphics(explorer)
-  const before = await engineValues(explorer, 'Graphics')
-  restore(() => restoreValues(explorer, 'Graphics', before))
+  if (category !== 'Graphics') {
+    await explorer.hud.click({ name: category, role: 'tab' })
+    await explorer.hud.wait(control, { timeoutMs: CONTROL_TIMEOUT_MS })
+  }
+  const before = await engineValues(explorer, category)
+  restore(() => restoreValues(explorer, category, before))
   const shown = (await explorer.hud.text(control)).trim()
   await explorer.hud.click(control)
   const options = (await explorer.hud.list('option')).map((entry) => entry.name)
@@ -194,15 +205,16 @@ async function chooseGraphics(explorer: Explorer, restore: (undo: () => Promise<
   assert.ok(options.includes(option), `${name} should offer ${option}: ${options.join(', ')}`)
   await explorer.hud.click({ name: option, role: 'option' })
   await until(() => explorer.hud.text(control), (text) => text.includes(option), { timeoutMs: APPLY_TIMEOUT_MS, what: `${name} to read ${option}` })
-  await engineTook(explorer, before, `${name} ${option}`, options.indexOf(option))
+  await engineTook(explorer, before, `${name} ${option}`, options.indexOf(option), category)
 }
 
-scenario('Distant Scene Rendering (imposters) goes to Off and the engine takes it', async () => {}, {
-  todo: 'since #2542 the Graphics tab has no Distant Scene Rendering select: the imposters are one loading ring among the scene bands the graphics presets set'
+// Distant Scene Rendering is a Performance setting since #2542.
+scenario('Distant Scene Rendering (imposters) goes to Off and the engine takes it', async ({ explorer, restore }) => {
+  await chooseSetting(explorer, restore, 'Performance', 'Distant Scene Rendering', (options, shown) => (shown.includes('Off') ? options.find((o) => o !== 'Off')! : 'Off'))
 })
 
 scenario('Empty Parcel Props (grass) changes density and the engine takes it', async ({ explorer, restore }) => {
-  await chooseGraphics(explorer, restore, 'Empty Parcel Props', (_options, shown) => (shown.includes('High') ? 'Off' : 'High'))
+  await chooseSetting(explorer, restore, 'Graphics', 'Empty Parcel Props', (_options, shown) => (shown.includes('High') ? 'Off' : 'High'))
 })
 
 scenario('Ctrl+Shift+F shows the FPS meter and hides it again', async () => {}, {

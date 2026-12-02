@@ -441,9 +441,10 @@ Each new file's header classes its cases as above. The chat helpers the chat spe
 | Map | View | `shortcuts` (M), `minimap`; Tab is not covered (it did not open the Map in CI, cause unknown) | Port |
 | Map | Layers | `map-panels` | Gap |
 | Map | Filters | `navmap`, `map-panels` | Partial |
-| Map | Search | `teleport` (the card, JUMP IN), `map-panels` (no match; the card's other controls a Gap) | Partial |
+| Map | Search | `map-panels` (no match; the place card's controls a Gap). The card's JUMP IN is not covered: it never made the teleport in two CI runs, cause unknown | Partial |
 | Teleport | Coordinates on chat, Coordinates via command | `teleport` | Port |
-| Teleport | Worlds, Coordinates in world (a landing is on the scene's spawn points, so the parcel is reported), Via Map | `teleport` | Partial |
+| Teleport | Worlds, Coordinates in world (a landing is on the scene's spawn points, so the parcel is reported) | `teleport` | Partial |
+| Teleport | Via Map: not covered (the place card's JUMP IN never made the teleport in two CI runs, cause unknown) | none | Gap |
 
 The world the Teleport cases visit is `DCL_E2E_WORLD`, `33.dcl.eth` by default: the checklist's
 `olavra` is not a world on decentraland.zone. The Gaps that need a second user in the world (DMs,
@@ -465,8 +466,8 @@ cases as above.
 | Auth | Login (auto login), Guest login persists (the web driver neither reloads a page nor keeps a browser profile) | `auth` | Gap |
 | General: Settings | Sound, Translate Option | `settings` | Port |
 | General: Settings | Graphics, Controls, Chat | `settings` | Partial |
-| Bevy Only | Untrusted link parameters, Permissions popover, Open Create, Avatar outline, Avatar ghosts, Parcel grass | `bevy-only` | Partial |
-| Bevy Only | FPS meter (`aria-hidden`), Cel shading (replaced by Jiggle Bones, #1079), Imposters (the Distant Scene Rendering select became a loading ring, #2542), Crash modal (a chat `/world` to a missing world answers in a chat line with no role, #1827) | `bevy-only` | Gap |
+| Bevy Only | Untrusted link parameters, Permissions popover, Open Create, Avatar outline, Avatar ghosts, Imposters, Parcel grass | `bevy-only` | Partial |
+| Bevy Only | FPS meter (`aria-hidden`), Cel shading (replaced by Jiggle Bones, #1079), Crash modal (a chat `/world` to a missing world answers in a chat line with no role, #1827) | `bevy-only` | Gap |
 | High End: Communities | Join a community | `communities-membership` | Port |
 | High End: Communities | Create a Community (the form, never submitted), Private community, Join a Private Community, Community interaction | `communities-membership` | Partial |
 | High End: Friends | Open Friends Panel | `friends` | Port |
@@ -475,7 +476,7 @@ cases as above.
 | High End: Camera | Publish Photos | `gallery-photos` | Port |
 | High End: Camera | Camera Shortcuts, Photo Properties | `gallery-photos` | Partial |
 | SDK7/6/Minigames | 27 of the 30 scenes: each loads, runs and logs no system error (gameplay is not covered). Meta gamimall, Color Pop and Word Search are left out: they failed between CI runs, cause unknown | `sdk-scenes` | Partial |
-| Video Streaming | Static NFTs (Looping NFTs at 14,100 is left out: it failed in CI, cause unknown) | `scene-media` | Partial |
+| Video Streaming | Looping NFTs, Static NFTs: not covered (their mainnet scenes failed between CI runs, cause unknown) | none | Gap |
 | General: Genesis Plaza | Theatre (the video is requested and scheduled) | `scene-media` | Partial |
 
 `sdk-scenes` and `scene-media` boot a client of their own on `DCL_E2E_GENESIS_REALM`, with the

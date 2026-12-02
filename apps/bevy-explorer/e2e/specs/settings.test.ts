@@ -19,8 +19,9 @@
 // Partial:
 // - Graphics: the web build has no Window mode, Fullscreen Resolution or SSAO (the engine leaves them
 //   out on wasm32) and Bevy has no quality presets beyond the Graphics Preset button, no memory limit
-//   and no dynamic resolution; Render Resolution, Target Frame Rate, the load distances and Max
-//   Avatars are in the Performance tab. What "reflected in world" means is read as the engine's
+//   and no dynamic resolution; Render Resolution, Target Frame Rate, Distant Scene Rendering, the
+//   scene loading rings (which replaced the load distances, #2542) and Max Avatars are in the
+//   Performance tab. What "reflected in world" means is read as the engine's
 //   value: a change made in the HUD must show in `/debug_settings`, not only in the slider.
 // - Controls: there is no separate vertical and horizontal sensitivity; Bevy has Camera Sensitivity,
 //   Pointer and Locked Camera sensitivity, Camera Zoom, Scroll and Movement sensitivity, and Camera
@@ -152,8 +153,12 @@ scenario('the Graphics and Performance tabs list the graphics settings, and a ch
   await showTab(explorer, 'Performance', slider('Render Resolution'))
   await assertControls(explorer, [
     select('Target Frame Rate'),
-    slider('Scene Load Distance'),
-    slider('Scene Unload Distance'),
+    select('Distant Scene Rendering'),
+    // the scene loading rings (#2542): the live ring replaced the load and unload distances
+    slider('Live Scene Ring'),
+    slider('Near LOD Ring'),
+    slider('Far LOD Ring'),
+    slider('Imposter Ring'),
     slider('Max Avatars')
   ], 'Performance tab')
 })

@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
-import type { SetIdentityPayload } from "../../../../../ui3/src/generated/bridge/SetIdentityPayload";
+import type { SetIdentityPayload } from "../../generated/bridge/SetIdentityPayload";
 import type { AuthIdentity } from "@web-core/auth/identity";
 import {
   AUTO_JUMP_IN_MIN_VALIDITY_MS,

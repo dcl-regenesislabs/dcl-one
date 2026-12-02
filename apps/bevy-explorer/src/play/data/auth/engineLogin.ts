@@ -1,5 +1,5 @@
 
-import type { SetIdentityPayload } from "../../../../../ui3/src/generated/bridge/SetIdentityPayload";
+import type { SetIdentityPayload } from "../../generated/bridge/SetIdentityPayload";
 import { getBridge, sendBridge } from "../bridge";
 import { check } from "@web-core/validate";
 import { StoredAuthIdentitySchema } from "../persisted-schemas";

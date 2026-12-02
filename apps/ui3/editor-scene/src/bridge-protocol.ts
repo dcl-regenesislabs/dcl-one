@@ -1,1 +1,1 @@
-export * from '../../src/generated/editor-bus'
+export * from '../../../bevy-explorer/src/play/generated/editor-bus'

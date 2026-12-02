@@ -86,8 +86,9 @@ shared host exits with status `78` and prints that report on stderr; with `per-s
 host ends its scene with `reason: "sandbox"`, and three in a row, with no host running, exit the
 engine with `78`. A host that ends before its report for another reason (V8 failed to start, it
 was killed), or that does not report within 30 seconds of connecting, is a failed start
-(`reason: "spawn"`; a shared host that fails this way exits the engine with status `1`). If the
-host starts sending a frame and takes more than 10 seconds to finish it, the reason is `protocol`.
+(`reason: "spawn"`). A shared host that fails this way exits the engine with status `1`. The
+frame header and body each have a 10-second read timeout once their reads begin. A timeout
+during either read is reported as `protocol`.
 `--scene-host-sandbox off` runs hosts unsandboxed. `on` applies what the kernel offers, but it
 fails closed too: a host whose kernel or container refuses the sandbox calls themselves exits
 `78` like a refused `require`. Required mode needs Landlock ABI 3 (Linux 6.2 or later) enabled in
@@ -96,7 +97,9 @@ both modes need seccomp and a container profile that permits `landlock_*` and `s
 profiles of Docker 28.0 and 29.8 do). macOS and Windows hosts are not sandboxed:
 `require` refuses to start there.
 
-The `starting` event carries the mode, and the first host's report follows once (not with `off`):
+The `starting` event carries the mode. In `on` and `require`, the engine emits the first report it
+receives, including a report below the required mode. Use the reported status and mode together
+to check whether the report meets the requirements.
 
 ```
 @bevy-ctl {"type":"starting","realm":"...","sceneHosts":"shared","sceneHostSandbox":{"mode":"require"}}

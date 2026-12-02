@@ -1,5 +1,6 @@
 //! Shared webhook admission and recoverable effect checkpoints.
 use super::{ApiError, CommsState, EventKind, ValidatedEvent};
+use crate::gatekeeper::events::{RoomEventReceiver, RoomEventReceivers};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -84,6 +85,8 @@ pub(in crate::gatekeeper) struct Receipt {
     pub superseded: bool,
     pub completed: bool,
     pub claim: Uuid,
+    pub required_receivers: RoomEventReceivers,
+    pub accepted_receivers: RoomEventReceivers,
 }
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ApiError> {
@@ -198,6 +201,10 @@ pub(in crate::gatekeeper) async fn admit(
     event: &ValidatedEvent,
     deadline: u64,
 ) -> Result<(), ApiError> {
+    let required_receivers = event
+        .participant()
+        .and(state.room_event_store.as_ref())
+        .map_or_else(RoomEventReceivers::default, |store| store.receivers());
     let evidence = observation_if_needed(state, event).await?;
     let payload =
         serde_json::to_value(event).map_err(|_| ApiError::internal("webhook encoding failed"))?;
@@ -333,8 +340,8 @@ pub(in crate::gatekeeper) async fn admit(
                 .bind(ingress).bind(crate::shared::now_utc()).execute(&mut *tx).await?;
         }
     }
-    sqlx::query("INSERT INTO social.livekit_webhook_events(event_id,payload,session,superseded,retain_until,storage_bytes) VALUES($1,$2,$3,$4,$5,0)")
-        .bind(&event.id).bind(payload).bind(session.as_ref().map(serde_json::to_value).transpose().map_err(|_|ApiError::internal("webhook session encoding failed"))?).bind(superseded).bind(deadline).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO social.livekit_webhook_events(event_id,payload,session,superseded,retain_until,storage_bytes,required_receivers) VALUES($1,$2,$3,$4,$5,0,$6)")
+        .bind(&event.id).bind(payload).bind(session.as_ref().map(serde_json::to_value).transpose().map_err(|_|ApiError::internal("webhook session encoding failed"))?).bind(superseded).bind(deadline).bind(required_receivers.bits()).execute(&mut *tx).await?;
     if !superseded
         && matches!(event.kind, EventKind::IngressEnded)
         && let Some(ingress) = &event.ingress_id
@@ -385,18 +392,24 @@ pub(in crate::gatekeeper) async fn claim(
 ) -> Result<Option<Receipt>, ApiError> {
     let claim = Uuid::new_v4();
     let mut tx = begin(pool).await?;
-    let row:Option<(Value,Option<Value>,bool,bool)>=sqlx::query_as("UPDATE social.livekit_webhook_events SET claim=$2,claimed_until=clock_timestamp()+interval '60 seconds' WHERE event_id=$1 AND (completed OR claimed_until IS NULL OR claimed_until<clock_timestamp()) RETURNING payload,session,superseded,completed")
+    let row:Option<(Value,Option<Value>,bool,bool,i16,i16)>=sqlx::query_as("UPDATE social.livekit_webhook_events SET claim=$2,claimed_until=clock_timestamp()+interval '60 seconds' WHERE event_id=$1 AND (completed OR claimed_until IS NULL OR claimed_until<clock_timestamp()) RETURNING payload,session,superseded,completed,required_receivers,accepted_receivers")
         .bind(id).bind(claim).fetch_optional(&mut *tx).await?;
     tx.commit().await?;
-    row.map(|(event, session, superseded, completed)| {
-        Ok(Receipt {
-            event: decode(event)?,
-            session: session.map(decode).transpose()?,
-            superseded,
-            completed,
-            claim,
-        })
-    })
+    row.map(
+        |(event, session, superseded, completed, required, accepted)| {
+            Ok(Receipt {
+                event: decode(event)?,
+                session: session.map(decode).transpose()?,
+                superseded,
+                completed,
+                claim,
+                required_receivers: RoomEventReceivers::from_bits(required)
+                    .ok_or_else(|| ApiError::internal("Invalid admitted receivers"))?,
+                accepted_receivers: RoomEventReceivers::from_bits(accepted)
+                    .ok_or_else(|| ApiError::internal("Invalid accepted receivers"))?,
+            })
+        },
+    )
     .transpose()
 }
 
@@ -534,6 +547,43 @@ pub(in crate::gatekeeper) async fn start_effect_on(
     let updated=sqlx::query("UPDATE social.livekit_webhook_effects SET attempt=$3,attempts=attempts+1,started_at=clock_timestamp() WHERE event_id=$1 AND effect=$2 AND NOT completed")
         .bind(&receipt.event.id).bind(effect).bind(attempt).execute(conn).await?.rows_affected();
     Ok((updated != 0).then_some(attempt))
+}
+
+/// A receiver's durable acceptance is recorded only by the still-owned attempt.
+pub(in crate::gatekeeper) async fn accept_receiver(
+    pool: &PgPool,
+    receipt: &Receipt,
+    attempt: Uuid,
+    receiver: RoomEventReceiver,
+) -> Result<(), ApiError> {
+    let mut tx = begin(pool).await?;
+    ensure_owned_on(&mut tx, receipt).await?;
+    let updated = sqlx::query("UPDATE social.livekit_webhook_events SET accepted_receivers=accepted_receivers | $3 WHERE event_id=$1 AND (required_receivers & $3)=$3 AND EXISTS(SELECT 1 FROM social.livekit_webhook_effects WHERE event_id=$1 AND effect='room_handoff' AND attempt=$2 AND NOT completed)")
+        .bind(&receipt.event.id).bind(attempt).bind(receiver.bits()).execute(&mut *tx).await?.rows_affected();
+    if updated != 1 {
+        return Err(ApiError::http(503, "Webhook handoff attempt changed"));
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(in crate::gatekeeper) async fn finish_handoff(
+    pool: &PgPool,
+    receipt: &Receipt,
+    attempt: Uuid,
+) -> Result<(), ApiError> {
+    let mut tx = begin(pool).await?;
+    ensure_owned_on(&mut tx, receipt).await?;
+    let updated = sqlx::query("UPDATE social.livekit_webhook_effects SET completed=true WHERE event_id=$1 AND effect='room_handoff' AND attempt=$2 AND NOT completed AND EXISTS(SELECT 1 FROM social.livekit_webhook_events WHERE event_id=$1 AND accepted_receivers=required_receivers)")
+        .bind(&receipt.event.id).bind(attempt).execute(&mut *tx).await?.rows_affected();
+    if updated != 1 {
+        return Err(ApiError::http(
+            503,
+            "Required room event receivers remain pending",
+        ));
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 pub(in crate::gatekeeper) async fn finish_effect(
@@ -1354,34 +1404,323 @@ mod tests {
 
     struct RequiredReceivers {
         pool: PgPool,
+        enabled: RoomEventReceivers,
+        fail_first: std::sync::atomic::AtomicBool,
         fail_second: std::sync::atomic::AtomicBool,
     }
     #[async_trait::async_trait]
     impl crate::gatekeeper::events::RoomEventStore for RequiredReceivers {
+        fn receivers(&self) -> RoomEventReceivers {
+            self.enabled
+        }
+
         async fn store_room_event(
             &self,
             event: &crate::protocol::bus::room_events::RoomEvent,
+            receiver: RoomEventReceiver,
         ) -> anyhow::Result<()> {
-            sqlx::query("INSERT INTO public.webhook_receiver_test(consumer,event_id,session_id) VALUES('badge',$1,$2) ON CONFLICT DO NOTHING")
-                .bind(&event.event_id).bind(&event.participant_sid).execute(&self.pool).await?;
-            if self
-                .fail_second
-                .swap(false, std::sync::atomic::Ordering::SeqCst)
-            {
-                anyhow::bail!("credit receiver unavailable");
+            anyhow::ensure!(self.enabled.contains(receiver), "receiver disabled");
+            let (consumer, fail) = match receiver {
+                RoomEventReceiver::Badges => ("badge", &self.fail_first),
+                RoomEventReceiver::Credits => ("credit", &self.fail_second),
+            };
+            if fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                anyhow::bail!("receiver unavailable");
             }
-            sqlx::query("INSERT INTO public.webhook_receiver_test(consumer,event_id,session_id) VALUES('credit',$1,$2) ON CONFLICT DO NOTHING")
-                .bind(&event.event_id).bind(&event.participant_sid).execute(&self.pool).await?;
+            sqlx::query("INSERT INTO public.webhook_receiver_test(consumer,event_id,session_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING")
+                .bind(consumer).bind(&event.event_id).bind(&event.participant_sid).execute(&self.pool).await?;
             Ok(())
         }
+    }
+    fn receiver_set(
+        pool: &PgPool,
+        enabled: RoomEventReceivers,
+        fail_first: bool,
+        fail_second: bool,
+    ) -> Arc<RequiredReceivers> {
+        Arc::new(RequiredReceivers {
+            pool: pool.clone(),
+            enabled,
+            fail_first: std::sync::atomic::AtomicBool::new(fail_first),
+            fail_second: std::sync::atomic::AtomicBool::new(fail_second),
+        })
     }
     async fn receivers(pool: &PgPool, fail: bool) -> Arc<RequiredReceivers> {
         sqlx::query("CREATE TABLE public.webhook_receiver_test(consumer text,event_id text,session_id text,PRIMARY KEY(consumer,event_id))")
             .execute(pool).await.unwrap();
-        Arc::new(RequiredReceivers {
-            pool: pool.clone(),
-            fail_second: std::sync::atomic::AtomicBool::new(fail),
-        })
+        receiver_set(pool, RoomEventReceivers::ALL, false, fail)
+    }
+
+    #[tokio::test]
+    async fn admitted_receivers_survive_none_and_complementary_replica_configuration() {
+        let Some(pool) = crate::db::scratch::isolated_pool(1).await else {
+            return;
+        };
+        receivers(&pool, false).await;
+        let room = crate::rooms::worlds_service_world_room(
+            &crate::world_identity::WorldName::parse("checkpoint.dcl.eth").unwrap(),
+        );
+        for (n, initial) in [
+            RoomEventReceivers::ALL,
+            RoomEventReceivers::BADGES,
+            RoomEventReceivers::CREDITS,
+            RoomEventReceivers::default(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = format!("receivers-{n}");
+            let raw = raw_event(
+                &id,
+                &room,
+                &format!("PA_{n}"),
+                true,
+                chrono::Utc::now().timestamp_millis(),
+                0,
+            );
+            let event = ValidatedEvent::parse(&raw).unwrap();
+            let mut first = lobby_state(replica(&pool).await)
+                .with_room_event_store(receiver_set(&pool, initial, false, false));
+            observes(&mut first, &raw).await;
+            admit(&first, &event, crate::casts::unix_secs() + 300)
+                .await
+                .unwrap();
+            // Restart before the first effect; a changed configuration cannot replace the obligation.
+            let none = lobby_state(replica(&pool).await);
+            admit(&none, &event, crate::casts::unix_secs() + 300)
+                .await
+                .unwrap();
+            let result = super::super::process_event(&none, &id).await;
+            assert_eq!(result.is_ok(), initial == RoomEventReceivers::default());
+            let required: i16 = sqlx::query_scalar(
+                "SELECT required_receivers FROM social.livekit_webhook_events WHERE event_id=$1",
+            )
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(required, initial.bits());
+            let badges = lobby_state(replica(&pool).await).with_room_event_store(receiver_set(
+                &pool,
+                RoomEventReceivers::BADGES,
+                false,
+                false,
+            ));
+            let first_attempt = super::super::process_event(&badges, &id).await;
+            assert_eq!(first_attempt.is_ok(), !initial.credits);
+            let credits = lobby_state(replica(&pool).await).with_room_event_store(receiver_set(
+                &pool,
+                RoomEventReceivers::CREDITS,
+                false,
+                false,
+            ));
+            super::super::process_event(&credits, &id).await.unwrap();
+            let all = lobby_state(replica(&pool).await).with_room_event_store(receiver_set(
+                &pool,
+                RoomEventReceivers::ALL,
+                false,
+                false,
+            ));
+            super::super::process_event(&all, &id).await.unwrap();
+            let actual:Vec<String>=sqlx::query_scalar("SELECT consumer FROM public.webhook_receiver_test WHERE event_id=$1 ORDER BY consumer").bind(&id).fetch_all(&pool).await.unwrap();
+            let expected: Vec<&str> = initial
+                .iter()
+                .map(|r| match r {
+                    RoomEventReceiver::Badges => "badge",
+                    RoomEventReceiver::Credits => "credit",
+                })
+                .collect();
+            assert_eq!(
+                actual, expected,
+                "newly enabled receivers acquire no retrospective obligation"
+            );
+            let progress:(i16,i16,bool)=sqlx::query_as("SELECT required_receivers,accepted_receivers,completed FROM social.livekit_webhook_events WHERE event_id=$1").bind(&id).fetch_one(&pool).await.unwrap();
+            assert_eq!(progress, (initial.bits(), initial.bits(), true));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_first_receiver_does_not_block_the_other_receivers_progress() {
+        let Some(pool) = crate::db::scratch::isolated_pool(1).await else {
+            return;
+        };
+        receivers(&pool, false).await;
+        let store = receiver_set(&pool, RoomEventReceivers::ALL, true, false);
+        let first = Arc::new(lobby_state(pool.clone()).with_room_event_store(store));
+        let room = crate::rooms::worlds_service_world_room(
+            &crate::world_identity::WorldName::parse("checkpoint.dcl.eth").unwrap(),
+        );
+        let raw = raw_event(
+            "first-failed",
+            &room,
+            "PA_fact",
+            true,
+            chrono::Utc::now().timestamp_millis(),
+            0,
+        );
+        assert_eq!(
+            post(first, &raw).await,
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        let accepted:i16=sqlx::query_scalar("SELECT accepted_receivers FROM social.livekit_webhook_events WHERE event_id='first-failed'").fetch_one(&pool).await.unwrap();
+        assert_eq!(accepted, RoomEventReceivers::CREDITS.bits());
+        let badges = lobby_state(replica(&pool).await).with_room_event_store(receiver_set(
+            &pool,
+            RoomEventReceivers::BADGES,
+            false,
+            false,
+        ));
+        super::super::process_event(&badges, "first-failed")
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.webhook_receiver_test")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn a_saved_no_fact_disposition_does_not_fabricate_receiver_acceptance() {
+        let Some(pool) = crate::db::scratch::isolated_pool(1).await else {
+            return;
+        };
+        let store = receivers(&pool, false).await;
+        let first = Arc::new(lobby_state(pool.clone()).with_room_event_store(store));
+        let raw = raw_event(
+            "no-fact",
+            "unrecognized-room",
+            "PA_fact",
+            true,
+            chrono::Utc::now().timestamp_millis(),
+            0,
+        );
+        assert_eq!(post(first, &raw).await, axum::http::StatusCode::OK);
+        let progress: (i16, i16, bool) = sqlx::query_as(
+            "SELECT required_receivers,accepted_receivers,completed FROM social.livekit_webhook_events WHERE event_id='no-fact'",
+        ).fetch_one(&pool).await.unwrap();
+        assert_eq!(progress, (RoomEventReceivers::ALL.bits(), 0, true));
+        let saved: Value = sqlx::query_scalar(
+            "SELECT payload FROM social.livekit_webhook_effects WHERE event_id='no-fact' AND effect='room_event'",
+        ).fetch_one(&pool).await.unwrap();
+        assert_eq!(saved, serde_json::json!([[], false]));
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.webhook_receiver_test",)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn receiver_masks_reject_unknown_bits_and_acceptance_outside_admission() {
+        let Some(pool) = crate::db::scratch::isolated_pool(1).await else {
+            return;
+        };
+        let state = lobby_state(pool.clone()).with_room_event_store(receivers(&pool, false).await);
+        let room = crate::rooms::worlds_service_world_room(
+            &crate::world_identity::WorldName::parse("checkpoint.dcl.eth").unwrap(),
+        );
+        admit(
+            &state,
+            &event("mask", &room, "PA_fact", true, 100, 0),
+            crate::casts::unix_secs() + 300,
+        )
+        .await
+        .unwrap();
+        for (required, accepted) in [(-1_i16, 0_i16), (4, 0), (3, -1), (3, 4), (1, 2), (0, 1)] {
+            let error = sqlx::query("UPDATE social.livekit_webhook_events SET required_receivers=$1,accepted_receivers=$2 WHERE event_id='mask'")
+                .bind(required).bind(accepted).execute(&pool).await.unwrap_err();
+            assert_eq!(
+                error.as_database_error().and_then(|e| e.code()).as_deref(),
+                Some("23514")
+            );
+        }
+        for (required, accepted) in [(0_i16, 0_i16), (1, 1), (2, 2), (3, 1), (3, 2), (3, 3)] {
+            sqlx::query("UPDATE social.livekit_webhook_events SET required_receivers=$1,accepted_receivers=$2 WHERE event_id='mask'")
+                .bind(required).bind(accepted).execute(&pool).await.unwrap();
+        }
+    }
+
+    struct PausedReceiver {
+        inner: Arc<RequiredReceivers>,
+        entered: Arc<tokio::sync::Notify>,
+        resume: Arc<tokio::sync::Notify>,
+    }
+    #[async_trait::async_trait]
+    impl crate::gatekeeper::events::RoomEventStore for PausedReceiver {
+        fn receivers(&self) -> RoomEventReceivers {
+            self.inner.enabled
+        }
+        async fn store_room_event(
+            &self,
+            event: &crate::protocol::bus::room_events::RoomEvent,
+            receiver: RoomEventReceiver,
+        ) -> anyhow::Result<()> {
+            crate::gatekeeper::events::RoomEventStore::store_room_event(
+                self.inner.as_ref(),
+                event,
+                receiver,
+            )
+            .await?;
+            self.entered.notify_one();
+            self.resume.notified().await;
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn receiver_acceptance_after_claim_loss_cannot_ack_and_retries_the_same_fact() {
+        let Some(pool) = crate::db::scratch::isolated_pool(1).await else {
+            return;
+        };
+        receivers(&pool, false).await;
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let resume = Arc::new(tokio::sync::Notify::new());
+        let store = receiver_set(&pool, RoomEventReceivers::BADGES, false, false);
+        let first = Arc::new(lobby_state(pool.clone()).with_room_event_store(Arc::new(
+            PausedReceiver {
+                inner: store.clone(),
+                entered: entered.clone(),
+                resume: resume.clone(),
+            },
+        )));
+        let room = crate::rooms::worlds_service_world_room(
+            &crate::world_identity::WorldName::parse("checkpoint.dcl.eth").unwrap(),
+        );
+        let raw = raw_event(
+            "lost-receiver-claim",
+            &room,
+            "PA_fact",
+            true,
+            chrono::Utc::now().timestamp_millis(),
+            0,
+        );
+        let worker = tokio::spawn(async move { post(first, &raw).await });
+        entered.notified().await;
+        // The owner has committed and released its only connection, but the worker lost its claim.
+        sqlx::query("UPDATE social.livekit_webhook_events SET claim=$1,claimed_until=now()-interval '1 second' WHERE event_id='lost-receiver-claim'").bind(Uuid::new_v4()).execute(&pool).await.unwrap();
+        resume.notify_one();
+        assert_eq!(
+            worker.await.unwrap(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        let before:(i16,bool)=sqlx::query_as("SELECT accepted_receivers,completed FROM social.livekit_webhook_events WHERE event_id='lost-receiver-claim'").fetch_one(&pool).await.unwrap();
+        assert_eq!(before, (0, false));
+        let restarted = lobby_state(replica(&pool).await).with_room_event_store(store);
+        super::super::process_event(&restarted, "lost-receiver-claim")
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.webhook_receiver_test")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            1
+        );
     }
 
     #[tokio::test]

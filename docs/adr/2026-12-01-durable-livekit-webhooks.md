@@ -48,12 +48,23 @@ replacement row. A changed previous-call snapshot can suppress that room's
 teardown while the wallet's unchanged captured rows complete their transition.
 
 Participant facts have a separate durable handoff checkpoint. Canonical room
-identity is saved once. Both current and superseded facts reach the enabled badge
-and credit receivers, using their existing stable event IDs and idempotent
-progress rules for repeated handoffs. A
-failed required effect or handoff keeps the webhook retryable. Every serve runs
+identity is saved once. Admission also saves the exact badge and credit receiver
+set selected by that process's independent write switches. Both current and
+superseded facts reach those receivers using their existing stable event IDs and
+idempotent progress rules. Each acceptance commits against the owned claim and
+handoff attempt; losing either cannot acknowledge the owner's write. Retrying on
+a differently configured replica preserves the required set and accepted progress.
+An unavailable receiver remains pending while another available required receiver
+can progress, so complementary replicas can complete the same handoff. Enabling a
+receiver later does not add an obligation to an earlier receipt. A successful room
+resolution with no applicable fact saves that disposition and requires no consumer
+acceptance; a failed resolution remains pending. A failed required effect or
+handoff keeps the webhook retryable. Every serve runs
 bounded recovery, including replicas with fleet jobs disabled. NATS publication
-and the access-log sink retain their best-effort contract.
+and the access-log sink retain their best-effort contract. Recovery completion
+requires fair retries on replicas that can reach each admitted owner and that
+owner's acceptance under its existing retention policy; it does not imply
+permanent retention of every consumer receipt.
 
 Completed receipts retain the greatest authenticated JWT deadline observed for
 that event ID. Only completed, expired receipts and their effect rows are removed.

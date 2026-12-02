@@ -9,9 +9,10 @@ use std::sync::Arc;
 use crate::shared::identity::Address;
 use crate::shared::notifications::SendFailure;
 use crate::{comms, explore, shop, social};
+use comms::gatekeeper::events::{RoomEventReceiver, RoomEventReceivers};
 
-/// Fan out durable room input. Both receivers deduplicate the webhook ID,
-/// so a failed second write is safe to retry after the first has committed.
+/// Route durable room input to its named admitted owner. Each owner applies its
+/// existing idempotency rules if a write commits before Comms checkpoints it.
 pub(super) struct CreditsRoomEvents {
     pub(super) credits: shop::credits::SharedState,
     pub(super) events_mirror: Option<String>,
@@ -20,13 +21,32 @@ pub(super) struct CreditsRoomEvents {
 
 #[async_trait::async_trait]
 impl comms::gatekeeper::events::RoomEventStore for CreditsRoomEvents {
+    fn receivers(&self) -> RoomEventReceivers {
+        RoomEventReceivers {
+            badges: self
+                .badges
+                .as_ref()
+                .is_some_and(|store| store.receivers().badges),
+            credits: self.credits.settings.writes_enabled,
+        }
+    }
+
     async fn store_room_event(
         &self,
         event: &comms::protocol::bus::room_events::RoomEvent,
+        receiver: RoomEventReceiver,
     ) -> anyhow::Result<()> {
         use comms::protocol::bus::room_events::{RoomEventKind, RoomType};
-        if let Some(badges) = &self.badges {
-            badges.store_room_event(event).await?;
+        anyhow::ensure!(
+            self.receivers().contains(receiver),
+            "Required room receiver is disabled"
+        );
+        if receiver == RoomEventReceiver::Badges {
+            let badges = self
+                .badges
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Badge receiver is disabled"))?;
+            return badges.store_room_event(event, receiver).await;
         }
         let world = match event.room_type() {
             RoomType::World => true,
@@ -371,19 +391,25 @@ mod credits_room_event_tests {
             gatekeeper, rooms,
             world_identity::{RealmId, WorldName},
         };
-        let Some(db) = OwnedDatabase::new("credits_room_events", Schema::Full, 4).await else {
-            return;
-        };
-        let pool = &db.pool;
-        let owner = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        let world = WorldName::parse("party.dcl.eth").unwrap();
-        let room = rooms::worlds_service_world_room(&world);
-        sqlx::query("INSERT INTO credits.wallets(address,has_started_program) VALUES($1,true)")
-            .bind(owner)
-            .execute(pool)
-            .await
-            .unwrap();
-        sqlx::raw_sql(
+        for admitted in [
+            RoomEventReceivers::ALL,
+            RoomEventReceivers::BADGES,
+            RoomEventReceivers::CREDITS,
+            RoomEventReceivers::default(),
+        ] {
+            let Some(db) = OwnedDatabase::new("credits_room_events", Schema::Full, 4).await else {
+                return;
+            };
+            let pool = &db.pool;
+            let owner = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            let world = WorldName::parse("party.dcl.eth").unwrap();
+            let room = rooms::worlds_service_world_room(&world);
+            sqlx::query("INSERT INTO credits.wallets(address,has_started_program) VALUES($1,true)")
+                .bind(owner)
+                .execute(pool)
+                .await
+                .unwrap();
+            sqlx::raw_sql(
             "INSERT INTO credits.seasons(id,name,start_date,end_date,max_mana_wei)
              VALUES (1,'Test',timezone('UTC',now())-interval '1 day',timezone('UTC',now())+interval '1 day',0);
              INSERT INTO credits.season_goals(season_id,goal_id,title,thumbnail,total_steps,reward_wei,start_week,end_week)
@@ -400,97 +426,153 @@ mod credits_room_event_tests {
         .await
         .unwrap();
 
-        let outbound = crate::http::Outbound::for_tests();
-        let settings = gatekeeper::Settings::for_tests();
-        let body = serde_json::to_vec(&serde_json::json!({
+            if admitted == RoomEventReceivers::BADGES {
+                sqlx::query("ALTER TABLE social.presence_events ADD CONSTRAINT reject_badge_event CHECK(false)").execute(pool).await.unwrap();
+            }
+
+            let outbound = crate::http::Outbound::for_tests();
+            let settings = gatekeeper::Settings::for_tests();
+            let body = serde_json::to_vec(&serde_json::json!({
             "id": "EV_retry", "createdAt": chrono::Utc::now().timestamp(), "event": "participant_joined",
             "room": {"name": room}, "participant": {"identity": owner, "sid": "PA_one", "metadata": "{}"}
         })).unwrap();
-        let auth = gatekeeper::webhook::test_support::webhook_jwt(
-            &body,
-            &settings.livekit.api_key,
-            &settings.livekit.api_secret,
-        );
-        let make_app = |pool: sqlx::PgPool| {
-            let credits = Arc::new(shop::credits::State::new(
-                pool.clone(),
-                outbound.clone(),
-                shop::credits::Settings::for_tests(),
-                shop::credits::Sources {
-                    market: None,
-                    price: None,
-                    economy: None,
-                },
-                None,
-            ));
-            let node = gatekeeper::CommsState::new(
-                pool.clone(),
-                outbound.clone(),
-                settings.clone(),
-                None,
-                None,
-                Arc::new(StubPolicy::default()),
-                Arc::new(StubScenes {
-                    room: Ok(rooms::ResolvedRoom {
-                        room: room.clone(),
-                        realm: RealmId::World(world.clone()),
-                        scene_id: None,
-                        deployment: None,
-                    }),
-                    scene: Ok(None),
-                }),
-                Arc::new(comms::presence::Presence::new()),
-                Arc::new(StubDirectory::default()),
-            )
-            .with_room_event_store(Arc::new(CreditsRoomEvents {
-                credits,
-                events_mirror: None,
-                badges: Some(Arc::new(social::badges::presence::EventSink::new(
+            let auth = gatekeeper::webhook::test_support::webhook_jwt(
+                &body,
+                &settings.livekit.api_key,
+                &settings.livekit.api_secret,
+            );
+            let make_app = |pool: sqlx::PgPool, enabled: RoomEventReceivers| {
+                let mut credit_settings = shop::credits::Settings::for_tests();
+                credit_settings.writes_enabled = enabled.credits;
+                let credits = Arc::new(shop::credits::State::new(
                     pool.clone(),
-                    Default::default(),
-                ))),
-            }));
-            gatekeeper::router(Arc::new(node))
-        };
-        let app = make_app(pool.clone());
-        let post = |app: &axum::Router| {
-            app.clone().oneshot(
-                Request::post("/livekit-webhook")
-                    .header("authorization", &auth)
-                    .header("content-type", "application/webhook+json")
-                    .body(Body::from(body.clone()))
-                    .unwrap(),
-            )
-        };
-        assert_eq!(
-            post(&app).await.unwrap().status(),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
-        let facts = || {
-            sqlx::query_as::<_, (i64, i64)>(
-                "SELECT (SELECT count(*) FROM social.presence_events),
+                    outbound.clone(),
+                    credit_settings,
+                    shop::credits::Sources {
+                        market: None,
+                        price: None,
+                        economy: None,
+                    },
+                    None,
+                ));
+                let mut node = gatekeeper::CommsState::new(
+                    pool.clone(),
+                    outbound.clone(),
+                    settings.clone(),
+                    None,
+                    None,
+                    Arc::new(StubPolicy::default()),
+                    Arc::new(StubScenes {
+                        room: Ok(rooms::ResolvedRoom {
+                            room: room.clone(),
+                            realm: RealmId::World(world.clone()),
+                            scene_id: None,
+                            deployment: None,
+                        }),
+                        scene: Ok(None),
+                    }),
+                    Arc::new(comms::presence::Presence::new()),
+                    Arc::new(StubDirectory::default()),
+                );
+                let badges = enabled.badges.then(|| {
+                    Arc::new(social::badges::presence::EventSink::new(
+                        pool.clone(),
+                        Default::default(),
+                    )) as Arc<dyn gatekeeper::events::RoomEventStore>
+                });
+                node.room_event_store = if enabled.credits {
+                    Some(Arc::new(CreditsRoomEvents {
+                        credits,
+                        events_mirror: None,
+                        badges,
+                    })
+                        as Arc<dyn gatekeeper::events::RoomEventStore>)
+                } else {
+                    badges
+                };
+                gatekeeper::router(Arc::new(node))
+            };
+            let app = make_app(pool.clone(), admitted);
+            let post = |app: &axum::Router| {
+                app.clone().oneshot(
+                    Request::post("/livekit-webhook")
+                        .header("authorization", &auth)
+                        .header("content-type", "application/webhook+json")
+                        .body(Body::from(body.clone()))
+                        .unwrap(),
+                )
+            };
+            assert_eq!(
+                post(&app).await.unwrap().status(),
+                if admitted == RoomEventReceivers::default() {
+                    StatusCode::OK
+                } else {
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
+            );
+            let facts = || {
+                sqlx::query_as::<_, (i64, i64)>(
+                    "SELECT (SELECT count(*) FROM social.presence_events),
                         (SELECT count(*) FROM credits.goal_room_events)",
-            )
-            .fetch_one(pool)
-        };
-        assert_eq!(facts().await.unwrap(), (1, 0));
-        sqlx::query("ALTER TABLE credits.goal_room_events DROP CONSTRAINT reject_goal_event")
-            .execute(pool)
-            .await
-            .unwrap();
-        drop(app);
-        let replica_pool = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(1)
-            .connect_with(pool.connect_options().as_ref().clone())
-            .await
-            .unwrap();
-        let restarted = make_app(replica_pool.clone());
-        assert_eq!(post(&restarted).await.unwrap().status(), StatusCode::OK);
-        assert_eq!(post(&restarted).await.unwrap().status(), StatusCode::OK);
-        drop(restarted);
-        replica_pool.close().await;
-        assert_eq!(facts().await.unwrap(), (1, 1));
-        db.drop().await;
+                )
+                .fetch_one(pool)
+            };
+            assert_eq!(
+                facts().await.unwrap(),
+                (i64::from(admitted == RoomEventReceivers::ALL), 0)
+            );
+            sqlx::query("ALTER TABLE credits.goal_room_events DROP CONSTRAINT reject_goal_event")
+                .execute(pool)
+                .await
+                .unwrap();
+            if admitted == RoomEventReceivers::BADGES {
+                sqlx::query(
+                    "ALTER TABLE social.presence_events DROP CONSTRAINT reject_badge_event",
+                )
+                .execute(pool)
+                .await
+                .unwrap();
+            }
+            drop(app);
+            let replica_pool = sqlx::postgres::PgPoolOptions::new()
+                .max_connections(1)
+                .connect_with(pool.connect_options().as_ref().clone())
+                .await
+                .unwrap();
+            let none = make_app(replica_pool.clone(), RoomEventReceivers::default());
+            assert_eq!(
+                post(&none).await.unwrap().status(),
+                if admitted == RoomEventReceivers::default() {
+                    StatusCode::OK
+                } else {
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
+            );
+            let badges = make_app(replica_pool.clone(), RoomEventReceivers::BADGES);
+            assert_eq!(
+                post(&badges).await.unwrap().status(),
+                if admitted.credits {
+                    StatusCode::SERVICE_UNAVAILABLE
+                } else {
+                    StatusCode::OK
+                }
+            );
+            let credits_only = make_app(replica_pool.clone(), RoomEventReceivers::CREDITS);
+            assert_eq!(post(&credits_only).await.unwrap().status(), StatusCode::OK);
+            let restarted = make_app(replica_pool.clone(), RoomEventReceivers::ALL);
+            assert_eq!(post(&restarted).await.unwrap().status(), StatusCode::OK);
+            assert_eq!(post(&restarted).await.unwrap().status(), StatusCode::OK);
+            let bits = i16::from(admitted.badges) | (i16::from(admitted.credits) << 1);
+            let progress:(i16,i16,bool)=sqlx::query_as("SELECT required_receivers,accepted_receivers,completed FROM social.livekit_webhook_events WHERE event_id='EV_retry'").fetch_one(pool).await.unwrap();
+            assert_eq!(progress, (bits, bits, true));
+            drop((none, badges, credits_only, restarted));
+            replica_pool.close().await;
+            assert_eq!(
+                facts().await.unwrap(),
+                (i64::from(admitted.badges), i64::from(admitted.credits))
+            );
+            db.drop().await;
+        }
     }
 }
 

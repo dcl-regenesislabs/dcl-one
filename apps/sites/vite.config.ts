@@ -23,9 +23,11 @@ const validatorVersion = (
 // The Explorer HUD UI /play compiles, and the behaviours /play supplies to it (hostContract.ts there).
 const hud = fileURLToPath(new URL("../../library/ui/apps/hud", import.meta.url));
 const explorerCore = fileURLToPath(new URL("../../library/explorer-core", import.meta.url));
-const hudHost = fileURLToPath(new URL("../ui3/src/play/host.ts", import.meta.url));
+// The /play web host, which this app compiles: its shell, app document and host modules.
+const play = fileURLToPath(new URL("../bevy-explorer/src/play", import.meta.url));
+const hudHost = join(play, "host.ts");
 // What /play supplies to the in-world Shop UI (library/ui/apps/shop).
-const shopHost = fileURLToPath(new URL("../ui3/src/play/shopHost.ts", import.meta.url));
+const shopHost = join(play, "shopHost.ts");
 // library/ui/apps/hud has no node_modules of its own: the @noble modules it imports resolve to this app's
 // copies. Only these specifiers, and only for code outside node_modules: a dependency of this app keeps the
 // @noble release it asks for. Keep this list to the @noble modules library/explorer-core imports;
@@ -49,14 +51,15 @@ function libraryNoble(): Plugin {
   };
 }
 
-function watchUi3(ui3Src: string): Plugin {
+// Reloads the modules of source folders outside this app (apps/ui3/src and the /play web host) when they change.
+function watchUi3(...sources: string[]): Plugin {
   return {
     name: "watch-ui3",
     apply: "serve",
     configureServer(server) {
-      server.watcher.add(ui3Src);
+      server.watcher.add(sources);
       server.watcher.on("change", (file) => {
-        if (!file.startsWith(ui3Src)) return;
+        if (!sources.some((source) => file.startsWith(source + "/"))) return;
         const mods = server.moduleGraph.getModulesByFile(file);
         if (!mods || mods.size === 0) return;
         for (const mod of mods) void server.reloadModule(mod).catch(() => {});
@@ -306,7 +309,7 @@ export default defineConfig({
   define: { __PLAY_BUILD__: JSON.stringify(playBuild()), __VALIDATOR_VERSION__: JSON.stringify(validatorVersion) },
   // ES workers can code-split, so the item validation worker loads its rule book as its own chunk.
   worker: { format: "es", plugins: () => [libraryNoble()] },
-  plugins: [libraryNoble(), icoTypeLikeServe(), separateDevCaches(), servePlayWeb(), reactRouter(), watchUi3(ui), warmServerBuild()],
+  plugins: [libraryNoble(), icoTypeLikeServe(), separateDevCaches(), servePlayWeb(), reactRouter(), watchUi3(ui, play), warmServerBuild()],
   server: {
     // A save is often truncate-then-write, and over the NFS home the two reach the
     // server's inotify as two events. Transforming on the first one served an EMPTY
@@ -326,7 +329,7 @@ export default defineConfig({
     host: process.env.HOST || "127.0.0.1",
     port: Number(process.env.PORT) || 5212,
     strictPort: true,
-    fs: { allow: [".", "../ui3", "../../library/catalyst-api", "../../library/shop", "../../library/ui", "../../library/explorer-core", "../../library/hashing", "../../library/web-core"] },
+    fs: { allow: [".", "../ui3", "../bevy-explorer/src/play", "../../library/catalyst-api", "../../library/shop", "../../library/ui", "../../library/explorer-core", "../../library/hashing", "../../library/web-core"] },
     proxy: nodeProxy(),
   },
   resolve: {
@@ -334,6 +337,7 @@ export default defineConfig({
       ...Object.entries({
         ...validateAliasObject(),
         "@ui": ui,
+        "@play": play,
         "@catalyst-api": catalystApi,
         "@shop": shopCore,
         "@web-core": webCore,
@@ -352,12 +356,11 @@ export default defineConfig({
       { find: /^@dcl\/one-ui\/text-styles\.module\.css$/, replacement: join(oneUi, "foundations", "typography", "text-styles.module.css") },
       { find: /^@dcl\/one-ui\//, replacement: `${oneUi}/` },
     ],
-    dedupe: ["viem", "react", "react-dom", "zod", "@walletconnect/sign-client"],
+    // The /play web host has its own node_modules for its tests: what it imports resolves to this app's copies.
+    dedupe: ["viem", "react", "react-dom", "zod", "@walletconnect/sign-client", "@fontsource-variable/inter"],
   },
   optimizeDeps: {
     include: ["@xstate/react", "xstate", "zod", "viem/accounts"],
-    // The shared dev sandbox is also a public browsing surface. Compact vendor
-    // code while keeping development React, named stacks and application HMR.
     rolldownOptions: { output: { minify: true, keepNames: true } },
   },
 });

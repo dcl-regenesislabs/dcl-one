@@ -6,6 +6,7 @@
 // node's read-only JSON-RPC relay (`/rpc/{network}`); writes always go through the buyer's wallet,
 // only on the chain the caller names, and never switch it (the buyer does, from a click).
 
+import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import { encodeFunctionData, erc20Abi, parseAbi, type Abi, type Hex } from "viem";
 
 import type { Eip1193Provider } from "../../data/auth/wallet";
@@ -89,7 +90,15 @@ export class TxPendingError extends Error {
   }
 }
 
-export type TxRequest = { chainId: number; from: string; to: string; data: Hex; value?: bigint };
+export type TxRequest = {
+  chainId: number;
+  from: string;
+  to: string;
+  data: Hex;
+  value?: bigint;
+  /** The confirmation this transaction is for (`@shop/model/review`): read right before the wallet is asked. */
+  review: ReviewToken;
+};
 
 /**
  * Sends one transaction from the buyer's wallet. Refuses (WrongNetworkError) instead of switching when
@@ -103,6 +112,7 @@ export async function sendTransaction(provider: Eip1193Provider, tx: TxRequest):
   if (current !== tx.from.toLowerCase()) throw new AccountChangedError(tx.from, current || null);
   const params: Record<string, string> = { from: tx.from, to: tx.to, data: tx.data };
   if (tx.value && tx.value > 0n) params.value = `0x${tx.value.toString(16)}`;
+  assertReviewLive(tx.review);
   const hash = await provider.request({ method: "eth_sendTransaction", params: [params] });
   if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error("The wallet returned no transaction hash.");
   return hash;
@@ -170,6 +180,8 @@ export async function ensureAllowance(
     reader?: ChainReader;
     onStage?(stage: ApprovalStage): void;
     wait?: Parameters<typeof waitForReceipt>[2];
+    /** The confirmation the approval is for: read right before the wallet is asked. */
+    review: ReviewToken;
   },
 ): Promise<string | null> {
   const reader = opts.reader ?? walletReader(provider, opts.chainId);
@@ -182,6 +194,7 @@ export async function ensureAllowance(
     from: opts.owner,
     to: opts.token,
     data: encodeCall(erc20Abi, "approve", [opts.spender, opts.required]),
+    review: opts.review,
   });
   opts.onStage?.("approving");
   await waitForReceipt(provider, hash, opts.wait);
@@ -199,6 +212,8 @@ export async function ensureOperatorApproval(
     reader?: ChainReader;
     onStage?(stage: ApprovalStage): void;
     wait?: Parameters<typeof waitForReceipt>[2];
+    /** The confirmation the approval is for: read right before the wallet is asked. */
+    review: ReviewToken;
   },
 ): Promise<string | null> {
   const reader = opts.reader ?? walletReader(provider, opts.chainId);
@@ -211,6 +226,7 @@ export async function ensureOperatorApproval(
     from: opts.owner,
     to: opts.registry,
     data: encodeCall(erc721Abi, "setApprovalForAll", [opts.operator, true]),
+    review: opts.review,
   });
   opts.onStage?.("approving");
   await waitForReceipt(provider, hash, opts.wait);

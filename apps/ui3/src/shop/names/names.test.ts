@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { reviewAttempt } from "@shop/model/review";
 import { erc20Abi, rpcReader } from "../land/evm";
 import { fakeWallet, pollCountedWait, stubClient } from "../land/testkit";
 import { CHAIN } from "@shop/model/chain";
@@ -152,7 +153,7 @@ describe("CLAIM_NAME_WITH_CREDITS: register with credits", () => {
     const wallet = fakeWallet({ account: BUYER, chainId: CHAIN.POLYGON, writes: [useCreditsAbi] });
     const client = creditsServer();
     const stages: string[] = [];
-    const out = await registerNameWithUsdCredits({
+    const out = await registerNameWithUsdCredits({ review: reviewAttempt(),
       name: "Nacho",
       buyer: BUYER,
       creditsCents: usdCents(5000),
@@ -176,14 +177,14 @@ describe("CLAIM_NAME_WITH_CREDITS: register with credits", () => {
     const wallet = fakeWallet({ account: BUYER, chainId: CHAIN.POLYGON, writes: [useCreditsAbi] });
     wallet.reject.add("eth_sendTransaction");
     const client = creditsServer();
-    await expect(registerNameWithUsdCredits({ name: "Nacho", buyer: BUYER, creditsCents: usdCents(5000), quotedCents: usdCents(5000), provider: wallet, client })).rejects.toMatchObject({ code: 4001 });
+    await expect(registerNameWithUsdCredits({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, creditsCents: usdCents(5000), quotedCents: usdCents(5000), provider: wallet, client })).rejects.toMatchObject({ code: 4001 });
     expect(client.requests.some((r) => r.url.endsWith("/credit-authorizations/cancel"))).toBe(true);
   });
 
   it("keeps the reservation and reports pending when the origin transaction has not confirmed", async () => {
     const wallet = fakeWallet({ account: BUYER, chainId: CHAIN.POLYGON, writes: [useCreditsAbi], autoMine: false });
     const client = creditsServer();
-    const out = await registerNameWithUsdCredits({ name: "Nacho", buyer: BUYER, creditsCents: usdCents(5000), quotedCents: usdCents(5000), provider: wallet, client, wait: pollCountedWait(10) });
+    const out = await registerNameWithUsdCredits({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, creditsCents: usdCents(5000), quotedCents: usdCents(5000), provider: wallet, client, wait: pollCountedWait(10) });
     expect(out.status).toBe("pending");
     expect(client.requests.some((r) => r.url.endsWith("/credit-authorizations/cancel"))).toBe(false);
   });
@@ -192,7 +193,7 @@ describe("CLAIM_NAME_WITH_CREDITS: register with credits", () => {
     const wallet = fakeWallet({ account: BUYER, chainId: CHAIN.POLYGON, writes: [useCreditsAbi] });
     const client = creditsServer();
     await expect(
-      registerNameWithUsdCredits({ name: "Nacho", buyer: BUYER, creditsCents: usdCents(5000), quotedCents: usdCents(5000), provider: wallet, client, acrossPoll: fill({ status: "refunded" }), wait: pollCountedWait(20) }),
+      registerNameWithUsdCredits({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, creditsCents: usdCents(5000), quotedCents: usdCents(5000), provider: wallet, client, acrossPoll: fill({ status: "refunded" }), wait: pollCountedWait(20) }),
     ).rejects.toBeInstanceOf(NameNotRegisteredError);
     expect(client.requests.some((r) => r.url.endsWith("/credit-authorizations/cancel"))).toBe(false);
   });
@@ -200,7 +201,7 @@ describe("CLAIM_NAME_WITH_CREDITS: register with credits", () => {
   it("stops before submitting when the credit route is closed, and never reserves", async () => {
     const wallet = fakeWallet({ account: BUYER, chainId: CHAIN.POLYGON });
     const client = stubClient({ "GET /shop-api/v1/names/credit-route": { status: 404, body: { code: "NAMES_DISABLED", error: "Name registration is not enabled" } } });
-    await expect(registerNameWithUsdCredits({ name: "Nacho", buyer: BUYER, creditsCents: usdCents(5000), quotedCents: usdCents(5000), provider: wallet, client })).rejects.toBeInstanceOf(NameCreditsClosedError);
+    await expect(registerNameWithUsdCredits({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, creditsCents: usdCents(5000), quotedCents: usdCents(5000), provider: wallet, client })).rejects.toBeInstanceOf(NameCreditsClosedError);
     expect(client.requests.map((r) => new URL(r.url).pathname)).toEqual(["/shop-api/v1/names/credit-route"]);
     expect(wallet.sent).toEqual([]);
   });
@@ -210,10 +211,10 @@ describe("CLAIM_NAME_WITH_CREDITS: register with credits", () => {
     const mixedCredit = { ...CREDIT, amount: "60000000000000000000", availableAmount: "60000000000000000000" };
     const client = creditsServer({ authorize: { body: { credit: mixedCredit, maxCreditedValue: "60000000000000000000", usdCents: 3000, oracleRate: "1" } } });
     await expect(
-      registerNameWithUsdCredits({ name: "Nacho", buyer: BUYER, creditsCents: usdCents(3000), quotedCents: usdCents(5000), maxManaWei: 39n * 10n ** 18n, provider: wallet, client }),
+      registerNameWithUsdCredits({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, creditsCents: usdCents(3000), quotedCents: usdCents(5000), maxManaWei: 39n * 10n ** 18n, provider: wallet, client }),
     ).rejects.toThrow("moved past what was agreed");
     expect(wallet.sent).toEqual([]);
-    const ok = await registerNameWithUsdCredits({
+    const ok = await registerNameWithUsdCredits({ review: reviewAttempt(),
       name: "Nacho",
       buyer: BUYER,
       creditsCents: usdCents(3000),
@@ -244,7 +245,7 @@ describe("CLAIM_NAME: register with MANA on Ethereum", () => {
   it("approves 100 MANA to the controller, registers to the buyer and verifies ownership", async () => {
     sessionStorage.clear();
     const wallet = fakeWallet({ account: BUYER, chainId: 1, reads: controllerReads(), writes: [controllerAbi] });
-    const out = await registerNameWithEthereumMana({ name: "Nacho", buyer: BUYER, provider: wallet, sessionKind: "web3", chainId: 1, wait: pollCountedWait(20) });
+    const out = await registerNameWithEthereumMana({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, provider: wallet, sessionKind: "web3", chainId: 1, wait: pollCountedWait(20) });
     expect(out.tokenId).toBe(nameTokenIdOf("Nacho"));
     expect(wallet.sent.map((t) => [t.to, t.fn])).toEqual([
       [MAINNET.mana, "approve"],
@@ -255,20 +256,20 @@ describe("CLAIM_NAME: register with MANA on Ethereum", () => {
 
   it("refuses a wallet session that cannot pay Ethereum gas, a taken NAME, a short balance and a changed controller", async () => {
     const wallet = fakeWallet({ account: BUYER, chainId: 1, reads: controllerReads() });
-    await expect(registerNameWithEthereumMana({ name: "Nacho", buyer: BUYER, provider: wallet, sessionKind: "web2", chainId: 1 })).rejects.toThrow("cannot pay its own gas");
+    await expect(registerNameWithEthereumMana({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, provider: wallet, sessionKind: "web2", chainId: 1 })).rejects.toThrow("cannot pay its own gas");
     sessionStorage.clear();
-    await expect(registerNameWithEthereumMana({ name: "Nacho", buyer: BUYER, provider: fakeWallet({ account: BUYER, chainId: 1, reads: controllerReads({ available: false }) }), sessionKind: "web3", chainId: 1 })).rejects.toBeInstanceOf(NameTakenError);
-    await expect(registerNameWithEthereumMana({ name: "Nacho", buyer: BUYER, provider: fakeWallet({ account: BUYER, chainId: 1, reads: controllerReads({ balance: 99n }) }), sessionKind: "web3", chainId: 1 })).rejects.toBeInstanceOf(InsufficientManaError);
-    await expect(registerNameWithEthereumMana({ name: "Nacho", buyer: BUYER, provider: fakeWallet({ account: BUYER, chainId: 1, reads: controllerReads({ price: 1n }) }), sessionKind: "web3", chainId: 1 })).rejects.toThrow("configuration has changed");
+    await expect(registerNameWithEthereumMana({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, provider: fakeWallet({ account: BUYER, chainId: 1, reads: controllerReads({ available: false }) }), sessionKind: "web3", chainId: 1 })).rejects.toBeInstanceOf(NameTakenError);
+    await expect(registerNameWithEthereumMana({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, provider: fakeWallet({ account: BUYER, chainId: 1, reads: controllerReads({ balance: 99n }) }), sessionKind: "web3", chainId: 1 })).rejects.toBeInstanceOf(InsufficientManaError);
+    await expect(registerNameWithEthereumMana({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, provider: fakeWallet({ account: BUYER, chainId: 1, reads: controllerReads({ price: 1n }) }), sessionKind: "web3", chainId: 1 })).rejects.toThrow("configuration has changed");
   });
 
   it("follows the same registration on a retry instead of paying twice", async () => {
     sessionStorage.clear();
     const wallet = fakeWallet({ account: BUYER, chainId: 1, reads: controllerReads({ allowance: NAME_PRICE_WEI }), writes: [controllerAbi], autoMine: false });
-    await expect(registerNameWithEthereumMana({ name: "Nacho", buyer: BUYER, provider: wallet, sessionKind: "web3", chainId: 1, wait: pollCountedWait(5) })).rejects.toMatchObject({ name: "TxPendingError" });
+    await expect(registerNameWithEthereumMana({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, provider: wallet, sessionKind: "web3", chainId: 1, wait: pollCountedWait(5) })).rejects.toMatchObject({ name: "TxPendingError" });
     const hash = [...wallet.receipts.keys()][0]!;
     wallet.receipts.set(hash, 1);
-    const out = await registerNameWithEthereumMana({ name: "Nacho", buyer: BUYER, provider: wallet, sessionKind: "web3", chainId: 1, wait: pollCountedWait(5) });
+    const out = await registerNameWithEthereumMana({ review: reviewAttempt(), name: "Nacho", buyer: BUYER, provider: wallet, sessionKind: "web3", chainId: 1, wait: pollCountedWait(5) });
     expect(out.originTxHash).toBe(hash);
     expect(wallet.sent.filter((t) => t.fn === "register")).toHaveLength(1);
   });

@@ -393,7 +393,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_pure_nix_hud_corpus_runs_after_nix_install_and_before_heavy_builds(self):
         workflow = (ci.ROOT / '.github/workflows/apis-sites-images.yml').read_text()
-        install = workflow.index('cachix/install-nix-action@')
+        install = workflow.index('uses: ./.github/actions/install-nix\n')
         corpus = workflow.index('run: python3 tooling/tests/check_hud_manifest_nix.py')
         build = workflow.index('run: nix build')
         self.assertLess(install, corpus)
@@ -1139,7 +1139,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_gateway_contract_inputs_select_only_the_linux_test_lane_on_prs(self):
         for name in ('infra/gateway/gateway.py', 'infra/gateway/routes.nix',
-                     'apps/ui3/src/play/lib/baseDomain.ts', ci.PLAY_HOST + 'lib/baseDomain.ts',
+                     ci.PLAY_HOST + 'lib/baseDomain.ts',
                      'library/explorer-core/engine/generated/serviceTable.ts'):
             with self.subTest(path=name):
                 before = self.git('rev-parse', 'HEAD')
@@ -1882,9 +1882,7 @@ class PathListTest(unittest.TestCase):
     repository does not have watches nothing: a moved directory must fail here."""
     EXPLORER = 'rendering/bevy-explorer/'
     # Watched so that the file selects the builds when it is added; the repository has none today.
-    # The /play web host's folder, lockfile and base domain resolver are watched before the host moves there.
-    WATCH_ONLY = {'rust-toolchain*', 'apps/bevy-explorer/src/play/**', 'apps/bevy-explorer/src/play/pnpm-lock.yaml',
-                  'apps/bevy-explorer/src/play/lib/baseDomain.ts'}
+    WATCH_ONLY = {'rust-toolchain*'}
 
     def tracked(self, pattern):
         return bool(subprocess.run(['git', 'ls-files', '-z', '--', pattern], cwd=ci.ROOT, capture_output=True, check=True,

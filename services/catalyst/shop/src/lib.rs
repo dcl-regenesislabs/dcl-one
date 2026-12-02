@@ -169,10 +169,6 @@ pub fn pending_router() -> Router {
             "/v2/credit-program/seasons",
             pending("shop-credits-program"),
         )
-        .route(
-            "/v1/credit-authorizations/publication",
-            pending("shop-credit-authorizations"),
-        )
         .route("/v1/iap/quote", pending("shop-credits-iap"))
         .route("/v1/iap/register", pending("shop-credits-iap"))
         .route("/v1/iap/verify", pending("shop-credits-iap"))

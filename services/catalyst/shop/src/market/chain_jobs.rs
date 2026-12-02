@@ -1721,6 +1721,13 @@ pub fn spawn_jobs(state: &Arc<MarketplaceState>, jobs: &Jobs, rentals: Option<bo
             },
         );
     }
+    // The curation repair's status summary that `/v1/indexes` serves, on a
+    // job of its own: the collections walk never waits for it, and an RPC
+    // outage that stops the walk's gate doesn't stop it.
+    let indexes = &state.settings.market.indexes;
+    if indexes.collections_enabled && indexes.serves_mainnet(ChainNet::Matic) {
+        super::curation_attestation::spawn_summary(jobs, state.pool.clone());
+    }
 }
 
 /// `net`'s portal as a source; `None` when its reader cannot be built

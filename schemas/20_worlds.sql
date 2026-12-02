@@ -722,6 +722,19 @@ CREATE TABLE worlds.pending_scene_files (
 -- The blob collector's `hash = ANY($1)` probe.
 CREATE INDEX pending_scene_files_hash_idx ON worlds.pending_scene_files (hash);
 
+-- One observation of the most recently started partial-upload cleanup, shared by
+-- every replica calculating Retry-After. This does not grant the cleanup lease.
+CREATE TABLE worlds.partial_upload_cleanup (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    attempt bigint NOT NULL CHECK (attempt > 0),
+    started_at timestamp without time zone NOT NULL,
+    finished_at timestamp without time zone,
+    outcome text NOT NULL CHECK (outcome IN ('running', 'success', 'deferred', 'error')),
+    interval_ms bigint NOT NULL CHECK (interval_ms >= 0),
+    last_success_at timestamp without time zone,
+    CHECK ((outcome = 'running') = (finished_at IS NULL))
+);
+
 -- The answer a partial publish gave its signer, for an idempotent retry of
 -- the completing batch (COMPLETED_UPLOAD_TTL), kept after a replace or
 -- undeploy. Written by the publish transaction that completes the upload;

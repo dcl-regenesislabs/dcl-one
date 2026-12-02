@@ -2,7 +2,7 @@
 //       (the version shop@94584a5c's app/package-lock.json resolves), cross-checked with docs/shop/CONTRACTS.md "Addresses"
 import { evmAddress, type EvmAddress } from "@shop/model/address";
 import { CHAIN, type ChainId } from "@shop/model/chain";
-import { configuredCreditsManager } from "./config";
+import { configuredCreditsManager } from "@web-core/shop-chain-env";
 
 export type MetaTxStyle = "functionData" | "functionSignature";
 

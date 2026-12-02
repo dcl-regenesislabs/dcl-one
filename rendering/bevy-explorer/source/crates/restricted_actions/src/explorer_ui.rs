@@ -611,6 +611,7 @@ mod tests {
                 ens: None,
                 super_user: false,
                 kind: PortableKind::Startup,
+                realm_name: None,
             },
         );
         app.update();

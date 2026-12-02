@@ -45,9 +45,11 @@
       // The Explorer HUD UI /play compiles, and the behaviours /play supplies to it.
       "@hud/*": ["../../library/ui/apps/hud/*"],
       "@explorer-core/*": ["../../library/explorer-core/*"],
-      "@hud-host": ["../ui3/src/play/host.ts"],
+      "@hud-host": ["../bevy-explorer/src/play/host.ts"],
       // What /play supplies to the in-world Shop UI (library/ui/apps/shop).
-      "@shop-host": ["../ui3/src/play/shopHost.ts"],
+      "@shop-host": ["../bevy-explorer/src/play/shopHost.ts"],
+      // The /play web host (its shell, app document and host modules), which this app compiles.
+      "@play/*": ["../bevy-explorer/src/play/*"],
       // library/ui/apps/shop has no node_modules of its own: TanStack Query resolves to this app's copy.
       "@tanstack/react-query": ["./node_modules/@tanstack/react-query"],
       // library/ui/apps/hud has no node_modules of its own: its packages resolve to this app's copy.

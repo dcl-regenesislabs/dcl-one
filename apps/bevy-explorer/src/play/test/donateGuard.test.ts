@@ -1,6 +1,7 @@
 // What may cross into the shell's Donate (lib/donateProtocol) and what a tip may ask of the wallet
 // (shell/donate/guard). The typed data is built by the Shop's own meta-transaction sender, so the guard is
 // tested against exactly what Donate will send.
+import { reviewAttempt } from '@shop/model/review'
 import { describe, expect, it, vi } from 'vitest'
 import { encodeFunctionData, parseAbi, parseUnits } from 'viem'
 import { MANA_TOKEN } from '@shop/market/lib/contracts'
@@ -78,7 +79,7 @@ const typedFor = (functionData: `0x${string}`, contract = TOKEN, from = FROM) =>
 describe('the tip wallet', () => {
   it('signs the token meta-transaction of exactly the confirmed transfer', async () => {
     const w = fakeWallet()
-    await expect(signTypedData(guardedDonationProvider(w.provider, intent()), FROM, typedFor(transfer(CREATOR, WEI)))).resolves.toMatch(/^0x/)
+    await expect(signTypedData(guardedDonationProvider(w.provider, intent()), FROM, typedFor(transfer(CREATOR, WEI)), reviewAttempt())).resolves.toMatch(/^0x/)
     expect(w.reached('eth_signTypedData_v4')).toBe(true)
   })
 
@@ -92,15 +93,15 @@ describe('the tip wallet', () => {
     ['another signer', () => typedFor(transfer(CREATOR, WEI), TOKEN, OTHER)]
   ])('refuses to sign %s', async (_, build) => {
     const w = fakeWallet()
-    await expect(signTypedData(guardedDonationProvider(w.provider, intent()), FROM, build())).rejects.toThrow()
+    await expect(signTypedData(guardedDonationProvider(w.provider, intent()), FROM, build(), reviewAttempt())).rejects.toThrow()
     expect(w.reached('eth_signTypedData_v4')).toBe(false)
   })
 
   it('signs only the pinned nonce when a retry must replace a failed tip', async () => {
     const pinned = guardedDonationProvider(fakeWallet().provider, intent({ nonce: 7n }))
-    await expect(signTypedData(pinned, FROM, typedFor(transfer(CREATOR, WEI)))).resolves.toMatch(/^0x/)
+    await expect(signTypedData(pinned, FROM, typedFor(transfer(CREATOR, WEI)), reviewAttempt())).resolves.toMatch(/^0x/)
     const w = fakeWallet()
-    await expect(signTypedData(guardedDonationProvider(w.provider, intent({ nonce: 6n })), FROM, typedFor(transfer(CREATOR, WEI)))).rejects.toThrow()
+    await expect(signTypedData(guardedDonationProvider(w.provider, intent({ nonce: 6n })), FROM, typedFor(transfer(CREATOR, WEI)), reviewAttempt())).rejects.toThrow()
     expect(w.reached('eth_signTypedData_v4')).toBe(false)
   })
 
@@ -113,10 +114,10 @@ describe('the tip wallet', () => {
 
   it('refuses once the sign-in or the wallet account changed', async () => {
     const moved = fakeWallet(OTHER)
-    await expect(signTypedData(guardedDonationProvider(moved.provider, intent()), FROM, typedFor(transfer(CREATOR, WEI)))).rejects.toThrow()
+    await expect(signTypedData(guardedDonationProvider(moved.provider, intent()), FROM, typedFor(transfer(CREATOR, WEI)), reviewAttempt())).rejects.toThrow()
     expect(moved.reached('eth_signTypedData_v4')).toBe(false)
     const stale = fakeWallet()
-    await expect(signTypedData(guardedDonationProvider(stale.provider, intent({ current: () => false })), FROM, typedFor(transfer(CREATOR, WEI)))).rejects.toThrow(/sign-in changed/)
+    await expect(signTypedData(guardedDonationProvider(stale.provider, intent({ current: () => false })), FROM, typedFor(transfer(CREATOR, WEI)), reviewAttempt())).rejects.toThrow(/sign-in changed/)
     expect(stale.reached('eth_signTypedData_v4')).toBe(false)
   })
 
@@ -130,7 +131,7 @@ describe('the tip wallet', () => {
         return r
       }
     }
-    await expect(signTypedData(guardedDonationProvider(wallet, intent({ current: () => current })), FROM, typedFor(transfer(CREATOR, WEI)))).rejects.toThrow(/sign-in changed/)
+    await expect(signTypedData(guardedDonationProvider(wallet, intent({ current: () => current })), FROM, typedFor(transfer(CREATOR, WEI)), reviewAttempt())).rejects.toThrow(/sign-in changed/)
   })
 
   it('refuses anything else', async () => {

@@ -92,7 +92,8 @@
   height: 886px;
 }
 .inModal .avatarDrag {
-  width: 536px;
+  left: 0;
+  width: 576px;
 }
 .inModal .randomizeBar {
   left: 288px;
@@ -201,13 +202,13 @@
   height: 942px;
   transform: translate(-50%, -50%);
 }
-/* Where a drag turns the avatar and the wheel zooms it: the column it stands in, centred on the preview's
-   middle (260px). The hints and the randomize bar sit over it. */
+/* Where a drag turns the avatar and the wheel zooms it: all of the preview that shows beside the card, from the
+   preview's left edge to the card's (538px). The hints and the randomize bar sit over it. */
 .avatarDrag {
   position: absolute;
-  left: 20px;
+  left: -220px;
   top: 0;
-  width: 480px;
+  width: 758px;
   height: 942px;
 }
 .hints {

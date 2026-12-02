@@ -1,7 +1,7 @@
 // The scene workers' routing of third-party requests through the node (deploy/web/engine/scene_fetch.js).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createSceneFetch, createSceneRoutes, routeSceneRequest } from '../../deploy/web/engine/scene_fetch.js'
+import { createSceneFetch, createSceneRoutes } from '../../deploy/web/engine/scene_fetch.js'
 
 const ORIGIN = 'https://node.example'
 const ROUTES = new Map([['rooms.example', '/_scene/rooms.example']])
@@ -13,7 +13,8 @@ test('a request to a listed host is re-addressed to the node as the scene sent i
     headers: { 'content-type': 'application/json', 'x-identity-timestamp': '1' },
     body: '{"hello":"room"}',
   })
-  const routed = await routeSceneRequest(request, ROUTES, ORIGIN)
+  const sceneFetch = createSceneFetch(async out => out, () => ROUTES, ORIGIN)
+  const routed = await sceneFetch(request)
   assert.equal(routed.url, `${ORIGIN}/_scene/rooms.example/matchmake/a%2Fb?x=%26y`)
   assert.equal(routed.method, 'POST')
   assert.equal(routed.credentials, 'omit')
@@ -22,11 +23,17 @@ test('a request to a listed host is re-addressed to the node as the scene sent i
   assert.equal(await routed.text(), '{"hello":"room"}')
 })
 
-test('another host, another method and a missing map leave the request as it is', async () => {
-  assert.equal(await routeSceneRequest(new Request('https://other.example/x'), ROUTES, ORIGIN), null)
-  const put = new Request('https://rooms.example/x', { method: 'PUT', body: 'a' })
-  assert.equal(await routeSceneRequest(put, ROUTES, ORIGIN), null)
-  assert.equal(await routeSceneRequest(new Request('https://rooms.example/x'), null, ORIGIN), null)
+test('an unlisted host, an unsupported proxy method and an unavailable map send directly', async () => {
+  const sceneFetch = createSceneFetch(async out => out, () => ROUTES, ORIGIN)
+  const unmappedFetch = createSceneFetch(async out => out, () => null, ORIGIN)
+  const other = await sceneFetch('https://other.example/x')
+  const put = await sceneFetch('https://rooms.example/x', { method: 'PUT', body: 'a' })
+  const unmapped = await unmappedFetch('https://rooms.example/x')
+  assert.equal(other.url, 'https://other.example/x')
+  assert.equal(put.url, 'https://rooms.example/x')
+  assert.equal(put.method, 'PUT')
+  assert.equal(await put.text(), 'a')
+  assert.equal(unmapped.url, 'https://rooms.example/x')
 })
 
 test('the map is read once, without credentials, for every caller', async () => {
@@ -73,9 +80,8 @@ test('a node that fails or cannot be reached is asked again after the pause, not
 })
 
 test('a scene fetch sends a listed host through the node and any other host direct', async () => {
-  globalThis.self = { location: { origin: ORIGIN } }
   const sent = []
-  const sceneFetch = createSceneFetch(async request => { sent.push(request.url); return new Response('ok') }, () => ROUTES)
+  const sceneFetch = createSceneFetch(async request => { sent.push(request.url); return new Response('ok') }, () => ROUTES, ORIGIN)
   await sceneFetch('https://rooms.example/a')
   await sceneFetch('https://other.example/b')
   assert.deepEqual(sent, [`${ORIGIN}/_scene/rooms.example/a`, 'https://other.example/b'])

@@ -30,7 +30,7 @@ class DevCiTest(unittest.TestCase):
         return dev.needs_macos(changed, self.dev)[0]
 
     def test_linux_covered_inputs_skip_macos(self):
-        for changed in (['apps/ui3/src/play/Hud.tsx'], ['apps/sites/src/app.ts', 'apps/ui3/package.json'],
+        for changed in (['apps/ui3/src/shop/Hud.tsx'], ['apps/sites/src/app.ts', 'apps/ui3/package.json'],
                         ['tooling/tests/test_dev.py'], ['tooling/bevy-ci.py'],
                         ['docs/development.md', 'rendering/bevy-explorer/source/react-web/src/App.tsx',
                          'apps/ui3/src/a.ts'],
@@ -235,7 +235,7 @@ class DevCiTest(unittest.TestCase):
 
     def test_files_outside_the_rust_inputs_skip_the_rust_tests(self):
         self.scanned_once()
-        for changed in (['apps/ui3/src/play/Hud.tsx'], ['apps/sites/src/app.ts', 'apps/ui3/package.json'],
+        for changed in (['apps/ui3/src/shop/Hud.tsx'], ['apps/sites/src/app.ts', 'apps/ui3/package.json'],
                         ['library/ui/apps/hud/Hud.tsx', 'apps/sites/pnpm-lock.yaml', 'docs/development.md'],
                         ['rendering/bevy-explorer/source/src/main.rs', 'rendering/bevy-explorer/source/Cargo.lock'],
                         ['apps/bevy-explorer/e2e/play.spec.ts', '.github/workflows/bevy-explorer-ci.yml'],
@@ -259,7 +259,7 @@ class DevCiTest(unittest.TestCase):
                      'tooling/tests/test_dev_regressions.py', '.github/workflows/development.yml'):
             with self.subTest(path=path):
                 self.assertTrue(self.rust(path))
-                self.assertTrue(self.rust('apps/ui3/src/play/Hud.tsx', path))
+                self.assertTrue(self.rust('apps/ui3/src/shop/Hud.tsx', path))
         self.assertEqual(dev.needs_rust([], 'HEAD', self.dev), (True, 'No changed files to compare'))
 
     def test_every_rust_input_is_a_path_the_workflow_watches(self):
@@ -424,6 +424,7 @@ class FrontendSelectionTest(unittest.TestCase):
         self.write(self.backend, 'original')
         self.write('apps/ui3/src/example.test.ts', 'frontend')
         self.write('apps/sites/src/example.ts', 'sites')
+        self.write('apps/bevy-explorer/src/play/test/example.test.ts', 'the /play web host')
         self.write('library/catalyst-api/example.ts', 'shared helper')
         self.base = self.commit()
 
@@ -625,6 +626,7 @@ class FrontendSelectionTest(unittest.TestCase):
         for helper in ('apps/ui3/src/helpers/backend-source.ts',
                        'apps/sites/src/backend-source.mjs',
                        'apps/ui3/editor-scene/test/source.cjs',
+                       'apps/bevy-explorer/src/play/test/backend-source.ts',
                        'library/catalyst-api/backend-source.ts',
                        'apps/sites/src/fixtures/backend-source.json'):
             with self.subTest(helper=helper):

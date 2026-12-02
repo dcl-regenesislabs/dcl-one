@@ -3,6 +3,11 @@
 Builds and publishes the Explorer in `../../rendering/bevy-explorer/source` (its own Cargo
 workspace and `target/`); artifacts go to this app's ignored `dist/`.
 
+`src/play` is the Sites `/play` web host: its entry points, shell and the host modules behind
+`@hud-host` and `@shop-host`. Sites compiles it, and nothing here builds it
+([ADR](../../docs/adr/2026-11-30-play-web-host-in-bevy-explorer.md)); its
+[README](src/play/README.md) covers its tests and checks.
+
 ## Build locally
 
 Prerequisites: the [Explorer README](../../rendering/bevy-explorer/source/readme.md)'s platform
@@ -255,7 +260,7 @@ publisher needs "npm dist-tag"). A `pr-<n>` version is for testing only, never f
 while `BENCHMARK_ENABLED_RUNNERS` is `none`, a PR that compiles the engine also skips wasm-opt. The
 automatic rollout takes only main builds, so `publish-tag` builds need "Manual CDN rollout".
 Before archiving `decentraland/bevy-explorer`, verify one `next` of each package and re-adapt
-`apps/ui3/src/play`.
+`apps/bevy-explorer/src/play`.
 
 ## Container runtime
 

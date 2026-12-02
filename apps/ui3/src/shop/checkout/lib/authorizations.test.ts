@@ -1,6 +1,7 @@
 // The shared MANA approval path's amounts: a grant is in full unless an exact amount is named (the CreditsManager a
 // credits + MANA split pays through), a revoke is always zero, and an exact amount is only ever a positive allowance.
 
+import { reviewAttempt } from "@shop/model/review";
 import { decodeFunctionData, maxUint256, type Hex } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -47,10 +48,10 @@ describe("the MANA a grant allows", () => {
     const wallet = createFakeWallet();
     const ctx = { provider: wallet, account: BOOK.buyer, walletKind: "web3" as const, reader: createFakeChain() };
     const nft: ShopAuthorization = { kind: AuthorizationKind.Approval, contractAddress: BOOK.collection, spenderAddress: MANAGER, chainId: CHAIN.POLYGON };
-    await expect(setAuthorization({ ...ctx, auth: nft, active: true, amount: 1n })).rejects.toThrow(/positive MANA allowance/);
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 0n })).rejects.toThrow(/positive MANA allowance/);
-    await expect(ensureAuthorization({ ...ctx, auth: allowance, exact: true })).rejects.toThrow(/positive amount/);
-    await expect(ensureAuthorization({ ...ctx, auth: allowance, exact: true, requiredWei: 0n })).rejects.toThrow(/positive amount/);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: nft, active: true, amount: 1n })).rejects.toThrow(/positive MANA allowance/);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 0n })).rejects.toThrow(/positive MANA allowance/);
+    await expect(ensureAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, exact: true })).rejects.toThrow(/positive amount/);
+    await expect(ensureAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, exact: true, requiredWei: 0n })).rejects.toThrow(/positive amount/);
     expect(wallet.requests).toEqual([]);
   });
 });
@@ -131,19 +132,19 @@ describe("an exact grant that may still land", () => {
 
   it("a lost answer is recorded with the call it signed, its nonce and its amount; while it can run, a covered allowance does not retire it", async () => {
     const { chain, relay, ctx, sent } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
     expect(relay.posts).toHaveLength(1);
     const posted = (relay.posts[0] as { transactionData: { params: [string, Hex] } }).transactionData.params;
     expect(readPendingGrant(allowance, BOOK.buyer)).toMatchObject({ nonce: "0", amount: "61", to: posted[0], data: posted[1], attempt: expect.any(String) });
     // Another grant covers the allowance: the recorded approve could still land after a sale spends it, so the sale waits.
     chain.allowances.set(allowanceKey, 10n ** 21n);
-    await expect(ensureAuthorization({ ...ctx, auth: allowance, requiredWei: GAP, exact: true })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(ensureAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, requiredWei: GAP, exact: true })).rejects.toBeInstanceOf(AuthorizationPendingError);
     expect(await exactAllowanceReady(allowance, BOOK.buyer, GAP, ctx.reader)).toBe(false);
     expect(relay.posts).toHaveLength(1);
     expect(sent()).toEqual([]);
     // Its nonce passes (it ran, or another call took it): it can never run, so it goes, and the allowance decides.
     chain.nonces.set(nonceKey, 1n);
-    await ensureAuthorization({ ...ctx, auth: allowance, requiredWei: GAP, exact: true });
+    await ensureAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, requiredWei: GAP, exact: true });
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
     expect(await exactAllowanceReady(allowance, BOOK.buyer, GAP, ctx.reader)).toBe(true);
     expect(relay.posts).toHaveLength(1);
@@ -151,14 +152,14 @@ describe("an exact grant that may still land", () => {
 
   it("another tab after a lost answer sends nothing within the hold, then only the same signed approve again: no new signature", async () => {
     const { relay, ctx, sent, signatures } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
     anotherTab();
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
     expect(relay.posts).toHaveLength(1);
     relay.state.mode = "ok";
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
-      await setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP });
+      await setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP });
     } finally {
       clock.mockRestore();
     }
@@ -173,7 +174,7 @@ describe("an exact grant that may still land", () => {
   it("a lost approve landing right after the retry reads its nonce is never signed again at the next nonce: the same call goes, then its nonce settles it", async () => {
     // The resend of a call whose nonce is spent reverts on chain.
     const { chain, relay, ctx, sent, signed } = rail("fail-after-send", (post) => (post === 1 ? "success" : "reverted"));
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
     relay.state.mode = "ok";
     let land = true;
     const reader: ChainReader = {
@@ -190,7 +191,7 @@ describe("an exact grant that may still land", () => {
     };
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
-      await expect(setAuthorization({ ...ctx, reader, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+      await expect(setAuthorization({ review: reviewAttempt(), ...ctx, reader, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
     } finally {
       clock.mockRestore();
     }
@@ -200,7 +201,7 @@ describe("an exact grant that may still land", () => {
     expect(relay.posts[1]).toEqual(relay.posts[0]);
     expect(sent()).toEqual([]);
     // Next try: past its nonce the record goes, and the allowance it left is enough.
-    await setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP });
+    await setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP });
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
     expect(signed()).toEqual(["0"]);
     expect(relay.posts).toHaveLength(2);
@@ -208,10 +209,10 @@ describe("an exact grant that may still land", () => {
 
   it("past its nonce a recorded approve can never run: the record goes and a new one is signed at the next nonce", async () => {
     const { chain, relay, ctx, signed } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
     chain.nonces.set(nonceKey, 1n);
     relay.state.mode = "ok";
-    await setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP });
+    await setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP });
     expect(signed()).toEqual(["0", "1"]);
     expect(relay.posts).toHaveLength(2);
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
@@ -219,13 +220,13 @@ describe("an exact grant that may still land", () => {
 
   it("the same terms resend the recorded approve; within the hold, other terms wait", async () => {
     const { relay, ctx, sent, signed } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
     relay.state.mode = "ok";
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 1n })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 1n })).rejects.toBeInstanceOf(AuthorizationPendingError);
     expect(signed()).toEqual(["0"]);
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
-      await setAuthorization({ ...ctx, auth: allowance, active: true, amount: 100n });
+      await setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 100n });
     } finally {
       clock.mockRestore();
     }
@@ -237,11 +238,11 @@ describe("an exact grant that may still land", () => {
 
   it("a lost approve of 100 never keeps a gap of 1 waiting: past the hold, an approve of 1 is signed at the very same nonce, never the 100 again", async () => {
     const { relay, ctx, sent, signed } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
     relay.state.mode = "ok";
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
-      await setAuthorization({ ...ctx, auth: allowance, active: true, amount: 1n });
+      await setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 1n });
     } finally {
       clock.mockRestore();
     }
@@ -254,12 +255,12 @@ describe("an exact grant that may still land", () => {
 
   it("a replacement is recorded before it leaves: the new amount at the same nonce, under its own attempt", async () => {
     const { relay, ctx, signed } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
     const replaced = readPendingGrant(allowance, BOOK.buyer)!;
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
       // Its answer is lost too: the replacement is what stays recorded.
-      await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 1n })).rejects.toBeInstanceOf(AuthorizationPendingError);
+      await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 1n })).rejects.toBeInstanceOf(AuthorizationPendingError);
     } finally {
       clock.mockRestore();
     }
@@ -272,7 +273,7 @@ describe("an exact grant that may still land", () => {
   it("if the replaced approve lands first, the replacement reverts, the replaced one is put back, and the next try settles it by nonce and allowance", async () => {
     // The replacement's own receipt: reverted, its nonce taken by the approve of 100 that landed first.
     const { chain, relay, ctx, signed } = rail("fail-after-send", (post) => (post === 2 ? "reverted" : "success"));
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
     const replaced = readPendingGrant(allowance, BOOK.buyer)!;
     relay.state.mode = "ok";
     const relayed = ctx.fetchImpl;
@@ -288,25 +289,25 @@ describe("an exact grant that may still land", () => {
     }) as typeof fetch;
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
-      await expect(setAuthorization({ ...ctx, fetchImpl, auth: allowance, active: true, amount: 1n })).rejects.toThrow();
+      await expect(setAuthorization({ review: reviewAttempt(), ...ctx, fetchImpl, auth: allowance, active: true, amount: 1n })).rejects.toThrow();
     } finally {
       clock.mockRestore();
     }
     expect(readPendingGrant(allowance, BOOK.buyer)).toEqual(replaced);
     // Next try: past its nonce the record goes, and the 100 it left covers the gap of 1. Nothing more is signed.
-    await setAuthorization({ ...ctx, auth: allowance, active: true, amount: 1n });
+    await setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 1n });
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
     expect(signed()).toEqual(["0", "0"]);
   });
 
   it("a replacement the relay refuses as not sent puts the replaced approve back: that one may still run", async () => {
     const { relay, ctx } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
     const replaced = readPendingGrant(allowance, BOOK.buyer)!;
     relay.state.mode = "refuse";
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
-      await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 1n })).rejects.toThrow();
+      await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 1n })).rejects.toThrow();
     } finally {
       clock.mockRestore();
     }
@@ -316,7 +317,7 @@ describe("an exact grant that may still land", () => {
 
   it("a replacement refused as not sent whose replaced approve can't be written back keeps its own record at that nonce: a reopen still waits", async () => {
     const { chain, relay, ctx, signed } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
     relay.state.mode = "refuse";
     // The replacement's record is written; the write putting the approve of 100 back in its place fails.
     const setItem = Storage.prototype.setItem;
@@ -327,7 +328,7 @@ describe("an exact grant that may still land", () => {
     });
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
-      await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 1n })).rejects.toThrow();
+      await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 1n })).rejects.toThrow();
     } finally {
       clock.mockRestore();
       failing.mockRestore();
@@ -339,7 +340,7 @@ describe("an exact grant that may still land", () => {
     anotherTab();
     chain.allowances.set(allowanceKey, 10n ** 21n);
     expect(await exactAllowanceReady(allowance, BOOK.buyer, 1n, ctx.reader)).toBe(false);
-    await expect(ensureAuthorization({ ...ctx, auth: allowance, requiredWei: 1n, exact: true })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(ensureAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, requiredWei: 1n, exact: true })).rejects.toBeInstanceOf(AuthorizationPendingError);
     expect(signed()).toEqual(["0", "0"]);
   });
 
@@ -353,7 +354,7 @@ describe("an exact grant that may still land", () => {
 
   it.each(SENDS)("%s the relay answers with another transaction's hash keeps its record while its nonce can run, a covered allowance notwithstanding", async (_, lost) => {
     const { chain, relay, ctx, signed } = rail("fail-after-send");
-    if (lost !== null) await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: lost })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    if (lost !== null) await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: lost })).rejects.toBeInstanceOf(AuthorizationPendingError);
     relay.state.mode = "ok";
     // That hash succeeded, and another grant covers the allowance; nonce 0 is still unspent.
     const fetchImpl = (async () => {
@@ -363,7 +364,7 @@ describe("an exact grant that may still land", () => {
     }) as unknown as typeof fetch;
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
-      await expect(setAuthorization({ ...ctx, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+      await expect(setAuthorization({ review: reviewAttempt(), ...ctx, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
     } finally {
       clock.mockRestore();
     }
@@ -372,14 +373,14 @@ describe("an exact grant that may still land", () => {
     // Its nonce passes with the allowance in place: now the record goes, and nothing more is signed or sent.
     const before = signed();
     chain.nonces.set(nonceKey, 1n);
-    await ensureAuthorization({ ...ctx, auth: allowance, requiredWei: GAP, exact: true });
+    await ensureAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, requiredWei: GAP, exact: true });
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
     expect(signed()).toEqual(before);
   });
 
   it.each(SENDS)("%s whose receipt reads before its nonce does keeps its record, then settles once the nonce read catches up", async (_, lost) => {
     const { chain, relay, ctx, signed } = rail("fail-after-send");
-    if (lost !== null) await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: lost })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    if (lost !== null) await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: lost })).rejects.toBeInstanceOf(AuthorizationPendingError);
     relay.state.mode = "ok";
     // The approve runs and its receipt reads, but the node the nonce is read from still answers 0.
     const fetchImpl = (async (...args: Parameters<typeof fetch>) => {
@@ -389,7 +390,7 @@ describe("an exact grant that may still land", () => {
     }) as typeof fetch;
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
-      await expect(setAuthorization({ ...ctx, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+      await expect(setAuthorization({ review: reviewAttempt(), ...ctx, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
     } finally {
       clock.mockRestore();
     }
@@ -398,14 +399,14 @@ describe("an exact grant that may still land", () => {
     expect(await exactAllowanceReady(allowance, BOOK.buyer, GAP, ctx.reader)).toBe(false);
     const before = { signed: signed(), posts: relay.posts.length };
     chain.nonces.set(nonceKey, 1n);
-    await ensureAuthorization({ ...ctx, auth: allowance, requiredWei: GAP, exact: true });
+    await ensureAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, requiredWei: GAP, exact: true });
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
     expect({ signed: signed(), posts: relay.posts.length }).toEqual(before);
   });
 
   it.each(SENDS)("%s whose receipt succeeds with its nonce passed but the allowance short (another call took the nonce) didn't take effect: the record goes, and the next try approves anew", async (_, lost) => {
     const { chain, relay, ctx, signed } = rail("fail-after-send");
-    if (lost !== null) await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: lost })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    if (lost !== null) await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: lost })).rejects.toBeInstanceOf(AuthorizationPendingError);
     relay.state.mode = "ok";
     const fetchImpl = (async () => {
       chain.receipts.set(FOREIGN, "success");
@@ -415,7 +416,7 @@ describe("an exact grant that may still land", () => {
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
       // Not "still confirming": nothing recorded is left to land, so trying again is what helps.
-      await expect(setAuthorization({ ...ctx, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(GrantNotInEffectError);
+      await expect(setAuthorization({ review: reviewAttempt(), ...ctx, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(GrantNotInEffectError);
     } finally {
       clock.mockRestore();
     }
@@ -423,7 +424,7 @@ describe("an exact grant that may still land", () => {
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
     expect(await exactAllowanceReady(allowance, BOOK.buyer, GAP, ctx.reader)).toBe(false);
     const before = signed().length;
-    await setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP });
+    await setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP });
     expect(signed().slice(before)).toEqual(["1"]);
     expect(await exactAllowanceReady(allowance, BOOK.buyer, GAP, ctx.reader)).toBe(true);
   });
@@ -446,10 +447,10 @@ describe("an exact grant that may still land", () => {
       down = true;
       return new Response(JSON.stringify({ ok: true, txHash: FOREIGN }), { status: 200 });
     }) as unknown as typeof fetch;
-    await expect(setAuthorization({ ...ctx, reader, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(GrantUncheckedError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, reader, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(GrantUncheckedError);
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
     // Read again, it is short: a new approve is signed at the next nonce.
-    await setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP });
+    await setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP });
     expect(signed()).toEqual(["0", "1"]);
   });
 
@@ -469,17 +470,17 @@ describe("an exact grant that may still land", () => {
       down = true;
       return answer;
     }) as typeof fetch;
-    await expect(setAuthorization({ ...ctx, reader, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, reader, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
     expect(readPendingGrant(allowance, BOOK.buyer)).toMatchObject({ amount: "61", nonce: "0" });
     expect(await exactAllowanceReady(allowance, BOOK.buyer, GAP, reader)).toBe(false);
     down = false;
-    await ensureAuthorization({ ...ctx, auth: allowance, requiredWei: GAP, exact: true });
+    await ensureAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, requiredWei: GAP, exact: true });
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
   });
 
   it.each(SENDS)("%s the relay answers with another transaction's REVERTED hash keeps its record while its nonce can run: a reopen still waits", async (_, lost) => {
     const { chain, relay, ctx } = rail("fail-after-send");
-    if (lost !== null) await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: lost })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    if (lost !== null) await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: lost })).rejects.toBeInstanceOf(AuthorizationPendingError);
     relay.state.mode = "ok";
     // That hash reverted, another grant covers the allowance, and nonce 0 is unspent: the signed approve may still run.
     const fetchImpl = (async () => {
@@ -489,7 +490,7 @@ describe("an exact grant that may still land", () => {
     }) as unknown as typeof fetch;
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
-      await expect(setAuthorization({ ...ctx, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+      await expect(setAuthorization({ review: reviewAttempt(), ...ctx, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
     } finally {
       clock.mockRestore();
     }
@@ -497,12 +498,12 @@ describe("an exact grant that may still land", () => {
     // A reopen: the sale still waits on it, and nothing new is signed.
     anotherTab();
     expect(await exactAllowanceReady(allowance, BOOK.buyer, GAP, ctx.reader)).toBe(false);
-    await expect(ensureAuthorization({ ...ctx, auth: allowance, requiredWei: GAP, exact: true })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(ensureAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, requiredWei: GAP, exact: true })).rejects.toBeInstanceOf(AuthorizationPendingError);
   });
 
   it("control: a first send the relay refused and marked as not sent leaves no record: an allowance another grant covers is ready", async () => {
     const { chain, relay, ctx } = rail("refuse");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toThrow();
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toThrow();
     expect(relay.posts).toHaveLength(1);
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
     chain.allowances.set(allowanceKey, 10n ** 21n);
@@ -517,13 +518,13 @@ describe("an exact grant that may still land", () => {
       chain.nonces.set(nonceKey, 1n);
       return answer;
     }) as typeof fetch;
-    await expect(setAuthorization({ ...ctx, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(TxRevertedError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, fetchImpl, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(TxRevertedError);
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
   });
 
   it("a replacement is signed only at the replaced approve's own nonce: one that moves before the signature asks the wallet nothing", async () => {
     const { chain, relay, ctx, signed } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
     const replaced = readPendingGrant(allowance, BOOK.buyer)!;
     relay.state.mode = "ok";
     // The approve of 100 lands between the read that finds it open and the one a replacement would be signed at.
@@ -541,7 +542,7 @@ describe("an exact grant that may still land", () => {
     };
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
-      await expect(setAuthorization({ ...ctx, reader, auth: allowance, active: true, amount: 1n })).rejects.toBeInstanceOf(AuthorizationPendingError);
+      await expect(setAuthorization({ review: reviewAttempt(), ...ctx, reader, auth: allowance, active: true, amount: 1n })).rejects.toBeInstanceOf(AuthorizationPendingError);
     } finally {
       clock.mockRestore();
     }
@@ -549,7 +550,7 @@ describe("an exact grant that may still land", () => {
     expect(relay.posts).toHaveLength(1);
     expect(readPendingGrant(allowance, BOOK.buyer)).toEqual(replaced);
     // Next try: past its nonce the record goes, and the 100 it left covers the gap of 1.
-    await setAuthorization({ ...ctx, auth: allowance, active: true, amount: 1n });
+    await setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 1n });
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
     expect(signed()).toEqual(["0"]);
   });
@@ -559,7 +560,7 @@ describe("an exact grant that may still land", () => {
     relay.state.mode = "ok";
     const record = { at: Date.now() - PENDING_GRANT_HOLD_MS - 1, attempt: "ahead", amount: "100", to: MANA, data: signedApprove(100n), nonce: "5" };
     localStorage.setItem(recordKey, JSON.stringify(record));
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 1n })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 1n })).rejects.toBeInstanceOf(AuthorizationPendingError);
     expect(signatures()).toBe(0);
     expect(relay.posts).toHaveLength(0);
     expect(readPendingGrant(allowance, BOOK.buyer)).toEqual(record);
@@ -567,9 +568,9 @@ describe("an exact grant that may still land", () => {
 
   it("with the relay off, a recorded approve that may still run says the approval can't be sent from here, not that it is confirming", async () => {
     const { ctx } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
     (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { gasless: false };
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(ExactGrantUnavailableError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(ExactGrantUnavailableError);
   });
 
   it("a record whose call is not this account's approve of its amount is none: nothing is sent from it", async () => {
@@ -583,7 +584,7 @@ describe("an exact grant that may still land", () => {
     localStorage.setItem(recordKey, JSON.stringify({ ...record, data: signedApprove(61n), to: BOOK.collection }));
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
     // A fresh approve goes instead, recorded over it.
-    await setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP });
+    await setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP });
     expect(signed()).toEqual(["0"]);
     expect(relayedApproval(relay.posts[0])?.amount).toBe(GAP);
   });
@@ -592,11 +593,11 @@ describe("an exact grant that may still land", () => {
     const { relay, wallet, ctx } = rail("fail-after-send");
     relay.state.mode = "ok";
     const first = signingLater(wallet);
-    const pending = setAuthorization({ ...ctx, provider: first.provider, auth: allowance, active: true, amount: GAP });
+    const pending = setAuthorization({ review: reviewAttempt(), ...ctx, provider: first.provider, auth: allowance, active: true, amount: GAP });
     await vi.waitFor(() => expect(first.asked()).toBe(1));
     // The first is still in the wallet: the second finds the lock taken and asks nothing.
     const second = signingLater(wallet);
-    await expect(setAuthorization({ ...ctx, provider: second.provider, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, provider: second.provider, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
     expect(second.asked()).toBe(0);
     first.sign();
     await pending;
@@ -608,7 +609,7 @@ describe("an exact grant that may still land", () => {
     const { relay, wallet, ctx } = rail("fail-after-send");
     relay.state.mode = "ok";
     const signer = signingLater(wallet);
-    const pending = setAuthorization({ ...ctx, provider: signer.provider, auth: allowance, active: true, amount: GAP });
+    const pending = setAuthorization({ review: reviewAttempt(), ...ctx, provider: signer.provider, auth: allowance, active: true, amount: GAP });
     await vi.waitFor(() => expect(signer.asked()).toBe(1));
     const other = { at: Date.now(), attempt: "other", amount: "61", to: MANA, data: signedApprove(61n), nonce: "0" };
     localStorage.setItem(recordKey, JSON.stringify(other));
@@ -623,7 +624,7 @@ describe("an exact grant that may still land", () => {
     relay.state.mode = "ok";
     let live = true;
     const signer = signingLater(wallet);
-    const pending = setAuthorization({ ...ctx, provider: signer.provider, live: () => live, auth: allowance, active: true, amount: GAP });
+    const pending = setAuthorization({ ...ctx, provider: signer.provider, review: { live: () => live }, auth: allowance, active: true, amount: GAP });
     await vi.waitFor(() => expect(signer.asked()).toBe(1));
     live = false;
     signer.sign();
@@ -631,21 +632,21 @@ describe("an exact grant that may still land", () => {
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
     expect(relay.posts).toHaveLength(0);
     // Nothing recorded, so nothing waits: another gap is approved at once.
-    await setAuthorization({ ...ctx, live: () => true, auth: allowance, active: true, amount: 1n });
+    await setAuthorization({ ...ctx, review: { live: () => true }, auth: allowance, active: true, amount: 1n });
     expect(relay.posts.map((p) => relayedApproval(p)?.amount)).toEqual([1n]);
     expect(signed()).toEqual(["0", "0"]);
   });
 
   it("a replacement cancelled while the wallet signs it leaves the approve it was to replace recorded as it was, and sends nothing", async () => {
     const { relay, wallet, ctx } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: 100n })).rejects.toBeInstanceOf(AuthorizationPendingError);
     const replaced = readPendingGrant(allowance, BOOK.buyer)!;
     relay.state.mode = "ok";
     let live = true;
     const signer = signingLater(wallet);
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
-      const pending = setAuthorization({ ...ctx, provider: signer.provider, live: () => live, auth: allowance, active: true, amount: 1n });
+      const pending = setAuthorization({ ...ctx, provider: signer.provider, review: { live: () => live }, auth: allowance, active: true, amount: 1n });
       await vi.waitFor(() => expect(signer.asked()).toBe(1));
       live = false;
       signer.sign();
@@ -659,13 +660,13 @@ describe("an exact grant that may still land", () => {
 
   it("a cancelled purchase sends no recorded approve again, nor a replacement: the record stays as it was", async () => {
     const { relay, ctx } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
     const recorded = readPendingGrant(allowance, BOOK.buyer);
     relay.state.mode = "ok";
     const clock = later(PENDING_GRANT_HOLD_MS + 1);
     try {
-      await expect(setAuthorization({ ...ctx, live: () => false, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(GrantCancelledError);
-      await expect(setAuthorization({ ...ctx, live: () => false, auth: allowance, active: true, amount: 1n })).rejects.toBeInstanceOf(GrantCancelledError);
+      await expect(setAuthorization({ ...ctx, review: { live: () => false }, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(GrantCancelledError);
+      await expect(setAuthorization({ ...ctx, review: { live: () => false }, auth: allowance, active: true, amount: 1n })).rejects.toBeInstanceOf(GrantCancelledError);
     } finally {
       clock.mockRestore();
     }
@@ -675,14 +676,14 @@ describe("an exact grant that may still land", () => {
 
   it("without Web Locks an exact grant asks the wallet nothing", async () => {
     const { relay, wallet, ctx } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, locks: null, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(ExactGrantUnavailableError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, locks: null, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(ExactGrantUnavailableError);
     expect(wallet.requests).toEqual([]);
     expect(relay.posts).toHaveLength(0);
   });
 
   it("relay only: a refusal the relay marked as not sent sends nothing from the wallet, and its record goes", async () => {
     const { relay, ctx, sent } = rail("refuse");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toThrow();
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toThrow();
     expect(relay.posts).toHaveLength(1);
     expect(sent()).toEqual([]);
     expect(readPendingGrant(allowance, BOOK.buyer)).toBeNull();
@@ -691,7 +692,7 @@ describe("an exact grant that may still land", () => {
   it("relay only: with the relay off an exact grant sends nothing", async () => {
     (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { gasless: false };
     const { relay, wallet, ctx, sent } = rail("fail-after-send");
-    await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(ExactGrantUnavailableError);
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(ExactGrantUnavailableError);
     expect(wallet.requests.filter((r) => r.method === "eth_signTypedData_v4" || r.method === "eth_sendTransaction")).toEqual([]);
     expect(relay.posts).toHaveLength(0);
     expect(sent()).toEqual([]);
@@ -705,7 +706,7 @@ describe("an exact grant that may still land", () => {
       setItem.call(this, key, value);
     });
     try {
-      await expect(setAuthorization({ ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(GrantNotRecordedError);
+      await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(GrantNotRecordedError);
     } finally {
       full.mockRestore();
     }
@@ -716,7 +717,7 @@ describe("an exact grant that may still land", () => {
 
   it("an ordinary grant keeps its behavior: a lost answer falls back to the wallet, in full", async () => {
     const { ctx, sent } = rail("fail-after-send");
-    await setAuthorization({ ...ctx, auth: allowance, active: true });
+    await setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true });
     expect(sent()).toEqual([maxUint256]);
   });
 });

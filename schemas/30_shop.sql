@@ -221,6 +221,7 @@ CREATE TABLE shop.items (
     minters text[] NOT NULL DEFAULT '{}',
     minter_allowances numeric(78,0)[] NOT NULL DEFAULT '{}',
     testnet_verified boolean NOT NULL DEFAULT false,
+    content_hash text,
     PRIMARY KEY (network, contract_address, item_id),
     CONSTRAINT items_urn_key UNIQUE (urn),
     CONSTRAINT items_network_known CHECK (network IN ('ethereum', 'matic')),

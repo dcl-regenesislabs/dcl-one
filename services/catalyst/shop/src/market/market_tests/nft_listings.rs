@@ -732,7 +732,7 @@ async fn legacy_reconciliation_withholds_only_reads_that_need_the_polygon_book()
     assert_eq!((fold.nfts, fold.legacy_orders), (1, 0));
     chain_walk::record_fold(pool, &owner, 101).await.unwrap();
     assert!(
-        chain_walk::mark_folded(pool, &index, &owner, 101, chrono::Utc::now())
+        chain_walk::mark_folded(pool, &index, &owner, 101)
             .await
             .unwrap()
     );
@@ -783,7 +783,7 @@ async fn legacy_reconciliation_withholds_only_reads_that_need_the_polygon_book()
         StatusCode::SERVICE_UNAVAILABLE
     );
     assert!(
-        chain_walk::mark_folded(pool, &index, &owner, 101, chrono::Utc::now())
+        chain_walk::mark_folded(pool, &index, &owner, 101)
             .await
             .unwrap()
     );

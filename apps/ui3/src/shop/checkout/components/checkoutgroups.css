@@ -10,27 +10,27 @@
   display: grid;
   gap: 4px;
   padding: 10px 12px;
-  border: 1px solid var(--shop-card-line, var(--line));
-  border-left: 3px solid var(--ink-45);
-  border-radius: var(--shop-radius-card, var(--r-control));
+  border: 1px solid var(--shop-card-line, rgba(255,255,255,.08));
+  border-left: 3px solid rgba(255,255,255,.5);
+  border-radius: var(--shop-radius-card, 10px);
   background: transparent;
   font-size: 13px;
 }
 
 .shop-group[data-tone="busy"] {
-  border-left-color: var(--info);
+  border-left-color: var(--dcl-feedback-info);
 }
 
 .shop-group[data-tone="done"] {
-  border-left-color: var(--success);
+  border-left-color: var(--dcl-feedback-success);
 }
 
 .shop-group[data-tone="failed"] {
-  border-left-color: var(--error);
+  border-left-color: var(--dcl-feedback-error);
 }
 
 .shop-group[data-tone="wait"] {
-  border-left-color: var(--warning);
+  border-left-color: var(--dcl-feedback-warning);
 }
 
 .shop-group__head {
@@ -48,17 +48,17 @@
 .shop-group__via {
   margin: 0;
   overflow-wrap: anywhere;
-  color: var(--ink-6);
-  font-size: var(--fs-12);
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
 }
 
 .shop-group__status {
   margin: 0;
-  font-size: var(--fs-13);
+  font-size: 13px;
 }
 
 .shop-group[data-tone="failed"] .shop-group__status {
-  color: var(--error);
+  color: var(--dcl-feedback-error);
 }
 
 .shop-group__status a {

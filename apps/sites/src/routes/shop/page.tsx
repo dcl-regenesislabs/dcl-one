@@ -4,10 +4,11 @@
 // so a price on screen is always the page's own current read, never a stale server copy.
 
 import { useState, type ReactNode } from "react";
+import { useLoaderData } from "react-router";
 
-import { SHOP_DEFAULT_TITLE, shopDocumentTitle } from "@ui/shop/discovery/hooks";
-import { primeShopQuery, resetShopQueries } from "@ui/shop/discovery/query";
-import type { ShopPageId } from "@ui/shop/routes";
+import { SHOP_DEFAULT_TITLE, shopDocumentTitle } from "@web-core/shop-document";
+import { primeShopQuery, resetShopQueries } from "@shop/discovery/queryCache";
+import type { ShopPageId } from "@shop/route-pages";
 
 import { primeDappsFlags } from "@/data/lib/feature-flags.browser";
 import { defaultShopSeo, type ShopPageData, type ShopSeo } from "@/data/lib/shop/pages";
@@ -26,7 +27,8 @@ export function primeShopPageData(data: ShopPageData | null | undefined): void {
   for (const [key, value, at] of data.queries) primeShopQuery(key, value, at);
 }
 
-export function ShopPage({ data, children }: { data: ShopPageData | null | undefined; children: ReactNode }) {
+export function ShopPage({ children }: { children: ReactNode }) {
+  const data = useLoaderData<ShopPageData | null>();
   useState(() => primeShopPageData(data));
   return <>{children}</>;
 }

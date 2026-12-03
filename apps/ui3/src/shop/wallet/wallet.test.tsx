@@ -1,10 +1,11 @@
+import { subscribeWallet } from "@web-core/auth/wallet-events";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import type { AuthIdentity } from "@web-core/auth/identity";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
-import { createCartStore } from "../cart/store";
+import { createCartStore, ShopWalletProvider, useShopWallet, takeWalletReturn } from "@dcl/one-ui/apps/shop/wallet-account";
 import { evmAddress } from "@shop/model/address";
 import { itemAsset } from "@shop/model/asset";
 import { CHAIN } from "@shop/model/chain";
@@ -12,10 +13,7 @@ import { manaFromWhole } from "@shop/model/money";
 import { presentPayment } from "@shop/payment/present";
 import { BOOK, parcelResale, rental, SIGNED_OUT, web2 } from "@shop/payment/fixtures";
 import { readChainId, requestChainSwitch, requireChain, WrongNetworkError } from "@shop/checkout/chain/wallet-network";
-import { subscribeWallet } from "@web-core/auth/wallet-events";
-import { ShopWalletProvider, useShopWallet } from "./context";
 import ManaGuidance from "./ManaGuidance";
-import { takeWalletReturn } from "./returnTo";
 import { shopSession } from "./session";
 
 function fakeProvider(initial: { chainId: number; account: string }) {
@@ -235,6 +233,19 @@ describe("the web2 MANA guidance", () => {
     expect(screen.getByText(/holds 10 MANA on Ethereum; this purchase needs 4,000 MANA/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalled();
+  });
+
+  it("drops a saved wallet return with a non-local path", () => {
+    const key = "dcl-shop-wallet-return:v1";
+    sessionStorage.setItem(key, JSON.stringify({
+      itemName: "Parcel",
+      itemHref: "/shop/token/x/1",
+      returnTo: "/\\example.invalid/shop",
+      fromAccount: BOOK.buyer,
+      at: Date.now(),
+    }));
+    expect(takeWalletReturn()).toBeNull();
+    expect(sessionStorage.getItem(key)).toBeNull();
   });
 
   it("an explicit switch from the guidance brings the cart line to the new account's cart", async () => {

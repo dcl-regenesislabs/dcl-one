@@ -21,7 +21,7 @@ import { insufficientCredits, isShopApiError, creditsDisabled, creditOperationRe
 import type { CreditBatchAuthorization, CreditBatchRequest } from "@shop/api/types";
 import { prepareResume, resumePlan, type GroupEvent } from "@shop/cart/machine";
 import type { CartGroup } from "@shop/cart/partition";
-import type { CartStore } from "../../cart/store";
+import type { CartStore } from "@shop/cart/store";
 import type { GroupFailure, GroupProgress, PurchaseState } from "@shop/model/purchase";
 import { authorizeUsdCreditGroup, cancelUsdIntents, fetchUserPurchases, type NamedAuthorization, type SignedSession } from "@shop/credits/credits";
 import { gaslessEnabled } from "../chain/config";

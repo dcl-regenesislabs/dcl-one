@@ -1,4 +1,4 @@
-import Page from "@ui/shop/pages/Creator";
+import Page from "@/features/shop/discovery/pages/Creator";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";
@@ -10,9 +10,9 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("creator");
 export const headers = shopHeaders;
 
-export default function ShopCreatorRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopCreatorRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

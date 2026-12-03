@@ -1,0 +1,188 @@
+/* The colour of each kind of parcel on the canvas of a map painted from the tile data (mapView.ts
+   reads them from the canvas element).
+   Each is a token over the shell's panel, so the map follows the theme. A free parcel is close to
+   the panel, LAND that is taken is a clear step from it, and the roads are the strongest grey. The
+   plazas and the districts are held back with the panel, so the LAND on sale stays the strongest
+   colour on the map. The LAND on sale or for rent has a mark in the text colour: an outline, or the
+   whole parcel when the parcel is too small for an outline. The text colour has a contrast of more
+   than 3:1 on LAND that is taken and on the panel in both themes. */
+.root {
+  --_unowned: rgba(255,255,255,.04);
+  --_taken: color-mix(in srgb, var(--dcl-neutrals-snow) 18%, var(--dcl-neutrals-shadow));
+  --_road: rgba(255,255,255,.5);
+  --_plaza: color-mix(in srgb, var(--dcl-feedback-success) 70%, var(--dcl-neutrals-shadow));
+  --_district: color-mix(in srgb, #982de2 55%, var(--dcl-neutrals-shadow));
+  --_sale: var(--dcl-neutrals-snow);
+}
+
+/* The map over the atlas image. The image has its own colours, so the canvas paints only the LAND on
+   sale or for rent: the whole parcel in this colour, which is not a token, at every zoom. */
+.atlas {
+  --_sale: rgba(0, 211, 255, 0.85);
+}
+
+/* The part of the shell that takes the pointer: the map, without its buttons. */
+.view {
+  position: absolute;
+  inset: 0;
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* The status slot (the atlas's age), in the corner the zoom buttons, the legend and the land page's
+   filters leave free. On phones the LAND list's filter bar spans the top edge, so that page hides this
+   slot (`shop-landmap__status`) and shows the age in its bar instead (`lands.css`). */
+.status {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  pointer-events: none;
+}
+
+/* Keep half a parcel of alignment at fractional zoom levels. */
+.atlasImage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  transform: translate(calc(-100% / 680), calc(-100% / 680));
+  image-rendering: pixelated;
+  pointer-events: none;
+  user-select: none;
+}
+
+:global(.shop-landmap) {
+  position: relative;
+  overflow: hidden;
+  min-height: 320px;
+  border-radius: 14px;
+  background: var(--dcl-neutrals-shadow);
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+:global(.shop-landmap):active {
+  cursor: grabbing;
+}
+:global(.shop-landmap__stage) {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-origin: 50% 50%;
+}
+:global(.shop-landmap__layer) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+:global(.shop-landmap__owned) { fill: #ff4130; }
+:global(.shop-landmap__rented) { fill: #ffbc5b; }
+:global(.shop-landmap__selected) { fill: #ff9990; stroke: #ff0044; stroke-width: 0.25; }
+:global(.shop-landmap__zoom) {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: grid;
+  gap: 6px;
+}
+:global(.shop-landmap__zoom) button,
+:global(.shop-landmap__legend) > button {
+  min-width: 36px;
+  min-height: 36px;
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 10px;
+  background: #242129;
+  color: var(--dcl-neutrals-snow);
+  font: inherit;
+  cursor: pointer;
+}
+:global(.shop-landmap__zoom) button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+:global(.shop-landmap__legend) {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: grid;
+  gap: 6px;
+  font-size: var(--dcl-font-size-body-xs);
+}
+:global(.shop-landmap__legend) > button {
+  padding: 0 12px;
+}
+:global(.shop-landmap__legend) ul {
+  margin: 0;
+  padding: 10px 12px;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  border-radius: 10px;
+  background: #242129;
+  color: var(--dcl-neutrals-snow);
+}
+:global(.shop-landmap__swatch) {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+  vertical-align: -1px;
+}
+/* Over the atlas image: the colours of the image, and of the mark without its opacity. */
+:global(.shop-landmap__swatch--plaza) { background: #70ac76; }
+:global(.shop-landmap__swatch--owned) { background: #ff4130; }
+:global(.shop-landmap__swatch--rented) { background: #ffbc5b; }
+:global(.shop-landmap__swatch--sale) { background: #00d3ff; }
+:global(.shop-landmap__swatch--taken) { background: #3d3a46; }
+/* On a map painted from the tile data: the custom properties the canvas paints with
+   (LandMap.module.css). The mark is an outline on LAND that is taken. */
+:global(.shop-landmap--tiles) :global(.shop-landmap__swatch--plaza) { background: var(--_plaza); }
+:global(.shop-landmap--tiles) :global(.shop-landmap__swatch--district) { background: var(--_district); }
+:global(.shop-landmap--tiles) :global(.shop-landmap__swatch--sale) { background: var(--_taken); box-shadow: inset 0 0 0 2px var(--_sale); }
+:global(.shop-landmap--tiles) :global(.shop-landmap__swatch--taken) { background: var(--_taken); }
+:global(.shop-landmap__popup) {
+  position: absolute;
+  z-index: 2;
+  width: 240px;
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #242129;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  font-size: var(--dcl-font-size-body-xs);
+  pointer-events: none;
+}
+:global(.shop-landmap__popuphead) {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+:global(.shop-landmap__popuprow) {
+  display: grid;
+  gap: 2px;
+  color: var(--dcl-transparencies-white-60);
+}
+:global(.shop-landmap__popuprow) > span:last-child {
+  color: var(--dcl-neutrals-snow);
+}
+:global(.shop-landmap__prices) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+:global(.shop-landmap__coords) {
+  color: var(--dcl-transparencies-white-60);
+  font-variant-numeric: tabular-nums;
+}

@@ -1,6 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import LandMap from '@ui/shop/land/LandMap';
-import type { MapLayer, MapViewport } from '@ui/shop/land/mapView';
+import { InteractiveParcelMap as LandMap, type MapLayer, type MapViewport } from '@dcl/one-ui';
 import type { Tiles } from '@shop/land/tiles';
 
 import type { AtlasTileProps } from '/@/modules/store/land';
@@ -27,7 +26,7 @@ export type AtlasProps = {
   onChange?: (viewport: AtlasViewport) => void;
 };
 
-// The ui3 map has 340 parcels on a side and its zoom 1 fits them in the smaller side of the map.
+// The parcel map has 340 parcels on a side and its zoom 1 fits them in the smaller side of the map.
 const GRID_PARCELS = 340;
 const PARCEL_PX = 14;
 const MIN_PARCEL_PX = 7;

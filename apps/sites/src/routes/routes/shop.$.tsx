@@ -1,6 +1,6 @@
 import { redirect } from "react-router";
 
-import NotFound from "@ui/shop/pages/NotFound";
+import NotFound from "../shop/ShopNotFound";
 import { resolveShopAlias } from "@shop/route-aliases";
 
 import { landAliasOptions } from "@/core/lib/shop/land-redirects";
@@ -30,9 +30,9 @@ export function clientLoader({ request }: Route.ClientLoaderArgs) {
 export const meta = shopMeta("notFound");
 export const headers = shopHeaders;
 
-export default function ShopNotFoundRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopNotFoundRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <NotFound />
     </ShopPage>
   );

@@ -1,6 +1,6 @@
 import { ShopManaGuidance, type ShopManaGuidanceProps } from "@dcl/one-ui";
-import type { CartAddInput } from "../cart/store";
-import { stashWalletReturn } from "./returnTo";
+import type { CartAddInput } from "@shop/cart/store";
+import { stashWalletReturn } from "@dcl/one-ui/apps/shop/wallet-account";
 
 export type { GuidanceRevalidation } from "@dcl/one-ui";
 

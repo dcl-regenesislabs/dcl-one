@@ -6,12 +6,11 @@ import { createRoutesStub } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { shopCartDrawer } from "@shop/cart/drawer";
-import { shopCart } from "../../cart/store";
+import { shopCart, ShopWalletProvider } from "@dcl/one-ui/apps/shop/wallet-account";
 import { catalogRow, CREATOR, fixtureHost, PRIMARY_WEARABLE, ShopHarness, type SessionKind } from "../fixtures";
 import { toCatalogItem, type CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { rarityCardPalette, rarityColor } from "@shop/discovery/lib/rarity";
-import { invalidateShopQueries } from "../query";
-import { ShopWalletProvider } from "../../wallet/context";
+import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import AssetCard, { CardCreator } from "./AssetCard";
 import CategoryFlap from "./CategoryFlap";
 

@@ -4,12 +4,12 @@
 import { useEffect, useState } from "react";
 import { PreviewSurface, WebItemPreview } from "@dcl/one-ui/apps/shop/preview";
 
-import { fetchProfile } from "@web-core/catalyst/profile";
+import { useWearerProfile, type WearerProfile } from "../lib/useWearerProfile";
 import type { AvatarStatus } from "../../../wearable-preview/avatar";
 import WearablePreview from "../../../wearable-preview/WearablePreview";
 import type { OutfitData } from "../../../wearable-preview/outfit";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
-import { useShopWallet } from "../../wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { avatarShape as profileShape, BASE_MALE, itemShapes, type BodyShapeUrn } from "@shop/detail/lib/bodyShape";
 import { pickRenderer } from "../lib/pickRenderer";
 import { decidePreviewDevice } from "../lib/previewDevice";
@@ -17,9 +17,9 @@ import { itemUrn } from "@shop/detail/lib/urn";
 import { keepEquipped } from "@shop/detail/lib/wearableRules";
 import { fetchWearableRules, sharedEntityBase } from "../lib/wearable-rules";
 import { fetchEmoteClipUrl } from "../lib/emoteBase64";
-import { useShopQuery } from "../../discovery/query";
+import { useShopQuery } from "@dcl/one-ui";
 import { REMOTE_FLAG, useRemoteFlagState } from "../../discovery/lib/remoteFlags";
-import { NameArt } from "../../names/NameCard";
+import { NameArt } from "../../names/NameArt";
 
 // The Explorer draws the preview itself and announces it before it is ready (bevy-host.ts).
 const insideExplorer = () => typeof window !== "undefined" && (!!window.dclAvatarPreview || !!window.dclAvatarPreviewExpected);
@@ -28,8 +28,6 @@ const wornItemUrn = (urn: string) => {
   const p = urn.split(":");
   return p.length === 7 && /^collections-v[12]$/.test(p[3] ?? "") ? p.slice(0, 6).join(":") : urn;
 };
-
-type WearerProfile = Awaited<ReturnType<typeof fetchProfile>>;
 
 async function fetchWornOutfit(profile: WearerProfile, tryOn: { urn: string; category: string } | null, base: string | undefined): Promise<OutfitData | null> {
   const avatar = profile?.avatar;
@@ -71,7 +69,7 @@ function ExplorerItemPreview({ item, avatarShape = null, renderer }: ItemPreview
   const { account } = useShopWallet();
   const tryOn = isEmote ? null : { urn: urn!, category: item.wearableCategory ?? "" };
   const wearer = account ?? defaultProfileFor(urn ?? item.id);
-  const profile = useShopQuery(canPreview && show3d ? ["wearer-profile", wearer] : null, (signal) => fetchProfile(wearer, { signal }), { staleMs: 5 * 60_000 });
+  const profile = useWearerProfile(wearer, canPreview && show3d);
   // One Catalyst for the outfit's rules read and the scene, so the scene finds the entities that read cached, when one
   // peer serves the whole outfit. Otherwise each keeps its own: the rules read its network's peer, the scene its default.
   const base = urn && profile.data !== undefined ? sharedEntityBase([urn, profile.data?.avatar?.bodyShape ?? "", ...(profile.data?.avatar?.wearables ?? [])].filter(Boolean)) : undefined;
@@ -143,7 +141,7 @@ function WebPreviewHost({ item, avatarShape = null, renderer }: ItemPreviewProps
   }, [renderer, canPreview]);
   const { account } = useShopWallet();
   const wanted = canPreview && show3d;
-  const profile = useShopQuery(wanted && account ? ["wearer-profile", account] : null, (signal) => fetchProfile(account!, { signal }), { staleMs: 5 * 60_000 });
+  const profile = useWearerProfile(account, wanted);
   const unityFlag = useRemoteFlagState(REMOTE_FLAG.unityWearablePreview, wanted);
   const bevyFlag = useRemoteFlagState(REMOTE_FLAG.bevyAvatarPreview, wanted);
   const ownBody = account ? profile.data?.avatar?.bodyShape : null;

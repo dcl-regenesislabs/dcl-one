@@ -8,6 +8,9 @@ import {
   BackpackEyewear,
   BackpackFacialHair,
   BackpackFeet,
+  BackpackGenderFemale,
+  BackpackGenderMale,
+  BackpackGenderUnisex,
   BackpackHair,
   BackpackHandwear,
   BackpackHat,
@@ -16,6 +19,7 @@ import {
   BackpackLowerBody,
   BackpackMask,
   BackpackMouth,
+  BackpackOutfit,
   BackpackSkins,
   BackpackTiara,
   BackpackUpperBody
@@ -31,14 +35,70 @@ import {
   EmotesStunt
 } from '../../foundations/icons/emotes'
 import {
+  GeneralAdd,
+  GeneralAudio,
   GeneralCheck,
+  GeneralClose,
+  GeneralCopy,
+  GeneralDelete,
   GeneralDownArrow,
+  GeneralExternalLink,
+  GeneralFavorites,
+  GeneralFavoritesFilled,
+  GeneralFilters,
+  GeneralForbidden,
+  GeneralHistory,
   GeneralInfoButton,
-  GeneralSmartItem
+  GeneralLeftArrow,
+  GeneralPlay,
+  GeneralProps,
+  GeneralReload,
+  GeneralRightArrow,
+  GeneralSearch,
+  GeneralShowPreview,
+  GeneralSmartItem,
+  GeneralStarFilled,
+  GeneralTime,
+  GeneralTools,
+  GeneralWarningError
 } from '../../foundations/icons/general'
-import { ShopCredits } from '../../foundations/icons/shop'
+import {
+  ShopCart,
+  ShopCartFilled,
+  ShopCredits
+} from '../../foundations/icons/shop'
 
 const icons = {
+  'arrow-left': GeneralLeftArrow,
+  'arrow-right': GeneralRightArrow,
+  'ban': GeneralForbidden,
+  'cart': ShopCart,
+  'cart-solid': ShopCartFilled,
+  'clock': GeneralTime,
+  'close': GeneralClose,
+  'copy': GeneralCopy,
+  'external-link': GeneralExternalLink,
+  'eye': GeneralShowPreview,
+  'filter': GeneralFilters,
+  'fitting-room': BackpackOutfit,
+  'gender-female': BackpackGenderFemale,
+  'gender-male': BackpackGenderMale,
+  'gender-unisex': BackpackGenderUnisex,
+  'heart': GeneralFavorites,
+  'heart-solid': GeneralFavoritesFilled,
+  'history': GeneralHistory,
+  'play': GeneralPlay,
+  'plus': GeneralAdd,
+  'props': GeneralProps,
+  'refresh': GeneralReload,
+  'search': GeneralSearch,
+  'sound': GeneralAudio,
+  'star-rounded': GeneralStarFilled,
+  'trash': GeneralDelete,
+  'utility': GeneralTools,
+  'view-all-arrow': GeneralRightArrow,
+  'warning-fill': GeneralWarningError,
+
   'cat-accessories': BackpackCategories,
   'cat-earring': BackpackEarrings,
   'cat-eyebrows': BackpackEyebrows,
@@ -71,7 +131,7 @@ const icons = {
   smart: GeneralSmartItem,
   info: GeneralInfoButton,
   check: GeneralCheck
-} as const
+} satisfies Record<Exclude<IconName, 'carousel-arrow' | 'play-loop' | 'play-once'>, typeof GeneralCheck>
 
 export function ShopCategoryGlyph({ name, ...props }: IconProps & { name: IconName }) {
   const Glyph = Object.prototype.hasOwnProperty.call(icons, name)

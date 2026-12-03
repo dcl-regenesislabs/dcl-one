@@ -14,7 +14,9 @@
 // kept under a prefix of its own: a build that doesn't know MANA (an older one, after a rollback or in a
 // tab left open) never finds it, so it never reads it as a Credits purchase and never ends it.
 
-import { CART_KEY_PREFIX, CHECKOUT_KEY_PREFIX, createCartStore, type CartStorage, type CartStore } from '@ui/shop/cart/store'
+import { CART_KEY_PREFIX, CHECKOUT_KEY_PREFIX } from '@shop/checkout/persistenceKeys'
+import { createCartStore } from '@dcl/one-ui/apps/shop/wallet-account'
+import { type CartStorage, type CartStore } from '@shop/cart/store'
 import type { GroupProgress, GroupStatus } from '@shop/model/purchase'
 import { MAX_PURCHASE_UNITS, OPERATION_STATES, parseLines, TERMINAL_STATES, type ShopLine, type ShopOperationState } from '@dcl/one-ui/apps/shop/shopProtocol'
 import { isManaAttempt, type ManaAttemptRecord } from './manaPurchase'

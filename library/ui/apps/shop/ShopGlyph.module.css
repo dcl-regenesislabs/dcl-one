@@ -1,0 +1,10 @@
+.glyph {
+  display: inline-flex;
+  flex: none;
+  vertical-align: middle;
+}
+
+:where(.glyph) {
+  width: 20px;
+  height: 20px;
+}

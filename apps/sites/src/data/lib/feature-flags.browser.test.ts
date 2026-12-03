@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { primeRemoteFlags, remoteFlag, remoteFlagsPrimed, remoteFlagVariant, REMOTE_FLAG } from "@ui/shop/discovery/lib/remoteFlags";
+import { primeRemoteFlags, remoteFlag, remoteFlagsPrimed, remoteFlagVariant, REMOTE_FLAG } from "@dcl/one-ui/apps/shop/remote-flags";
 
 import { primeDappsFlags } from "./feature-flags.browser";
 

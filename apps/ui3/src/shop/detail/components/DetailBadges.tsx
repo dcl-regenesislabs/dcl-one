@@ -3,8 +3,8 @@
 import type { ReactNode } from "react";
 import { ShopBadgeSkeleton, ShopCollectionBadge, ShopCreatorBadge } from "@dcl/one-ui";
 import { CardLink } from "../../discovery/components/CardLink";
-import { SHOP_BASE } from "../../routes";
-import { useCreatorProfile } from "../../discovery/hooks";
+import { SHOP_BASE } from "@shop/route-aliases";
+import { useCreatorProfile } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { t } from "@shop/discovery/intl";
 import { addressAvatarColor, avatarInitial } from "@web-core/profile/avatarColor";
 import { shortAddress } from "@shop/model/address";

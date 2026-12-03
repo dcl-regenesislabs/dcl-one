@@ -1,13 +1,11 @@
-import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToString } from "react-dom/server";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
-import { SHOP_PAGES } from "@ui/shop/routes";
+import { SHOP_ROUTES } from "@shop/route-pages";
 
 import { defaultShopSeo, type ShopPageData } from "@/data/lib/shop/pages";
 import { loadShopPage, serverShopClient } from "@/data/lib/shop/pages.server";
@@ -17,10 +15,8 @@ import { REMOTE_FLAG, remoteFlagVariant, useRemoteFlag } from "@dcl/one-ui/apps/
 
 import ShopLayout from "../routes/shop";
 
-const ROUTES_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../routes");
-
 type RouteModule = { default: ComponentType<{ loaderData: unknown }> };
-const MODULES = import.meta.glob<RouteModule>(["../routes/shop.*.tsx"], { eager: true });
+const MODULES = import.meta.glob<RouteModule>(["../routes/shop.*.tsx", "!../routes/*.test.*"], { eager: true });
 
 /** react-router flat-route file name -> URL pattern (`shop.item.$contractAddress.$itemId_.bid` -> `/shop/item/:contractAddress/:itemId/bid`). */
 function patternOf(file: string): string {
@@ -62,24 +58,14 @@ function render(pattern: string, url: string, Component: ComponentType<{ loaderD
 
 const byPattern = new Map(Object.entries(MODULES).map(([file, mod]) => [patternOf(file), { file, mod }]));
 
-describe("the /shop routes are ui3's route table", () => {
-  it("every Shop page has one sites route at its path, rendering the ui3 module the table names", () => {
-    for (const page of SHOP_PAGES) {
-      const pattern = page.id === "notFound" ? "/shop/*" : `/shop/${page.path}`;
-      const hit = byPattern.get(pattern);
-      expect(hit, `${page.id}: no sites route for ${pattern}`).toBeDefined();
-      const source = fs.readFileSync(path.join(ROUTES_DIR, path.basename(hit!.file)), "utf8");
-      const module = page.module.replace(/^\.\//, "").replace(/\.tsx$/, "");
-      const onDisk = fs.existsSync(path.resolve(ROUTES_DIR, "../../../../ui3/src/shop", page.module));
-      if (onDisk) expect(source, `${page.id} renders @ui/shop/${module}`).toContain(`from "@ui/shop/${module}"`);
-      else expect(source, `${page.id} renders the table's placeholder until ${page.module} exists`).toContain(`p.id === "${page.id}"`);
-    }
-    const expected = new Set([...SHOP_PAGES.map((p) => (p.id === "notFound" ? "/shop/*" : `/shop/${p.path}`)), "/shop"]);
-    expect([...byPattern.keys()].filter((p) => !expected.has(p))).toEqual([]);
+describe("the Sites Shop route table", () => {
+  it("has one route module for each public Shop path and its index", () => {
+    const expected = SHOP_ROUTES.map((page) => `/shop/${page.path}`);
+    expect([...byPattern.keys()].sort()).toEqual(["/shop", ...expected].sort());
   });
 
   it("every page renders on the server, signed out, with only its loader's head", () => {
-    for (const page of SHOP_PAGES) {
+    for (const page of SHOP_ROUTES) {
       const pattern = page.id === "notFound" ? "/shop/*" : `/shop/${page.path}`;
       const { mod } = byPattern.get(pattern)!;
       const data: ShopPageData = { page: page.id, seo: defaultShopSeo(page.id), queries: [] };

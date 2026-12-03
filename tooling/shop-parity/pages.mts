@@ -120,7 +120,7 @@ const PLAY_MODE =
  */
 const LINE_CARD = "(//main//*[count(.//button)>=3 and not(.//*[count(.//button)>=3])])[1]";
 
-const NEWSLETTER = "the third-party beehiiv newsletter iframe is replaced by a first-party form of the same box (discovery/frames/ShopFooter.tsx, posting to /v1/newsletter)";
+const NEWSLETTER = "the third-party beehiiv newsletter iframe is replaced by a first-party form of the same box (routes/shop/frames/ShopFooter.tsx, posting to /v1/newsletter)";
 
 /** The reference's footer loads that iframe from beehiiv, a host the harness does not record. */
 const NEWSLETTER_EMBED = { match: /^GET embeds\.beehiiv\.com\//, why: NEWSLETTER };

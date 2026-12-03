@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { cachedProfile, flushProfileCache, PROFILE_CACHE_KEY, rememberProfiles, resetProfileCache } from "./profileCache";
+import { cachedProfile, flushProfileCache, PROFILE_CACHE_KEY, rememberProfiles, resetProfileCache } from "@web-core/catalyst/shopProfileCache";
 
 const A = "0x4e9c4a2502fdf71e93ed8ed6ca9ddbd891d6f295";
 const B = "0x1111111111111111111111111111111111111111";

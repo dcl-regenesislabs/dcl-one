@@ -1,8 +1,8 @@
 .shop-authorize {
   display: grid;
   gap: 12px;
-  color: var(--text);
-  font-size: var(--fs-14);
+  color: var(--dcl-neutrals-snow);
+  font-size: var(--dcl-font-size-body-sm);
   line-height: 1.5;
 }
 
@@ -11,15 +11,15 @@
 }
 
 .shop-authorize__count {
-  color: var(--ink-6);
-  font-size: var(--fs-13);
+  color: var(--dcl-transparencies-white-60);
+  font-size: 13px;
 }
 
 .shop-authorize__note {
-  color: var(--ink-6);
-  font-size: var(--fs-13);
+  color: var(--dcl-transparencies-white-60);
+  font-size: 13px;
 }
 
 .shop-authorize__error {
-  color: var(--error);
+  color: var(--dcl-feedback-error);
 }

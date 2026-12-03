@@ -1,7 +1,7 @@
 import { ShopPaymentMethodStep, type ShopPaymentMethodStepProps } from "@dcl/one-ui";
 import type { CartLineDisplay } from "@shop/model/purchase";
 import CategoryFlap from "../../discovery/components/CategoryFlap";
-import { useCreatorName } from "../../discovery/hooks";
+import { useCreatorName } from "@dcl/one-ui/apps/shop/useShopProfiles";
 
 export type { StepRail, StepRails } from "@dcl/one-ui";
 

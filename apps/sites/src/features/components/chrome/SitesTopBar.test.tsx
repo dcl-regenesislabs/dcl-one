@@ -36,8 +36,8 @@ vi.hoisted(() => {
 });
 
 const { callBalance } = vi.hoisted(() => ({ callBalance: vi.fn() }));
-vi.mock("@ui/shop/checkout/chain/rpc", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@ui/shop/checkout/chain/rpc")>(),
+vi.mock("@/data/lib/shop/checkout/chain/rpc", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/lib/shop/checkout/chain/rpc")>(),
   shopChainReader: () => ({ call: callBalance }),
 }));
 

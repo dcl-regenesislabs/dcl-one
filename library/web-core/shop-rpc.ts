@@ -15,7 +15,7 @@ export type TxReceipt = {
 };
 
 /** Each read takes an optional `signal`: a reader that honours it lets the read go once it is aborted (a deadline passed). */
-export type ChainReader<Chain extends number> = {
+export type ChainReader<Chain extends number = number> = {
   call(chainId: Chain, to: string, data: Hex, signal?: AbortSignal): Promise<Hex>;
   receipt(chainId: Chain, txHash: string, signal?: AbortSignal): Promise<TxReceipt | null>;
   balance(chainId: Chain, address: string, signal?: AbortSignal): Promise<bigint>;
@@ -145,4 +145,16 @@ export async function waitForReceipt<Chain extends number>(
     if (elapsedMs >= timeoutMs) return null;
     await sleep(pollMs(elapsedMs));
   }
+}
+
+
+let documentReader: ChainReader | null = null;
+
+/** One read transport per document, with each host supplying its own default factory. */
+export function getDocumentShopChainReader<Chain extends number>(create: () => ChainReader<Chain>): ChainReader<Chain> {
+  return (documentReader ??= create());
+}
+
+export function setDocumentShopChainReader(reader: ChainReader | null): void {
+  documentReader = reader;
 }

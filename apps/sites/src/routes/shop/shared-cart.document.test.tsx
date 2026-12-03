@@ -5,7 +5,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { evmAddress } from "@shop/model/address";
 import { itemAsset } from "@shop/model/asset";
 import { CHAIN } from "@shop/model/chain";
-import { createCartStore, type CartStorage } from "@ui/shop/cart/store";
+import { createCartStore } from "@dcl/one-ui/apps/shop/wallet-account";
+import { type CartStorage } from "@shop/cart/store";
 
 import { testRequestHandler } from "@/core/lib/server-build.test-helper";
 

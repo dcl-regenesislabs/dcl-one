@@ -2,7 +2,7 @@
 // whether it may be indexed, and the canonical URL. The page components themselves come from
 // ui3/src/shop (SHOP.md "One implementation"); sites only adds SSR data and the document head.
 
-import { SHOP_PAGES, type ShopPageId } from "@ui/shop/routes";
+import { SHOP_ROUTES, type ShopPageId } from "@shop/route-pages";
 
 /** A primed answer for the page's own query cache: its key, the data, when the server read it. */
 export type PrimedQuery = [key: readonly unknown[], data: unknown, at: number];
@@ -68,7 +68,7 @@ const PRIVATE: ReadonlySet<ShopPageId> = new Set<ShopPageId>([
 ]);
 
 export function shopPageTitle(page: ShopPageId): string {
-  return SHOP_PAGES.find((p) => p.id === page)?.title ?? "Shop";
+  return SHOP_ROUTES.find((p) => p.id === page)?.title ?? "Shop";
 }
 
 export function isPrivateShopPage(page: ShopPageId): boolean {

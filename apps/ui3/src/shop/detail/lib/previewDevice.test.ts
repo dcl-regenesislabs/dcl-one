@@ -8,7 +8,9 @@ import { decidePreviewDevice, resetMeasuredLinkForTests } from "./previewDevice"
 import type { RendererDecision } from "./pickRenderer";
 
 function wide(width: "desktop" | "phone") {
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: width === "phone" && query.includes("max-width"), media: query }));
+  const matchMedia = vi.fn((query: string) => ({ matches: width === "phone" && query.includes("max-width"), media: query }));
+  vi.stubGlobal("matchMedia", matchMedia);
+  return matchMedia;
 }
 
 beforeEach(() => {
@@ -18,7 +20,10 @@ beforeEach(() => {
   wide("desktop");
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 const decide = () => {
   const seen: RendererDecision[] = [];
@@ -33,6 +38,41 @@ describe("decidePreviewDevice", () => {
       const { seen } = decide();
       expect(seen).toEqual([{ renderer: "lite", reason: "mobile" }]);
       expect(probe.measure).not.toHaveBeenCalled();
+    });
+
+    it.each(["lite", "full"] as const)("follows a %s environment override without reading the viewport or the link", (renderer) => {
+      vi.stubEnv("VITE_SHOP_PREVIEW", renderer);
+      const viewport = wide("phone");
+      const { seen } = decide();
+      expect(seen).toEqual([{ renderer, reason: "env-override" }]);
+      expect(viewport).not.toHaveBeenCalled();
+      expect(probe.measure).not.toHaveBeenCalled();
+    });
+
+    it("draws lite without WebGL, without reading the viewport or the link", () => {
+      vi.stubGlobal("WebGLRenderingContext", undefined);
+      const viewport = wide("desktop");
+      const { seen } = decide();
+      expect(seen).toEqual([{ renderer: "lite", reason: "no-webgl" }]);
+      expect(viewport).not.toHaveBeenCalled();
+      expect(probe.measure).not.toHaveBeenCalled();
+    });
+
+    it("draws lite on a high-DPR screen driven by few cores, without the probe download", () => {
+      vi.stubGlobal("devicePixelRatio", 2);
+      vi.stubGlobal("navigator", { hardwareConcurrency: 4 });
+      const { seen } = decide();
+      expect(seen).toEqual([{ renderer: "lite", reason: "gpu-capability" }]);
+      expect(probe.measure).not.toHaveBeenCalled();
+    });
+
+    it("still measures the link on a high-DPR screen with enough cores", async () => {
+      vi.stubGlobal("devicePixelRatio", 2);
+      vi.stubGlobal("navigator", { hardwareConcurrency: 8 });
+      probe.measure.mockResolvedValue(80);
+      const { seen } = decide();
+      await vi.waitFor(() => expect(seen).toEqual([{ renderer: "full", reason: "connection-ok" }]));
+      expect(probe.measure).toHaveBeenCalledOnce();
     });
   });
 

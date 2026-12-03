@@ -1,5 +1,5 @@
-import { prefetchOverviewRails } from "@ui/shop/discovery/pages/overviewRails";
-import Page from "@ui/shop/pages/Overview";
+import { prefetchOverviewRails } from "@/features/shop/discovery/pages/overviewRails";
+import Page from "@/features/shop/discovery/pages/Overview";
 
 import { installSitesShopClient } from "@/data/lib/auth/shop-client";
 import { primeDappsFlags } from "@/data/lib/feature-flags.browser";
@@ -21,9 +21,9 @@ export async function clientLoader(): Promise<null> {
 export const meta = shopMeta("overview");
 export const headers = shopHeaders;
 
-export default function ShopOverviewRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopOverviewRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

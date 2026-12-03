@@ -1,0 +1,90 @@
+/* from: shop@2d3bf62:app/src/pages/Overview.styles.ts (the hero's look lives in frames/shoptheme.css) */
+.shop-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  padding: var(--ui-page-pad, 24px);
+  max-width: 1440px;
+  margin: 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+.shop-overview__hero {
+  position: relative;
+  min-height: 300px;
+  display: flex;
+  align-items: center;
+  padding: 40px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: linear-gradient(135deg, #3a0653 0%, #341a5c 34%, #2d3753 60%, #1f5b54 86%, #175e52 100%);
+  background-size: cover;
+  background-position: center;
+}
+.shop-overview__hero-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 560px;
+}
+.shop-overview__hero h1 {
+  margin: 0;
+  font-size: clamp(30px, 4vw, 52px);
+  line-height: 1.05;
+  font-weight: 800;
+}
+.shop-overview__cta {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-radius: 10px;
+  background: var(--ui-action);
+  color: var(--dcl-text-on-action);
+  font-weight: 700;
+  text-decoration: none;
+}
+.shop-overview__promos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.shop-overview__empty,
+.shop-overview__error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 48px 16px;
+  text-align: center;
+  border-radius: 18px;
+  border: 1px dashed var(--ui-border-strong);
+}
+.shop-overview__empty h2 {
+  margin: 0;
+}
+.shop-overview__empty p,
+.shop-overview__error p {
+  margin: 0;
+  color: var(--ui-muted);
+}
+@media (max-width: 768px) {
+  .shop-overview__hero {
+    padding: 24px;
+    min-height: 220px;
+  }
+  .shop-overview__promos {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.shop-chrome .shop-overview > .shop-overview__hero {
+  background-image: url("../frames/assets/hero-credits-outfits.webp");
+}
+
+@media (max-width: 768px) {
+  .shop-chrome .shop-overview > .shop-overview__hero {
+    background-image: url("../frames/assets/hero-credits-mobile.webp");
+  }
+}

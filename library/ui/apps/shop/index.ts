@@ -27,8 +27,10 @@ export { ShopCreditMark } from './ShopCreditMark'
 export { ShopCreditsAmount, ShopManaAmount } from './ShopCurrencyAmount'
 
 export { ShopBuyStatus, type ShopBuyStatusState } from './ShopBuyStatus'
+export { ShopNotFoundView } from './ShopNotFoundView'
 export { ShopPurchaseReceipt } from './ShopPurchaseReceipt'
 export { ShopConfetti, ShopJumpInIcon } from './ShopCelebration'
+export { prefetchShopQuery, useInfiniteShopQuery, useShopQuery } from './useShopQuery'
 export {
   ShopCollectionBadge,
   ShopCollectionCard,
@@ -37,6 +39,8 @@ export {
   ShopCreatorBadge
 } from './ShopCollection'
 export { ShopFavoriteLists, ShopFavoritesView, ShopSavedItems } from './ShopFavorites'
+export { ShopCategoryGlyph } from './ShopCategoryGlyph'
+export { ShopGlyph } from './ShopGlyph'
 export {
   ShopInventoryBids,
   ShopInventoryFilters,

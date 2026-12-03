@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { browserPage, type Point } from "../test/browser/harness";
 
-const page = browserPage("/src/test/browser/dialogOverlay.tsx");
+const page = browserPage("/src/test/browser/dialogOverlay.tsx", { aliases: true });
 const { evaluate, until, center, press } = page;
 beforeAll(page.open, 60_000);
 afterAll(page.close);

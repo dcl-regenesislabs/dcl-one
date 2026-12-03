@@ -1,4 +1,4 @@
-import Page from "@ui/shop/pages/Cart";
+import Page from "@/features/shop/checkout/CartPage";
 
 import type { HeadScriptHandle } from "../root";
 import { cartPicturesHeadScript } from "../shop/cart-pictures";
@@ -16,9 +16,9 @@ export const headers = shopHeaders;
 // Only the document that the server sends runs a head script (RouteHeadScripts), so the browser bundle carries an empty one.
 export const handle: HeadScriptHandle = { headScript: import.meta.env.SSR ? cartPicturesHeadScript() : "" };
 
-export default function ShopCartRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopCartRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

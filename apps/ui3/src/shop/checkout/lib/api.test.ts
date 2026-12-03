@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { catalogClient, catalogTransport, COLLECTION, ITEM_ID, PRIMARY_WEARABLE, RESALE_WEARABLE, STORE_EMOTE } from "../../discovery/fixtures";
 import { createShopClient } from "@shop/api/shop";
-import { fetchStoreMintState, fetchTradeForItem, resolveLiveCoupon } from "./api";
+import { fetchStoreMintState, fetchTradeForItem, resolveLiveCoupon } from "@shop/checkout/lib/api";
 
 describe("an item line's live trade", () => {
   it("is the creator's primary sale only: an item whose only listing is a resale has none, and no trade is read", async () => {

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ShopHost, ShopMount } from "@ui/shop/native-contract";
+import type { ShopHost, ShopMount } from "./native-contract";
 import { mountShop } from "./native.client";
 
 vi.hoisted(() => {

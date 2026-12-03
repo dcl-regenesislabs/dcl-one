@@ -2,11 +2,11 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  font-size: var(--fs-14);
+  font-size: var(--dcl-font-size-body-sm);
 }
 .shop-orderbuy h2 {
   margin: 0;
-  font-size: var(--fs-18);
+  font-size: var(--dcl-font-size-body-lg);
 }
 .shop-orderbuy__terms {
   display: grid;
@@ -32,7 +32,7 @@
   gap: 8px;
   margin: 0;
   color: var(--ui-muted);
-  font-size: var(--fs-13);
+  font-size: 13px;
 }
 .shop-orderbuy__note p {
   margin: 0;
@@ -41,7 +41,7 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: var(--fs-13);
+  font-size: 13px;
 }
 .shop-orderbuy__moved input {
   accent-color: var(--ui-accent);
@@ -60,8 +60,8 @@
 }
 .shop-orderbuy__error {
   margin: 0;
-  color: var(--error);
-  font-size: var(--fs-13);
+  color: var(--dcl-feedback-error);
+  font-size: 13px;
 }
 .shop-orderbuy__actions {
   display: flex;

@@ -1,4 +1,4 @@
-import Page from "@ui/shop/pages/BuyStatus";
+import Page from "@/features/shop/history/BuyStatusPage";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";
@@ -10,9 +10,9 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("tokenBuyStatus");
 export const headers = shopHeaders;
 
-export default function ShopTokenBuyStatusRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopTokenBuyStatusRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

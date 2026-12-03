@@ -1,4 +1,4 @@
-import Page from "@ui/shop/pages/OutfitStudio";
+import Page from "@/features/shop/discovery/pages/OutfitStudio";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";
@@ -10,9 +10,9 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("outfitStudioEdit");
 export const headers = shopHeaders;
 
-export default function ShopOutfitStudioEditRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopOutfitStudioEditRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

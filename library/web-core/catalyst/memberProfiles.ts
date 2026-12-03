@@ -2,7 +2,7 @@ import { asAddress } from "../profile/address";
 import { sendJSON, type RequestOpts } from "./client";
 import { parseProfileEnvelope, profileFaceUrl } from "./profile";
 
-type MemberProfile = { name: string; picture: string | null; claimed: boolean | null };
+export type MemberProfile = { name: string; picture: string | null; claimed: boolean | null };
 export const memberName = (name: string) => asAddress(name) ? "" : name.trim();
 
 export async function fetchCommunityProfiles(addresses: string[], opts: RequestOpts = {}) {

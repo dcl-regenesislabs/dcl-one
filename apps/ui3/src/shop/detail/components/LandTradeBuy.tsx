@@ -12,7 +12,7 @@ import { formatMana, type ManaWei } from "@shop/model/money";
 import { purchaseFailure, type PurchaseFailure } from "../../market/lib/tx";
 import { fetchTrade, TRADE_ASSET, type Trade } from "../../market/lib/trades";
 import { buyTradeWithMana, type OrderPhase } from "../../market/purchase/executeOrder";
-import { useShopWallet } from "../../wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { invalidateAfterPurchase } from "@shop/checkout/lib/after-purchase";
 import ConfirmingNotice from "./ConfirmingNotice";
 import "./legacyorderbuy.css";

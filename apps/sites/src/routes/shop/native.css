@@ -1,4 +1,6 @@
 @import "@dcl/one-ui/foundations/colors/colors.css";
+@import "@dcl/one-ui/foundations/layout/layout.css";
+@import "@dcl/one-ui/foundations/spacing/spacing.css";
 
 .mk-native { position: relative; min-height: 100%; height: 100%; overflow: auto; color: var(--ui-text-primary, #fff); background: var(--ui-bg-panel, #15121c); }
 .mk-native__view { min-height: 100%; }

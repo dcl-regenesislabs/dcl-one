@@ -3,7 +3,7 @@
 // representation's file names resolved to content URLs, so the renderer can download them itself.
 // Fail-soft: null means the preview plays no emote.
 
-import { shopPeers } from "../../api/host";
+import { shopPeers } from "@web-core/shop-content";
 import { peerUrlFor } from "@shop/detail/lib/urn";
 
 type ActiveEntity = {

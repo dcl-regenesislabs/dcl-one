@@ -235,9 +235,11 @@
     transform: rotate(180deg);
   }
 
+  /* At least the field's width; a label longer than a narrow field widens the list instead of breaking mid-word. */
   .root[data-variant='dark'] .list {
     top: 100%;
-    width: 100%;
+    width: max-content;
+    min-width: 100%;
     max-height: min(560px, 70vh);
     padding: var(--dcl-space-8) 0;
     border-radius: var(--dcl-radius-xs);

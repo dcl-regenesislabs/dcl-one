@@ -5,11 +5,12 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import { Link } from "react-router";
 import { rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
-import { ShopCard, ShopCardFavorite, ShopCreatorBadge } from "@dcl/one-ui";
+import { ShopCard, ShopCardFavorite, ShopCreatorBadge, useShopQuery, useThumbnailPublicBase } from "@dcl/one-ui";
 
 import { CardLink, DetailItem } from "./CardLink";
 import { shopCartDrawer } from "@shop/cart/drawer";
-import { cartLineId, shopCart, useCart } from "../../cart/store";
+import { cartLineId } from "@shop/cart/store";
+import { shopCart, useCart, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { shopClient } from "../../api/host";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";
 import { fetchFavoriteStats } from "../../market/lib/favoriteStats";
@@ -17,10 +18,9 @@ import { favoriteKey } from "@shop/market/lib/favorites";
 import { shopFavorites, useFavorites } from "../../market/store/favorites";
 import { itemAsset, tokenAsset, type AssetId } from "@shop/model/asset";
 import { parseEvmAddress, shortAddress } from "@shop/model/address";
-import { useShopWallet } from "../../wallet/context";
 import { formatMana } from "@shop/model/money";
 import { cardPrice, type CardPrice } from "@shop/discovery/cardPrice";
-import { useAfterHydration, useCreatorProfile, useSaleActive } from "../hooks";
+import { useAfterHydration, useCreatorProfile, useSaleActive } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { genderIcon } from "../lib/itemIcons";
@@ -32,8 +32,8 @@ import Icon from "./Icon";
 import CategoryFlap from "./CategoryFlap";
 import PriceTag, { formatCredits, formatCreditsFull } from "./PriceTag";
 import SaleTag from "./SaleTag";
-import { useShopQuery } from "../query";
-import { useThumbnailPublicBase } from "@dcl/one-ui";
+
+
 import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import { sameOriginContentUrl } from "@web-core/catalyst/profile";
 import coin from "./assets/credits-coin.svg?url";

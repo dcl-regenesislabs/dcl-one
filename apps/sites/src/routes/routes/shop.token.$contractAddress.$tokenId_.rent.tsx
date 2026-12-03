@@ -1,4 +1,5 @@
-import Page from "@ui/shop/pages/TokenRent";
+import Page from "@/features/shop/land/RentPage";
+import { MarketplaceGate } from "@/features/shop/market/MarketplaceGate";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";
@@ -10,10 +11,12 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("tokenRent");
 export const headers = shopHeaders;
 
-export default function ShopTokenRentRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopTokenRentRoute() {
   return (
-    <ShopPage data={loaderData}>
-      <Page />
+    <ShopPage>
+      <MarketplaceGate>
+        <Page />
+      </MarketplaceGate>
     </ShopPage>
   );
 }

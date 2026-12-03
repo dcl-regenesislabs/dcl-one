@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import styles from './MaskIcon.module.css'
 
 export type MaskIconProps = {
@@ -6,8 +7,8 @@ export type MaskIconProps = {
   /** The icon's box in pixels. 24 by default. */
   size?: number
   /** A non-square icon's box; each defaults to `size`. */
-  width?: number
-  height?: number
+  width?: CSSProperties['width']
+  height?: CSSProperties['height']
   className?: string
 }
 

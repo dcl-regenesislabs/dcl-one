@@ -29,6 +29,7 @@
       "@walletconnect/sign-client": ["./node_modules/@walletconnect/sign-client"],
       "qrcode-generator": ["./node_modules/qrcode-generator"],
       "vitest": ["./node_modules/vitest"],
+      "@testing-library/react": ["./node_modules/@testing-library/react"],
       // The shared UI library, imported as source (docs/ui-standards.md, "Integration").
       "@dcl/one-ui": ["../../library/ui/index.ts"],
       "@dcl/one-ui/*": ["../../library/ui/*"]
@@ -61,6 +62,7 @@
     "allowUnreachableCode": false
   },
   // library/shop's and library/web-core's tests, which ui3 runs (their sources come in through their imports; each
-  // library's own profile is its tsconfig.json).
-  "include": ["src", "../../library/shop/**/*.test.ts", "../../library/web-core/**/*.test.ts"]
+  // library's own profile is its tsconfig.json). The web Shop preview's iframe tests run under library/ui's Vitest, whose
+  // bound tsconfig.json leaves out apps/; they are checked here, with the preview ui3 imports.
+  "include": ["src", "../../library/shop/**/*.test.ts", "../../library/web-core/**/*.test.ts", "../../library/ui/apps/shop/preview/*.test.tsx"]
 }

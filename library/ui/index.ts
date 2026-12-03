@@ -149,6 +149,7 @@ export { FieldLabel } from './components/FieldLabel/FieldLabel'
 export type { FieldLabelProps } from './components/FieldLabel/FieldLabel'
 export { HintsButton, KeyCap } from './components/HintsButton/HintsButton'
 export type { Hint, HintsButtonProps } from './components/HintsButton/HintsButton'
+export { StarWalletIcon } from './components/StarWalletIcon/StarWalletIcon'
 export { MaskIcon } from './components/MaskIcon/MaskIcon'
 export type { MaskIconProps } from './components/MaskIcon/MaskIcon'
 export { MenuDivider, MenuList, MenuPanel, MenuRow } from './components/MenuPanel/MenuPanel'
@@ -231,4 +232,9 @@ export type {
 export * from './apps/sites'
 
 export { ParcelAtlasImage, ParcelMapGrid } from './components/ParcelAtlas/ParcelAtlas'
+export {
+  InteractiveParcelMap,
+  type InteractiveParcelMapProps
+} from './components/ParcelAtlas/InteractiveParcelMap'
+export type { MapLayer, MapViewport } from './components/ParcelAtlas/mapView'
 export { useMediaQuery } from './hooks/useMediaQuery'

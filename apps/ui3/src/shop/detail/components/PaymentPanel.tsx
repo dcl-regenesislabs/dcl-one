@@ -7,18 +7,18 @@ import { Link } from "react-router";
 import { Button } from "@dcl/one-ui";
 import Icon from "../../discovery/components/Icon";
 import { useCreditsManaSplit } from "../../discovery/flags";
-import { pdpText } from "../copy";
+import { pdpText } from "@shop/detail/lib/copy";
 import { chainLabel } from "@shop/model/chain";
 import { creditsCeil, formatMana, type ManaWei, type UsdCents } from "@shop/model/money";
 import type { PurchaseOffer } from "@shop/model/purchase";
 import type { Eligibility, PaymentMethod, Reason, Session } from "@shop/model/settlement";
 import { optionStateText, outageText, reasonText } from "@shop/payment/copy";
 import { presentPayment, type MixedPayment, type OptionState, type PaymentOptionView } from "@shop/payment/present";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import ManaGuidance, { type GuidanceRevalidation } from "../../wallet/ManaGuidance";
 import { CreditsAmount, ManaAmount } from "../../discovery/components/PriceTag";
 import { t } from "@shop/discovery/intl";
-import type { OffersStatus } from "../offers";
+import type { OffersStatus } from "@shop/checkout/offer-source";
 import "./paymentpanel.css";
 
 export type ListingPrice = {

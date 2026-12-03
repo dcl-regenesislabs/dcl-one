@@ -1,5 +1,5 @@
 import type { ChainId } from "@shop/model/chain";
-import { createRpcReader as createReader, type ChainReader as WebChainReader } from "@web-core/shop-rpc";
+import { createRpcReader as createReader, getDocumentShopChainReader, setDocumentShopChainReader, type ChainReader as WebChainReader } from "@web-core/shop-rpc";
 import { rpcUrl } from "./config";
 
 export { defaultSleep, RpcError, waitForReceipt, type TxReceipt, type WaitOptions } from "@web-core/shop-rpc";
@@ -10,15 +10,10 @@ export function createRpcReader(opts: { url?: (chainId: ChainId) => string | nul
   return createReader({ url: opts.url ?? rpcUrl, fetchImpl: opts.fetchImpl });
 }
 
-let shared: ChainReader | null = null;
-
 /** The document's reader: each chain's configured read-only RPC. */
 export function shopChainReader(): ChainReader {
-  shared ??= createRpcReader();
-  return shared;
+  return getDocumentShopChainReader(createRpcReader);
 }
 
 /** Tests, stories and hosts with their own RPC install a reader here. */
-export function setShopChainReader(reader: ChainReader | null): void {
-  shared = reader;
-}
+export const setShopChainReader = setDocumentShopChainReader;

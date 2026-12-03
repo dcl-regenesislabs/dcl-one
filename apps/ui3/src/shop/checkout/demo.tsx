@@ -3,12 +3,12 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import type { AuthIdentity } from "@web-core/auth/identity";
-import { createCartStore, type CartStorage, type CartStore } from "../cart/store";
+import { createCartStore, ShopWalletProvider } from "@dcl/one-ui/apps/shop/wallet-account";
+import { type CartStorage, type CartStore } from "@shop/cart/store";
 import type { OfferFetcher } from "@shop/cart/revalidate";
 import type { CartListingRef, PurchaseOffer, PurchaseState } from "@shop/model/purchase";
 import type { Session } from "@shop/model/settlement";
 import { BOOK, SIGNED_OUT, web2, web3 } from "@shop/payment/fixtures";
-import { ShopWalletProvider } from "../wallet/context";
 import type { ShopWalletHost } from "../wallet/session";
 import { batchAuthorization, createFakeChain, createFakeLocks, createFakeRelay, createFakeShop, createFakeWallet, creatorTrade, resaleTrade, type FakeHandlers } from "./fakes";
 import type { SettlementResolvers } from "./purchase/cart";

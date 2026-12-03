@@ -108,7 +108,7 @@ const HOST_RULES = {
 /** A final path dcl-one reaches by its own redirect from the mapped reference path. */
 const REDIRECTS = [
   { reference: /^\/places\/(place|world)\/[^/]+$/, "dcl-one": /^\/places\/[^/]+$/, why: "dcl-one redirects a position or world path to the place's /places/<id>" },
-  { reference: /^\/shop\/items\?category=names$/, "dcl-one": /^\/shop\/names$/, why: "dcl-one's Shop browses NAMES on its own page and sends the items category there (apps/ui3/src/shop/discovery/pages/Items.tsx)" },
+  { reference: /^\/shop\/items\?category=names$/, "dcl-one": /^\/shop\/names$/, why: "dcl-one's Shop browses NAMES on its own page and sends the items category there (apps/sites/src/features/shop/discovery/pages/Items.tsx)" },
 ];
 
 function withQuery(path: string, q: URLSearchParams): string {

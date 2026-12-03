@@ -32,9 +32,10 @@ import { browserProvider, web3Usable } from "@/data/lib/auth/shop-wallet";
 import { selectEthereumChain, selectSettlementChain } from "@shop/checkout/chain/selection";
 import { shopChainEnvironment } from "@web-core/shop-chain-env";
 import { manaWeiToNumber } from "@shop/checkout/lib/mana-format";
-import { useManaBalance } from "@ui/shop/credits/hooks";
-import { useWalletAccount } from "@dcl/one-ui/apps/shop/wallet-account";
-import { useWalletChain } from "@ui/shop/wallet/context";
+import { useQuery } from "@tanstack/react-query";
+import { manaBalanceKey, readManaBalanceWei } from "@shop/credits/mana-balance-query";
+import { shopChainReader, type ChainReader } from "@/data/lib/shop/checkout/chain/rpc";
+import { useWalletAccount, useWalletChain } from "@dcl/one-ui/apps/shop/wallet-account";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import {
   categoryForType,
@@ -118,6 +119,15 @@ function ProfileNetwork({ provider, label, ethereum, polygon }: { provider: Eip1
   );
 }
 
+function manaBalanceQuery(account: string | null, chainId: number, reader: Pick<ChainReader, "call">) {
+  return {
+    queryKey: manaBalanceKey(account, chainId),
+    enabled: account !== null,
+    staleTime: 30_000,
+    queryFn: () => readManaBalanceWei(account!, chainId, reader),
+  };
+}
+
 /** The Sites host adapts real chrome state; the shared component owns navigation UI. */
 export default function SitesTopBar({
   active,
@@ -132,7 +142,8 @@ export default function SitesTopBar({
   accountControl,
   balances,
   onNavigate,
-}: ChromeTopBarProps) {
+  manaReader = shopChainReader(),
+}: ChromeTopBarProps & { manaReader?: Pick<ChainReader, "call"> }) {
   const NavigationLink = useMemo(
     () =>
       function NavigationLink(props: NavBarLinkProps) {
@@ -184,8 +195,8 @@ export default function SitesTopBar({
   const chainEnvironment = shopChainEnvironment();
   const ethereum = selectEthereumChain(chainEnvironment);
   const polygon = selectSettlementChain(chainEnvironment);
-  const { data: mana, isPending: manaPending } = useManaBalance(manaAccount, ethereum);
-  const { data: polygonMana, isPending: polygonManaPending } = useManaBalance(manaAccount, polygon);
+  const { data: mana, isPending: manaPending } = useQuery(manaBalanceQuery(manaAccount, ethereum, manaReader));
+  const { data: polygonMana, isPending: polygonManaPending } = useQuery(manaBalanceQuery(manaAccount, polygon, manaReader));
   const menuBalances = manaAccount
     ? {
         mana: mana === undefined ? undefined : manaWeiToNumber(mana),

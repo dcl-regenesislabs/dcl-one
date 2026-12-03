@@ -1,0 +1,18 @@
+.page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1760px;
+  margin-inline: auto;
+  padding: 28px 54px 80px;
+  min-height: calc(100vh - var(--shop-nav-h, 92px));
+}
+
+.message {
+  min-height: 52vh;
+}
+
+@media (max-width: 768px) {
+  .page {
+    padding: var(--dcl-space-16) var(--dcl-space-16) 56px;
+  }
+}

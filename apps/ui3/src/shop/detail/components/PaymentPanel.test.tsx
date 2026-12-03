@@ -10,7 +10,7 @@ import type { Session } from "@shop/model/settlement";
 import { nameRegistration, parcelResale, SIGNED_OUT, storeMint, wearableResale, web2, web3, BOOK } from "@shop/payment/fixtures";
 import { ruleFor } from "@shop/payment/rule";
 import { withCreditsOutage } from "../fixtures";
-import type { OffersStatus } from "../offers";
+import type { OffersStatus } from "@shop/checkout/offer-source";
 import type { GuidanceRevalidation } from "../../wallet/ManaGuidance";
 import { primeRemoteFlags } from "../../discovery/lib/remoteFlags";
 import PaymentPanel, { type ListingPrice, type WalletView } from "./PaymentPanel";

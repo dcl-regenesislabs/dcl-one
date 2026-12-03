@@ -1,6 +1,7 @@
 // The web shell's side of Donate (lib/donateProtocol). The HUD names a place; this resolves the place's creator
-// itself (the places service), reads the creator's profile, the player's MANA balance, the MANA price and the
-// suggested amounts, and shows the player the panel over the app (./overlay). On SEND it transfers exactly the
+// itself (the wallet its deployed scene names as `creator`; a scene that names none can't be tipped, nor can the
+// player's own), reads the creator's profile, the player's MANA balance, the MANA price and the suggested amounts,
+// and shows the player the panel over the app (./overlay). On SEND it transfers exactly the
 // confirmed MANA to that creator with the wallet the host injected, bound to that tip (./guard): a gasless
 // meta-transaction through the relay, and nothing else (a transaction from the wallet beside it could pay twice).
 // The relay's refusal fails the tip; trying again signs the same nonce, so at most one can land. An outcome it can't
@@ -14,7 +15,7 @@
 
 import type { ReviewToken } from '@shop/model/review'
 import type { Eip1193Provider } from '@ui/data/auth/wallet'
-import { catalystBase, forwardFailure, getJSON } from '@ui/data/catalyst/client'
+import { catalystBase, forwardFailure, getJSON, sendJSON } from '@ui/data/catalyst/client'
 import { fetchProfile, mapProfile, profileFaceUrl } from '@web-core/catalyst/profile'
 import { encodeManaTransfer, fetchTipTarget, manaToWei, TIP_DELIVERY_WINDOW_MS, TIP_FORWARD_PATH, type TipTarget } from './manaTip'
 import { settlementChainId } from '@ui/shop/checkout/chain/config'
@@ -70,12 +71,10 @@ export interface ShellDonateUi {
   hide(): void
 }
 
-/** A place's creator and name, as the places service has them. */
+/** A place's creator (lowercase) and name, as its deployed scene names them. */
 export interface ResolvedPlace {
   creator: string
   title: string
-  /** The place's parcels, when the service names them: each answers donate.target the same. */
-  positions?: string[]
 }
 
 /** What Donate reads and runs, injectable for tests. */
@@ -179,10 +178,12 @@ const LIVE: ShellDonateServices = {
     return parsePresets((await readExplorerFlags()).variants[PRESETS_FLAG])
   },
   async place(place) {
-    // `world_names` matches a World's name exactly (`names` is a partial match); `positions` alone lists places only.
-    const query = 'world' in place ? { world_names: place.world } : { positions: `${place.parcel.x},${place.parcel.y}` }
-    const res = await getJSON<{ data?: DestinationRow[] }>('/api/destinations', { service: 'places', query })
-    return resolvePlace(place, res?.data ?? [])
+    if ('world' in place) {
+      const path = `/worlds-content-server/world/${encodeURIComponent(place.world)}/scenes`
+      const read: WorldScenesRead = (coordinates) => (coordinates ? sendJSON(path, { method: 'POST', body: { coordinates } }) : getJSON(path))
+      return resolveWorldScene(place, await readWorldScenes(place, read))
+    }
+    return resolveParcelScene(place, await sendJSON('/content/entities/active', { method: 'POST', body: { pointers: [parcelKey(place.parcel)] } }))
   },
   async creator(address) {
     const avatar = await fetchProfile(address).catch(() => null)
@@ -253,24 +254,68 @@ const LIVE: ShellDonateServices = {
 }
 
 
-/** A row of the places service's destinations, as far as Donate reads it. */
-interface DestinationRow {
-  creator_address?: string | null
-  title?: string | null
-  world?: boolean
-  world_name?: string | null
-  positions?: string[]
+type WorldPlace = Extract<DonatePlace, { world: string }>
+type ParcelPlace = Exclude<DonatePlace, WorldPlace>
+
+const parcelKey = (p: { x: number; y: number }): string => `${p.x},${p.y}`
+const record = (v: unknown): Record<string, unknown> | null => (v != null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+
+/** The wallet a deployed scene names to receive tips (its scene.json `creator`), lowercase; null when it names none. */
+export function sceneCreator(entity: unknown): string | null {
+  const creator = record(record(entity)?.metadata)?.creator
+  const address = typeof creator === 'string' ? creator.trim().toLowerCase() : ''
+  return /^0x[0-9a-f]{40}$/.test(address) ? address : null
 }
 
-/** The place's creator and name from the service's rows: only a row that IS the place asked for, never another. */
-export function resolvePlace(place: DonatePlace, rows: DestinationRow[]): ResolvedPlace | null {
-  const row =
-    'world' in place
-      ? rows.find((r) => r.world === true && r.world_name?.toLowerCase() === place.world)
-      : rows.find((r) => r.world !== true && (r.positions ?? []).includes(`${place.parcel.x},${place.parcel.y}`))
-  const creator = row?.creator_address?.trim().toLowerCase()
-  if (!row || !creator || !/^0x[0-9a-f]{40}$/.test(creator)) return null
-  return { creator, title: placeTitle(place, row.title), positions: row.positions }
+function sceneTitle(entity: unknown): string | null {
+  const title = record(record(record(entity)?.metadata)?.display)?.title
+  return typeof title === 'string' ? title : null
+}
+
+/** A Genesis City parcel's creator and name, from the content server's active entities: only the scene on that parcel. */
+export function resolveParcelScene(place: ParcelPlace, entities: unknown): ResolvedPlace | null {
+  const at = parcelKey(place.parcel)
+  const entity = list(entities).find((e) => list(record(e)?.pointers).includes(at))
+  const creator = sceneCreator(entity)
+  return creator ? { creator, title: placeTitle(place, sceneTitle(entity)) } : null
+}
+
+/** Reads a World's scenes from the node: those on the given parcels, or its first page of all of them. */
+export type WorldScenesRead = (coordinates?: string[]) => Promise<unknown>
+
+/**
+ * The page of a World's scenes its creator is resolved from. With the parcel the player stands on, only that parcel's
+ * scene is asked for; without one, the World's scenes. The node reads a World it does not hold yet only when asked
+ * for all its scenes, so an empty answer for a parcel is followed by that read: its page is the answer when it holds
+ * the whole World, else the parcel's scene is asked for again.
+ */
+export async function readWorldScenes(place: WorldPlace, read: WorldScenesRead): Promise<unknown> {
+  if (!place.parcel) return read()
+  const at = [parcelKey(place.parcel)]
+  const page = await read(at)
+  if (list(record(page)?.scenes).length > 0 || record(page)?.total !== 0) return page
+  const all = await read()
+  const scenes = list(record(all)?.scenes)
+  return scenes.length === 0 || record(all)?.total === scenes.length ? all : read(at)
+}
+
+/**
+ * A World's creator, from the page of its scenes (`{ scenes: [{ entity, parcels }], total }`). With a parcel, the
+ * creator of the scene on it. Without one (a World picked on the map) no scene is named, so only a creator that
+ * every scene of the World names, and only when the page holds all of them.
+ */
+export function resolveWorldScene(place: WorldPlace, page: unknown): ResolvedPlace | null {
+  const scenes = list(record(page)?.scenes)
+  let creator: string | null = null
+  if (place.parcel) {
+    const at = parcelKey(place.parcel)
+    creator = sceneCreator(record(scenes.find((s) => list(record(s)?.parcels).includes(at)))?.entity)
+  } else if (scenes.length > 0 && record(page)?.total === scenes.length) {
+    const creators = new Set(scenes.map((s) => sceneCreator(record(s)?.entity)))
+    creator = creators.size === 1 ? [...creators][0] : null
+  }
+  return creator ? { creator, title: placeTitle(place, null) } : null
 }
 
 
@@ -666,6 +711,8 @@ export function createShellDonate(deps: ShellDonateDeps): ShellDonate {
     if (target && (target.chainId !== chainId || lower(target.manaToken) !== lower(token.address))) throw new Error('The deployment pays tips on another network.')
     const place = await bounded(svc.place(request.place), left())
     if (!place) throw new Error('This place has no creator to tip.')
+    // The button is hidden for the player's own scene (donate.target); a request for one is refused here too.
+    if (place.creator === who) throw new ShellError(DONATE_UNAVAILABLE, 'You can’t tip your own scene.')
     const [creator, balanceWei, usdRate, presets] = await bounded(
       Promise.all([svc.creator(place.creator), svc.balance(who, token), svc.usdRate().catch(() => null), svc.presets().catch(() => DEFAULT_PRESETS)]),
       left()
@@ -831,7 +878,8 @@ export function createShellDonate(deps: ShellDonateDeps): ShellDonate {
           // Asked each time (nothing is kept here: web-app-standards.md); a failed read is not an answer, so Donate
           // stays hidden and the next look asks again.
           const found = await svc.place(parseDonateTarget(params)).catch(() => null)
-          return { v: DONATE_PROTOCOL, tippable: found != null }
+          // A scene that names no creator can't be tipped, and nobody tips themselves.
+          return { v: DONATE_PROTOCOL, tippable: found != null && found.creator !== account() }
         }
         case DONATE_METHODS.open:
           await open(parseDonateRequest(params))

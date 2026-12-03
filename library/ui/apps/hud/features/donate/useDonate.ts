@@ -1,6 +1,7 @@
 // Donate, where the host can sign a tip (`@hud-host`'s `donations`; Sites /play): whether to show the button for a
-// place, opening the host's panel, and the tip emote once a tip is sent. The host resolves the creator and takes
-// the amount itself; the HUD names the place only.
+// place, opening the host's panel, and the tip emote once a tip is sent. The host resolves the creator (the wallet
+// the place's scene names; none, or the player's own, shows no button) and takes the amount itself; the HUD names
+// the place only.
 import { useCallback, useEffect, useState } from 'react'
 import { donations } from '@hud-host'
 import type { DonatePlace } from '@explorer-core/hostContract'

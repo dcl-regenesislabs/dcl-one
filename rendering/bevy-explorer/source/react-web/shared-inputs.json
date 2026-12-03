@@ -12389,7 +12389,7 @@
     },
     {
       "path": "library/explorer-core/features/donate/place.ts",
-      "sha256": "cdfd03a4992b855e0e7ba2a39ca29bfb4ba4400c94004dcb6640cb8f94b520f1"
+      "sha256": "20f6da5af4d01abf9bd989bee1a5e650aed4600193cb92576bbac0c2f03a649f"
     },
     {
       "path": "library/explorer-core/features/donate/tip.ts",
@@ -12609,7 +12609,7 @@
     },
     {
       "path": "library/explorer-core/hostContract.ts",
-      "sha256": "fe0bd8caa1e549e6282ef20cb90c180fc99676f2965df4f0699d4286dff47b70"
+      "sha256": "1da56d8cd37014b1844e82ac580f991eb653bfe836ebe2be99eeee71d43ce5b7"
     },
     {
       "path": "library/explorer-core/lib/analytics.ts",
@@ -12789,7 +12789,7 @@
     },
     {
       "path": "library/explorer-core/test/donatePlace.test.ts",
-      "sha256": "0ea85835487901355f3971b49b5a52f732a3857c3c64ccb2828fd023d662f13d"
+      "sha256": "6a026ce8b4625eb614ebf10f4be5f728ba93575e28b18019d389b61134b26a21"
     },
     {
       "path": "library/explorer-core/test/donateTip.test.ts",
@@ -14977,7 +14977,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/donate/useDonate.ts",
-      "sha256": "aae70008f009476ec95abdd28d33f18cd3cd4dbe26b2a4795b5336a93175d91b"
+      "sha256": "a3c8e6ea55865e896e1d0a4552fea0ac2e62011a3714ee92b771344f34952ce0"
     },
     {
       "path": "library/ui/apps/hud/features/editorHost/CreatePage.module.css",

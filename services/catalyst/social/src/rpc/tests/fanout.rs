@@ -317,6 +317,10 @@ async fn accept_announces_online_friends_on_every_replica() {
                     .unwrap()
             }
         };
+        let mut requester_left = left.ctx.pubsub().subscribe(&requester);
+        let mut requester_right = right.ctx.pubsub().subscribe(&requester);
+        let mut accepter_left = left.ctx.pubsub().subscribe(&accepter);
+        let mut accepter_right = right.ctx.pubsub().subscribe(&accepter);
         upsert(
             &requester,
             upsert_friendship_payload::Action::Request(upsert_friendship_payload::RequestPayload {
@@ -327,10 +331,18 @@ async fn accept_announces_online_friends_on_every_replica() {
             }),
         )
         .await;
-        let mut requester_left = left.ctx.pubsub().subscribe(&requester);
-        let mut requester_right = right.ctx.pubsub().subscribe(&requester);
-        let mut accepter_left = left.ctx.pubsub().subscribe(&accepter);
-        let mut accepter_right = right.ctx.pubsub().subscribe(&accepter);
+        // The request reaches the right replica over the broker after the
+        // upsert returns. Take it on both replicas before the accept, so it
+        // cannot arrive later and stand in front of the announcement.
+        for receiver in [&mut accepter_left, &mut accepter_right] {
+            assert!(matches!(
+                &*receive(receiver).await,
+                SocialEvent::Friendship(FriendshipUpdate {
+                    update: Some(friendship_update::Update::Request(request)),
+                    ..
+                }) if request.friend.as_ref().is_some_and(|f| f.address == requester)
+            ));
+        }
         upsert(
             &accepter,
             upsert_friendship_payload::Action::Accept(upsert_friendship_payload::AcceptPayload {

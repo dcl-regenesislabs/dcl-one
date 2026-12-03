@@ -329,7 +329,14 @@ realm/scene/namespace and player scope. Keep the storage namespace distinct
 from a deployment's content hash. Each world scene has a stable identity
 (`explore.world_scene_place`) following Places' overlap rule: overlapping
 exactly one active scene retains it, including a moved base; overlapping none
-or several creates a new identity. Retired identities keep their storage rows.
+or several creates a new identity. A new identity is the UUIDv5 (URL namespace)
+of `<lowercase world name>:<entity id>` for the deployment that creates it, the
+value Places derives for the same deployment
+([decision](docs/adr/2026-12-02-place-ids-from-the-creating-deployment.md));
+when that id already names an identity of the world, active on other parcels
+or retired, the scene gets a random one. Identities created before this rule
+are random and unchanged. Retired identities keep their storage rows and are
+never bound to a deployment again.
 
 A DCL NAME world's publish is authorized during validation, before its write
 transaction, and re-checked inside that transaction. After the transaction

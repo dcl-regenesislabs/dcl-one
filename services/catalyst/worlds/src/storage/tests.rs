@@ -6081,3 +6081,76 @@ async fn independent_storage_replicas_observe_writes_deletes_and_scope_clears() 
     reader_pool.close().await;
     assert!(restarted.world_get(&scope, "restart").await.is_err());
 }
+
+/// A new world scene identity is the id Places derives for the same
+/// deployment; a redeployment over that one scene keeps it. An id already on
+/// record is not given out again: the creating entity published once more
+/// gets a random identity, whether the first one moved to other parcels and
+/// is still active or was retired.
+#[tokio::test]
+async fn a_new_scene_identity_is_derived_from_the_deployment_that_creates_it() {
+    let Some(pool) = scratch().await else { return };
+    let world = world_name();
+    seed_world(&pool, &world, None).await;
+    let derived =
+        |entity: &str| crate::explore::places::world_deployment_place_id(world.key(), entity);
+
+    seed_scene(
+        &pool,
+        &world,
+        "bafkrei-first",
+        &["0,0", "0,1"],
+        Some("0,0"),
+        false,
+    )
+    .await;
+    let first = active_identity(&pool, &world, "0,0").await.unwrap();
+    assert_eq!(first, derived("bafkrei-first"));
+
+    // A moved base over the one scene it replaces is the same place.
+    redeploy(
+        &pool,
+        &world,
+        &["bafkrei-first"],
+        "bafkrei-second",
+        &["0,1", "0,2"],
+        Some("0,1"),
+    )
+    .await;
+    assert_eq!(active_identity(&pool, &world, "0,1").await, Some(first));
+
+    // The identity moved off 0,0. Its creating entity published again there
+    // overlaps nothing: the derived id is the active identity's, so this
+    // scene gets a random one and the moved identity is untouched.
+    seed_scene(&pool, &world, "bafkrei-first", &["0,0"], Some("0,0"), false).await;
+    let again = active_identity(&pool, &world, "0,0").await.unwrap();
+    assert_ne!(again, first);
+    assert_eq!(again.get_version_num(), 4);
+    assert_eq!(active_identity(&pool, &world, "0,1").await, Some(first));
+    delete_scene(&pool, &world, "bafkrei-first").await;
+
+    delete_scene(&pool, &world, "bafkrei-second").await;
+    assert_eq!(active_identity(&pool, &world, "0,1").await, None);
+
+    // The creating entity comes back: its derived id belongs to the retired
+    // identity, which stays retired.
+    seed_scene(
+        &pool,
+        &world,
+        "bafkrei-first",
+        &["0,0", "0,1"],
+        Some("0,0"),
+        false,
+    )
+    .await;
+    let returned = active_identity(&pool, &world, "0,0").await.unwrap();
+    assert_ne!(returned, first);
+    assert_eq!(returned.get_version_num(), 4);
+    let retired: bool =
+        sqlx::query_scalar("SELECT NOT active FROM explore.world_scene_place WHERE identity = $1")
+            .bind(first)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(retired);
+}

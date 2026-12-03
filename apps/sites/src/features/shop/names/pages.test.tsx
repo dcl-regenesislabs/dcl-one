@@ -12,6 +12,7 @@ import { LAND_NETWORKS } from "@shop/land/contracts";
 import { erc20Abi } from "@dcl/one-ui/apps/shop/land/evm";
 import { NET, nameResult } from "../land/fixtures";
 import { fakeWallet, stubClient, type Answer } from "../land/testkit";
+import type { ShopSigner } from "@shop/api/signer";
 import { ShopHarness, type SessionKind } from "../land/testkit-react";
 import { marketplaceOn } from "../market/testing-flags";
 import { CHAIN } from "@shop/model/chain";
@@ -41,6 +42,8 @@ type Setup = {
   extra?: Record<string, Answer>;
   host?: Record<string, unknown>;
   path?: string;
+  /** The Shop client's request signer, in place of the stub's (one that waits, to hold a request while it is signed). */
+  sign?: ShopSigner["sign"];
 };
 
 /** Where the page left the URL. */
@@ -70,9 +73,9 @@ function setup(o: Setup) {
     "GET /shop-api/v1/users/0x0000000000000000000000000000000000000b0b/credits": { body: { credits: [], totalCredits: 0, totals: { expiring: 0, nonExpiring: 0 }, usd: { balanceCents: o.balanceCents ?? 10_000, credits: (o.balanceCents ?? 10_000) / 10 } } },
     "GET /shop-api/v1/packs": { body: { packs: [{ id: "p1", usd: 10, credits: 100, recommended: false, order: 1 }, { id: "p2", usd: 50, credits: 500, recommended: true, order: 2 }] } },
     ...o.extra,
-  });
+  }, o.sign ? { sign: o.sign } : {});
   const offerSource = interimNameOffer({ client, reader: reader(1), chainId: 1 });
-  render(
+  const view = render(
     <ShopHarness session={o.session} account={BUYER} provider={o.session === "web3" ? wallet : null} path={o.path ?? "/shop/names"} route="/shop/names" host={o.host}>
       <>
         <NamesHub client={client} offerSource={offerSource} loadBanned={async () => ["banned"]} debounceMs={0} modal={{ readerFor: reader, timing }} />
@@ -80,7 +83,7 @@ function setup(o: Setup) {
       </>
     </ShopHarness>,
   );
-  return { wallet, client };
+  return { wallet, client, view };
 }
 
 const type = (value: string) => fireEvent.change(screen.getByRole("textbox", { name: "Search for a NAME" }), { target: { value } });
@@ -265,6 +268,118 @@ describe("the NAME buy dialog", () => {
     fireEvent.click(await within(dialog).findByRole("button", { name: "Buy Credits" }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith("https://checkout.stripe.test/o1"));
     expect(sessionStorage.getItem(RESUME_NAME_KEY)).toBe("Nacho");
+    vi.unstubAllGlobals();
+  });
+
+  it("a top-up whose checkout redirect throws keeps no NAME to resume: no checkout opened", async () => {
+    const assign = vi.fn(() => {
+      throw new TypeError("Invalid URL");
+    });
+    vi.stubGlobal("location", { ...window.location, assign });
+    setup({ session: "web2", balanceCents: 1_000, extra: { "POST /shop-api/v1/pack-orders": { body: { orderId: "o1", url: "https://[" } } } });
+    const dialog = await open();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Buy Credits" }));
+    expect(await within(dialog).findByText(/We couldn't start the Credits checkout/)).toBeInTheDocument();
+    expect(assign).toHaveBeenCalledWith("https://[");
+    expect(sessionStorage.getItem(RESUME_NAME_KEY)).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("a top-up whose NAME could not be saved and whose redirect throws leaves another checkout's NAME alone", async () => {
+    const assign = vi.fn(() => {
+      throw new TypeError("Invalid URL");
+    });
+    vi.stubGlobal("location", { ...window.location, assign });
+    setup({ session: "web2", balanceCents: 1_000, extra: { "POST /shop-api/v1/pack-orders": { body: { orderId: "o1", url: "https://[" } } } });
+    const dialog = await open();
+    const button = await within(dialog).findByRole("button", { name: "Buy Credits" });
+    // Another checkout saved its NAME, and the storage is now full: this attempt's write fails.
+    sessionStorage.setItem(RESUME_NAME_KEY, "Mira");
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (key === RESUME_NAME_KEY) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    fireEvent.click(button);
+    expect(await within(dialog).findByText(/We couldn't start the Credits checkout/)).toBeInTheDocument();
+    expect(assign).toHaveBeenCalledWith("https://[");
+    expect(sessionStorage.getItem(RESUME_NAME_KEY)).toBe("Mira");
+    vi.unstubAllGlobals();
+  });
+
+  it("a top-up whose dialog goes while its order is signed sends no order and opens no checkout", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let signing = () => {};
+    const started = new Promise<void>((r) => (signing = r));
+    const sign: ShopSigner["sign"] = async (_method, path) => {
+      if (path.endsWith("/pack-orders")) {
+        signing();
+        await held;
+      }
+      return { "x-identity-auth-chain-0": "stub" };
+    };
+    const { client, view } = setup({ session: "web2", balanceCents: 1_000, sign, extra: { "POST /shop-api/v1/pack-orders": { body: { orderId: "o1", url: "https://checkout.stripe.test/o1" } } } });
+    const dialog = await open();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Buy Credits" }));
+    await started;
+    view.unmount();
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(client.requests.filter((r) => r.url.endsWith("/pack-orders"))).toHaveLength(0);
+    expect(assign).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("a top-up whose dialog goes after its order was sent opens no checkout for the late answer", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    let answer = () => {};
+    const answered = new Promise<void>((r) => (answer = r));
+    let sending = () => {};
+    const sent = new Promise<void>((r) => (sending = r));
+    const order: Answer = async () => {
+      sending();
+      await answered;
+      return { body: { orderId: "o1", url: "https://checkout.stripe.test/o1" } };
+    };
+    const { client, view } = setup({ session: "web2", balanceCents: 1_000, extra: { "POST /shop-api/v1/pack-orders": order } });
+    const dialog = await open();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Buy Credits" }));
+    await sent;
+    view.unmount();
+    answer();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(client.requests.filter((r) => r.url.endsWith("/pack-orders"))).toHaveLength(1);
+    expect(assign).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("a dismissed top-up's late answer leaves the NAME to resume alone: it may be a newer dialog's", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    let answer = () => {};
+    const answered = new Promise<void>((r) => (answer = r));
+    let sending = () => {};
+    const sent = new Promise<void>((r) => (sending = r));
+    const order: Answer = async () => {
+      sending();
+      await answered;
+      return { body: { orderId: "o1", url: "https://checkout.stripe.test/o1" } };
+    };
+    const { view } = setup({ session: "web2", balanceCents: 1_000, extra: { "POST /shop-api/v1/pack-orders": order } });
+    const dialog = await open();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Buy Credits" }));
+    await sent;
+    view.unmount();
+    // Meanwhile a newer dialog saved its own NAME for its checkout.
+    sessionStorage.setItem(RESUME_NAME_KEY, "Mira");
+    answer();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(assign).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(RESUME_NAME_KEY)).toBe("Mira");
     vi.unstubAllGlobals();
   });
 

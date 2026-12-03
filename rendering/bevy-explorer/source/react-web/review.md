@@ -833,11 +833,25 @@ Expectations:
 - **The shell's SEND GIFT waits:** on its confirm step (`GiftTransferPanel`) it answers only `ARM_MS` (500 ms) after
   it appears (`design/ArmedButton`), so a second click of the picker's SEND GIFT sends nothing
   (`test/hosted/giftTransferPanel.test.tsx`).
-- **A `transfer_received` notification** opens the gift-received popup (`features/gifting/GiftReceivedPopup.tsx`),
-  on every host: the item comes from the notification's token URI.
+- **A `transfer_received` notification** opens the gift-received popup as it arrives
+  (`features/gifting/GiftReceivedPopup.tsx`), next to its toast, on every host: the item comes from the
+  notification's token URI. Gifts that arrive together open one after another, in turn with the reward popups
+  (`features/notifications/arrivalPopups.ts`), none with the HUD hidden (`?hud=0`). No more than three gift popups
+  are on screen or waiting (`GIFT_POPUPS_MAX`): a transfer of many items is one notification for each, and the
+  rest show as toasts and in the panel.
+  Its row in the notifications panel and its toast open the popup too, except for a gift on screen or waiting
+  (`test/hosted/giftReceived.session.test.tsx`).
   In the notifications panel and the toast it shows unity-explorer's fixed gift picture (`assets/gifting/gift-thumbnail.png`,
   unity's default thumbnail for the type), fitted whole and not cropped, never the item's own (`DEFAULT_THUMBNAILS` in
   `features/notifications/summary.ts`).
+- **The notifications poll reads from 15 minutes before the newest timestamp it has seen**
+  (`bridge-scene/src/domains/notifications.ts` `POLL_LOOKBACK_MS`) and sends each id once: a gift's notification
+  carries its block's time and is stored minutes later, after newer ones may have arrived
+  (`src/test/bridgeNotifications.test.ts`). The server returns the newest 50, so with 50 or more newer unread ones
+  in that window a late-stored one shows only when the panel fetches the list.
+- **A backlog opens no popup:** when the list fetch at world entry failed, the first poll's unread notifications may
+  be from before the session. The bridge marks that message `backlog`, and the HUD toasts them and opens no reward or
+  gift popup, as on a first load.
 - **Analytics** (`features/gifting/giftTracking.ts`): the host tells of each transfer by its token (`gifting.onTransfer`:
   `started` as the player confirms it in the shell and again for each TRY AGAIN they confirm, then `sent`, `failed`, or
   `cancelled` when the shell's dialog was closed before the wallet signed), and the HUD reports one event for each:

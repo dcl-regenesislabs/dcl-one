@@ -881,6 +881,9 @@ export interface NotificationsMessage {
 export interface NotificationsNewMessage {
   kind: 'notificationsNew'
   notifications: AppNotification[]
+  /** Set when the list fetch failed and this is the first poll since: the unread ones may be from before the
+   *  session, so they toast but open no reward or gift popup. */
+  backlog?: true
 }
 
 export interface GetNotificationsRequest {

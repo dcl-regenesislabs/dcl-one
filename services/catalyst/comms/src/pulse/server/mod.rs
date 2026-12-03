@@ -242,7 +242,10 @@ pub struct PulseServer {
 
     /// Wallets (lowercase) that may hold a scene listener; `None` admits any
     /// authenticated wallet and is for embedded use only.
-    pub scene_listener_wallets: Option<std::collections::HashSet<String>>,
+    pub scene_listener_wallets: Option<HashSet<String>>,
+
+    /// Authenticated host wallets eligible for the scene-listener parcel budget exemption.
+    pub(super) authoritative_listener_wallets: HashSet<String>,
 
     /// Live connection limits and trusted source IPs. The whitelist also exempts the parcel
     /// budget and is read on every listener announcement, including established sessions.
@@ -333,6 +336,7 @@ impl PulseServer {
             max_realm_length: DEFAULT_MAX_REALM_LENGTH,
             max_scene_listener_parcels: scene_listener_max_parcels_from_env(),
             scene_listener_wallets: None,
+            authoritative_listener_wallets: HashSet::new(),
             ip_limiter_options: IpLimiterOptions::default(),
             ip_limiter: IpLimiter::default(),
             flag_snapshots: None,
@@ -675,7 +679,7 @@ impl PulseServer {
             };
         }
 
-        let enforce_budget = self.enforces_listener_budget(peer, &req.aoi);
+        let enforce_budget = self.enforces_listener_budget(peer, Some(&admitted.wallet), &req.aoi);
         let Some(listener) = self.build_listener(&req.aoi, enforce_budget) else {
             if let Some(state) = self.peers.get_mut(&peer) {
                 state.connection_state = PeerConnectionState::PendingDisconnect;
@@ -730,7 +734,11 @@ impl PulseServer {
             return self.reject_gameplay(peer, DisconnectReason::DiscreteEventRateExceeded);
         }
 
-        let enforce_budget = self.enforces_listener_budget(peer, &req.aoi);
+        let wallet = self
+            .peers
+            .get(&peer)
+            .and_then(|state| state.wallet_id.as_deref());
+        let enforce_budget = self.enforces_listener_budget(peer, wallet, &req.aoi);
         let Some(updated) = self.build_listener(&req.aoi, enforce_budget) else {
             if let Some(state) = self.peers.get_mut(&peer) {
                 state.connection_state = PeerConnectionState::PendingDisconnect;
@@ -783,7 +791,7 @@ impl PulseServer {
     /// rect is what keeps the cell set independent of rect order. No test can hold that ordering:
     /// a rect behind a world-covering union only ever contributes cells the union already holds,
     /// so moving `add_covering_cells` after the `continue` stays invisible in a single world.
-    /// With `enforce_budget` false (a whitelisted source IP) both charges, per realm and per
+    /// With `enforce_budget` false both charges, per realm and per
     /// rect area, are waived and every other rule still applies; the AoI size ceiling, the
     /// presize clamp and the world-coverage stop are then what bound the expansion.
     fn build_listener(
@@ -867,16 +875,25 @@ impl PulseServer {
         Some(SceneListenerState::new(parcels_by_realm, cell_keys))
     }
 
-    /// Resolved once per announcement, handshake and update alike, from the address bound at
-    /// connect and the live list; a peer with no attributable address is never exempt, and an
-    /// AoI past `SCENE_LISTENER_EXEMPT_MAX_AOI_BYTES` is priced whoever sends it.
-    fn enforces_listener_budget(&self, peer: u32, aoi: &[SceneListenerAoi]) -> bool {
-        let whitelisted = self
+    /// Both exemptions use the same encoded AoI ceiling. The handshake supplies its verified
+    /// root signer and updates use the same signer bound to the authenticated session.
+    /// `signer_address` and the configured host addresses are both normalized to lowercase.
+    fn enforces_listener_budget(
+        &self,
+        peer: u32,
+        wallet: Option<&str>,
+        aoi: &[SceneListenerAoi],
+    ) -> bool {
+        let trusted_host = wallet.is_some_and(|wallet| {
+            self.authoritative_listener_wallets
+                .contains(&wallet.to_ascii_lowercase())
+        });
+        let trusted_ip = self
             .peers
             .get(&peer)
             .and_then(|state| state.ip.as_deref())
             .is_some_and(|ip| self.ip_limiter_options.whitelist.contains(ip));
-        !whitelisted
+        !(trusted_ip || trusted_host)
             || aoi.iter().map(prost::Message::encoded_len).sum::<usize>()
                 > SCENE_LISTENER_EXEMPT_MAX_AOI_BYTES
     }

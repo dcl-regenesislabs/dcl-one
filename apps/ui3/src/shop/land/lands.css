@@ -422,108 +422,6 @@
 .shop-lb-slider__input::-moz-range-thumb { pointer-events: all; width: 28px; height: 28px; border: 0; }
 .shop-lb-slider__input:focus-visible ~ .shop-lb-slider__rail .shop-lb-slider__mark { outline: 1px solid #cfcdd4; }
 
-.shop-lb-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  height: 345px;
-  overflow: hidden;
-  border-radius: 10px;
-  background: rgba(22, 16, 30, 0.62);
-  color: #fff;
-  text-decoration: none;
-  font-family: var(--shop-sans, Inter, system-ui, sans-serif);
-  transition: box-shadow 0.2s, transform 0.2s;
-}
-.shop-lb-card:hover,
-.shop-lb-card:focus-visible {
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-  transform: translateY(-2px);
-}
-.shop-lb-card__image {
-  position: relative;
-  flex: 0 0 223px;
-  overflow: hidden;
-  background: #18141a;
-}
-.shop-lb-card__image img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.shop-lb-card__bubble {
-  position: absolute;
-  top: 11px;
-  right: 11px;
-  padding: 4px 11px;
-  border: 1px solid #a09ba8;
-  border-radius: 50px;
-  background: #ecebed;
-  color: #43404a;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-}
-.shop-lb-card__content {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  padding: 14px 20px 16px;
-}
-.shop-lb-card__header {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  font-size: 17px;
-  line-height: 26px;
-  letter-spacing: -0.2px;
-}
-.shop-lb-card__title {
-  flex: 1 2 auto;
-  min-width: 0;
-  margin-right: 20px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.shop-lb-card .shop-land-mana {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 17px;
-}
-.shop-lb-card .shop-land-mana svg { color: var(--lb-primary, #ff2d55); }
-.shop-lb-card__sub {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 3px;
-  margin-bottom: 4px;
-  line-height: 20px;
-  color: var(--lb-secondary, #cfcdd4);
-  font-size: 14.5px;
-}
-.shop-lb-card__sub .shop-land-mana { font-size: 14.5px; }
-.shop-lb-card__tags {
-  display: flex;
-  gap: 6px;
-  margin-top: 12px;
-}
-.shop-lb-card__tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  background: #37333d;
-  color: #fff;
-  font-size: 12px;
-  line-height: 14px;
-}
-
 .shop-lb--map { padding: 0 24px 48px; }
 .shop-lb-map {
   position: relative;
@@ -613,10 +511,6 @@
   .shop-lb-info { margin: 4px 0 8px; min-height: 36px; }
   .shop-lb-info__count { font-size: 15px; }
   .shop-lb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-  .shop-lb-card { height: 345px; }
-  .shop-lb-card__image { flex-basis: 185px; }
-  .shop-lb-card__content { padding: 14px 20px 16px; }
-  .shop-lb-card__header { gap: 0; }
   .shop-lb-skeleton { height: 345px; }
   .shop-lb--map { padding: 0 0 32px; }
   .shop-lb-map { margin-top: -16px; }

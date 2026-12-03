@@ -3,11 +3,11 @@
 //       decentraland-ui Field / Button (dark theme)
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace, decentraland-ui), Apache-2.0.
 
-import { ShopManaMark } from "@dcl/one-ui";
+import { Button, Modal, ShopManaMark } from "@dcl/one-ui";
 import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
-import Modal from "../../../components/Modal";
 import { rarityMedia } from "@shop/discovery/lib/rarity";
 import { isPolygon } from "@shop/model/chain";
 import SignInGate from "../../land/SignInGate";
@@ -95,39 +95,40 @@ export function ConfirmValueModal({
   testId?: string;
 }) {
   const [typed, setTyped] = useState("");
+  const priceInputRef = useRef<HTMLInputElement>(null);
   const expected = value === null ? null : String(parseFloat(value));
   const matches = expected === null || (typed.trim() !== "" && String(parseFloat(typed)) === expected);
-  return (
-    <Modal onClose={busy ? undefined : onCancel} className="shop-ta-confirm" width={560} closeOnBackdrop={!busy} closeOnEsc={!busy}>
-      <div data-testid={testId}>
-        <h2 className="shop-ta-confirm__title">{title}</h2>
-        <div className="shop-ta-confirm__content">{content}</div>
-        {expected !== null ? (
-          <label className="shop-ta-confirm__field">
-            <span className="shop-ta-confirm__label">{label}</span>
-            <span className="shop-ta-confirm__control">
-              {mana ? <ShopManaMark size={16} network={mana} /> : null}
-              <input inputMode="decimal" value={typed} placeholder={expected} aria-label={`Confirm the ${label.toLowerCase()}`} disabled={busy} onChange={(e) => setTyped(e.target.value.replace(/[^\d.]/g, ""))} autoFocus />
-            </span>
-          </label>
-        ) : null}
-        {footer}
-        <div className="shop-ta-confirm__actions">
-          <TaButton
-            disabled={busy}
-            onClick={() => {
-              setTyped("");
-              onCancel();
-            }}
-          >
-            Cancel
-          </TaButton>
-          <TaButton primary disabled={busy || !matches} onClick={onConfirm}>
-            Proceed
-          </TaButton>
-        </div>
-      </div>
-    </Modal>
+  if (typeof document === "undefined") return null;
+  // Keep the price input outside the bid form so Enter cannot submit that form again.
+  return createPortal(
+    <Modal
+      title={title}
+      className="shop-ta-confirm"
+      data-testid={testId}
+      description={content}
+      dismissible={!busy}
+      closeButton={!busy}
+      onClose={onCancel}
+      initialFocusRef={priceInputRef}
+      actions={
+        <>
+          <Button variant="secondary" disabled={busy} onClick={onCancel}>Cancel</Button>
+          <Button disabled={busy || !matches} onClick={onConfirm}>Proceed</Button>
+        </>
+      }
+    >
+      {expected !== null ? (
+        <label className="shop-ta-confirm__field">
+          <span className="shop-ta-confirm__label">{label}</span>
+          <span className="shop-ta-confirm__control">
+            {mana ? <ShopManaMark size={16} network={mana} /> : null}
+            <input ref={priceInputRef} inputMode="decimal" value={typed} placeholder={expected} aria-label={`Confirm the ${label.toLowerCase()}`} disabled={busy} onChange={(e) => setTyped(e.target.value.replace(/[^\d.]/g, ""))} />
+          </span>
+        </label>
+      ) : null}
+      {footer}
+    </Modal>,
+    document.body,
   );
 }
 

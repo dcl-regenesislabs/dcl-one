@@ -1,27 +1,4 @@
-/* Moved from ui3/src/marketplace/components/enscard.css. */
-.shop-namecard {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  text-align: left;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  border-radius: var(--r-card);
-  overflow: hidden;
-  cursor: pointer;
-  font: inherit;
-  color: inherit;
-  padding: 0;
-  text-decoration: none;
-  transition: border-color 0.12s ease, transform 0.12s ease;
-}
-.shop-namecard:hover,
-.shop-namecard:focus-visible { border-color: rgba(255, 255, 255, 0.18); transform: translateY(-2px); }
-@media (prefers-reduced-motion: reduce) {
-  .shop-namecard:hover,
-  .shop-namecard:focus-visible { transform: none; }
-}
-
+/* A NAME's gradient art, drawn in an item page's preview where a NAME has no image. Cards use ShopNameCard. */
 .shop-namecard__art {
   position: relative;
   display: flex;
@@ -35,7 +12,7 @@
   background: linear-gradient(160deg, var(--purple) 0%, #5a1a8c 55%, #2d0b4d 100%);
 }
 .shop-namecard__mark { display: inline-flex; color: #fff; opacity: 0.5; }
-/* In an item page's preview, where a NAME has no image: a square as tall as an item's thumbnail. */
+/* A square as tall as an item's thumbnail. */
 .shop-namecard__art--large {
   box-sizing: border-box;
   height: 72%;
@@ -62,46 +39,4 @@
   color: rgba(252, 252, 252, 0.8);
   text-transform: uppercase;
   letter-spacing: 0.3px;
-}
-
-.shop-namecard__body { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px 14px; }
-.shop-namecard__row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.shop-namecard__title {
-  font-size: 15px;
-  font-weight: 700;
-  color: #fff;
-  min-width: 0;
-}
-.shop-namecard__price {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-  font-size: 15px;
-  font-weight: 700;
-  color: #fff;
-  font-variant-numeric: tabular-nums;
-}
-.shop-namecard__manamark { color: var(--brand); flex: 0 0 auto; }
-
-.shop-namecard__meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.shop-namecard__network {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.3px;
-  text-transform: uppercase;
-  color: var(--ink-6);
-}
-.shop-namecard__badge {
-  display: inline-flex;
-  align-items: center;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  color: #fff;
-  padding: 3px 8px;
-  border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--purple) 36%, transparent);
-  border: 1px solid color-mix(in srgb, var(--purple) 60%, transparent);
 }

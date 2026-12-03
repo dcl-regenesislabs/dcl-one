@@ -32,7 +32,7 @@ let
       /components /foundations /hooks /assets /apps/hud
       /gallery/index.html /gallery/frame.html /gallery/hud.html /gallery/vite.config.ts /gallery/hudBuild.ts
       /gallery/tsconfig.json /gallery/src /gallery/scripts/hosted-digest.mjs
-    ]) ++ [ (root + /library/explorer-core) ]);
+    ]) ++ [ (root + /library/explorer-core) (root + /library/web-core/pageWindow.ts) ]);
   };
 in stdenv.mkDerivation {
   pname = "foundation-ui-gallery";

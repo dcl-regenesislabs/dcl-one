@@ -20,7 +20,7 @@ export type ModalProps = Omit<
   /**
    * `gallery` fills the screen on a phone and is a centered media surface on a desktop. `drawer`
    * is a side panel at the right edge, full height and up to 360px wide (85% of a phone), its
-   * title at the top beside the close button and the children below, start-aligned. `detail` is
+   * title at the top beside the close button and the children below, start-aligned. `sheet` anchors a scrollable filter panel to the bottom. `detail` is
    * an 880px card for an event or place detail: `image` is the cover, edge to edge on top, and the
    * children follow without padding; on a phone it is a full-height sheet below the 64px site
    * header. `scene` is the same card on the purple scene gradient with 24px corners and a glow,
@@ -29,13 +29,15 @@ export type ModalProps = Omit<
    * a start-aligned card on the Sites gradient that fills the screen on a phone. Its column
    * lets an overflowing child list shrink and scroll while the heading and other controls stay in view.
    */
-  layout?: 'message' | 'gallery' | 'drawer' | 'detail' | 'scene' | 'list'
+  layout?: 'message' | 'gallery' | 'drawer' | 'sheet' | 'detail' | 'scene' | 'list'
   /**
    * `scene` only: the dialog is the page's main content, such as a place's own page. It is
    * server-rendered shown, so it paints before the page hydrates, its title is the page's `h1`, and
    * on a phone (below 600px) it sits in the page flow, without a backdrop or a scroll lock.
    */
   pageContent?: boolean
+  /** A closed dialog keeps its children mounted without locking scroll or taking focus. */
+  open?: boolean
   /** Keeps the title out of view. It still names the dialog. */
   titleHidden?: boolean
   /** The body text. It is the dialog's description. */
@@ -62,6 +64,8 @@ export type ModalProps = Omit<
    * form; Escape and the close button still close it. Defaults to `true`.
    */
   closeOnBackdrop?: boolean
+  /** A checkout approval may require an explicit Cancel from the reader. */
+  closeOnEscape?: boolean
   /** Shows the close button in the corner. Defaults to `true`; without it an action must close the dialog. */
   closeButton?: boolean
   closeLabel?: string
@@ -111,6 +115,7 @@ function hide(dialog: HTMLDialogElement) {
 export function Modal({
   title,
   layout = 'message',
+  open = true,
   pageContent = false,
   titleHidden = false,
   description,
@@ -122,6 +127,7 @@ export function Modal({
   onClose,
   dismissible = true,
   closeOnBackdrop = true,
+  closeOnEscape = true,
   closeButton = true,
   closeLabel = 'Close',
   returnFocusRef,
@@ -156,7 +162,7 @@ export function Modal({
 
   useEffect(() => {
     const dialog = ref.current
-    if (!dialog) return
+    if (!dialog || !open) return
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const returnTo = returnFocusRef?.current ?? opener
     const root = document.documentElement
@@ -196,7 +202,7 @@ export function Modal({
       const target = returnTo?.isConnected ? returnTo : returnFocusFallbackRef?.current
       if (target?.isConnected) target.focus()
     }
-  }, [returnFocusRef, returnFocusFallbackRef, initialFocusRef, inPage])
+  }, [returnFocusRef, returnFocusFallbackRef, initialFocusRef, inPage, open])
 
   const describedByIds = [description != null ? descriptionId : undefined, describedBy]
     .filter(Boolean)
@@ -210,7 +216,7 @@ export function Modal({
       data-layout={layout === 'message' ? undefined : layout}
       data-page={inPage || undefined}
       // A page dialog is server-rendered shown; the effect then decides between the page and the top layer.
-      open={inPage || undefined}
+      open={(open && inPage) || undefined}
       aria-labelledby={titleId}
       aria-describedby={describedByIds || undefined}
       onKeyDown={(event) => {
@@ -218,7 +224,7 @@ export function Modal({
         if (event.defaultPrevented) return
         if (event.key === 'Escape') {
           event.preventDefault()
-          dismiss()
+          if (closeOnEscape) dismiss()
         } else if (event.key === 'Tab' && typeof event.currentTarget.showModal !== 'function') {
           // A browser without showModal still needs to wrap focus between the visible controls.
           const controls = event.currentTarget.querySelectorAll<HTMLElement>(
@@ -236,15 +242,15 @@ export function Modal({
       }}
       onCancel={(event) => {
         event.preventDefault()
-        dismiss()
+        if (closeOnEscape) dismiss()
       }}
       // A close the browser forces (a repeated Escape, a back gesture) cannot be refused: show the
       // dialog again while it must stay open, otherwise let the caller follow.
       onClose={() => {
         const dialog = ref.current
         // The event arrives a task later: a dialog already shown again has nothing to follow.
-        if (!dialog || dialog.open) return
-        if (dismissible) onClose()
+        if (!dialog || !open || dialog.open) return
+        if (dismissible && closeOnEscape) onClose()
         else show(dialog)
       }}
       onPointerDown={(event) => {

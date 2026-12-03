@@ -1,0 +1,5 @@
+/* NAME card art has its own base and metallic border in the Shop design. */
+.palette {
+  --name-card-base: #604cb0;
+  --name-card-shine: #d3d3d3;
+}

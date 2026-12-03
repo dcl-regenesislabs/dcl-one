@@ -192,12 +192,12 @@ describe("/shop/lands", () => {
     const client = renderLands("web3", "/shop/lands", {
       "GET /shop-api/v1/nfts": (_req, url) => ({ body: { data: page(url.searchParams.get("skip") === "0" ? 0 : 1), total: 60 } }),
     });
-    await waitFor(() => expect(document.querySelectorAll(".shop-lb-card").length).toBe(24));
+    await waitFor(() => expect(screen.getAllByTestId("land-card").length).toBe(24));
     expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull();
     expect(document.querySelectorAll(".shop-lb-skeleton").length).toBe(4);
     await waitFor(() => expect(observed).toBeTypeOf("function"));
     act(() => observed!([{ isIntersecting: true }]));
-    await waitFor(() => expect(document.querySelectorAll(".shop-lb-card").length).toBe(48));
+    await waitFor(() => expect(screen.getAllByTestId("land-card").length).toBe(48));
     expect(nftReads(client).at(-1)!.get("skip")).toBe("24");
     vi.unstubAllGlobals();
   });

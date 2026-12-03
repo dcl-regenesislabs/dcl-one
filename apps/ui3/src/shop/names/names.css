@@ -51,11 +51,6 @@
   gap: var(--s-4);
   color: var(--text);
 }
-.shop-namebuy h2 {
-  margin: 0;
-  overflow-wrap: anywhere;
-  font-size: var(--fs-20);
-}
 .shop-namebuy p {
   margin: 0;
   color: var(--ink-85);

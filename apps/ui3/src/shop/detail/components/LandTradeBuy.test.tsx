@@ -60,6 +60,7 @@ async function buy(land?: typeof LAND) {
     for (const key of [...Object.values(stale), ...Object.values(untouched)]) pageQueries!.setQueryData(key, null);
   });
   // Enabled once the listing and the wallet's network are read.
+  expect(screen.getByRole("dialog", { name: "Buy Parcel 1,2" })).toHaveProperty("tagName", "DIALOG");
   await vi.waitFor(() => expect(screen.getByTestId("order-buy")).toBeEnabled());
   await act(async () => fireEvent.click(screen.getByTestId("order-buy")));
 }

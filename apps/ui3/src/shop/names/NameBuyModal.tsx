@@ -6,8 +6,7 @@ import { useReviewAttempts } from "../checkout/useReviewAttempts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
-import { Button } from "@dcl/one-ui";
-import Modal from "../../components/Modal";
+import { Button, Modal } from "@dcl/one-ui";
 import type { UnityCreditPack } from "@catalyst-api/credits/UnityCreditPack";
 import { isShopApiError } from "@shop/api/client";
 import { type ShopClient } from "@shop/api/shop";
@@ -55,7 +54,6 @@ export type NameBuyModalProps = {
   readerFor?: (chainId: number) => ChainReader;
   submitUseCredits?: UseCreditsSubmitter;
   iapMode?: boolean;
-  portal?: boolean;
   timing?: { wait?: { pollMs?: number; timeoutMs?: number }; acrossPoll?: { intervalMs?: number; maxAttempts?: number; fetchImpl?: typeof fetch } };
 };
 
@@ -63,7 +61,7 @@ function escapeName(name: string): string {
   return name.replace(/[^A-Za-z0-9]/g, "");
 }
 
-export default function NameBuyModal({ name, offer, onClose, client: givenClient, readerFor, submitUseCredits, iapMode = false, portal, timing }: NameBuyModalProps) {
+export default function NameBuyModal({ name, offer, onClose, client: givenClient, readerFor, submitUseCredits, iapMode = false, timing }: NameBuyModalProps) {
   const client = givenClient ?? shopClient();
   const wallet = useLandWallet();
   const navigate = useNavigate();
@@ -245,9 +243,8 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
   );
 
   return (
-    <Modal className={styles.card} onClose={busy ? undefined : onClose} closeOnBackdrop={!busy} closeOnEsc={!busy} showClose={!busy} width={500} portal={portal} ariaLabel={title}>
+    <Modal className={styles.card} title={title} dismissible={!busy} closeButton={!busy} onClose={onClose}>
       <div className="shop-namebuy">
-        <h2>{title}</h2>
         {wallet.account && phase !== "success" && phase !== "pending" ? (
           <p className="shop-namebuy__balance">
             My Credits balance: {credits.status === "ready" ? `${creditsFloor(credits.data).toLocaleString("en-US")} Credits` : credits.status === "error" ? "unavailable" : "…"}

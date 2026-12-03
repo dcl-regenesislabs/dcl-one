@@ -164,7 +164,7 @@ a.shop-cartline__name:hover {
   font-weight: 600;
 }
 
-.shop-cartline__price .shop-amount {
+.shop-cartline__price .shop-cartline__mana {
   gap: 4px;
   font-size: inherit;
   font-weight: inherit;

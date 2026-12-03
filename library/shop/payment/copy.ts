@@ -2,8 +2,8 @@
 // credits+MANA option; an outage says the price is unavailable and offers a retry, never another method.
 
 import { chainLabel } from "../model/chain";
-import type { MissingFact, Reason } from "../model/settlement";
-import type { OptionState } from "./present";
+import type { MissingFact, Reason } from "../model/payment";
+import type { OptionState } from "./presentation";
 
 const REASON_TEXT: Record<Reason, string> = {
   creditsFirst: "Pay with Credits.",

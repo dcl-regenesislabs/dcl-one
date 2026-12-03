@@ -72,7 +72,7 @@ function setup(o: Setup) {
   render(
     <ShopHarness session={o.session} account={BUYER} provider={o.session === "web3" ? wallet : null} path={o.path ?? "/shop/names"} route="/shop/names" host={o.host}>
       <>
-        <NamesHub client={client} offerSource={offerSource} loadBanned={async () => ["banned"]} debounceMs={0} modal={{ readerFor: reader, portal: false, timing }} />
+        <NamesHub client={client} offerSource={offerSource} loadBanned={async () => ["banned"]} debounceMs={0} modal={{ readerFor: reader, timing }} />
         <Where />
       </>
     </ShopHarness>,
@@ -196,6 +196,21 @@ describe("the NAME buy dialog", () => {
     const radios = await within(dialog).findAllByRole("radio");
     expect(radios.map((r) => r.closest("label")!.textContent)).toEqual([expect.stringContaining("Credits"), expect.stringContaining("MANA on Ethereum")]);
     expect(radios[0]).toBeChecked();
+  });
+
+  it("Escape returns focus to Claim without sending a NAME purchase", async () => {
+    const { wallet } = setup({ session: "web3" });
+    type("Nacho");
+    await screen.findByText("Nacho is available!");
+    const claim = screen.getByRole("button", { name: /^Claim/ });
+    claim.focus();
+    fireEvent.click(claim);
+    const dialog = await screen.findByRole("dialog", { name: "Buy Nacho.dcl.eth" });
+    expect(dialog.tagName).toBe("DIALOG");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(dialog).not.toBeInTheDocument();
+    expect(claim).toHaveFocus();
+    expect(wallet.sent).toHaveLength(0);
   });
 
   it("offers a web2 account credits only, straight to the confirmation", async () => {

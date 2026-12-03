@@ -15,8 +15,7 @@ import { useEffect, useState } from "react";
 import type { Hex } from "viem";
 
 import { invalidateAfterPurchase } from "@shop/checkout/lib/after-purchase";
-import { Button } from "@dcl/one-ui";
-import Modal from "../../../components/Modal";
+import { Button, Modal } from "@dcl/one-ui";
 import { chainLabel, type ChainId } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { purchaseFailure, type PurchaseFailure, type WaitOptions } from "../../market/lib/tx";
@@ -41,7 +40,6 @@ export type LegacyOrderBuyProps = {
   /** The sale was sent and is still confirming: the dialog stays on its notice, and the page may read the token again. */
   onPending?(txHash: string): void;
   wait?: WaitOptions;
-  portal?: boolean;
   /** Reads the Estate registry (defaults to the node's read relay for the order's chain). */
   reader?: ChainReader;
   /** The page moved to another asset or listing since this dialog opened: it asks for review again instead of buying. */
@@ -56,7 +54,7 @@ const STEP_TEXT: Record<OrderPhase, string> = {
   pending: "Waiting for the transaction to confirm…",
 };
 
-export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, quoted, onClose, onDone, onPending, wait, portal, reader, changed = false }: LegacyOrderBuyProps) {
+export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, quoted, onClose, onDone, onPending, wait, reader, changed = false }: LegacyOrderBuyProps) {
   const wallet = useShopWallet();
   const qc = useQueryClient();
   const [phase, setPhase] = useState<Phase>({ kind: "review" });
@@ -134,9 +132,8 @@ export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, 
   }
 
   return (
-    <Modal onClose={busy ? undefined : onClose} closeOnBackdrop={!busy} closeOnEsc={!busy} showClose={!busy} width={460} portal={portal} ariaLabel={title}>
-      <div className="shop-orderbuy" data-testid="legacy-order-buy">
-        <h2>{title}</h2>
+    <Modal title={title} onClose={onClose} dismissible={!busy} closeButton={!busy} data-testid="legacy-order-buy">
+      <div className="shop-orderbuy">
         {phase.kind === "success" ? (
           <>
             <p role="status">Purchase complete. {name} is on its way to your wallet.</p>

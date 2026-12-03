@@ -549,7 +549,7 @@
   },
   "library/ui/apps/sites/profile/ProfileOwnerActions.module.css": {
     "primitives": 0,
-    "tokens": 36
+    "tokens": 21
   },
   "library/ui/apps/sites/profile/ProfilePlaces.module.css": {
     "primitives": 0,
@@ -709,7 +709,7 @@
   },
   "library/ui/components/Modal/Modal.module.css": {
     "primitives": 0,
-    "tokens": 51
+    "tokens": 55
   },
   "library/ui/components/ModalCard/ModalCard.module.css": {
     "primitives": 1,
@@ -753,13 +753,17 @@
   },
   "library/ui/components/Pager/Pager.module.css": {
     "primitives": 0,
-    "tokens": 9
+    "tokens": 21
   },
   "library/ui/components/PaginationDots/PaginationDots.module.css": {
     "primitives": 0,
     "tokens": 12
   },
   "library/ui/components/Panel/Panel.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "library/ui/components/ParcelAtlas/ParcelAtlas.module.css": {
     "primitives": 0,
     "tokens": 1
   },
@@ -793,7 +797,7 @@
   },
   "library/ui/components/ShopCard/ShopCard.module.css": {
     "primitives": 0,
-    "tokens": 66
+    "tokens": 74
   },
   "library/ui/components/Skeleton/Skeleton.module.css": {
     "primitives": 0,

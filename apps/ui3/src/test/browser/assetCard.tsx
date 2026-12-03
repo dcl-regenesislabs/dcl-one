@@ -1,3 +1,4 @@
+import "@dcl/one-ui/foundations/spacing/spacing.css";
 import { createRoot } from "react-dom/client";
 import { toCatalogItem } from "@shop/discovery/lib/catalogItem";
 import AssetCard from "../../shop/discovery/components/AssetCard";

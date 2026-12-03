@@ -3,11 +3,12 @@
    layers sit where the design's Item frame puts them; the flap's insets are its percentages of the art. The
    ring is the shop card's: 4px off the card, 4px wide, on hover and focus. */
 .card {
+  composes: palette from './ShopNameArt.module.css';
   position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
-  border-radius: var(--r-lg);
+  border-radius: var(--dcl-radius-lg);
   isolation: isolate;
 }
 .card::after {
@@ -16,13 +17,15 @@
   inset: -8px;
   z-index: 3;
   padding: 4px;
-  border-radius: var(--r-xl);
-  background: linear-gradient(180deg, var(--brand) 0%, var(--lavender) 100%);
-  mask: linear-gradient(var(--black) 0 0) content-box, linear-gradient(var(--black) 0 0);
+  border-radius: var(--dcl-radius-xl);
+  background: linear-gradient(180deg, var(--dcl-brand-ruby) 0%, var(--dcl-brand-lavender) 100%);
+  mask:
+    linear-gradient(var(--dcl-neutrals-black) 0 0) content-box,
+    linear-gradient(var(--dcl-neutrals-black) 0 0);
   mask-composite: exclude;
   -webkit-mask-composite: xor;
   opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease-out);
+  transition: opacity 140ms cubic-bezier(0.16, 1, 0.3, 1);
   pointer-events: none;
 }
 .card:hover::after,
@@ -35,7 +38,7 @@
   z-index: 2;
   padding: 0;
   border: none;
-  border-radius: var(--r-lg);
+  border-radius: var(--dcl-radius-lg);
   background: none;
   cursor: pointer;
 }
@@ -50,7 +53,7 @@
   height: 203px;
   margin-bottom: -14px;
   overflow: hidden;
-  border-radius: var(--r-lg);
+  border-radius: var(--dcl-radius-lg);
   background: var(--name-card-base);
 }
 .art > img,
@@ -89,7 +92,9 @@
     color-mix(in srgb, var(--name-card-shine) 85.88%, transparent) 308.73deg,
     var(--name-card-shine) 360deg
   );
-  mask: linear-gradient(var(--black) 0 0) content-box, linear-gradient(var(--black) 0 0);
+  mask:
+    linear-gradient(var(--dcl-neutrals-black) 0 0) content-box,
+    linear-gradient(var(--dcl-neutrals-black) 0 0);
   mask-composite: exclude;
   -webkit-mask-composite: xor;
   mix-blend-mode: overlay;
@@ -104,8 +109,8 @@
 .label,
 .domain {
   left: 50%;
-  color: var(--text);
-  font-weight: var(--fw-semibold);
+  color: var(--dcl-neutrals-snow);
+  font-weight: 600;
   line-height: normal;
   white-space: nowrap;
   transform: translate(-50%, -50%);
@@ -113,12 +118,12 @@
 .label {
   top: 103.82px;
   margin-left: -0.69px;
-  font-size: var(--type-name-card-label);
+  font-size: var(--type-name-card-label, 24.36px);
 }
 .domain {
   top: 133.15px;
   margin-left: -1.04px;
-  font-size: var(--type-name-card-domain);
+  font-size: var(--type-name-card-domain, 16.24px);
   opacity: 0.7;
 }
 .flap {
@@ -145,21 +150,21 @@
   flex-direction: column;
   gap: 6px;
   padding: 22px 11px 12px;
-  border-radius: 0 0 var(--r-lg) var(--r-lg);
-  background: var(--black-40);
+  border-radius: 0 0 var(--dcl-radius-lg) var(--dcl-radius-lg);
+  background: var(--dcl-transparencies-black-40);
 }
 .name {
   overflow: hidden;
-  color: var(--text);
-  font-size: var(--type-14);
-  font-weight: var(--fw-semibold);
+  color: var(--dcl-neutrals-snow);
+  font-size: var(--type-14, 14px);
+  font-weight: 600;
   line-height: normal;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .kind {
-  color: var(--text);
-  font-size: var(--type-12);
+  color: var(--dcl-neutrals-snow);
+  font-size: var(--type-12, 12px);
   line-height: 1;
 }
 .price {
@@ -167,9 +172,9 @@
   align-items: center;
   align-self: flex-start;
   padding: 4px;
-  color: var(--text);
-  font-size: var(--type-16);
-  font-weight: var(--fw-semibold);
+  color: var(--dcl-neutrals-snow);
+  font-size: var(--type-16, 16px);
+  font-weight: 600;
   line-height: normal;
 }
 .price > span {

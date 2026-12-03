@@ -1,7 +1,9 @@
 // from: shop@2d3bf62:app/src/pages/OutfitDetail.tsx, app/src/pages/OutfitDetail.styles.ts,
 //       app/src/hooks/useOutfits.ts (useOutfitItems, useOutfitCart), app/src/lib/outfits.ts (classifyOutfitItem)
 
+import { ShopIndexNotice as IndexNotice, ShopOutfitDetail } from "@dcl/one-ui";
 import { useEffect, useMemo, useState } from "react";
+import { CardLink } from "../components/CardLink";
 import { Link, useParams } from "react-router";
 
 import { isShopApiError } from "@shop/api/client";
@@ -18,8 +20,8 @@ import { fetchCatalogByIds, fetchShopItems } from "@shop/discovery/api";
 import { cardEligibility, cardPrice } from "@shop/discovery/cardPrice";
 import { assetOf, cartInputFor } from "../components/AssetCard";
 import Icon from "../components/Icon";
-import IndexNotice from "../components/IndexNotice";
-import PriceTag, { formatCreditsFull } from "../components/PriceTag";
+
+import PriceTag from "../components/PriceTag";
 import { indexUnavailable } from "@shop/discovery/freshness";
 import { useCreatorName, useSeo } from "../hooks";
 import { t } from "@shop/discovery/intl";
@@ -43,19 +45,11 @@ const COPY = {
   notFoundCta: "Browse Collectibles",
   generic: "Something went wrong. Please try again.",
   retry: "Try again",
-  resolveError: "We couldn't load this outfit's items.",
   unavailable: "No longer available",
   yourListing: "Your listing",
-  yourListingHint: "You're selling some of these items, so they don't count toward the total.",
   inCart: "In your cart",
-  totalPrice: "Total price",
-  looks: "Looks",
-  adding: "Adding…",
-  nothingToAdd: "Added to cart",
   addFailed: "We couldn't check these items right now. Nothing was added — please try again.",
   noneLeft: "These items just sold out — nothing was added to your cart",
-  itemsCount: (n: number) => `${n} ${n === 1 ? "item" : "items"} in this outfit`,
-  addCount: (n: number) => `Add ${n} ${n === 1 ? "item" : "items"} to cart`,
 };
 
 // The emote's definition is optional: past this the outfit draws with the emote's urn alone rather than wait on it.
@@ -324,20 +318,10 @@ function OutfitContent({ outfit }: { outfit: Outfit }) {
   };
 
   return (
-    <div className="shop-page shop-outfit" data-testid="outfit-detail">
-      <nav className="shop-outfit__crumbs" aria-label="Breadcrumb">
-        <Link to={`${SHOP_BASE}/overview`}>Overview</Link>
-        <span aria-hidden>{">"}</span>
-        <Link to={`${SHOP_BASE}/overview`}>{COPY.looks}</Link>
-        <span aria-hidden>{">"}</span>
-        <span className="shop-outfit__crumb-current" aria-current="page">
-          {outfit.name}
-        </span>
-      </nav>
-
-      <div className="shop-outfit__main">
-        <div className="shop-outfit__preview" data-testid="outfit-detail-preview" style={{ background: outfitRadialGradient(outfit) }}>
-          {!show3d ? (
+    <ShopOutfitDetail
+      name={outfit.name} count={outfit.items.length} overviewHref={`${SHOP_BASE}/overview`} linkComponent={CardLink}
+      previewBackground={outfitRadialGradient(outfit)}
+      preview={!show3d ? (
             thumb && !loading ? <img className="shop-outfit__fallback" src={thumb} alt={outfit.name} /> : null
           ) : emotePending ? (
             thumb ? <img className="shop-outfit__fallback" src={thumb} alt={outfit.name} /> : null
@@ -359,74 +343,11 @@ function OutfitContent({ outfit }: { outfit: Outfit }) {
               cover={thumb ? <img className="shop-outfit__fallback" src={thumb} alt={outfit.name} /> : null}
             />
           )}
-        </div>
-
-        <div className="shop-outfit__info">
-          <h1 className="shop-outfit__title">{outfit.name}</h1>
-          <p className="shop-outfit__meta" data-testid="outfit-detail-meta">
-            {COPY.itemsCount(outfit.items.length)}
-          </p>
-
-          {itemsQ.error ? (
-            <div className="shop-outfit__resolve-error">
-              <p className="shop-outfit__notice" role="alert" data-testid="outfit-detail-resolve-error">
-                <Icon name="warning-fill" size={16} />
-                {COPY.resolveError}
-              </p>
-              <button type="button" className="shop-outfit__btn shop-outfit__btn--outline" data-testid="outfit-detail-retry" onClick={itemsQ.refetch}>
-                {COPY.retry}
-              </button>
-            </div>
-          ) : (
-            <>
-              <div className="shop-outfit__scroll">
-                <ul className="shop-outfit__items" data-testid="outfit-items">
-                  {rows.map((row) => (
-                    <OutfitRow key={row.key} row={row} loading={loading} />
-                  ))}
-                </ul>
-              </div>
-
-              <div className="shop-outfit__ctabar" data-testid="outfit-detail-ctabar">
-                {!loading && ownCount > 0 ? <p className="shop-outfit__hint">{COPY.yourListingHint}</p> : null}
-                {resolved.length > 0 || loading ? (
-                  <div className="shop-outfit__total">
-                    <span className="shop-outfit__total-label">{COPY.totalPrice}</span>
-                    {loading ? (
-                      <span className="shop-outfit__skel" style={{ width: 64, height: 26 }} aria-hidden />
-                    ) : allCredits ? (
-                      <span className="shop-outfit__total-value" data-testid="outfit-total">
-                        <Icon name="credits" size={22} />
-                        {formatCreditsFull(outfitCredits)}
-                      </span>
-                    ) : (
-                      <span className="shop-outfit__total-note">Priced per item at checkout</span>
-                    )}
-                  </div>
-                ) : null}
-                {loading ? (
-                  <span className="shop-outfit__skel" style={{ width: "100%", height: 52, borderRadius: 26 }} aria-hidden />
-                ) : (
-                  <button type="button" className="shop-outfit__cta" data-testid="outfit-detail-cta" onClick={() => void addOutfit()} disabled={adding || purchasable.length === 0} aria-busy={adding || undefined}>
-                    {adding ? COPY.adding : purchasable.length > 0 ? COPY.addCount(purchasable.length) : inCartCount > 0 ? COPY.nothingToAdd : COPY.unavailable}
-                    {!adding && purchasable.length > 0 && allCredits ? (
-                      <span className="shop-outfit__cta-price">
-                        <Icon name="credits" size={16} />
-                        {formatCreditsFull(ctaCredits)}
-                      </span>
-                    ) : null}
-                  </button>
-                )}
-                {status ? (
-                  <p className="shop-outfit__hint" role="status" data-testid="outfit-add-status">
-                    {status}
-                  </p>
-                ) : null}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+      rows={rows.map((row) => <OutfitRow key={row.key} row={row} loading={loading} />)}
+      loading={loading} failed={!!itemsQ.error} onRetry={itemsQ.refetch}
+      hasOwnListing={ownCount > 0} showTotal={resolved.length > 0}
+      totalCredits={allCredits ? outfitCredits : undefined} addCredits={allCredits ? ctaCredits : undefined}
+      available={purchasable.length} inCart={inCartCount > 0} adding={adding} onAdd={() => void addOutfit()} status={status}
+    />
   );
 }

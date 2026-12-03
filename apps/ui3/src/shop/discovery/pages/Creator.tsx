@@ -1,28 +1,24 @@
 // from: shop@2d3bf62:app/src/pages/Creator.tsx, app/src/pages/Creator.view.ts, app/src/styles/collectionPage.styles.ts;
 //       marketplace@f3956826:webapp/src/modules/account/actions.ts (FETCH_CREATORS_ACCOUNT_REQUEST)
 // Licence of the Marketplace parts: Apache-2.0, Copyright 2020 Metaverse Holdings Ltd.
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 
-import { Button, EmptyState, ShopSkeletonCards } from "@dcl/one-ui";
+import { Button, EmptyState, ShopSkeletonCards, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, type ShopFilterChip as FilterChip, ShopLoadMore as LoadMore, ShopIndexNotice as IndexNotice } from "@dcl/one-ui";
 import { shortAddress } from "@shop/model/address";
 import { SHOP_BASE } from "../../routes";
 import { fetchCatalogItems, fetchCreatorCollections, type CollectionSummary } from "@shop/discovery/api";
 import AssetCard from "../components/AssetCard";
-import BrowseLayout from "../components/BrowseLayout";
 import CollectionCard from "../components/CollectionCard";
-import FilterBar, { RARITIES, SORTS, type FilterChip } from "../components/FilterBar";
-import Filters, { STATUSES, type FilterStatus } from "../components/Filters";
-import IndexNotice from "../components/IndexNotice";
-import LoadMore from "../components/LoadMore";
+import Filters from "../components/Filters";
+import { SORTS, STATUSES, type FilterStatus } from "@shop/discovery/lib/itemsGrid";
 import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";
 import { useProfile, useScrollTopOnChange, useSeo, useUrlFilters } from "../hooks";
 import { t } from "@shop/discovery/intl";
 import { SUBCAT_MAP } from "@shop/discovery/lib/categories";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { resolveGridView } from "@shop/discovery/lib/creatorView";
-import { rarityLabel } from "@shop/discovery/lib/rarity";
+import { RARITIES, rarityLabel } from "@shop/discovery/lib/rarity";
 import { routeSegment } from "@shop/discovery/lib/routes";
 import { EMOTE_FILTER_DEFAULTS, emoteFilterBindings } from "../lib/itemsGrid";
 import { useInfiniteShopQuery, useShopQuery } from "../query";
@@ -150,9 +146,11 @@ export default function Creator() {
               onSmart={(v) => setFilters({ smart: v })}
               {...emoteFilters.props}
               hidePrice={!priced}
+              collections={collectionsMode}
+              onCollections={toggleCollections}
+              collectionsTestId="creator-filter-collections"
               hideNames
             />
-            <CollectionsCategory selected={collectionsMode} onToggle={toggleCollections} />
           </>
         }
       >
@@ -199,7 +197,7 @@ export default function Creator() {
           </section>
         ) : (
           <>
-            <FilterBar sort={sort} onSort={(v) => setFilters({ sort: v })} total={grid.total} loading={view === "skeletons"} onOpenFilters={() => setFiltersOpen(true)} chips={chips} onClearChips={clearFilters} />
+            <FilterBar sort={sort} sortOptions={SORTS} onSort={(v) => setFilters({ sort: v })} total={grid.total} loading={view === "skeletons"} onOpenFilters={() => setFiltersOpen(true)} chips={chips} onClearChips={clearFilters} />
             {unavailable ? <IndexNotice freshness={unavailable} what={name} onRetry={grid.refetch} /> : <IndexNotice freshness={grid.meta?.freshness} what={name} />}
             {view === "error" && !unavailable ? (
               <div className="shop-page__error" role="alert" data-testid="creator-error">
@@ -248,31 +246,4 @@ const COLLECTIONS_CATEGORY = "__collections";
 
 function isForSale(item: CatalogItem): boolean {
   return item.priceCredits > 0 || !!item.manaWei;
-}
-
-function CollectionsCategory({ selected, onToggle }: { selected: boolean; onToggle: () => void }) {
-  const anchor = useRef<HTMLSpanElement>(null);
-  const [host, setHost] = useState<Element | null>(null);
-  useEffect(() => {
-    const root = anchor.current?.parentElement;
-    if (!root) return;
-    const find = () => {
-      const list = root.querySelector('[data-testid="category-filter"]');
-      setHost(list && !list.querySelector('[data-testid="filter-collections"]') ? list : null);
-    };
-    find();
-    const observer = new MutationObserver((records) => {
-      if (records.some((r) => [...r.addedNodes, ...r.removedNodes].some((n) => n instanceof Element && (n.matches('[data-testid="category-filter"]') || !!n.querySelector('[data-testid="category-filter"]'))))) find();
-    });
-    observer.observe(root, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, []);
-  const row = (
-    <div className="shop-cats__group" data-creator-collections>
-      <button type="button" className="shop-cats__cat" data-testid="creator-filter-collections" data-selected={selected || undefined} aria-pressed={selected} onClick={onToggle}>
-        <span>{t("categories.collections")}</span>
-      </button>
-    </div>
-  );
-  return <span ref={anchor} hidden>{host ? createPortal(row, host) : null}</span>;
 }

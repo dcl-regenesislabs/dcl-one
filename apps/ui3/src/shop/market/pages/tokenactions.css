@@ -239,23 +239,6 @@
   margin: 16px 0 0;
 }
 
-.shop-ta-confirm {
-  font-family: var(--shop-sans, "Inter", system-ui, sans-serif);
-  line-height: 1.5;
-}
-.shop-ta-confirm .shop-ta-confirm__title {
-  margin: 0 0 20px;
-  text-align: center;
-  font-size: 22px;
-  font-weight: 600;
-}
-.shop-ta-confirm .shop-ta-confirm__content {
-  font-size: 15px;
-  line-height: 24px;
-}
-.shop-ta-confirm .shop-ta-confirm__content p {
-  margin: 0;
-}
 .shop-ta-confirm .shop-ta-confirm__field {
   display: flex;
   flex-direction: column;
@@ -288,17 +271,6 @@
   font: inherit;
   font-size: 16px;
 }
-.shop-ta-confirm .shop-ta-confirm__actions {
-  display: flex;
-  justify-content: center;
-  gap: 16px;
-  margin-top: 28px;
-}
-.shop-ta-confirm .shop-ta-btn:not(.shop-ta-btn--primary) {
-  background: transparent;
-  border: 1px solid currentColor;
-  color: inherit;
-}
 .shop-ta-confirm .mk-write {
   margin: 16px 0 0;
 }
@@ -317,12 +289,6 @@
     gap: 24px;
   }
   .shop-ta .shop-ta-buttons .shop-ta-btn {
-    width: 100%;
-  }
-  .shop-ta-confirm .shop-ta-confirm__actions {
-    flex-direction: column-reverse;
-  }
-  .shop-ta-confirm .shop-ta-btn {
     width: 100%;
   }
 }

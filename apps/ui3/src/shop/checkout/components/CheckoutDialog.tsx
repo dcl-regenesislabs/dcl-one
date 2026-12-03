@@ -71,7 +71,7 @@ export function useDialog(busy: boolean, onClose: () => void): DialogHandle {
   closeRef.current = onClose;
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") closeRef.current();
+      if (e.key === "Escape" && !e.defaultPrevented && ref.current) closeRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

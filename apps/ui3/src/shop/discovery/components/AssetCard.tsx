@@ -2,9 +2,12 @@
 //       app/src/components/CreatorBadge/CreatorBadge.tsx;
 //       shop@2d3bf62:app/src/hooks/useFavoriteCount.ts, app/src/components/CreatorName/CreatorName.tsx
 
-import { useEffect, useState, type CSSProperties, type MouseEvent } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { Link } from "react-router";
+import { rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
+import { ShopCard, ShopCardFavorite, ShopCreatorBadge } from "@dcl/one-ui";
 
+import { CardLink, DetailItem } from "./CardLink";
 import { shopCartDrawer } from "@shop/cart/drawer";
 import { cartLineId, shopCart, useCart } from "../../cart/store";
 import { shopClient } from "../../api/host";
@@ -23,7 +26,6 @@ import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { genderIcon } from "../lib/itemIcons";
 import { isListingForSale } from "@shop/discovery/lib/pricing";
 import { addressAvatarColor, avatarInitial } from "@web-core/profile/avatarColor";
-import { rarityCardPalette, rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
 import { detailRouteFor } from "@shop/discovery/lib/routes";
 import { saleDiscountPct, saleUnitsHint } from "@shop/discovery/lib/sale";
 import Icon from "./Icon";
@@ -36,8 +38,10 @@ import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import { sameOriginContentUrl } from "@web-core/catalyst/profile";
 import coin from "./assets/credits-coin.svg?url";
 import "./assetcard.css";
+import accessibility from "../../accessibility.module.css";
 
-export type CardSource = "grid" | "trending" | "deals" | "new_creations" | "suggested" | "related" | "recently_viewed" | "collection" | "creator" | "search";
+export type CardSource =
+  "grid" | "trending" | "deals" | "new_creations" | "suggested" | "related" | "recently_viewed" | "collection" | "creator" | "search";
 
 export type AssetCardProps = {
   item: CatalogItem;
@@ -91,10 +95,18 @@ function CardFav({ item }: { item: CatalogItem }) {
   useEffect(() => {
     shopFavorites.reloadFor(account ?? null);
   }, [account]);
-  const stats = useShopQuery(key ? ["favorite-count", key, account?.toLowerCase() ?? null] : null, () => fetchFavoriteStats(key!, account), { staleMs: 5 * 60_000 });
+  const stats = useShopQuery(
+    key ? ["favorite-count", key, account?.toLowerCase() ?? null] : null,
+    () => fetchFavoriteStats(key!, account),
+    { staleMs: 5 * 60_000 },
+  );
   if (!key) return null;
   const hydrating = favorites.status === "loading";
-  const count = stats.data ? (hydrating || faved === stats.data.pickedByUser ? stats.data.count : Math.max(0, stats.data.count + (faved ? 1 : -1))) : undefined;
+  const count = stats.data
+    ? hydrating || faved === stats.data.pickedByUser
+      ? stats.data.count
+      : Math.max(0, stats.data.count + (faved ? 1 : -1))
+    : undefined;
   const label = `${faved ? "Remove from favorites" : "Add to favorites"}${count !== undefined ? `, ${count} saved` : ""}`;
   const toggle = async (e: MouseEvent) => {
     e.preventDefault();
@@ -110,44 +122,31 @@ function CardFav({ item }: { item: CatalogItem }) {
       setBusy(false);
     }
   };
-  return (
-    <button type="button" className="shop-card__fav" data-on={faved || undefined} data-count={count !== undefined ? count : undefined} data-testid="card-fav" aria-pressed={faved} aria-label={label} onClick={(e) => void toggle(e)}>
-      <Icon name={faved ? "heart-solid" : "heart"} size={16} />
-      {count !== undefined ? <span className="shop-card__favcount" data-testid="card-fav-count">{count.toLocaleString("en-US")}</span> : null}
-    </button>
-  );
+  return <ShopCardFavorite saved={faved} count={count} label={label} testId="card-fav" onClick={toggle} />;
 }
 
 // Held blank while the profile loads, so a fresh grid does not flash every creator's address first; a feed that
 // carries the profile paints it at once and asks for none (its face after hydration: the same-origin face URL is
 // the browser's). Upstream shows the name with no "By"; a screen reader still hears it.
-export function CardCreator({ address, name, carried }: { address: string; name?: string | null; carried?: CatalogItem["creatorProfile"] }) {
+export function CardCreator({
+  address,
+  name,
+  carried,
+}: {
+  address: string;
+  name?: string | null;
+  carried?: CatalogItem["creatorProfile"];
+}) {
   const asked = useCreatorProfile(carried ? null : address);
   const hydrated = useAfterHydration();
   const { profile, loading } = carried
     ? { profile: { name: carried.name, picture: hydrated && carried.face ? sameOriginContentUrl(carried.face) : null }, loading: false }
     : asked;
-  const [broken, setBroken] = useState(false);
   const face = profile?.picture ?? null;
-  useEffect(() => setBroken(false), [face]);
   if (loading && !name) return <span className="shop-card__sub">&nbsp;</span>;
   const own = profile?.name?.trim();
   const shown = name || (own ? own.charAt(0).toUpperCase() + own.slice(1) : shortAddress(address));
-  return (
-    <span className="shop-creator" data-testid="creator">
-      {face && !broken ? (
-        <img className="shop-creator__ava" data-avatar data-testid="creator-ava" src={face} alt="" loading="lazy" onError={() => setBroken(true)} />
-      ) : (
-        <span className="shop-creator__ava" data-avatar data-letter data-testid="creator-ava-letter" style={{ backgroundColor: addressAvatarColor(address) }} aria-hidden>
-          {avatarInitial(name || own, address)}
-        </span>
-      )}
-      <span className="shop-creator__name" data-testid="creator-name">
-        <span data-testid="creator-display" aria-hidden>{shown}</span>
-        <span className="shop-sr">{t("search.byCreator", { name: shown })}</span>
-      </span>
-    </span>
-  );
+  return <ShopCreatorBadge size="card" name={shown} picture={face} fallback={{initial: avatarInitial(name || own, address), color: addressAvatarColor(address)}} accessibleLabel={t("search.byCreator", {name: shown})}/>;
 }
 
 export default function AssetCard({ item, mode = "shop", source = "grid", position, creatorName }: AssetCardProps) {
@@ -181,7 +180,7 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
   // assistive tech and out of the tab order: the overlay link is the one announced navigation.
   const viewPath = buyable ? null : detailPath;
   const genderIco = genderIcon(item.gender);
-  const palette = rarityCardPalette(item.rarity);
+
   const unitsLeft = showSale ? saleUnitsHint(item.saleUnitsLeft) : null;
   const network = item.chainId === 1 || item.chainId === 11155111 ? "ethereum" : "polygon";
 
@@ -205,25 +204,25 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
   const priceNode =
     price.kind === "credits" ? (
       showSale && price.compareAt ? (
-        <div className="shop-card__price" data-variant="sale">
+        <span className="shop-card__price" data-variant="sale">
           <span className="shop-card__pricenow" data-testid="card-price-now" title={formatCreditsFull(price.credits)}>
             <img className="shop-card__coin" src={coin} alt="" aria-hidden />
             <span aria-hidden>{formatCredits(price.credits)}</span>
-            <span className="shop-sr">{t("assetCard.credits", { count: price.credits })}</span>
+            <span className={accessibility.visuallyHidden}>{t("assetCard.credits", { count: price.credits })}</span>
           </span>
           <span className="shop-card__pricewas" data-testid="card-price-was" title={formatCreditsFull(price.compareAt)}>
             <span aria-hidden>{formatCredits(price.compareAt)}</span>
-            <span className="shop-sr">{t("assetCard.wasCredits", { count: price.compareAt })}</span>
+            <span className={accessibility.visuallyHidden}>{t("assetCard.wasCredits", { count: price.compareAt })}</span>
           </span>
           {manaLine}
-        </div>
+        </span>
       ) : (
-        <div className="shop-card__price" data-testid="card-price" title={formatCreditsFull(price.credits)}>
+        <span className="shop-card__price" data-testid="card-price" title={formatCreditsFull(price.credits)}>
           <img className="shop-card__coin" src={coin} alt="" aria-hidden />
           <span aria-hidden>{formatCredits(price.credits)}</span>
-          <span className="shop-sr">{t("assetCard.credits", { count: price.credits })}</span>
+          <span className={accessibility.visuallyHidden}>{t("assetCard.credits", { count: price.credits })}</span>
           {manaLine}
-        </div>
+        </span>
       )
     ) : (
       <PriceTag price={price} network={network} compactView />
@@ -232,112 +231,152 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
   // The links preload the detail page's code once the card is in view, so a click does not wait for its
   // chunks one import level at a time.
   return (
-    <article className="shop-card" data-testid="card" data-sale={showSale || undefined} data-mode={mode} data-position={position}>
-      {detailPath ? (
-        <Link className="shop-card__link" to={detailPath} state={{ item }} prefetch="viewport" aria-label={item.name} data-testid="card-link" />
-      ) : null}
-      <CardFav item={item} />
-      <div className="shop-card__media" data-testid="card-media" style={{ background: palette.background, "--tile-stroke": palette.stroke } as CSSProperties}>
-        <CategoryFlap item={item} testId="card-flap" />
-        {showSale && price.kind === "credits" && price.compareAt ? <SaleTag pct={saleDiscountPct(price.compareAt, price.credits)} testId="card-sale-badge" /> : null}
-        {resale ? <span className="shop-card__resale" data-testid="card-resale">{t("assetCard.resale")}</span> : null}
-        {item.listingCount && item.listingCount > 1 ? (
-          <span className="shop-card__count" data-testid="card-listing-count">
-            {t("assetCard.listings", { count: item.listingCount })}
-          </span>
-        ) : null}
-        {thumbSource && thumbFailures < 2 ? (
-          <img className="shop-card__img" src={thumbSource} alt="" loading={early ? "eager" : "lazy"} decoding="async"
-            fetchPriority={early && source === "grid" && position! < 5 ? "high" : undefined}
-            srcSet={thumbFailures ? undefined : publicThumbnailSet(item.thumbnail, [320, 640], thumbnailBase)} sizes="(max-width: 640px) 45vw, 240px"
-            onError={() => setThumbFailures(n => (thumbSource === item.thumbnail ? 2 : n + 1))} />
-        ) : null}
-      </div>
-      <div className="shop-card__body" data-row data-sale={showSale || undefined}>
-        <div className="shop-card__top">
-          <div className="shop-card__desc">
-            <div className="shop-card__name" data-testid="card-name" title={item.name}>
-              <span>{item.name}</span>
-            </div>
-            {item.issuedId ? (
-              <div className="shop-card__sub" data-issued data-testid="card-issued">
-                #{item.issuedId}
-              </div>
-            ) : item.creator ? (
-              <div className="shop-card__creator" data-testid="card-author">
-                <CardCreator address={item.creator} name={creatorName} carried={item.creatorProfile} />
-              </div>
-            ) : (
-              <div className="shop-card__sub">&nbsp;</div>
-            )}
-          </div>
-        </div>
-        <div className="shop-card__action">
-          {/* The cart button, or VIEW on a card with nothing to buy, takes this row's place on hover and keyboard focus. */}
-          <div className="shop-card__rest" data-chips={buyable || !!viewPath || undefined}>
-            <div className="shop-card__chips">
-              <span className="shop-card__chip" data-variant="rarity" data-testid="chip-rarity" style={{ background: palette.labelBg, color: palette.label }} title={rarityDescription(item.rarity)}>
-                {rarityLabel(item.rarity)}
+    <DetailItem.Provider value={item}>
+      <ShopCard
+        variant="catalogue"
+        data-testid="card"
+        data-mode={mode}
+        data-position={position}
+        data-sale={showSale || undefined}
+        name={item.name}
+        href={detailPath ?? undefined}
+        linkComponent={CardLink}
+        favorite={<CardFav item={item} />}
+        mediaBadges={
+          <>
+            <CategoryFlap item={item} testId="card-flap" />
+            {showSale && price.kind === "credits" && price.compareAt ? (
+              <SaleTag pct={saleDiscountPct(price.compareAt, price.credits)} testId="card-sale-badge" />
+            ) : null}
+            {resale ? (
+              <span className="shop-card__resale" data-testid="card-resale">
+                {t("assetCard.resale")}
               </span>
-              {item.isSmart ? (
-                <span className="shop-card__chip" data-variant="smart" data-testid="chip-smart">
-                  <Icon name="smart" size={13} />
-                  {t("assetCard.smart")}
-                </span>
-              ) : null}
-              {genderIco ? (
-                <span className="shop-card__chip" data-variant="icon">
-                  <Icon name={genderIco} />
-                </span>
-              ) : null}
-              {item.emoteLoop !== undefined ? (
-                <span className="shop-card__chip" data-variant="icon" data-testid="chip-play-mode" title={item.emoteLoop ? t("itemDetail.playLoop") : t("itemDetail.playOnce")}>
-                  <Icon name={item.emoteLoop ? "play-loop" : "play-once"} />
-                </span>
-              ) : null}
-            </div>
-            {priceNode}
-          </div>
-          {buyable ? (
-            <>
-              <button
-                type="button"
-                className="shop-card__addround"
-                data-testid="card-add-round"
-                data-in={cartFull || undefined}
-                onClick={add}
-                disabled={cartFull}
-                aria-label={cartFull ? `${t("itemDetail.inCart")}: ${item.name}` : `${t("itemDetail.addToCart")}: ${item.name}`}
+            ) : null}
+            {item.listingCount && item.listingCount > 1 ? (
+              <span className="shop-card__count" data-testid="card-listing-count">
+                {t("assetCard.listings", { count: item.listingCount })}
+              </span>
+            ) : null}
+          </>
+        }
+        artwork={
+          thumbSource && thumbFailures < 2 ? (
+            <img
+              className="shop-card__img"
+              src={thumbSource}
+              alt=""
+              loading={early ? "eager" : "lazy"}
+              decoding="async"
+              fetchPriority={early && source === "grid" && position! < 5 ? "high" : undefined}
+              srcSet={thumbFailures ? undefined : publicThumbnailSet(item.thumbnail, [320, 640], thumbnailBase)}
+              sizes="(max-width: 640px) 45vw, 240px"
+              onError={() => setThumbFailures((n) => (thumbSource === item.thumbnail ? 2 : n + 1))}
+            />
+          ) : null
+        }
+        subtitle={
+          item.issuedId ? (
+            <span className="shop-card__sub" data-issued data-testid="card-issued">
+              #{item.issuedId}
+            </span>
+          ) : item.creator ? (
+            <span className="shop-card__creator" data-testid="card-author">
+              <CardCreator address={item.creator} name={creatorName} carried={item.creatorProfile} />
+            </span>
+          ) : (
+            <span className="shop-card__sub">&nbsp;</span>
+          )
+        }
+        rarity={item.rarity}
+        rarityLabel={rarityLabel(item.rarity)}
+        rarityDescription={rarityDescription(item.rarity)}
+        badges={
+          <>
+            {item.isSmart ? (
+              <span className="shop-card__chip" data-variant="smart" data-testid="chip-smart">
+                <Icon name="smart" size={13} />
+                {t("assetCard.smart")}
+              </span>
+            ) : null}
+            {genderIco ? (
+              <span className="shop-card__chip" data-variant="icon">
+                <Icon name={genderIco} />
+              </span>
+            ) : null}
+            {item.emoteLoop !== undefined ? (
+              <span
+                className="shop-card__chip"
+                data-variant="icon"
+                data-testid="chip-play-mode"
+                title={item.emoteLoop ? t("itemDetail.playLoop") : t("itemDetail.playOnce")}
               >
-                <Icon name="plus" size={18} />
-              </button>
-              <button
-                type="button"
-                className="shop-card__cart"
-                data-testid="card-cart"
-                data-in={cartFull || undefined}
-                onClick={add}
-                disabled={cartFull}
-                aria-label={cartFull ? `${t("itemDetail.inCart")}: ${item.name}` : `${t("itemDetail.addToCart")}: ${item.name}`}
-              >
-                <Icon name="cart" />
-                <span>{cartFull ? t("itemDetail.inCart") : t("itemDetail.addToCart")}</span>
-              </button>
-            </>
+                <Icon name={item.emoteLoop ? "play-loop" : "play-once"} />
+              </span>
+            ) : null}
+          </>
+        }
+        price={priceNode}
+        compactAction={
+          buyable ? (
+            <button
+              type="button"
+              className="shop-card__addround"
+              data-testid="card-add-round"
+              data-in={cartFull || undefined}
+              onClick={add}
+              disabled={cartFull}
+              aria-label={cartFull ? `${t("itemDetail.inCart")}: ${item.name}` : `${t("itemDetail.addToCart")}: ${item.name}`}
+            >
+              <Icon name="plus" size={18} />
+            </button>
           ) : viewPath ? (
-            <>
-              <Link className="shop-card__addround" data-variant="view" data-testid="card-view-round" to={viewPath} state={{ item }} prefetch="viewport" aria-hidden tabIndex={-1}>
-                <Icon name="arrow-right" size={18} />
-              </Link>
-              <Link className="shop-card__cart" data-variant="view" data-testid="card-view" to={viewPath} state={{ item }} prefetch="viewport" aria-hidden tabIndex={-1}>
-                <Icon name="eye" size={20} />
-                <span>{t("assetCard.view")}</span>
-              </Link>
-            </>
-          ) : null}
-        </div>
-        {unitsLeft != null ? <p className="shop-card__units">{t("assetCard.unitsLeftAtThisPrice", { count: unitsLeft })}</p> : null}
-      </div>
-    </article>
+            <Link
+              className="shop-card__addround"
+              data-variant="view"
+              data-testid="card-view-round"
+              to={viewPath}
+              state={{ item }}
+              prefetch="viewport"
+              aria-hidden
+              tabIndex={-1}
+            >
+              <Icon name="arrow-right" size={18} />
+            </Link>
+          ) : null
+        }
+        actions={
+          buyable ? (
+            <button
+              type="button"
+              className="shop-card__cart"
+              data-testid="card-cart"
+              data-in={cartFull || undefined}
+              onClick={add}
+              disabled={cartFull}
+              aria-label={cartFull ? `${t("itemDetail.inCart")}: ${item.name}` : `${t("itemDetail.addToCart")}: ${item.name}`}
+            >
+              <Icon name="cart" />
+              <span>{cartFull ? t("itemDetail.inCart") : t("itemDetail.addToCart")}</span>
+            </button>
+          ) : viewPath ? (
+            <Link
+              className="shop-card__cart"
+              data-variant="view"
+              data-testid="card-view"
+              to={viewPath}
+              state={{ item }}
+              prefetch="viewport"
+              aria-hidden
+              tabIndex={-1}
+            >
+              <Icon name="eye" size={20} />
+              <span>{t("assetCard.view")}</span>
+            </Link>
+          ) : null
+        }
+        footer={unitsLeft != null ? <p className="shop-card__units">{t("assetCard.unitsLeftAtThisPrice", { count: unitsLeft })}</p> : null}
+      />
+    </DetailItem.Provider>
   );
 }

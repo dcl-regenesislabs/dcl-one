@@ -767,7 +767,7 @@ describe("Buy now's dialog", () => {
     await waitFor(() => expect(confirm).toBeEnabled());
     await act(async () => fireEvent.click(confirm));
     await screen.findByTestId("authorize-step-action", undefined, { timeout: 5000 });
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(screen.getByTestId("authorize-step-action"), { key: "Escape" });
     expect(closed()).toBe(0);
     expect(screen.getByTestId("authorize-step-action")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /cancel/i }));

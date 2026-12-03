@@ -24,7 +24,7 @@ export default defineConfig({
   },
   // The Explorer page core, the shared browser logic, the Sites assets (the bar's wordmark) and the shared images
   // (AnimatedBackground's) live outside this app; their assets load through the dev server like ui3's own.
-  server: { fs: { allow: [".", fileURLToPath(new URL("../../library/explorer-core", import.meta.url)), fileURLToPath(new URL("../../library/web-core", import.meta.url)), fileURLToPath(new URL("../../library/ui/apps/sites/assets", import.meta.url)), fileURLToPath(new URL("../../library/ui/assets", import.meta.url))] } },
+  server: { fs: { allow: [".", fileURLToPath(new URL("../../library/explorer-core", import.meta.url)), fileURLToPath(new URL("../../library/web-core", import.meta.url)), fileURLToPath(new URL("../../library/ui/apps/sites/assets", import.meta.url)), fileURLToPath(new URL("../../library/ui/apps/shop/assets", import.meta.url)), fileURLToPath(new URL("../../library/ui/assets", import.meta.url))] } },
   plugins: [react()],
   test: {
     environment: "jsdom",

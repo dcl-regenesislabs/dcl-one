@@ -63,6 +63,11 @@
   padding-bottom: 120px;
 }
 
+.parcelMap {
+  isolation: isolate;
+}
+
+.parcelMap,
 .backdrop {
   position: relative;
   width: 100%;

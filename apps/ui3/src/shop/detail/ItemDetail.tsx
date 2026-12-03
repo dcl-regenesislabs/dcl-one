@@ -8,7 +8,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
-import { Button, EmptyState, ShopBadgeSkeleton, Tooltip } from "@dcl/one-ui";
+import { Button, EmptyState, ShopBadgeSkeleton, ShopOfferStock, ShopSaleTimer, Tooltip, ShopIndexNotice as IndexNotice } from "@dcl/one-ui";
 import { cartLineId, useCart } from "../cart/store";
 import { sameAsset, type AssetId } from "@shop/model/asset";
 import { isPolygon } from "@shop/model/chain";
@@ -27,10 +27,9 @@ import { cartInputFor } from "../discovery/components/AssetCard";
 import { useMarketplace } from "../market/access";
 import { DetailCollection, DetailCreator } from "./components/DetailBadges";
 import Icon from "../discovery/components/Icon";
-import IndexNotice from "../discovery/components/IndexNotice";
+
 import Rail from "../discovery/components/Rail";
 import SaleTag from "../discovery/components/SaleTag";
-import { OfferStock, SaleTimer } from "../discovery/components/SaleTimer";
 import SuggestedForYouRow, { RAIL_SIZE as SUGGESTED_RAIL_SIZE, useSuggestedForYou } from "../discovery/components/SuggestedForYouRow";
 import { suggestedHiddenReason } from "@shop/discovery/lib/suggestionEvents";
 import { indexUnavailable } from "@shop/discovery/freshness";
@@ -886,8 +885,8 @@ export default function ItemDetail() {
                   <span className="shop-detail__was" data-testid="detail-price-was">
                     {t("assetCard.credits", { count: current.compareAtCredits! })}
                   </span>
-                  <SaleTimer until={current.saleEndsAt} testId="detail-countdown" />
-                  {current.coupon?.checks?.uses ? <OfferStock claimed={current.coupon.used} total={Number(current.coupon.checks.uses)} testId="detail-offer-stock" /> : null}
+                  <ShopSaleTimer until={current.saleEndsAt} testId="detail-countdown" />
+                  {current.coupon?.checks?.uses ? <ShopOfferStock claimed={current.coupon.used} total={Number(current.coupon.checks.uses)} testId="detail-offer-stock" /> : null}
                   {unitsLeft != null ? <p className="shop-detail__units">{t("assetCard.unitsLeftAtThisPrice", { count: unitsLeft })}</p> : null}
                 </div>
               ) : null}

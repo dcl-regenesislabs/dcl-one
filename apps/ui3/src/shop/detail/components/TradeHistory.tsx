@@ -3,7 +3,7 @@
 // both hidden while there is nothing to list).
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 // Styled after shop@3a322cf9:app/src/components/ResellersModal/ResellersModal.styles.ts (TableWrap, Table, Owner,
-// rowButton + the glass Button), My Store's pager (discovery/components/Pager) and the PDP rail's title: decentraland.org's Shop has no
+// rowButton + the glass Button), My Store's pager and the PDP rail's title: decentraland.org's Shop has no
 // owners or sales table, so these are its resellers table on the item page.
 
 import { useState } from "react";
@@ -15,7 +15,7 @@ import { t } from "@shop/discovery/intl";
 import { tokenRoute } from "@shop/discovery/lib/routes";
 import { useShopQuery } from "../../discovery/query";
 import { useProfiles, type CreatorProfile } from "../../discovery/hooks";
-import Pager from "../../discovery/components/Pager";
+import { Pager } from "@dcl/one-ui";
 import { addressAvatarColor, avatarInitial } from "@web-core/profile/avatarColor";
 import { dateText, epochMs, relativeText } from "../../land/format";
 import { shopClient } from "../../api/host";
@@ -128,7 +128,7 @@ export function LatestSales({ contractAddress, tokenId, itemId }: { contractAddr
         </table>
       </div>
       {q.error && rows.length === 0 ? <PageError onRetry={q.refetch} /> : null}
-      <Pager page={page} pages={pages} label={t("history.latestSales")} onPage={setPage} />
+      <Pager variant="catalogue" previousLabel={t("overview.previous")} nextLabel={t("overview.next")} page={page} count={pages} label={t("history.latestSales")} onChange={setPage} />
     </section>
   );
 }
@@ -183,7 +183,7 @@ export function ItemOwners({ contractAddress, itemId }: { contractAddress: strin
         </table>
       </div>
       {q.error && rows.length === 0 ? <PageError onRetry={q.refetch} /> : null}
-      <Pager page={page} pages={pages} label={t("history.owners")} onPage={setPage} />
+      <Pager variant="catalogue" previousLabel={t("overview.previous")} nextLabel={t("overview.next")} page={page} count={pages} label={t("history.owners")} onChange={setPage} />
     </section>
   );
 }

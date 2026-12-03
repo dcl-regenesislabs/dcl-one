@@ -5,6 +5,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
+import { Button, EmptyState, Modal, ShopOutfitItemPicker, ShopOutfitStudioList, Spinner } from "@dcl/one-ui";
+import { CardLink } from "../components/CardLink";
 import { isShopApiError } from "@shop/api/client";
 import { BASE_FEMALE, BASE_MALE } from "@shop/detail/lib/bodyShape";
 import AvatarStage from "../../detail/components/AvatarStage";
@@ -58,7 +60,6 @@ const COPY = {
   notAvailable: "This area is only for the shop's styling team.",
   backToShop: "Back to the shop",
   untitled: "Untitled outfit",
-  view: "View",
   edit: "Edit",
   draft: "Draft",
   published: "Published",
@@ -78,10 +79,6 @@ const COPY = {
   remove: "Remove",
   playsInPreview: "Plays in preview",
   needsWearable: "Add at least one wearable to publish.",
-  pickerCategory: "What to browse",
-  searchWearables: "Search wearables…",
-  searchEmotes: "Search emotes…",
-  noResults: "No results",
   gradient: "Background colors",
   gradientTop: "Top",
   gradientBottom: "Bottom",
@@ -95,7 +92,6 @@ const COPY = {
   previewEmpty: "Pick items to see them on the mannequin.",
   previewUnavailable: "The preview is unavailable. You can still edit and save your outfit.",
   needName: "Give the outfit a name to save it.",
-  empty: "No outfits yet — create the first one.",
   cardPreview: "Card preview",
   import: "Import from a preview link",
   importPlaceholder: "Paste an avatar preview link or code…",
@@ -105,7 +101,6 @@ const COPY = {
   retry: "Try again",
   unavailable: "No longer available",
   totalPrice: "Total price",
-  loadMore: "Load more",
 };
 
 const THUMB_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -122,16 +117,9 @@ function SignInPanel() {
   const { host } = useShopWallet();
   return (
     <div className="shop-studio__fill">
-      <div className="shop-studio__empty" data-fill="true" data-testid="outfit-studio-signin">
-        <img className="shop-studio__empty-art" src={signInIllustration} alt="" aria-hidden />
-        <div className="shop-studio__empty-text">
-          <p className="shop-studio__empty-title">{COPY.signInTitle}</p>
-          <p className="shop-studio__empty-body">{COPY.signInBody}</p>
-        </div>
-        <button type="button" className="shop-studio__empty-cta" onClick={() => host?.onSignIn?.()}>
-          {COPY.signIn}
-        </button>
-      </div>
+      <EmptyState appearance="shop" variant="screen" title={COPY.signInTitle} subtitle={COPY.signInBody}
+        icon={<img className="shop-studio__empty-art" src={signInIllustration} alt=""/>}
+        actions={<Button variant="inverse" onClick={()=>host?.onSignIn?.()}>{COPY.signIn}</Button>} data-testid="outfit-studio-signin"/>
     </div>
   );
 }
@@ -167,7 +155,7 @@ export default function OutfitStudio() {
     return (
       <div className="shop-page shop-studio">
         <div className="shop-studio__gate" aria-busy="true" data-testid="outfit-studio-loading">
-          <span className="shop-studio__spinner" aria-hidden />
+          <Spinner variant="light" size={30} label="Loading outfit studio" />
         </div>
       </div>
     );
@@ -176,22 +164,13 @@ export default function OutfitStudio() {
   return <StudioEditor key={id ?? "new"} outfitId={mode === "edit" ? id! : null} />;
 }
 
-function RowThumb({ outfit }: { outfit: Outfit }) {
-  const thumb = thumbnailUrl(outfit.thumbnailHash);
-  if (!thumb) return <span className="shop-studio__rowthumb" data-empty aria-hidden />;
-  return (
-    <span className="shop-studio__rowthumb" style={{ background: outfitGradient(outfit) }}>
-      <img src={thumb} alt="" loading="lazy" />
-    </span>
-  );
-}
-
 function refreshOutfits() {
   invalidateShopQueries('["outfits-all"');
   invalidateShopQueries('["outfit",');
 }
 
 function StudioList({ outfits, error, onRetry }: { outfits: Outfit[]; error: unknown; onRetry: () => void }) {
+  const cancelButton = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState<Outfit | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -217,79 +196,18 @@ function StudioList({ outfits, error, onRetry }: { outfits: Outfit[]; error: unk
 
   return (
     <div className="shop-page shop-studio" data-testid="outfit-studio-list">
-      <div className="shop-studio__head">
-        <h1 className="shop-studio__title">{COPY.myOutfits}</h1>
-        <Link className="shop-studio__btn" data-variant="white" to={`${SHOP_BASE}/outfits/new`} data-testid="outfit-studio-new">
-          {COPY.new}
-        </Link>
-      </div>
-      {notice ? (
-        <p className="shop-studio__hint" role="status">
-          {notice}
-        </p>
-      ) : null}
-      {error && outfits.length === 0 ? (
-        <div className="shop-studio__gate">
-          <p className="shop-studio__error">{OUTFIT_ERRORS.generic}</p>
-          <button type="button" className="shop-studio__btn" data-variant="white" onClick={onRetry}>
-            {COPY.retry}
-          </button>
-        </div>
-      ) : outfits.length === 0 ? (
-        <p className="shop-studio__hint">{COPY.empty}</p>
-      ) : (
-        <ul className="shop-studio__list">
-          {outfits.map((outfit) => (
-            <li key={outfit.id} className="shop-studio__row" data-testid="outfit-studio-row" data-published={outfit.published || undefined}>
-              <RowThumb outfit={outfit} />
-              <span className="shop-studio__rowinfo">
-                <span className="shop-studio__rowname">{outfit.name || COPY.untitled}</span>
-                <span className="shop-studio__rowmeta">
-                  <span className="shop-studio__state" data-state={outfit.published ? "published" : "draft"}>
-                    {outfit.published ? COPY.published : COPY.draft}
-                  </span>
-                  {outfit.items.length} {outfit.items.length === 1 ? "item" : "items"}
-                </span>
-              </span>
-              <span className="shop-studio__rowactions">
-                {outfit.published ? (
-                  <Link className="shop-studio__btn" data-variant="ghost" data-size="sm" to={`${SHOP_BASE}/items/outfits/${outfit.id}`}>
-                    {COPY.view}
-                  </Link>
-                ) : null}
-                <Link className="shop-studio__btn" data-variant="outline" data-size="sm" to={`${SHOP_BASE}/outfits/${outfit.id}/edit`} data-testid="outfit-studio-edit">
-                  {COPY.edit}
-                </Link>
-                <button type="button" className="shop-studio__iconbtn" data-testid="outfit-studio-delete" aria-label={COPY.confirmDelete} disabled={busyId === outfit.id} onClick={() => setConfirming(outfit)}>
-                  <TrashIcon />
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-
+      <ShopOutfitStudioList
+        newHref={`${SHOP_BASE}/outfits/new`} linkComponent={CardLink}
+        entries={outfits.map(outfit=>({id:outfit.id,name:outfit.name, image:thumbnailUrl(outfit.thumbnailHash),gradient:outfitGradient(outfit),published:outfit.published,count:outfit.items.length,viewHref:`${SHOP_BASE}/items/outfits/${outfit.id}`,editHref:`${SHOP_BASE}/outfits/${outfit.id}/edit`}))}
+        status={notice} error={error ? OUTFIT_ERRORS.generic : undefined} busyId={busyId} onRetry={onRetry}
+        onRemove={id=>setConfirming(outfits.find(outfit=>outfit.id===id) ?? null)}/>
       {confirming ? (
-        <div className="shop-studio__modal" role="dialog" aria-modal="true" aria-label={COPY.deleteTitle} data-testid="outfit-studio-confirm">
-          <div className="shop-studio__scrim" onClick={() => setConfirming(null)} />
-          <div className="shop-studio__panel">
-            <h2 className="shop-studio__panel-title">{COPY.deleteTitle}</h2>
-            <p className="shop-studio__hint">{COPY.deleteBody}</p>
-            <div className="shop-studio__panel-actions">
-              {confirming.published ? (
-                <button type="button" className="shop-studio__btn" data-variant="purple" data-testid="outfit-studio-confirm-unpublish" disabled={busyId === confirming.id} onClick={() => void mutate(confirming, "unpublish")}>
-                  {COPY.unpublish}
-                </button>
-              ) : null}
-              <button type="button" className="shop-studio__btn" data-variant={confirming.published ? "outline" : "purple"} data-testid="outfit-studio-confirm-delete" disabled={busyId === confirming.id} onClick={() => void mutate(confirming, "delete")}>
-                {COPY.confirmDelete}
-              </button>
-              <button type="button" className="shop-studio__btn" data-variant="ghost" onClick={() => setConfirming(null)}>
-                {COPY.cancel}
-              </button>
-            </div>
-          </div>
-        </div>
+        <Modal initialFocusRef={cancelButton} title={COPY.deleteTitle} description={COPY.deleteBody} data-testid="outfit-studio-confirm" onClose={() => setConfirming(null)}
+          actions={<>
+            <Button ref={cancelButton} variant="secondaryLight" onClick={() => setConfirming(null)}>{COPY.cancel}</Button>
+            {confirming.published && <Button variant="outline" disabled={busyId===confirming.id} data-testid="outfit-studio-confirm-unpublish" onClick={()=>void mutate(confirming,"unpublish")}>{COPY.unpublish}</Button>}
+            <Button tone="danger" disabled={busyId===confirming.id} data-testid="outfit-studio-confirm-delete" onClick={()=>void mutate(confirming,"delete")}>{COPY.confirmDelete}</Button>
+          </>}/>
       ) : null}
     </div>
   );
@@ -483,9 +401,9 @@ function StudioEditor({ outfitId }: { outfitId: string | null }) {
         <div className="shop-page shop-studio">
           <div className="shop-studio__gate">
             <p className="shop-studio__error">{OUTFIT_ERRORS.generic}</p>
-            <button type="button" className="shop-studio__btn" data-variant="white" onClick={recordQ.refetch}>
+            <Button variant="inverse" onClick={recordQ.refetch}>
               {COPY.retry}
-            </button>
+            </Button>
           </div>
         </div>
       );
@@ -505,7 +423,7 @@ function StudioEditor({ outfitId }: { outfitId: string | null }) {
     return (
       <div className="shop-page shop-studio">
         <div className="shop-studio__gate" aria-busy="true">
-          <span className="shop-studio__spinner" aria-hidden />
+          <Spinner variant="light" size={30} label="Loading outfit studio" />
         </div>
       </div>
     );
@@ -658,9 +576,9 @@ function StudioEditor({ outfitId }: { outfitId: string | null }) {
                 }}
                 data-testid="outfit-studio-import"
               />
-              <button type="button" className="shop-studio__btn" data-variant="outline" data-size="sm" onClick={applyImport} disabled={importText.trim() === ""} data-testid="outfit-studio-import-apply">
+              <Button variant="outline" size="sm" onClick={applyImport} disabled={importText.trim() === ""} data-testid="outfit-studio-import-apply">
                 {COPY.importApply}
-              </button>
+              </Button>
             </div>
             <p className="shop-studio__hint">{COPY.importHint}</p>
             {importError ? (
@@ -740,17 +658,17 @@ function StudioEditor({ outfitId }: { outfitId: string | null }) {
           </p>
         ) : null}
         <div className="shop-studio__saveactions">
-          <button type="button" className="shop-studio__btn" data-variant="outline" data-testid="outfit-studio-save" disabled={saving || !nameValid} onClick={() => void save(draft.published)}>
+          <Button variant="outline" data-testid="outfit-studio-save" disabled={saving || !nameValid} onClick={() => void save(draft.published)}>
             {saving ? COPY.saving : COPY.save}
-          </button>
+          </Button>
           {draft.published ? (
-            <button type="button" className="shop-studio__btn" data-variant="white" data-testid="outfit-studio-unpublish" disabled={saving} onClick={() => void save(false)}>
+            <Button variant="inverse" data-testid="outfit-studio-unpublish" disabled={saving} onClick={() => void save(false)}>
               {COPY.unpublish}
-            </button>
+            </Button>
           ) : (
-            <button type="button" className="shop-studio__btn" data-variant="white" data-testid="outfit-studio-publish" disabled={saving || !canPublish} onClick={() => void save(true)}>
+            <Button variant="inverse" data-testid="outfit-studio-publish" disabled={saving || !canPublish} onClick={() => void save(true)}>
               {COPY.publish}
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -783,66 +701,19 @@ function OutfitItemPicker({ selectedKeys, onPick, canPick }: { selectedKeys: Rea
     return true;
   });
   const total = q.data?.total ?? 0;
-  const searchLabel = category === "emote" ? COPY.searchEmotes : COPY.searchWearables;
-
   return (
-    <div className="shop-studio__picker" data-testid="outfit-picker">
-      <div className="shop-studio__cats" role="group" aria-label={COPY.pickerCategory} data-testid="outfit-picker-category">
-        {(["wearable", "emote"] as const).map((key) => (
-          <button
-            key={key}
-            type="button"
-            className="shop-studio__cat"
-            data-selected={category === key || undefined}
-            aria-pressed={category === key}
-            onClick={() => {
-              setCategory(key);
-              setQuery("");
-            }}
-          >
-            {key === "wearable" ? "Wearables" : "Emotes"}
-          </button>
-        ))}
-      </div>
-      <label className="shop-studio__search">
-        <Icon name="search" size={16} />
-        <input value={query} placeholder={searchLabel} aria-label={searchLabel} onChange={(e) => setQuery(e.target.value)} data-testid="outfit-picker-search" />
-      </label>
-      {q.error && !q.data ? (
-        <p className="shop-studio__hint">{OUTFIT_ERRORS.generic}</p>
-      ) : q.isLoading && !q.data ? (
-        <div className="shop-studio__pickgrid" aria-busy="true">
-          {Array.from({ length: 8 }, (_, i) => (
-            <span key={i} className="shop-studio__pickph" aria-hidden />
-          ))}
-        </div>
-      ) : items.length === 0 ? (
-        <p className="shop-studio__hint">{COPY.noResults}</p>
-      ) : (
-        <div className="shop-studio__pickgrid">
-          {items.map((item) => {
-            const key = `${item.contractAddress.toLowerCase()}-${item.itemId}`;
-            const selected = selectedKeys.has(key);
-            return (
-              <button key={key} type="button" className="shop-studio__pick" data-testid="outfit-picker-item" data-selected={selected || undefined} disabled={!selected && !canPick(item)} onClick={() => onPick(item)} title={item.name}>
-                <img className="shop-studio__pickthumb" src={item.thumbnail} alt="" loading="lazy" />
-                <span className="shop-studio__pickname">{item.name}</span>
-                <PriceTag price={cardPrice(item, session)} compactView />
-                {selected ? (
-                  <span className="shop-studio__pickcheck" aria-hidden>
-                    <Icon name="check" size={14} />
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-      )}
-      {items.length > 0 && items.length < total ? (
-        <button type="button" className="shop-studio__btn" data-variant="outline" data-size="sm" disabled={q.isLoading} onClick={() => setPages((n) => n + 1)}>
-          {COPY.loadMore}
-        </button>
-      ) : null}
-    </div>
+    <ShopOutfitItemPicker
+      category={category} query={query} onQuery={setQuery}
+      onCategory={(key) => { setCategory(key); setQuery(""); }}
+      choices={items.map((item) => {
+        const key = `${item.contractAddress.toLowerCase()}-${item.itemId}`;
+        const selected = selectedKeys.has(key);
+        return { key, name: item.name, image: item.thumbnail, selected, disabled: !selected && !canPick(item),
+          onSelect: () => onPick(item), price: <PriceTag price={cardPrice(item, session)} compactView /> };
+      })}
+      error={q.error && !q.data ? OUTFIT_ERRORS.generic : undefined}
+      loading={q.isLoading && !q.data} loadingMore={q.isLoading}
+      hasMore={items.length > 0 && items.length < total} onMore={() => setPages((n) => n + 1)}
+    />
   );
 }

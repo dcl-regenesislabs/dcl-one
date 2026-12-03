@@ -6,6 +6,7 @@
 //       (the wallet's transactions, FETCH_USER_ACTIVITY_REQUEST). Marketplace UI: Apache-2.0, Copyright 2020
 //       Metaverse Holdings Ltd. Supersedes v2 ui3/src/marketplace/pages/MkActivityPage.tsx and sites
 //       marketplace.activity.tsx.
+import { ShopCreditsAmount, ShopManaAmount } from "@dcl/one-ui";
 import { lazy, Suspense, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,7 +22,6 @@ import { fetchAssetDisplay, fetchTradeDisplay } from "../checkout/lib/api";
 import { formatAmount } from "@shop/checkout/lib/currency";
 import { EnsureQueryClient, useShopServices } from "../checkout/services";
 import { creditOrderPill, fetchUserCreditOrders, fetchUserPurchases, resumeCreditOrder, type CreditOrder } from "@shop/credits/credits";
-import { CreditsAmount, ManaAmount } from "../credits/components/Amount";
 import { buildActivityFeed, filterActivity, type ActivityEntry, type ActivityFilter, type SaleRecord } from "@shop/market/activity";
 import { foldOrderLines, purchaseOrderPill, type OrderLineItem, type PurchaseOrder } from "@shop/credits/purchases";
 import signInIllustration from "./assets/signin-empty.svg";
@@ -125,7 +125,7 @@ function OrderLine({ item }: { item: OrderLineItem }) {
           </span>
         }
       >
-        <CreditsAmount credits={item.credits} />
+        <ShopCreditsAmount credits={item.credits} />
       </Line>
     );
   }
@@ -137,7 +137,7 @@ function OrderLine({ item }: { item: OrderLineItem }) {
       meta={item.quantity > 1 ? `×${item.quantity}` : undefined}
       loading={resolvable && isLoading}
     >
-      <CreditsAmount credits={item.credits} />
+      <ShopCreditsAmount credits={item.credits} />
     </Line>
   );
 }
@@ -171,7 +171,7 @@ function OrderCard({ order }: { order: PurchaseOrder }) {
   const units = lines.reduce((n, l) => n + l.quantity, 0);
   const pill = purchaseOrderPill(order.status);
   return (
-    <Card date={order.createdAt} label={`Purchase · ${units} ${units === 1 ? "item" : "items"}`} pill={pill} total={<CreditsAmount credits={order.totalCredits} />} testId="purchase-order">
+    <Card date={order.createdAt} label={`Purchase · ${units} ${units === 1 ? "item" : "items"}`} pill={pill} total={<ShopCreditsAmount credits={order.totalCredits} />} testId="purchase-order">
       {pill === "FAILED" ? <p className="shop-activity__note">This purchase didn't go through. The Credits it reserved are back in your balance.</p> : null}
       <div className="shop-activity__lines">
         {lines.map((l) => (
@@ -194,7 +194,7 @@ function SaleLine({ sale, meta }: { sale: { contractAddress: string; tokenId: st
 
 function Mana({ wei, chainId }: { wei: string; chainId: number | null }) {
   try {
-    return <ManaAmount wei={manaWei(wei)} chainId={chainId ?? undefined} />;
+    return <ShopManaAmount wei={manaWei(wei)} chainId={chainId ?? undefined} />;
   } catch {
     return <span>— MANA</span>;
   }

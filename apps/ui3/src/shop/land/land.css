@@ -31,15 +31,6 @@
   left: 50%;
   transform-origin: 50% 50%;
 }
-/* The atlas image is half a parcel (1/680 of the square) right of and below the grid, and its own
-   rule moves it back with `top` and `left`. The browser rounds that offset to a whole pixel before
-   the zoom of the stage, so a small map lost it and the parcels of the image were not under the
-   marks. The same offset as a transform is exact at every zoom. */
-.shop-landmap__stage > .map__atlas {
-  top: 0;
-  left: 0;
-  transform: translate(calc(-100% / 680), calc(-100% / 680));
-}
 .shop-landmap__layer {
   position: absolute;
   inset: 0;

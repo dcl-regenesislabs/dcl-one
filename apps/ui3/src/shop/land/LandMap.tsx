@@ -1,15 +1,16 @@
 // from: marketplace@f3956826:webapp/src/components/Atlas/Atlas.tsx, webapp/src/components/Atlas/Popup/Popup.tsx,
 // webapp/src/components/AssetBrowse/MapBrowse/MapBrowse.tsx
 // Copyright 2020 Metaverse Holdings Ltd. Licensed under the Apache License, Version 2.0.
-// The LAND map on one of two bases (`surface`). "atlas", the Shop's: ui3's atlas image of Genesis City
-// (explorer/components/MapSurface), and a canvas over it that paints only the LAND on sale or for rent.
+// The LAND map on one of two bases (`surface`). "atlas", the Shop's: the shared atlas image of Genesis City, and a canvas over it that paints only the LAND on sale or for rent.
 // "tiles", for a host with its own colours: no image, and every parcel painted from the tile data on
 // the canvas (mapView.ts), LAND on sale or for rent with a mark in the same paint. On top of both, the
 // Shop's other layers as one SVG in parcel units: the account's own and rented LAND, and a selection.
 
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
-import MapSurface, { GRID_PARCELS } from "../../explorer/components/MapSurface";
+import { ParcelAtlasImage, ParcelMapGrid } from "@dcl/one-ui";
+import { GRID_PARCELS } from "@shop/land/atlas";
+import { serviceHref } from "@web-core/catalyst/client";
 import { shortAddress } from "@shop/model/address";
 import { landChainId } from "./chain";
 import { landNetwork, landTokenId } from "@shop/land/contracts";
@@ -19,6 +20,7 @@ import { coordsId, isTileInSelection, type Coord, type LandTile, type Tiles } fr
 import "./land.css";
 import styles from "./LandMap.module.css";
 
+const MAP_BASE = serviceHref("map");
 const ZOOM_MIN = 1;
 const ZOOM_MAX = 12;
 const ZOOM_STEP = 1.5;
@@ -428,7 +430,8 @@ export default function LandMap({
         {/* From the bottom: the atlas image, the canvas, the Shop's layers. */}
         {atlas ? (
           <div className="shop-landmap__stage" style={stage}>
-            <MapSurface view="map" zoom={view.zoom} viewport={{ w: size.w, h: size.h, square, panX: pan.x, panY: pan.y }} />
+            <ParcelMapGrid />
+            <ParcelAtlasImage className={styles.atlasImage} mapBase={MAP_BASE} onSale />
           </div>
         ) : null}
         {base.length ? <canvas ref={canvasRef} className={styles.canvas} aria-hidden="true" /> : null}

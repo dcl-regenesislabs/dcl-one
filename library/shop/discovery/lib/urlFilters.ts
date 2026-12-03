@@ -1,5 +1,6 @@
 // from: shop@94584a5c:app/src/hooks/useUrlFilters.ts
 
+export type FilterStatus = "all" | "on_sale" | "not_for_sale";
 export type FilterValue = string | string[] | boolean | null;
 export type FilterParams = { get(name: string): string | null };
 

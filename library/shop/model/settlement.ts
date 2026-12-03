@@ -5,9 +5,11 @@
 import type { EvmAddress } from "./address";
 import { assetKey, type AssetId, type AssetKind, type ContractRef, type NameLabel } from "./asset";
 import type { ChainId } from "./chain";
+import type { PaymentMethod, Quote, Reason, WalletGuidance } from "./payment";
+
+export type { MissingFact, PaymentMethod, Quote, Reason, WalletGuidance } from "./payment";
 import type { ManaWei, UsdCents } from "./money";
 
-export type PaymentMethod = "credits" | "mana";
 /** In the order `PaymentMethod` sorts in Rust: credits before MANA. */
 export const PAYMENT_METHODS: readonly PaymentMethod[] = ["credits", "mana"];
 
@@ -47,27 +49,8 @@ export function sessionAccount(session: Session): EvmAddress | null {
   return null;
 }
 
-export type Reason =
-  | "creditsFirst"
-  | "manaSecond"
-  | "signInForCredits"
-  | "secondarySale"
-  | "landOrRental"
-  | "notDecentralandItem"
-  | "bundle"
-  | "creditsChainUnsupported"
-  | "unsupportedCombination";
-
 /** The reasons that present credits; a MANA-only line never carries one. */
 export const CREDIT_REASONS: readonly Reason[] = ["creditsFirst", "manaSecond", "signInForCredits"];
-
-/** For a session without a web3 wallet on a MANA-only purchase. It never suggests credits. */
-export type WalletGuidance = {
-  chainId: ChainId;
-  nativeGasRequired: boolean;
-  /** The signed-in account whose wallet to set up; null when signed out. */
-  account: EvmAddress | null;
-};
 
 /** `policy::Eligibility`: which methods a line offers, in presentation order. */
 export type Eligibility = {
@@ -76,11 +59,6 @@ export type Eligibility = {
   reasons: Reason[];
   guidance: WalletGuidance | null;
 };
-
-export type MissingFact = "contractRegistry" | "collectionItem" | "nameRegistry" | "manaUsdRate";
-
-/** `policy::Quote`: what one line costs in its chosen method. */
-export type Quote = { method: "credits"; quoted: UsdCents } | { method: "mana"; amount: ManaWei };
 
 /** `policy::GroupTotal`: `charged` sums each line's whole-credit charge. */
 export type GroupTotal = { method: "credits"; quoted: UsdCents; charged: UsdCents } | { method: "mana"; amount: ManaWei };

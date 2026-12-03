@@ -25,7 +25,7 @@ import { NO_ACTIVE_ROW, searchKeyAction, suggestionRowId } from "../lib/suggesti
 import { shortAddress } from "@shop/model/address";
 import { rarityColor, rarityLabel } from "@shop/discovery/lib/rarity";
 import { CollectionThumb } from "./CollectionCard";
-import { subCategoryLabel } from "./Filters";
+import { subCategoryLabel } from "@shop/discovery/lib/categories";
 import Icon from "./Icon";
 import "./search.css";
 import { shopReads } from "../reads";

@@ -7,6 +7,7 @@ import { useShopQuery } from "../../discovery/query";
 import { useShopWallet } from "../../wallet/context";
 import { pdpText } from "../copy";
 import { shopClient } from "../../api/host";
+import accessibility from "../../accessibility.module.css";
 
 const isEmailish = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 
@@ -59,7 +60,7 @@ export default function NotifyMe({ contractAddress, itemId, chainId }: { contrac
   return (
     <form className="shop-notify" onSubmit={(e) => void onSubmit(e)} data-testid="notify">
       <label className="shop-notify__field">
-        <span className="shop-sr">{pdpText("notifyMe.emailLabel")}</span>
+        <span className={accessibility.visuallyHidden}>{pdpText("notifyMe.emailLabel")}</span>
         <input type="email" required value={email} placeholder={pdpText("notifyMe.emailPlaceholder")} onChange={(e) => setEmail(e.target.value)} />
       </label>
       <button type="submit" className="shop-notify__btn" disabled={submitting || !isEmailish(email)}>

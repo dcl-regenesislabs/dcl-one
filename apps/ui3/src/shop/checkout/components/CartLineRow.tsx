@@ -1,6 +1,7 @@
 // from: shop@3a322cf9:app/src/pages/Cart.tsx (the cart line card: the rarity tile with its category flap, name,
 //       the creator, the Creator tag, quantity stepper, live price with the old one struck through,
 //       availability, favourite + remove) and Cart.styles.ts (Card, Thumb, Info, Desc, Foot, Stepper, Price)
+import { ShopManaAmount } from "@dcl/one-ui";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 
 import { needsMarketplace, useMarketplaceAccess } from "../../market/access";
@@ -14,7 +15,6 @@ import { shopClient } from "../../api/host";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";
 import { shopFavorites, useFavorites } from "../../market/store/favorites";
 import { useShopWallet } from "../../wallet/context";
-import { ManaAmount } from "../../credits/components/Amount";
 import type { LineChange } from "@shop/cart/revalidate";
 import type { LineRefusal } from "@shop/cart/partition";
 import { lineUnits } from "@shop/cart/partition";
@@ -171,7 +171,7 @@ export default function CartLineRow({ line, offer, view, changes, refusal, disab
     }
   } else if (option?.method === "mana" && option.quote?.method === "mana") {
     const total = mulMana(option.quote.amount, quantity);
-    if (total !== null) price = <ManaAmount wei={total} chainId={manaChain} size={24} />;
+    if (total !== null) price = <ShopManaAmount className="shop-cartline__mana" wei={total} chainId={manaChain} size={24} />;
   }
   // One ready way to pay needs no chooser (upstream shows none). It stays for MANA-only lines (their reasons and
   // guidance), for a real choice, for any option with something to say, and when the line's saved method is no

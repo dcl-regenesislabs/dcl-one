@@ -99,7 +99,7 @@ describe("My items", () => {
     expect(document.body.textContent).not.toMatch(/credit/i);
     expect(listed.getByRole("link", { name: "Update price" })).toHaveAttribute("href", `/shop/token/${BOOK.collection}/105312/sell`);
     expect(listed.getByRole("link", { name: "Remove from sale" })).toHaveAttribute("href", `/shop/token/${BOOK.collection}/105312/cancel`);
-    fireEvent.click(screen.getByRole("button", { name: "On sale" }));
+    fireEvent.click(screen.getByRole("radio", { name: "On Sale" }));
     await waitFor(() => expect(m.shop.requests.some((r) => r.url.searchParams.get("isOnSale") === "true")).toBe(true));
   });
 
@@ -120,11 +120,14 @@ describe("My items", () => {
     expect(await screen.findByRole("button", { name: "NAMEs" })).toHaveAttribute("aria-pressed", "true");
     expect(await screen.findAllByTestId("shop-asset-tile")).toHaveLength(1);
     m.unmount();
-    mountShop({ path: "/shop/my-items?section=emotes", who: "web3", routes: [nfts([]), importable(0)] });
+    const emotes = mountShop({ path: "/shop/my-items?section=emotes", who: "web3", routes: [nfts([]), importable(0)] });
     const empty = await screen.findByTestId("owned-empty");
-    expect(empty).toHaveTextContent("Nothing here... yet!");
-    expect(within(empty).getByRole("link", { name: "Explore Shop" })).toHaveAttribute("href", "/shop/items");
+    expect(within(empty).getByRole("heading", { level: 2, name: "Nothing here... yet!" })).toBeVisible();
+    const explore = within(empty).getByRole("link", { name: "Explore Shop" });
+    expect(explore).toHaveAttribute("href", "/shop/items");
     expect(screen.getByTestId("browse-count")).toHaveTextContent("0 Items");
+    fireEvent.click(explore);
+    await waitFor(() => expect(emotes.router.state.location.pathname).toBe("/shop/items"));
   });
 
   it("Wearables open to their sub-categories, as upstream's My Assets: one narrows the owned list and shows as a chip", async () => {
@@ -180,7 +183,7 @@ describe("My items", () => {
     const m = mountShop({ path: "/shop/my-items", who: "web3", routes: [nfts(), importable(0)] });
     const last = () => m.shop.requests.filter((r) => r.url.pathname.endsWith("/v1/nfts")).at(-1)!.url.searchParams;
     await screen.findAllByTestId("shop-asset-tile");
-    fireEvent.click(screen.getByRole("button", { name: "Not for sale" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Not for Sale" }));
     await waitFor(() => expect(last().get("isOnSale")).toBe("false"));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search your items" }), { target: { value: "hat" } });
     await waitFor(() => expect(last().get("search")).toBe("hat"));
@@ -210,7 +213,7 @@ describe("My items", () => {
     const m = mountShop({ path: "/shop/my-items?section=names", who: "web3", routes: [none, importable(0)] });
     expect(await screen.findByTestId("owned-empty")).toHaveTextContent("No NAMEs yet");
     // A status with no match is no match, not "no NAMEs".
-    fireEvent.click(screen.getByRole("button", { name: "On sale" }));
+    fireEvent.click(screen.getByRole("radio", { name: "On Sale" }));
     await waitFor(() => expect(screen.getByTestId("owned-empty")).toHaveTextContent("Nothing matches these filters"));
     expect(screen.getByTestId("owned-empty").querySelector("img")!.getAttribute("src")).toBe(salesEmptyArt);
     fireEvent.click(within(screen.getByTestId("owned-empty")).getByRole("button", { name: "Clear all" }));
@@ -328,7 +331,15 @@ describe("Transfer", () => {
     fireEvent.change(input, { target: { value: wallet.address } });
     expect(screen.getByText(/your own address/)).toBeInTheDocument();
     fireEvent.change(input, { target: { value: BOOK.reseller } });
-    fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
+    const transfer = screen.getByRole("button", { name: "Transfer" });
+    transfer.focus();
+    fireEvent.click(transfer);
+    const dialog = await screen.findByRole("dialog", { name: "Please confirm" });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(dialog).not.toBeInTheDocument();
+    expect(transfer).toHaveFocus();
+    expect(relayed).toHaveLength(0);
+    fireEvent.click(transfer);
     expect(relayed).toHaveLength(0);
     expect(await screen.findByTestId("shop-transfer-confirm")).toHaveTextContent(BOOK.reseller);
     fireEvent.click(screen.getByRole("button", { name: "Proceed" }));
@@ -392,6 +403,8 @@ describe("Place a bid: MANA only", () => {
     const wallet = fakeWallet();
     chain();
     const posted: unknown[] = [];
+    let finishPosting!: () => void;
+    const pending = new Promise<void>((resolve) => { finishPosting = resolve; });
     mountShop({
       path: `/shop/token/${BOOK.collection}/77/bid`,
       who: "web3",
@@ -399,7 +412,15 @@ describe("Place a bid: MANA only", () => {
       routes: [
         nfts([listed]),
         { method: "GET", path: /^\/v1\/bids$/, reply: () => ({ body: { ok: true, data: { results: [], total: 0, page: 0, pages: 0, limit: 1000 } } }) },
-        { method: "POST", path: /^\/v1\/trades$/, reply: ({ body }) => (posted.push(body), { status: 201, body: { ok: true, data: { ...(body as object), id: "bid-1", contract: MARKET } } }) },
+        {
+          method: "POST",
+          path: /^\/v1\/trades$/,
+          reply: async ({ body }) => {
+            posted.push(body);
+            await pending;
+            return { status: 201, body: { ok: true, data: { ...(body as object), id: "bid-1", contract: MARKET } } };
+          },
+        },
       ],
     });
     fireEvent.change(await screen.findByPlaceholderText("1000"), { target: { value: "2.5" } });
@@ -407,8 +428,17 @@ describe("Place a bid: MANA only", () => {
     expect(posted).toHaveLength(0);
     const confirm = await screen.findByTestId("shop-bid-confirm");
     expect(within(confirm).getByRole("button", { name: "Proceed" })).toBeDisabled();
-    fireEvent.change(within(confirm).getByLabelText("Confirm the price"), { target: { value: "2.5" } });
+    const confirmationPrice = within(confirm).getByRole("textbox", { name: "Confirm the price" });
+    expect(confirmationPrice).toHaveFocus();
+    expect((confirmationPrice as HTMLInputElement).form).toBeNull();
+    fireEvent.change(confirmationPrice, { target: { value: "2.5" } });
     fireEvent.click(within(confirm).getByRole("button", { name: "Proceed" }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(within(confirm).getByRole("button", { name: "Proceed" })).toBeDisabled();
+    expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    fireEvent.keyDown(confirm, { key: "Escape" });
+    expect(confirm).toBeVisible();
+    finishPosting();
     expect(await screen.findByTestId("shop-bid-done")).toHaveTextContent("2.5 MANA");
     expect(posted[0]).toMatchObject({ type: "bid", sent: [{ assetType: 1, amount: MANA("2.5") }] });
     expect(decodeFunctionData({ abi: ERC20_ABI, data: decodeFunctionData({ abi: COLLECTION_V2_ABI, data: relayed[0]! }).args![1] as Hex }).functionName).toBe("approve");

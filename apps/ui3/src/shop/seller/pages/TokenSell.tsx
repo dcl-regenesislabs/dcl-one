@@ -4,10 +4,10 @@
 //       catalyrst-v2 sites/src/features/stories/marketplace/sell-list (the v2 sell wizard's steps)
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 import { useQueryClient } from "@tanstack/react-query";
-import { useId, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
-import { Button, InputWebCreatorTools, Modal, ShopManaMark } from "@dcl/one-ui";
+import { ShopSellForm } from "@dcl/one-ui";
 import { isPolygon, type ChainId } from "@shop/model/chain";
 import { formatMana } from "@shop/model/money";
 import { shopPath } from "../../routes";
@@ -48,7 +48,6 @@ const STEP_TEXT: Record<Step, string> = {
 };
 
 export function SellForm({ token, now = Date.now }: { token: TokenRecord; now?: () => number }) {
-  const id = useId();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { account } = useShopWallet();
@@ -57,10 +56,6 @@ export function SellForm({ token, now = Date.now }: { token: TokenRecord; now?: 
   const current = token.listing?.price?.kind === "mana" ? token.listing.price.wei : null;
   const [price, setPrice] = useState(() => (relist && current ? formatMana(current) : ""));
   const [expiresAt, setExpiresAt] = useState(() => dateInputValue(now() + DEFAULT_EXPIRATION_DAYS * DAY));
-  const [confirming, setConfirming] = useState(false);
-  const [confirmed, setConfirmed] = useState("");
-  const priceInput = useRef<HTMLInputElement>(null);
-  const listingButton = useRef<HTMLButtonElement>(null);
   const [step, setStep] = useState<Step | null>(null);
   const write = useWrite();
   const amount = useMemo(() => parseManaInput(price), [price]);
@@ -82,14 +77,8 @@ export function SellForm({ token, now = Date.now }: { token: TokenRecord; now?: 
     );
   }
 
-  function closeConfirmation() {
-    setConfirming(false);
-    setConfirmed("");
-  }
-
   const submit = () => {
     if (!amount || invalidDate) return;
-    closeConfirmation();
     void write.run("Preparing your listing…", "Listed.", async (progress, review) => {
       const go = (s: Step) => {
         setStep(s);
@@ -123,119 +112,16 @@ export function SellForm({ token, now = Date.now }: { token: TokenRecord; now?: 
       return created.id;
     });
   };
-  const confirmMatches = !!amount && parseManaInput(confirmed) === amount;
-
-  const listingForm = (
-    <form
-      className="seller-sell"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!amount || invalidDate || write.busy) return;
-        setConfirming(true);
-      }}
-    >
-      {!isPolygon(token.chainId) ? <NetworkNotice chainId={token.chainId} /> : null}
-      {relist ? (
-        <p className="seller-sell__notice" role="note">
-          Currently listed for {listingLabel(token)}. A new price removes that listing first, then lists the item again.
-        </p>
-      ) : null}
-      <div className="seller-sell__fields">
-        <div className="seller-field">
-          <label className="seller-field__label" htmlFor={`${id}-price`}>
-            Price
-          </label>
-          <span className="seller-field__control" data-invalid={price && !amount ? "" : undefined}>
-            <ShopManaMark size={16} network={isPolygon(token.chainId) ? "polygon" : "ethereum"} />
-            <input
-              id={`${id}-price`}
-              inputMode="decimal"
-              value={price}
-              onChange={(e) => setPrice(e.target.value.replace(/[^\d.]/g, ""))}
-              placeholder="1000"
-              disabled={write.busy}
-              autoFocus
-              aria-invalid={price && !amount ? true : undefined}
-            />
-          </span>
-          {price && !amount ? <p className="seller-field__error">Enter a positive MANA amount.</p> : null}
-          <p className="seller-field__help">Resales are paid in MANA, and the MANA goes to your wallet. Buyers cannot pay for a resale with Credits.</p>
-        </div>
-        <div className="seller-field">
-          <label className="seller-field__label" htmlFor={`${id}-expires`}>
-            Expiration date
-          </label>
-          <span className="seller-field__control" data-invalid={invalidDate ? "" : undefined}>
-            <input id={`${id}-expires`} type="date" value={expiresAt} min={dateInputValue(now())} onChange={(e) => setExpiresAt(e.target.value || dateInputValue(now() + DEFAULT_EXPIRATION_DAYS * DAY))} disabled={write.busy} aria-invalid={invalidDate || undefined} />
-          </span>
-          {invalidDate ? <p className="seller-field__error">This date has already passed</p> : null}
-        </div>
-      </div>
-      {write.busy || write.state.kind === "failed" ? (
-        <ol className="mk-steps" aria-label="Steps">
-          {steps.map((s) => {
-            const at = step ? steps.indexOf(step) : -1;
-            const i = steps.indexOf(s);
-            return (
-              <li key={s} data-state={i < at ? "done" : i === at ? "active" : "todo"}>
-                {STEP_TEXT[s]}
-              </li>
-            );
-          })}
-        </ol>
-      ) : null}
-      <div className="seller-buttons">
-        <button type="button" className="seller-btn" disabled={write.busy} onClick={back}>
-          Cancel
-        </button>
-        <button ref={listingButton} type="submit" className="seller-btn seller-btn--primary" disabled={!amount || invalidDate || write.busy}>
-          {write.busy ? "Listing…" : relist ? "Update" : "List for sale"}
-        </button>
-      </div>
-      <WriteStatus state={write.state} />
-    </form>
-  );
-
-  return (
-    <>
-      {listingForm}
-      {confirming && amount ? (
-        <Modal
-          title="Please confirm"
-          onClose={closeConfirmation}
-          initialFocusRef={priceInput}
-          returnFocusRef={listingButton}
-          description={
-            <>
-              You are about to list <b>{token.name}</b> on sale for <ShopManaMark size={14} network={isPolygon(token.chainId) ? "polygon" : "ethereum"} /> {formatMana(amount, { group: true })}.
-            </>
-          }
-          actions={
-            <>
-              <Button variant="secondaryLight" onClick={closeConfirmation}>
-                Cancel
-              </Button>
-              <Button disabled={!confirmMatches} onClick={submit}>
-                Proceed
-              </Button>
-            </>
-          }
-        >
-          <InputWebCreatorTools
-            ref={priceInput}
-            label="Price"
-            aria-label="Confirm the price"
-            description="Please re-enter the price to confirm:"
-            leadingIcon={<ShopManaMark size={16} network={isPolygon(token.chainId) ? "polygon" : "ethereum"} />}
-            inputMode="decimal"
-            value={confirmed}
-            placeholder={formatMana(amount)}
-            onChange={(e) => setConfirmed(e.target.value.replace(/[^\d.]/g, ""))}
-          />
-        </Modal>
-      ) : null}
-    </>
-  );
+  return <ShopSellForm
+    name={token.name} network={isPolygon(token.chainId) ? "polygon" : "ethereum"} price={price}
+    amount={amount ? formatMana(amount) : null} formattedAmount={amount ? formatMana(amount, { group: true }) : ""}
+    expiresAt={expiresAt} minDate={dateInputValue(now())} invalidDate={invalidDate}
+    currentListing={relist ? listingLabel(token) : undefined} busy={write.busy}
+    progress={write.busy || write.state.kind === "failed" ? {labels: steps.map((s) => STEP_TEXT[s]), active: step ? steps.indexOf(step) : -1} : undefined}
+    networkNotice={!isPolygon(token.chainId) && <NetworkNotice chainId={token.chainId}/>} status={<WriteStatus state={write.state}/>}
+    onPrice={setPrice} onExpiration={value => setExpiresAt(value || dateInputValue(now() + DEFAULT_EXPIRATION_DAYS * DAY))}
+    matchesPrice={value => !!amount && parseManaInput(value) === amount} onCancel={back} onList={submit}
+  />;
 }
 
 export function TokenSellView({ token }: { token: TokenRecord }) {

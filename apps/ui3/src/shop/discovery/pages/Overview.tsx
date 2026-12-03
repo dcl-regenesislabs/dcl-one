@@ -6,7 +6,7 @@ import { useEffect } from "react";
 import { preload } from "react-dom";
 import { Link } from "react-router";
 
-import { Button } from "@dcl/one-ui";
+import { Button, ShopIndexNotice as IndexNotice } from "@dcl/one-ui";
 import { SHOP_BASE } from "../../routes";
 import { useCampaignHero } from "../components/CampaignBanner";
 import heroDesktop from "../frames/assets/hero-credits-outfits.webp?url";
@@ -14,7 +14,7 @@ import heroMobile from "../frames/assets/hero-credits-mobile.webp?url";
 import OverviewOutfitsRow from "./OverviewOutfitsRow";
 import promoEmotes from "./assets/overview/promo-best-rated-emotes.webp?url";
 import promoOutfits from "./assets/overview/promo-week-selected-outfits.webp?url";
-import IndexNotice from "../components/IndexNotice";
+
 import LivePromo from "../components/LivePromo";
 import Rail from "../components/Rail";
 import SuggestedForYouRow from "../components/SuggestedForYouRow";

@@ -2,13 +2,13 @@
 // from: marketplace@f3956826:webapp/src/components/AssetImage/EnsImage/{EnsImage.tsx,utils.ts} (the
 // length-banded gradients of a NAME's art)
 // Copyright 2020 Metaverse Holdings Ltd. Licensed under the Apache License, Version 2.0.
-// One NAME as a card: its art, `name.dcl.eth`, the network and, when it is on resale, its MANA price.
-// A NAME resale is MANA only, so a card never shows a credit price.
+// One NAME as a card (the shared ShopNameCard) and, when it is on resale, its MANA price. A NAME resale is
+// MANA only, so a card never shows a credit price. The gradient art stays here for the item page's NAME preview.
 
-import { ShopManaMark } from "@dcl/one-ui";
-import { Link } from "react-router";
+import { ShopNameCard, ShopCardPrice } from "@dcl/one-ui";
 
 import DclLogomark from "../../atoms/DclLogomark";
+import { CardLink } from "../discovery/components/CardLink";
 import { manaText } from "../land/format";
 import "./namecard.css";
 
@@ -39,8 +39,8 @@ export type NameCardProps = {
 };
 
 /**
- * A NAME's art: the gradient its length gives, the logomark, the name and DCL.ETH. A card draws it; `large` draws it in
- * a page's preview, where it stands for the image a NAME doesn't have and reads as `label` (decorative without one).
+ * A NAME's art: the gradient its length gives, the logomark, the name and DCL.ETH. `large` draws it in a page's
+ * preview, where it stands for the image a NAME doesn't have and reads as `label` (decorative without one).
  */
 export function NameArt({ name, large = false, label }: { name: string; large?: boolean; label?: string }) {
   return (
@@ -60,36 +60,5 @@ export function NameArt({ name, large = false, label }: { name: string; large?: 
 
 export default function NameCard({ name, priceWei, price, href, onClick }: NameCardProps) {
   const shown = priceWei != null ? manaText(priceWei) : price != null ? String(price) : null;
-  const body = (
-    <>
-      <NameArt name={name} />
-      <span className="shop-namecard__body">
-        <span className="shop-namecard__row">
-          <span className="shop-namecard__title u-truncate">{name}</span>
-          {shown !== null ? (
-            <span className="shop-namecard__price" aria-label={`${shown} MANA`}>
-              <ShopManaMark size={13} className="shop-namecard__manamark" />
-              {shown}
-            </span>
-          ) : null}
-        </span>
-        <span className="shop-namecard__meta">
-          <span className="shop-namecard__network">Ethereum</span>
-          <span className="shop-namecard__badge">Name</span>
-        </span>
-      </span>
-    </>
-  );
-  if (href) {
-    return (
-      <Link className="shop-namecard enscard" to={href} aria-label={`${name}.dcl.eth${shown !== null ? `, ${shown} MANA` : ""}`}>
-        {body}
-      </Link>
-    );
-  }
-  return (
-    <button type="button" className="shop-namecard enscard" onClick={onClick}>
-      {body}
-    </button>
-  );
+  return <ShopNameCard name={name} linkLabel={`${name}.dcl.eth${shown === null ? "" : `, ${shown} MANA`}`} price={shown === null ? undefined : <ShopCardPrice kind="mana" network="ethereum" amount={shown} />} href={href} onSelect={onClick} linkComponent={CardLink} />;
 }

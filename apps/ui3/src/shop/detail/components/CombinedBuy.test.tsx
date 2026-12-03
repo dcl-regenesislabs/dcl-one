@@ -86,7 +86,7 @@ function setup(signedFor?: string, confirm?: "none" | "reverted", value = MANA, 
   function Dialog() {
     const [now, set] = useState(changed);
     setChangedNow = set;
-    return <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} portal={false} changed={now} />;
+    return <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} changed={now} />;
   }
   const shell = () => (
     <DemoShell demo={demo} path="/shop/item/x/7" routes={routes}>
@@ -110,10 +110,12 @@ afterEach(() => undoSplit());
 describe("buying with Credits and MANA", () => {
   it("approves the Credits manager exactly the MANA shown, authorizes one credit at the whole price for the credits leg, and relays one useCredits", async () => {
     const { demo, mixed } = setup();
+    expect(screen.getByRole("dialog", { name: "Buy Rainbow Hat" })).toHaveProperty("tagName", "DIALOG");
     expect(mixed).toMatchObject({ priceCents: 115, credits: 5, creditsCents: 50 });
     expect(screen.getByTestId("combined-credits")).toHaveTextContent("5 Credits");
     expect(screen.getByTestId("combined-mana")).toHaveTextContent("1.3 MANA");
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
+    expect(await screen.findByRole("dialog", { name: "Approve MANA spending" })).toHaveProperty("tagName", "DIALOG");
     expect(demo.shop.log.some((r) => r.name === "authorizeCredit")).toBe(false);
     await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
     expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
@@ -252,7 +254,7 @@ describe("buying with Credits and MANA", () => {
     const line = { asset: offer.asset, listing: { tradeId: "trade-creator-1" }, display: { name: "Rainbow Hat" } };
     render(
       <DemoShell demo={demo} path="/shop/item/x/7">
-        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} portal={false} />
+        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} />
       </DemoShell>,
     );
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
@@ -284,7 +286,7 @@ describe("buying with Credits and MANA", () => {
     const line = { asset: offer.asset, listing: { tradeId: "trade-creator-1" }, display: { name: "Rainbow Hat" } };
     render(
       <DemoShell demo={demo} path="/shop/item/x/7">
-        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} portal={false} />
+        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} />
       </DemoShell>,
     );
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
@@ -2014,7 +2016,7 @@ describe("a held split with no transaction to read", () => {
     if (opts.finalizedTimeMs !== undefined) demo.services.finalizedTimeMs = opts.finalizedTimeMs;
     const tree = () => (
       <DemoShell demo={demo} path="/shop/item/x/7">
-        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} portal={false} />
+        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} />
       </DemoShell>
     );
     const shown = render(tree());

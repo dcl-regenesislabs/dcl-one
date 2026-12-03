@@ -10,7 +10,7 @@
 // under 4 px per parcel, `scale` about the parcel's middle, the mark of a parcel (`mark`, `edges`),
 // the layer of marks alone for a map over the atlas image (`markLayer`).
 
-import { GRID_PARCELS } from "../../explorer/components/MapSurface";
+import { GRID_PARCELS } from "@shop/land/atlas";
 import type { Coord, LandTile, TileKind, Tiles } from "@shop/land/tiles";
 
 /** The first and the last parcel of the square on both axes. */

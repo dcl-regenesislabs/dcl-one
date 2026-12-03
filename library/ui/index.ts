@@ -230,4 +230,5 @@ export type {
 
 export * from './apps/sites'
 
+export { ParcelAtlasImage, ParcelMapGrid } from './components/ParcelAtlas/ParcelAtlas'
 export { useMediaQuery } from './hooks/useMediaQuery'

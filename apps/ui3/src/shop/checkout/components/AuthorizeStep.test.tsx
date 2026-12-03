@@ -26,9 +26,9 @@ describe("the approval step", () => {
     const { grant, answer } = heldGrant();
     const before = vi.fn();
     const after = vi.fn();
-    const view = render(<AuthorizeStep auth={auth} grant={grant} onAuthorized={before} onCancel={() => {}} portal={false} />);
+    const view = render(<AuthorizeStep auth={auth} grant={grant} onAuthorized={before} onCancel={() => {}} />);
     await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
-    view.rerender(<AuthorizeStep auth={auth} grant={grant} onAuthorized={after} onCancel={() => {}} portal={false} />);
+    view.rerender(<AuthorizeStep auth={auth} grant={grant} onAuthorized={after} onCancel={() => {}} />);
     await answer();
     expect(before).not.toHaveBeenCalled();
     expect(after).toHaveBeenCalledTimes(1);
@@ -37,7 +37,7 @@ describe("the approval step", () => {
   it("gone while the wallet asked, it calls nothing", async () => {
     const { grant, answer } = heldGrant();
     const authorized = vi.fn();
-    const view = render(<AuthorizeStep auth={auth} grant={grant} onAuthorized={authorized} onCancel={() => {}} portal={false} />);
+    const view = render(<AuthorizeStep auth={auth} grant={grant} onAuthorized={authorized} onCancel={() => {}} />);
     await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
     view.unmount();
     await answer();

@@ -31,12 +31,12 @@
 // chain bound. Anything else is refused before it reaches the wallet.
 
 import { decodeAbiParameters, decodeFunctionData, getAbiItem, maxUint256, toFunctionSelector, type Hex } from 'viem'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { COLLECTION_STORE_ABI, ERC20_ABI, MARKETPLACE_ABI } from '@shop/checkout/chain/abi'
-import { requireContracts, type ContractInfo } from '@ui/shop/checkout/chain/contracts'
-import { chainIdSalt, DOMAIN_TYPE, metaTxType } from '@ui/shop/checkout/chain/metatx'
-import { ASSET_TYPE } from '@ui/shop/checkout/purchase/encoding'
-import { amoyGasOverrides } from '@ui/shop/checkout/chain/wallet'
+import { requireContracts, type ContractInfo } from '@dcl/one-ui/apps/shop/checkout/chain/contracts'
+import { chainIdSalt, DOMAIN_TYPE, metaTxType } from '@dcl/one-ui/apps/shop/checkout/chain/metatx'
+import { ASSET_TYPE } from '@dcl/one-ui/apps/shop/checkout/purchase/encoding'
+import { amoyGasOverrides } from '@dcl/one-ui/apps/shop/checkout/chain/wallet'
 import { CHAIN, type ChainId } from '@shop/model/chain'
 import { AMOY_ADD_PARAMS } from '@shop/checkout/chain/wallet-network'
 import { assertWalletAccount, sameFields, sameKeys, sameUnits, WalletRefusal } from './walletGuard'

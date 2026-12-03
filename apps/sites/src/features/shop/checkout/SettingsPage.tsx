@@ -9,7 +9,7 @@
 //       shop@94584a5c:app/src/lib/authorizations.ts.
 //       Marketplace UI: Apache-2.0, Copyright 2020 Metaverse Holdings Ltd. /shop/authorizations aliases here.
 import accessibility from "../ShopAccessibility.module.css";
-import { useReviewAttempts } from "@ui/shop/checkout/useReviewAttempts";
+import { useReviewAttempts } from "@dcl/one-ui/apps/shop/checkout/useReviewAttempts";
 
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -29,12 +29,12 @@ import {
   getManaSpendingAuthorization,
   setAuthorization,
   type ShopAuthorizationDescriptor,
-} from "@ui/shop/checkout/lib/authorizations";
+} from "@dcl/one-ui/apps/shop/checkout/lib/authorizations";
 import { friendlyError, isRejection } from "@shop/checkout/lib/errors";
 import { isWrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import { showsWalletConfirmations } from "@shop/checkout/lib/wallet-kind";
 import { ShopFlowBanner as FlowBanner } from "@dcl/one-ui";
-import Blockie from "@ui/shop/checkout/settings/Blockie";
+import Blockie from "./settings/Blockie";
 import { EnsureQueryClient, useShopServices } from "./services";
 import "./settingspage.css";
 

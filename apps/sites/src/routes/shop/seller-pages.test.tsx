@@ -7,9 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vit
 
 import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
-import { MANA, sale } from "@ui/shop/market/fixtures";
+import { MANA, sale } from "@/features/shop/market/fixtures";
 import { COLLECTION_V2_ABI, ERC721_ABI, latestOffChainMarketplace, MARKETPLACE_ABI, COUPON_MANAGER_ABI, COUPON_MANAGERS } from "@shop/market/lib/contracts";
-import { fakeChain, fakeWallet, type FakeRoute } from "@ui/shop/market/testing";
+import { fakeChain, fakeWallet, type FakeRoute } from "@/features/shop/market/testing";
 import { mountShop, StoryShell } from "./market-test-harness";
 import { CreatorSaleForm, salePrice } from "@/features/shop/seller/components/CreatorSales";
 import { IssueForm } from "@/features/shop/seller/components/IssueModal";
@@ -153,7 +153,7 @@ describe("My store", () => {
     const before = globalThis.fetch;
     globalThis.fetch = ((url: string, init?: RequestInit) =>
       String(url).includes("/builder-api/") || String(url).includes("/content/entities/active") ? new Promise<Response>(() => {}) : before(url, init)) as typeof fetch;
-    const { PENDING } = await import("@ui/shop/market/testing");
+    const { PENDING } = await import("@/features/shop/market/testing");
     const view = mountShop({ path: "/shop/my-store", who: "web3", routes: [{ method: "GET", path: /^\/v1\/sales/, reply: PENDING }, { method: "GET", path: /./, reply: PENDING }] });
     expect(await screen.findByText("Loading your store…")).toBeInTheDocument();
     view.unmount();
@@ -164,7 +164,7 @@ describe("My store", () => {
   it("an old cancel link naming only the order opens that listing's cancellation, or says it is no longer open", async () => {
     const wallet = fakeWallet();
     const order = { id: "o-12", marketplaceAddress: MARKET, contractAddress: BOOK.collection, tokenId: "105312", owner: wallet.address, buyer: null, price: MANA(3), status: "open", expiresAt: 0, createdAt: 0, updatedAt: 0, network: "MATIC", chainId: 137, issuedId: null, tradeId: "t-1" };
-    const { PENDING } = await import("@ui/shop/market/testing");
+    const { PENDING } = await import("@/features/shop/market/testing");
     const view = mountShop({
       path: "/shop/my-store?order=o-12",
       who: "web3",
@@ -179,7 +179,7 @@ describe("My store", () => {
   });
 
   it("without the Marketplace an old cancel link opens nothing and says why, and the public store is not linked", async () => {
-    const { PENDING } = await import("@ui/shop/market/testing");
+    const { PENDING } = await import("@/features/shop/market/testing");
     const view = mountShop({ path: "/shop/my-store?order=o-12", who: "web3", marketplace: false, routes: [{ method: "GET", path: /./, reply: PENDING }] });
     expect(await screen.findByTestId("shop-order-from-link")).toHaveTextContent("Resale listings can't be managed in the Shop right now.");
     expect(view.shop.requests.some((r) => r.url.pathname.endsWith("/v1/orders"))).toBe(false);
@@ -191,7 +191,7 @@ describe("My store", () => {
     expect(await screen.findByTestId("shop-signin-gate")).toHaveTextContent("Sign in to view your store");
     view.unmount();
     setShopCapabilities({ myStoreOnly: [BOOK.creator] });
-    const { PENDING } = await import("@ui/shop/market/testing");
+    const { PENDING } = await import("@/features/shop/market/testing");
     mountShop({ path: "/shop/my-store", who: "web3", routes: [{ method: "GET", path: /./, reply: PENDING }] });
     expect(await screen.findByTestId("overview")).toBeInTheDocument();
     expect(screen.queryByTestId("shop-signin-gate")).toBeNull();
@@ -199,14 +199,14 @@ describe("My store", () => {
 
   it("with decentraland.org's rollout off, as in production, sends even its creator to the overview, as upstream", async () => {
     primeRemoteFlags({});
-    const { PENDING } = await import("@ui/shop/market/testing");
+    const { PENDING } = await import("@/features/shop/market/testing");
     mountShop({ path: "/shop/my-store", who: "web3", routes: [{ method: "GET", path: /./, reply: PENDING }] });
     expect(await screen.findByTestId("overview")).toBeInTheDocument();
     expect(screen.queryByTestId("store-tile-sold")).toBeNull();
   });
 
   it("a rollout naming accounts opens the dashboard to them alone, whatever their address's case", async () => {
-    const { PENDING } = await import("@ui/shop/market/testing");
+    const { PENDING } = await import("@/features/shop/market/testing");
     const wallet = fakeWallet();
     primeRemoteFlags({ [MY_STORE_FLAG]: true }, { [MY_STORE_FLAG]: `0x${"1".repeat(40)},\n${wallet.address.toUpperCase().replace("0X", "0x")}` });
     const allowed = mountShop({ path: "/shop/my-store", who: "web3", wallet, routes: storeRoutes([]) });
@@ -263,7 +263,7 @@ const publishable: PublishableItem = {
 describe("Discounts, issuance and the listing import", () => {
   it("previews a discount in whole credits and refuses to publish on a node without its coupons index", async () => {
     const { setShopClient } = await import("@shop/api/document-client");
-    const { fakeShop } = await import("@ui/shop/market/testing");
+    const { fakeShop } = await import("@/features/shop/market/testing");
     setShopClient(fakeShop([{ method: "POST", path: /^\/v1\/coupons$/, reply: () => ({ status: 503, body: { error: "Service Unavailable", message: "x", source: "coupons" } }) }]).client);
     try {
       expect(salePrice(10, 20)).toBe(8);
@@ -286,7 +286,7 @@ describe("Discounts, issuance and the listing import", () => {
 
   it("signs and publishes a discount on the Shop's settlement chain, not always Polygon", async () => {
     const { setShopClient } = await import("@shop/api/document-client");
-    const { fakeShop } = await import("@ui/shop/market/testing");
+    const { fakeShop } = await import("@/features/shop/market/testing");
     const shop = fakeShop([{ method: "POST", path: /^\/v1\/coupons$/, reply: () => ({ status: 503, body: { error: "Service Unavailable", message: "x", source: "coupons" } }) }]);
     setShopClient(shop.client);
     const win = window as Window & { __SHOP_CHAIN__?: { settlementChainId?: number } };

@@ -1,6 +1,6 @@
 # `library/web-core`
 
-The browser logic the web apps share, with no UI ([ADR](../../docs/adr/2026-11-18-shared-web-logic-library.md)). Sites and ui3 import it as `@web-core/*`; ui3 may import it, it never imports an app. The app-scoped UI in `library/ui/apps/` (the Sites flow map, and the in-world Shop session and wallet account) imports it too; `library/ui/components/` and `library/ui/foundations/` do not.
+The browser logic the web apps share, with no UI ([ADR](../../docs/adr/2026-11-18-shared-web-logic-library.md)). Sites and the `/play` web host import it as `@web-core/*`; it never imports an app. The app-scoped UI in `library/ui/apps/` (the Sites flow map, and the in-world Shop session and wallet account) imports it too; `library/ui/components/` and `library/ui/foundations/` do not.
 
 | Path | What |
 | --- | --- |
@@ -27,7 +27,7 @@ The browser logic the web apps share, with no UI ([ADR](../../docs/adr/2026-11-1
 | `status-copy.ts` | The copy and art of the HTTP error screens, shared by the Sites status page and the static error pages |
 | `creator-hub-host.ts` | The Creator Hub host contract: its paths, scope and the installed host |
 | `multiplayer-test/` | The Creator Hub multiplayer test: its lanes, launch rules and limits (`rules.ts`), the sidecar's run, report and event types with their normalizers (`types.ts`), and the client of the local sidecar (`sidecar.ts`) |
-| `catalyst/client.ts` | The catalyst HTTP client: node and service bases (Vite env, page globals or the node's own paths), JSON reads and writes, and its error. Signed requests through the engine bridge stay in ui3 |
+| `catalyst/client.ts` | The catalyst HTTP client: node and service bases (Vite env, page globals or the node's own paths), JSON reads and writes, and its error. Signed requests through the engine bridge stay in the `/play` web host |
 | `catalyst/profile.ts`, `catalyst/memberProfiles.ts`, `profile/address.ts` | Profile reads, face URLs, batched community member names and wallet address normalization |
 | `clipboard.ts`, `thumbnail.ts`, `pagedRail.ts` | Browser clipboard access, thumbnail selection and scroll geometry for paged rails |
 | `catalyst/rows.ts`, `catalyst/schemas/` | The row guards and the zod schemas of the places, events and backpack replies |
@@ -47,4 +47,4 @@ The browser logic the web apps share, with no UI ([ADR](../../docs/adr/2026-11-1
 
 ## Tests
 
-`apps/ui3` runs them as its `web-core` Vitest project (`pnpm --dir apps/ui3 test`); its `typecheck` script checks them under its own `tsconfig.json` and the modules under this folder's.
+The `/play` web host runs them as its `web-core` Vitest project (`pnpm --dir apps/bevy-explorer/src/play test`); its `typecheck` script checks them under its own `tsconfig.json` and the modules under this folder's.

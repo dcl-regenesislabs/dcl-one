@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  categoryForType,
+  humanizeType,
   notificationBody,
   notificationImage,
   notificationLink,
@@ -22,6 +24,18 @@ const row = (over: Partial<Notification> = {}): Notification => ({
   updated_at: "",
   metadata: {},
   ...over,
+});
+
+describe("when presenting notification types", () => {
+  it("should categorize and label a sale", () => {
+    expect(categoryForType("item_sold")).toBe("marketplace");
+    expect(humanizeType("item_sold")).toBe("Item Sold");
+  });
+
+  it("should use the system category and an empty label for a missing type", () => {
+    expect(categoryForType(undefined)).toBe("system");
+    expect(humanizeType(undefined)).toBe("");
+  });
 });
 
 describe("parseNotificationsLoose", () => {

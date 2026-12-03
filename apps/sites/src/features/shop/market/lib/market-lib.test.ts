@@ -4,12 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
-import { LISTS, MANA, OWNED_NAMES, OWNED_WEARABLES, RECEIVED_BIDS, MADE_BIDS, SALES, list } from "@ui/shop/market/fixtures";
+import { LISTS, MANA, OWNED_NAMES, OWNED_WEARABLES, RECEIVED_BIDS, MADE_BIDS, SALES, list } from "../fixtures";
 import { setShopClient } from "@shop/api/document-client";
-import { fakeShop } from "@ui/shop/market/testing";
+import { fakeShop } from "../testing";
 import { fetchUserSales } from "@shop/market/activityReads";
 import { dataUnavailable, fetchBidsByAddress, fetchMyAssets, fetchOwnedToken, fetchVolume, fetchRankings } from "@shop/market/lib/api";
-import { fetchFavoriteStats } from "@ui/shop/market/lib/favoriteStats";
+import { relayLimitText } from "@shop/checkout/lib/errors";
+import { MetaTransactionError } from "./metaTx";
+import { fetchFavoriteStats } from "./favoriteStats";
 import {
   bulkPick,
   canEditList,
@@ -192,5 +194,12 @@ describe("chains", () => {
   it("fixtures carry Polygon collections and Ethereum NAMEs", () => {
     expect(OWNED_WEARABLES[0]!.nft.chainId).toBe(CHAIN.POLYGON);
     expect(OWNED_NAMES[0]!.nft.chainId).toBe(CHAIN.ETHEREUM);
+  });
+});
+
+describe("marketplace relay refusals", () => {
+  it("reads the marketplace client's refusals the same way", () => {
+    const refused = new MetaTransactionError("Max amount of transactions reached", "quota_reached", 429, true, { error: "quota_reached", quota: 30 });
+    expect(relayLimitText(refused)).toBe("You've used all 30 fee-free transactions this account gets in 24 hours. Try again later.");
   });
 });

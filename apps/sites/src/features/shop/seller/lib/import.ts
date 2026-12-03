@@ -24,8 +24,8 @@ import {
   TradeNotFoundError,
   type Trade,
   type TradeCreation,
-} from "@ui/shop/market/lib/trades";
-import type { WaitOptions } from "@ui/shop/market/lib/tx";
+} from "../../market/lib/trades";
+import type { WaitOptions } from "../../market/lib/tx";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 
 const SIX_MONTHS_MS = 1000 * 60 * 60 * 24 * 182;

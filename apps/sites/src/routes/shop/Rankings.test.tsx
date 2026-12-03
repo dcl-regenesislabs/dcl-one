@@ -4,8 +4,8 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { BOOK } from "@shop/payment/fixtures";
-import { COLLECTOR_RANKS, CREATOR_RANKS, ITEM_RANKS, MANA, VOLUME } from "@ui/shop/market/fixtures";
-import type { FakeRoute } from "@ui/shop/market/testing";
+import { COLLECTOR_RANKS, CREATOR_RANKS, ITEM_RANKS, MANA, VOLUME } from "@/features/shop/market/fixtures";
+import type { FakeRoute } from "@/features/shop/market/testing";
 import { mountShop } from "./market-test-harness";
 import { parseRankingsHash } from "@/features/shop/market/pages/rankings/RankingsTable";
 

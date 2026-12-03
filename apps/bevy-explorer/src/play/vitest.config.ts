@@ -10,8 +10,7 @@ export default defineConfig({
   resolve: {
     alias: [
       validateImplAlias(),
-      // The Shop and data modules this host shares with the web Shop, until they move to library/.
-      { find: "@ui", replacement: at("../../../ui3/src") },
+      { find: /^@play\/shop\/api$/, replacement: at("./shop/api/index.ts") },
       { find: "@catalyst-api", replacement: library("catalyst-api") },
       { find: "@shop", replacement: library("shop") },
       { find: "@web-core", replacement: library("web-core") },
@@ -25,13 +24,13 @@ export default defineConfig({
       { find: /^@dcl\/one-ui\/text-styles\.module\.css$/, replacement: library("ui/foundations/typography/text-styles.module.css") },
       { find: /^@dcl\/one-ui\//, replacement: library("ui/") },
     ],
-    // library/ has no node_modules of its own, and the apps/ui3 modules behind @ui resolve theirs from apps/ui3:
-    // every package both trees load resolves to this package's copy, so one React, viem and React Query run.
+    // library/ has no node_modules of its own: every package it loads resolves to this package's copy, so one React,
+    // viem and React Query run.
     dedupe: ["viem", "zod", "@walletconnect/sign-client", "qrcode-generator", "react", "react-dom", "@tanstack/react-query", "@noble/curves", "@noble/hashes", "@testing-library/react", "@testing-library/user-event", "@testing-library/dom", "@testing-library/jest-dom"],
   },
-  // The HUD UI, the shared modules behind @ui, the Sites assets (the bar's wordmark) and the shared images
-  // (AnimatedBackground's) live outside this package; their assets load through the dev server.
-  server: { fs: { allow: [".", at("../../../ui3/src"), library("ui/apps/hud"), library("explorer-core"), library("web-core"), library("ui/apps/sites/assets"), library("ui/apps/shop/assets"), library("ui/assets")] } },
+  // The HUD UI, the Sites assets (the bar's wordmark) and the shared images (AnimatedBackground's) live outside this
+  // package; their assets load through the dev server.
+  server: { fs: { allow: [".", library("ui/apps/hud"), library("explorer-core"), library("web-core"), library("ui/apps/sites/assets"), library("ui/apps/shop"), library("ui/assets")] } },
   plugins: [react()],
   test: {
     environment: "jsdom",
@@ -65,7 +64,7 @@ export default defineConfig({
         },
       },
       {
-        // Tests that drive Chrome or Chromium over the DevTools protocol (ui3's harness, serving this package).
+        // Tests that drive Chrome or Chromium over the DevTools protocol (Sites' harness, serving this package).
         // `pnpm test` leaves them out; `pnpm test:browser` runs them, with BROWSER_PATH or CHROME_PATH naming the
         // browser when it is not in a usual place.
         extends: true,
@@ -73,6 +72,25 @@ export default defineConfig({
           name: "play-browser",
           include: ["test/**/*.browser.test.ts"],
           environment: "node",
+        },
+      },
+      {
+        // The portable Shop core and the checkout suites shared by its browser hosts.
+        extends: true,
+        test: {
+          name: "shop-core",
+          dir: library("."),
+          include: ["shop/**/*.test.ts", "ui/apps/shop/checkout/**/*.test.ts"],
+          environment: "node",
+        },
+      },
+      {
+        // The browser logic this host shares with Sites (library/web-core).
+        extends: true,
+        test: {
+          name: "web-core",
+          dir: library("web-core"),
+          include: ["**/*.test.ts"],
         },
       },
     ],

@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
-import IconButton from '@ui/atoms/IconButton';
-import Text from '@ui/atoms/Text';
+import IconButton from '/@/atoms/IconButton';
+import Text from '/@/atoms/Text';
 import { Tooltip } from '@dcl/one-ui';
 
-import { InfoOutlinedIcon } from '@ui/atoms/icons-material';
+import { InfoOutlinedIcon } from '/@/atoms/icons-material';
 
 import './styles.css';
 

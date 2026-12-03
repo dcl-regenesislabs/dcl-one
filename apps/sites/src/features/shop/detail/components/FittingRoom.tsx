@@ -8,13 +8,13 @@
 
 import { ShopFittingRoom } from "@dcl/one-ui";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
-import { useWearerProfile } from "@ui/shop/detail/lib/useWearerProfile";
+import { useWearerProfile } from "../lib/useWearerProfile";
 import { useMemo, useState } from "react";
 
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { conflictingIds, defaultWorn, isWearable, toggleWorn, wornUrns } from "@shop/discovery/lib/outfit";
 import { avatarShape, BASE_MALE, type BodyShapeUrn, dominantShape, isCompatible, itemShapes, requiredShape, shapeLabel } from "@shop/detail/lib/bodyShape";
-import AvatarStage from "@ui/shop/detail/components/AvatarStage";
+import AvatarStage from "./AvatarStage";
 
 export default function FittingRoom({ items, onClose }: { items: CatalogItem[]; onClose: () => void }) {
   const { account } = useShopWallet();

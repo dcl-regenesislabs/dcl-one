@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { cx } from '/@/lib/cx';
 
-import { Toast } from '@ui/atoms/Toast';
+import { Toast } from '/@/atoms/Toast';
 
 import { analytics } from '#preload';
 import { useDispatch, useSelector } from '#store';

@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 
 import { fetchCatalogItems } from "@shop/discovery/api";
-import AssetCard from "@ui/shop/discovery/components/AssetCard";
+import AssetCard from "../../discovery/components/AssetCard";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { parseEvmAddress, sameAddress } from "@shop/model/address";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";

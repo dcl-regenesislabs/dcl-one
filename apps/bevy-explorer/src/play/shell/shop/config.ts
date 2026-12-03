@@ -6,8 +6,8 @@
 // to issue credits for, so nothing can be spent until one is set. A credit the server authorizes for any
 // other manager is refused at signing (./walletGuard), before it reaches the wallet.
 
-import { settlementChainId } from '@ui/shop/checkout/chain/config'
-import { chainContracts } from '@ui/shop/checkout/chain/contracts'
+import { settlementChainId } from '@dcl/one-ui/apps/shop/checkout/chain/config'
+import { chainContracts } from '@dcl/one-ui/apps/shop/checkout/chain/contracts'
 import type { ChainId } from '@shop/model/chain'
 
 export interface TrustedManager {

@@ -1,6 +1,6 @@
 // What the /shop routes tell crawlers and the first paint: per page, its title, description,
 // whether it may be indexed, and the canonical URL. The page components themselves come from
-// ui3/src/shop (SHOP.md "One implementation"); sites only adds SSR data and the document head.
+// src/features/shop (SHOP.md "One implementation"); sites only adds SSR data and the document head.
 
 import { SHOP_ROUTES, type ShopPageId } from "@shop/route-pages";
 
@@ -75,7 +75,7 @@ export function isPrivateShopPage(page: ShopPageId): boolean {
   return PRIVATE.has(page);
 }
 
-/** The Marketplace's public pages: drawn only for a web3 wallet session with its rollout on (ui3 market/access.tsx).
+/** The Marketplace's public pages: drawn only for a web3 wallet session with its rollout on (src/features/shop/market/access.tsx).
  * The server reads for no one, so it renders nothing for them, reads nothing and keeps them out of the index. */
 const MARKETPLACE: ReadonlySet<ShopPageId> = new Set<ShopPageId>(["lands", "account", "rankings"]);
 

@@ -22,7 +22,7 @@ import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
 import { itemAsset } from "@shop/model/asset";
 import { evmAddress } from "@shop/model/address";
 import { marketplaceOn } from "@/features/shop/market/testing-flags";
-import { catalogTransport, ShopHarness, type SessionKind } from "@ui/shop/discovery/fixtures";
+import { catalogTransport, ShopHarness, type SessionKind } from "@/features/shop/discovery/fixtures";
 import ChromeNavBridge from "@/features/components/chrome/ChromeNavBridge";
 import ShopChrome, { shopTabs } from "./ShopChrome";
 import ShopCreditsChip from "./ShopCreditsChip";

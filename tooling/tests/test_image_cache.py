@@ -316,8 +316,8 @@ class WorkflowSetupTest(unittest.TestCase):
         source = (repo / 'infra/packages/sites.nix').read_text()
         archive = source.split('  src = lib.fileset.toSource {', 1)[1].split('  # A build', 1)[0]
         archive = re.sub(r'lib\.fileset\.maybeMissing \(.*?\)', '', archive)
-        aliases = {'sites': repo / 'apps/sites', 'ui': repo / 'apps/ui3', 'root': repo}
-        for alias, path in re.findall(r'\((sites|ui|root) \+ /([^\s)]+)\)', archive):
+        aliases = {'sites': repo / 'apps/sites', 'root': repo}
+        for alias, path in re.findall(r'\((sites|root) \+ /([^\s)]+)\)', archive):
             with self.subTest(alias=alias, path=path):
                 self.assertTrue((aliases[alias] / path).exists(), f'Sites archive input is missing: {alias}/{path}')
 

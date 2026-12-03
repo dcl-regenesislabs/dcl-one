@@ -7,10 +7,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
-import { MANA, nftRow } from "@ui/shop/market/fixtures";
+import { MANA, nftRow } from "@/features/shop/market/fixtures";
 import { COLLECTION_V2_ABI, ERC20_ABI, ERC721_ABI, latestOffChainMarketplace, MARKETPLACE_ABI, manaToken } from "@shop/market/lib/contracts";
-import { createManaListing } from "@ui/shop/market/lib/trades";
-import { fakeChain, fakeWallet, type FakeRoute } from "@ui/shop/market/testing";
+import { createManaListing } from "@/features/shop/market/lib/trades";
+import { fakeChain, fakeWallet, type FakeRoute } from "@/features/shop/market/testing";
 import { mountShop } from "./market-test-harness";
 import { setShopCapabilities } from "@dcl/one-ui/apps/shop/capabilities";
 

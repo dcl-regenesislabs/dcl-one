@@ -2,7 +2,7 @@
 //       (+Faq.styles.ts, the buyer FAQ in its on-dark skin), app/src/intl/en.json (getCredits.*, faq.buyers.*);
 //       v2 ui3/src/marketplace/pages/MkCreditsHub.tsx, sites marketplace.credits.tsx and marketplace.packs.tsx
 //       (supersedes both)
-import { useReviewAttempts } from "@ui/shop/checkout/useReviewAttempts";
+import { useReviewAttempts } from "@dcl/one-ui/apps/shop/checkout/useReviewAttempts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -13,10 +13,10 @@ import { SHOP_QUERY_KEYS } from "@shop/checkout/lib/after-purchase";
 import { CURRENCY, formatAmount } from "@shop/checkout/lib/currency";
 import { EnsureQueryClient, useShopServices } from "../checkout/services";
 import { cancelCreditOrder, creditOrderPill, fetchUserCreditOrders, resumeCreditOrder, type CreditOrder } from "@shop/credits/credits";
-import { useCreditPacks } from "@ui/shop/credits/hooks";
+import { useCreditPacks } from "./hooks";
 import { isIapMode } from "@dcl/one-ui/apps/shop/iap";
 import { packBonus, type CreditPack } from "@shop/credits/packs";
-import { createPackCheckout, pollCreditGrant } from "@ui/shop/credits/payments";
+import { createPackCheckout, pollCreditGrant } from "@dcl/one-ui/apps/shop/credits/payments";
 import { clearTopUpHandoffs, keepHandoffsOf, takeTopUpReturn } from "./returns";
 import packStack1 from "./assets/pack-stack1-512.webp?url";
 import packStack2 from "./assets/pack-stack2-512.webp?url";
@@ -24,7 +24,7 @@ import packStack3 from "./assets/pack-stack3-512.webp?url";
 import packChest from "./assets/pack-chest-512.webp?url";
 import creditCoin from "./assets/credit-coin.webp?url";
 import checkCircle from "./assets/check-circle.svg?url";
-import loaderLogo from "@ui/shop/credits/assets/loader-logo.svg?url";
+import loaderLogo from "./assets/loader-logo.svg?url";
 import "./creditspage.css";
 
 const PACK_ART_ORDER = [packStack1, packStack2, packStack3, packChest];

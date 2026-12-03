@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 
 import { t } from '/@/modules/store/translation/utils';
 import { useDeploy } from '/@/hooks/useDeploy';

@@ -1,7 +1,7 @@
 // from: shop@94584a5c:app/src/pages/Cart.tsx (checkout, confirmPurchase, chargeOrTopUp, the sign-in and
 //       top-up resumes), app/src/hooks/useCartAvailability.ts
 import { NO_REVIEW, type ReviewToken } from "@shop/model/review";
-import { useReviewAttempts } from "@ui/shop/checkout/useReviewAttempts";
+import { useReviewAttempts } from "@dcl/one-ui/apps/shop/checkout/useReviewAttempts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -18,15 +18,15 @@ import { ruleFor } from "@shop/payment/rule";
 import { assetKindOf } from "@shop/discovery/cardPrice";
 import { subscribeWallet, TRANSIENT_DISCONNECT_CODE } from "@web-core/auth/wallet-events";
 import { cancelUsdIntents, type UsdBalance } from "@shop/credits/credits";
-import { useBalance, useManaBalance } from "@ui/shop/credits/hooks";
+import { useBalance, useManaBalance } from "../credits/hooks";
 import { bindTopUpReturn, stashTopUpReturn } from "../credits/returns";
 import { settlementChainId } from "@/data/lib/shop/checkout/chain/config";
 import { stashResumeIntent, takeResumeIntent } from "@web-core/shop-auth-return";
 import { invalidateAfterPurchase } from "@shop/checkout/lib/after-purchase";
-import { setAuthorization, type ShopAuthorization } from "@ui/shop/checkout/lib/authorizations";
-import { RESUME_CART_KEY, reviewCart, type CartReview, type ResolvedLine } from "@ui/shop/checkout/purchase/cart";
-import { releaseAuthorizing, resumeCheckout, runGroups, watchGroup, type ApprovalRequest, type CheckoutDeps, type GroupResult } from "@ui/shop/checkout/purchase/executor";
-import type { RailContext } from "@ui/shop/checkout/purchase/rail";
+import { setAuthorization, type ShopAuthorization } from "@dcl/one-ui/apps/shop/checkout/lib/authorizations";
+import { RESUME_CART_KEY, reviewCart, type CartReview, type ResolvedLine } from "@dcl/one-ui/apps/shop/checkout/purchase/cart";
+import { releaseAuthorizing, resumeCheckout, runGroups, watchGroup, type ApprovalRequest, type CheckoutDeps, type GroupResult } from "@dcl/one-ui/apps/shop/checkout/purchase/executor";
+import type { RailContext } from "@dcl/one-ui/apps/shop/checkout/purchase/rail";
 import { createSpendGuard } from "@shop/checkout/purchase/spend-guard";
 import { useShopServices } from "./services";
 import { cartOfferFetcher, useOfferSource } from "../detail/offers";

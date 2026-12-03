@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import type { ToastCloseReason } from '@ui/atoms/Toast';
+import type { ToastCloseReason } from '/@/atoms/Toast';
 
 import { actions } from '/@/modules/store/snackbar';
 import {

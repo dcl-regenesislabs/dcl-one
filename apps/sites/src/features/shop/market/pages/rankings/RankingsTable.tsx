@@ -13,8 +13,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
 import { fetchProfile, profileFaceUrl } from "@web-core/catalyst/profile";
-import Blockie from "@ui/shop/checkout/settings/Blockie";
-import { useManaRate } from "@ui/shop/credits/hooks";
+import Blockie from "../../../checkout/settings/Blockie";
+import { useManaRate } from "../../../credits/hooks";
 import { manaWeiToUsdCents } from "@shop/checkout/lib/currency";
 import { formatMana, parseManaWei } from "@shop/model/money";
 import { shopPath } from "@shop/route-pages";

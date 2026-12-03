@@ -9,10 +9,10 @@ import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import { ShopCatalogueCreditsAmount as CreditsAmount } from "@dcl/one-ui";
 import { useCreatorName } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { t } from "@shop/discovery/intl";
-import { categoryIcon } from "@ui/shop/discovery/lib/itemIcons";
+import { categoryIcon } from "../../discovery/lib/itemIcons";
 import { shopPath } from "@shop/route-pages";
 import type { FavoriteItem } from "@shop/market/lib/catalog";
-import "@ui/shop/discovery/components/assetcard.css";
+import cardStyles from "../../discovery/components/AssetCard.module.css";
 import "../pages/shopfavorites.css";
 
 function itemPrice(item: Pick<FavoriteItem, "isOnSale" | "priceCredits">) {
@@ -74,7 +74,7 @@ export default function ItemCard({
         artwork={
           item.thumbnail ? (
             <ShopThumbnailImage
-              className="shop-card__img"
+              className={cardStyles.img}
               src={publicThumbnail(item.thumbnail, 320, thumbnailBase)}
               srcSet={publicThumbnailSet(item.thumbnail, [320, 640], thumbnailBase)}
               sizes="(max-width: 640px) 45vw, 240px"

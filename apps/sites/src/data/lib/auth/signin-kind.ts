@@ -1,6 +1,6 @@
 // How this browser's identity was signed, recorded when the sign-in completes: a browser wallet (an extension, or
 // WalletConnect) is web3; an in-app (thirdweb) or Magic account is managed. Who sees the Shop's Marketplace follows
-// it (ui3 market/access.tsx), never whether a wallet extension happens to be installed in this browser.
+// it (src/features/shop/market/access.tsx), never whether a wallet extension happens to be installed in this browser.
 
 export type SignInKind = "web3" | "managed";
 

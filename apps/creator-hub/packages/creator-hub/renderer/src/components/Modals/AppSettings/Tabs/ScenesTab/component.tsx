@@ -1,10 +1,10 @@
 import { useCallback } from 'react';
-import { FolderIcon } from '@ui/atoms/icons-material';
-import Button from '@ui/atoms/Button';
-import IconButton from '@ui/atoms/IconButton';
-import Radio, { RadioGroup } from '@ui/atoms/Radio';
-import Text from '@ui/atoms/Text';
-import TextField from '@ui/atoms/TextField';
+import { FolderIcon } from '/@/atoms/icons-material';
+import Button from '/@/atoms/Button';
+import IconButton from '/@/atoms/IconButton';
+import Radio, { RadioGroup } from '/@/atoms/Radio';
+import Text from '/@/atoms/Text';
+import TextField from '/@/atoms/TextField';
 
 import { DEPENDENCY_UPDATE_STRATEGY } from '/shared/types/settings';
 import { t } from '/@/modules/store/translation/utils';

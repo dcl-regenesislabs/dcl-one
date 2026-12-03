@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import { createShopClient, type ShopClient } from "@shop/api/shop";
 import { marketplaceOn } from "../../market/testing-flags";
-import { catalogClient, catalogTransport, COLLECTION, CREATOR, PRIMARY_WEARABLE, ShopHarness, catalogRow, type CatalogScenario, type SessionKind } from "@ui/shop/discovery/fixtures";
+import { catalogClient, catalogTransport, COLLECTION, CREATOR, PRIMARY_WEARABLE, ShopHarness, catalogRow, type CatalogScenario, type SessionKind } from "../fixtures";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import Items from "./Items";
 

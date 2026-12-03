@@ -8,7 +8,7 @@ import type { RentalListing } from "@catalyst-api/market/RentalListing";
 import { CHAIN } from "@shop/model/chain";
 import { WrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import { LAND_NETWORKS } from "@shop/land/contracts";
-import { erc20Abi } from "@ui/shop/land/evm";
+import { erc20Abi } from "@dcl/one-ui/apps/shop/land/evm";
 import { estateRegistryAbi } from "@shop/land/estate";
 import {
   canBeClaimed,

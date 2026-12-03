@@ -7,8 +7,8 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
-import { catalogClient, catalogRow, PRIMARY_WEARABLE, ShopHarness } from "@ui/shop/discovery/fixtures";
-import { cartInputFor } from "@ui/shop/discovery/components/AssetCard";
+import { catalogClient, catalogRow, PRIMARY_WEARABLE, ShopHarness } from "../fixtures";
+import { cartInputFor } from "./AssetCard";
 import SuggestedForYouRow, { RAIL_SIZE, useSuggestedForYou } from "./SuggestedForYouRow";
 import { toCatalogItem } from "@shop/discovery/lib/catalogItem";
 

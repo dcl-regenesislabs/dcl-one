@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { cartPicturesScript } from "@web-core/cartPictures";
 import { CART_PICTURES, PRIORITY_LINE_COUNT } from "@shop/cart/pictureConfig";
-import { hat, picture, preloaded, preloads, SIGNED_OUT } from "@ui/shop/cart/pictures.test-helper";
+import { hat, picture, preloaded, preloads, SIGNED_OUT } from "./pictures.test-helper";
 import { ANONYMOUS, CART_KEY_PREFIX } from "@shop/checkout/persistenceKeys";
 import { createCartStore } from "@dcl/one-ui/apps/shop/wallet-account";
 

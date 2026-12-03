@@ -8,12 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSplitPaymentForTests } from "@shop/payment/present";
 
 import type { CartAddInput } from "@shop/cart/store";
-import { createDemo, DemoShell, type DemoScenario } from "@ui/shop/checkout/demo";
-import { RESUME_CART_KEY } from "@ui/shop/checkout/purchase/cart";
+import { createDemo, DemoShell, type DemoScenario } from "../../checkout/demo";
+import { RESUME_CART_KEY } from "@dcl/one-ui/apps/shop/checkout/purchase/cart";
 import { takeBuyNowReturn, takeTopUpReturn } from "../../credits/returns";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 import { requireContracts } from "@/data/lib/shop/checkout/chain/contracts";
-import { batchAuthorization, relayedApproval, type FakeHandlers } from "@ui/shop/checkout/fakes";
+import { batchAuthorization, relayedApproval, type FakeHandlers } from "@dcl/one-ui/apps/shop/checkout/fakes";
 import { evmAddress } from "@shop/model/address";
 import { CHAIN } from "@shop/model/chain";
 import { usdCents } from "@shop/model/money";
@@ -21,7 +21,7 @@ import type { PurchaseOffer } from "@shop/model/purchase";
 import { BOOK, storeMint } from "@shop/payment/fixtures";
 import type { OfferFetcher } from "@shop/cart/revalidate";
 import BuyModal, { resetBuyNowCarts, splitReason } from "./BuyModal";
-import { readSplitHold, SPLIT_EXPIRY_CONFIRM_MS, SPLIT_HOLD_MS, splitHoldLine } from "@ui/shop/checkout/purchase/splitHold";
+import { readSplitHold, SPLIT_EXPIRY_CONFIRM_MS, SPLIT_HOLD_MS, splitHoldLine } from "@dcl/one-ui/apps/shop/checkout/purchase/splitHold";
 
 const PATH = "/shop/item/0x00000000000000000000000000000000000000c0/7";
 

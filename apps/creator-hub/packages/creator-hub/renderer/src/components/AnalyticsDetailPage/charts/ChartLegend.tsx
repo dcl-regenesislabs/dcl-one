@@ -1,7 +1,7 @@
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 import { Tooltip } from '@dcl/one-ui';
 
-import { InfoOutlinedIcon } from '@ui/atoms/icons-material';
+import { InfoOutlinedIcon } from '/@/atoms/icons-material';
 
 import './styles.css';
 

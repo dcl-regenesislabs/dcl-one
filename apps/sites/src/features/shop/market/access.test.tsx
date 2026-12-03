@@ -8,7 +8,7 @@ import { primeRemoteFlags, remoteFlagState, REMOTE_FLAG } from "@dcl/one-ui/apps
 import { evmAddress } from "@shop/model/address";
 import { SIGNED_OUT, type Session } from "@shop/model/settlement";
 import { ShopWalletProvider } from "@dcl/one-ui/apps/shop/wallet-account";
-import { fixtureHost, type SessionKind } from "@ui/shop/discovery/fixtures";
+import { fixtureHost, type SessionKind } from "../discovery/fixtures";
 import { MarketplaceGate } from "./MarketplaceGate";
 import { marketplaceAccess, marketplaceSession } from "@shop/market/access-rule";
 import { marketplaceOn } from "./testing-flags";

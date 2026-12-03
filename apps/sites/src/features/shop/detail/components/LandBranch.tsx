@@ -46,12 +46,12 @@ import { shopPath } from "@shop/route-pages";
 import { useProfile } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { useSeo } from "../../discovery/catalogue-document";
 
-import { useManaRate } from "@ui/shop/credits/hooks";
+import { useManaRate } from "../../credits/hooks";
 import { manaWeiToUsdCents } from "@shop/checkout/lib/currency";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
-import LegacyOrderBuy from "@ui/shop/detail/components/LegacyOrderBuy";
+import LegacyOrderBuy from "./LegacyOrderBuy";
 import LandAtlas from "./LandAtlas";
-import LandTradeBuy from "@ui/shop/detail/components/LandTradeBuy";
+import LandTradeBuy from "./LandTradeBuy";
 import { useReadOnClose } from "../lib/useReadOnClose";
 import backIcon from "./landbranch-assets/onBack.png";
 import pinIcon from "./landbranch-assets/pin-land.svg";

@@ -1,6 +1,6 @@
 /* from: shop@2d3bf62:app/src/styles/index.css (.page), app/src/styles/collectionPage.styles.ts (Page, Crumbs),
    app/src/styles/crumbs.styles.ts (crumbGutter), app/src/styles/browseLayout.styles.ts (Root, Sidebar).
-   The page's root is .shop-creatorpage: .shop-creator is an asset card's creator line (assetcard.css), whose
+   The page's root is .shop-creatorpage: .shop-creator is an asset card's creator line (AssetCard.module.css), whose
    inline-flex centring would otherwise shrink the hero and the grid to their content. */
 .shop-page.shop-creatorpage {
   padding: 28px var(--ui-page-pad, 54px) 80px;

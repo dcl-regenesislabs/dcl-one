@@ -4,8 +4,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { BOOK } from "@shop/payment/fixtures";
-import { OWNED_NAMES, OWNED_WEARABLES } from "@ui/shop/market/fixtures";
-import type { FakeRoute } from "@ui/shop/market/testing";
+import { OWNED_NAMES, OWNED_WEARABLES } from "@/features/shop/market/fixtures";
+import type { FakeRoute } from "@/features/shop/market/testing";
 import { mountShop } from "./market-test-harness";
 import { parseSection, sortOptions } from "@shop/market/lib/accountInventory";
 

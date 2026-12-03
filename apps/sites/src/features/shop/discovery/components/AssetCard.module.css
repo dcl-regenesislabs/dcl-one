@@ -1,0 +1,200 @@
+.img {
+  display: block;
+  height: 72.5%;
+  width: auto;
+  max-width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  filter: drop-shadow(1.049px 4.194px 5.243px rgba(0, 0, 0, 0.1));
+}
+.resale,
+.count {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  z-index: 2;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fcfcfc;
+}
+.count { left: auto; right: 10px; }
+
+.sub {
+  font-size: 12px;
+  margin-bottom: 2px;
+  color: #a09ba8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sub[data-issued] {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.2px;
+}
+.creator {
+  display: flex;
+  min-width: 0;
+  height: 20px;
+  align-items: center;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  background: #ecebed;
+  color: #555;
+}
+.chip[data-variant="rarity"] {
+  height: 21px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: normal;
+  text-transform: uppercase;
+  /* ItemCard paints this chip in the full rarity colour; AssetCard sets its own label colour inline. */
+  color: #fff;
+}
+.chip[data-variant="icon"] {
+  width: 20px;
+  padding: 0;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fcfcfc;
+}
+.chip[data-variant="icon"] :global(.shop-ico) {
+  width: 14.6px;
+  height: 14.6px;
+  color: #fcfcfc;
+}
+.chip[data-variant="smart"] {
+  gap: 2px;
+  padding: 4px 4px 4px 2px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fcfcfc;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.price {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  font-size: 16px;
+  color: #fcfcfc;
+  white-space: nowrap;
+}
+.price[data-variant="sale"] {
+  white-space: normal;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 58%;
+  gap: 6px 10px;
+}
+.coin {
+  display: block;
+  flex: none;
+  width: 14.3px;
+  height: 15.1px;
+}
+.pricenow {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #fcfcfc;
+  font-weight: 700;
+}
+.pricewas {
+  display: inline-flex;
+  align-items: center;
+  color: #a09ba8;
+  text-decoration: line-through;
+  font-weight: 600;
+  font-size: 12px;
+}
+[data-rarity] :global(.shop-price)[data-kind="sold-out"],
+[data-rarity] :global(.shop-price)[data-kind="not-for-sale"] { color: rgba(255, 255, 255, 0.7); font-weight: 600; }
+.cart {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.2);
+  color: #fcfcfc;
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.46px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.cart:hover:not(:disabled),
+.cart:active:not(:disabled) {
+  background: #fcfcfc;
+  color: #242129;
+}
+.cart[data-in],
+.cart:disabled {
+  background: rgba(255, 255, 255, 0.2);
+  opacity: 0.5;
+  cursor: default;
+}
+.addround { display: none; }
+/* VIEW and the round arrow are links on a card with nothing to buy (AssetCard's viewPath), VIEW with the cart
+   button's hover as upstream's ViewCtaLink. */
+.cart[data-variant="view"],
+.addround[data-variant="view"] { text-decoration: none; }
+.addround[data-variant="view"] { background: #242129; }
+.units {
+  margin: 0;
+  font-size: 12px;
+  color: #ffbc5b;
+}
+@media (max-width: 720px) {
+  .price,
+  .price[data-variant="sale"] {
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    white-space: normal;
+  }
+  .price :global(.shop-price__or) { overflow-wrap: anywhere; }
+  .addround {
+    position: relative;
+    z-index: 4;
+    display: inline-flex;
+    flex: none;
+    align-self: center;
+    justify-self: end;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.2);
+    color: #fcfcfc;
+    cursor: pointer;
+  }
+  .addround:disabled { opacity: 0.5; cursor: default; }
+}

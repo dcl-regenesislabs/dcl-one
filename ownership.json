@@ -214,7 +214,6 @@
       ],
       "paths": [
         "/apps/sites/",
-        "/apps/ui3/",
         "/library/ui/",
         "/library/web-core/",
         "/tooling/creators-e2e/",
@@ -240,7 +239,7 @@
         "@decentraland/web-applications"
       ],
       "paths": [
-        "/apps/ui3/src/shop/",
+        "/apps/sites/src/features/shop/",
         "/library/shop/",
         "/library/ui/apps/shop/",
         "/apps/sites/src/routes/shop/",
@@ -255,7 +254,7 @@
         "@decentraland/web-applications"
       ],
       "paths": [
-        "/apps/ui3/src/explorer/"
+        "/apps/sites/src/features/explorer/"
       ]
     },
     {

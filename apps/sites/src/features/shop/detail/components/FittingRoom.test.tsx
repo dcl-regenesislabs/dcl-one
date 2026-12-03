@@ -31,10 +31,10 @@ vi.mock("@dcl/one-ui/apps/shop/wallet-account", async (original) => ({
 vi.mock("@web-core/catalyst/profile", () => ({
   fetchProfile: () => new Promise((resolve, reject) => (env.profile = { resolve, reject })),
 }));
-vi.mock("@ui/shop/detail/lib/pickRenderer", () => ({
+vi.mock("@/features/shop/detail/lib/pickRenderer", () => ({
   pickRenderer: () => (device.webgl ? { renderer: "full", reason: "connection-ok" } : { renderer: "lite", reason: "no-webgl" }),
 }));
-vi.mock("@ui/wearable-preview/WearablePreview", () => ({
+vi.mock("@/features/wearable-preview/WearablePreview", () => ({
   default: () => {
     throw new Error("the fitting room must not draw the three.js scene");
   },

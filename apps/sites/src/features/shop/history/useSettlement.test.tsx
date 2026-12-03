@@ -4,7 +4,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { createDemo, DemoShell } from "@ui/shop/checkout/demo";
+import { createDemo, DemoShell } from "../checkout/demo";
 import { useSettlement } from "./useSettlement";
 
 // The ownership read, held by the test: each call keeps the signal it was given and answers only when that signal

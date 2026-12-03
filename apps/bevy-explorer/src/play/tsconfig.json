@@ -4,12 +4,11 @@
   // override checks. Sites type-checks what it imports from here with its own profile.
   "compilerOptions": {
     "paths": {
-      // The Shop and data modules this host shares with the web Shop, until they move to library/.
-      "@ui/*": ["../../../ui3/src/*"],
       // `dcl-validate-impl` is the seam the performance-mode build swaps; types resolve to the checking one.
       "dcl-validate-impl": ["../../../../library/web-core/validate/checked.ts"],
       "@web-core/*": ["../../../../library/web-core/*"],
       "@catalyst-api/*": ["../../../../library/catalyst-api/*"],
+      "@play/shop/api": ["./shop/api/index.ts"],
       "@shop/*": ["../../../../library/shop/*"],
       // The Explorer HUD UI both HUD hosts compile, and the behaviours this host supplies to it.
       "@hud/*": ["../../../../library/ui/apps/hud/*"],
@@ -60,7 +59,9 @@
     "noUnusedParameters": true,
     "allowUnreachableCode": true
   },
-  // The Shop's data and payment modules it reuses read ui3's window globals.
-  "include": [".", "../../../ui3/src/overlay/dcl-globals.d.ts"],
+  // library/shop's and library/web-core's tests, which this package runs (each library's own profile is its
+  // tsconfig.json), and the web Shop preview's iframe tests, which run under library/ui's Vitest, whose bound
+  // tsconfig.json leaves out apps/.
+  "include": [".", "../../../../library/shop/**/*.test.ts", "../../../../library/web-core/**/*.test.ts", "../../../../library/ui/apps/shop/preview/*.test.tsx", "../../../../library/ui/apps/shop/checkout/**/*.test.ts"],
   "exclude": ["node_modules"]
 }

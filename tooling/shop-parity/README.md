@@ -1,6 +1,6 @@
 # Shop parity
 
-Compares `apps/ui3/src/shop` with the Shop UI at the `decentraland/shop` revision pinned in
+Compares `apps/sites/src/features/shop` with the Shop UI at the `decentraland/shop` revision pinned in
 [`reference.json`](reference.json), and `apps/sites`' landing, What's On, Create and Places pages
 with decentraland.org (the `decentraland/sites` SPA) at the revision pinned in
 [`reference-sites.json`](reference-sites.json), page by page, on the same recorded data. A pin is the
@@ -29,7 +29,7 @@ node nav-walk.mts --set <date>         # open every link each gated sites page s
 pnpm test && pnpm typecheck
 ```
 
-Node 24+, with `apps/ui3` and `apps/sites` installed (`pnpm install` in each). `--build` builds
+Node 24+, with `apps/bevy-explorer/src/play` and `apps/sites` installed (`pnpm install` in each). `--build` builds
 `apps/sites` with an allowlisted environment, so none of the developer's `VITE_*` or deploy variables
 is baked into the bundle. Vite also reads `apps/sites`' `.env*` files from disk, so `--build`
 refuses to run while one that is not committed exists, gitignored or not (`.env.production.local` is

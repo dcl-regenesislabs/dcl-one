@@ -1,8 +1,8 @@
-// library/web-core holds the non-UI browser logic Sites and ui3 share. What this file holds it to:
+// library/web-core holds the non-UI browser logic Sites and the /play web host share. What this file holds it to:
 //
 // - TypeScript modules, their tests, the seam's build alias (validate/vite.mjs) and its own config;
 // - its modules import only the library itself, the seam alias (`dcl-validate-impl`) and the packages
-//   listed below, never an app (apps/ui3, apps/sites) or a UI framework; tests may also import vitest
+//   listed below, never an app (apps/sites, apps/bevy-explorer) or a UI framework; tests may also import vitest
 //   and node builtins, and validate/vite.mjs node builtins only.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";

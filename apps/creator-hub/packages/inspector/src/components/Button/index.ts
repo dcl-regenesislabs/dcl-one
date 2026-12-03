@@ -1,4 +1,4 @@
-import Button from '@ui/atoms/Button';
+import Button from '@atoms/Button';
 import './Button.css';
 
 export { Button };

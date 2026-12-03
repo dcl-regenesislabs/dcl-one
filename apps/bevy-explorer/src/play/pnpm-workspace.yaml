@@ -4,13 +4,13 @@ ignoreScripts: true
 saveExact: true
 allowBuilds:
   esbuild: false
-# The same removals as apps/sites and apps/ui3: the browser's WebSocket replaces ws.
+# The same removals as apps/sites: the browser's WebSocket replaces ws.
 overrides:
   'viem>ws': '-'
   'isows>ws': '-'
   '@walletconnect/jsonrpc-ws-connection>ws': '-'
   # unstorage loads anymatch only in its fs driver; WalletConnect uses fs-lite or the browser's IndexedDB.
   'unstorage>anymatch': '-'
-  # jsdom's colour serializer at the release apps/ui3 resolved: later ones write `color-mix(... 80%, white 20%)`,
+  # jsdom's colour serializer at the release this package resolves: later ones write `color-mix(... 80%, white 20%)`,
   # which library/ui/apps/hud/test/hosted/lobby.test.tsx does not accept yet. Drop once that test does.
   '@asamuzakjp/css-color': 7.1.7

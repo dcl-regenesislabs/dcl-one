@@ -3,7 +3,7 @@ import "../test-setup";
 import { describe, expect, it, vi } from "vitest";
 
 import { reviewAttempt } from "@shop/model/review";
-import { erc20Abi, rpcReader } from "@ui/shop/land/evm";
+import { erc20Abi, rpcReader } from "@dcl/one-ui/apps/shop/land/evm";
 import { fakeWallet, pollCountedWait, stubClient } from "../land/testkit";
 import { CHAIN } from "@shop/model/chain";
 import { manaUsdRate, usdCents } from "@shop/model/money";
@@ -37,7 +37,7 @@ import {
 import { interimNameOffer, NameAlreadyRegisteredError, serverNameOffer } from "./offer";
 import { fetchBannedNames, fetchNameResales, type NameResaleQuery } from "@shop/names/api";
 import type { ShopClient } from "@shop/api/shop";
-import { listsTransport } from "@ui/shop/names/reads";
+import { listsTransport } from "./reads";
 import { encodePurchaseOffer } from "@shop/model/wire";
 import { nameRegistration } from "@shop/payment/fixtures";
 

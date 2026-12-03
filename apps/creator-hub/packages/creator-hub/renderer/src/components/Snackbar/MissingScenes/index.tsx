@@ -4,7 +4,7 @@ import { t } from '/@/modules/store/translation/utils';
 import { useWorkspace } from '/@/hooks/useWorkspace';
 
 import { SnackbarAlert } from '../Alert';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 import { MissingProjects } from '../../Modals/MissingProjects';
 
 export function MissingScenes({ onClose }: { onClose: () => void }) {

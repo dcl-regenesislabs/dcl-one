@@ -43,7 +43,7 @@
       - schemas/**
       - library/**
       - apps/sites/**
-      - apps/ui3/**
+      - apps/bevy-explorer/src/play/**
       # the bridge scene's install copies it (react-web/bridge-scene/pnpm-workspace.yaml)
       - apps/creator-hub/packages/zip-extract/**
       - tooling/image-*

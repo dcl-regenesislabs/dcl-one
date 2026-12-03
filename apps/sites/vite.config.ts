@@ -6,11 +6,10 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin, type ProxyOptions } from "vite";
 import { validateAliasObject } from "../../library/web-core/validate/vite.mjs";
 
-const ui = fileURLToPath(new URL("../ui3/src", import.meta.url));
 const src = fileURLToPath(new URL("./src", import.meta.url));
 const catalystApi = fileURLToPath(new URL("../../library/catalyst-api", import.meta.url));
 const shopCore = fileURLToPath(new URL("../../library/shop", import.meta.url));
-// The browser logic shared with ui3 (validation seam, auth signing, profile and notification views).
+// The browser logic shared with the /play web host (validation seam, auth signing, profile and notification views).
 const webCore = fileURLToPath(new URL("../../library/web-core", import.meta.url));
 // Decentraland's content hashes, which the creators code computes for the files and entities it publishes.
 const hashing = fileURLToPath(new URL("../../library/hashing/src/index.ts", import.meta.url));
@@ -51,10 +50,10 @@ function libraryNoble(): Plugin {
   };
 }
 
-// Reloads the modules of source folders outside this app (apps/ui3/src and the /play web host) when they change.
-function watchUi3(...sources: string[]): Plugin {
+// Reloads the modules of source folders outside this app (the /play web host) when they change.
+function watchOutside(...sources: string[]): Plugin {
   return {
-    name: "watch-ui3",
+    name: "watch-outside-sources",
     apply: "serve",
     configureServer(server) {
       server.watcher.add(sources);
@@ -309,7 +308,7 @@ export default defineConfig({
   define: { __PLAY_BUILD__: JSON.stringify(playBuild()), __VALIDATOR_VERSION__: JSON.stringify(validatorVersion) },
   // ES workers can code-split, so the item validation worker loads its rule book as its own chunk.
   worker: { format: "es", plugins: () => [libraryNoble()] },
-  plugins: [libraryNoble(), icoTypeLikeServe(), separateDevCaches(), servePlayWeb(), reactRouter(), watchUi3(ui, play), warmServerBuild()],
+  plugins: [libraryNoble(), icoTypeLikeServe(), separateDevCaches(), servePlayWeb(), reactRouter(), watchOutside(play), warmServerBuild()],
   server: {
     // A save is often truncate-then-write, and over the NFS home the two reach the
     // server's inotify as two events. Transforming on the first one served an EMPTY
@@ -329,14 +328,13 @@ export default defineConfig({
     host: process.env.HOST || "127.0.0.1",
     port: Number(process.env.PORT) || 5212,
     strictPort: true,
-    fs: { allow: [".", "../ui3", "../bevy-explorer/src/play", "../../library/catalyst-api", "../../library/shop", "../../library/ui", "../../library/explorer-core", "../../library/hashing", "../../library/web-core"] },
+    fs: { allow: [".", "../bevy-explorer/src/play", "../../library/catalyst-api", "../../library/shop", "../../library/ui", "../../library/explorer-core", "../../library/hashing", "../../library/web-core"] },
     proxy: nodeProxy(),
   },
   resolve: {
     alias: [
       ...Object.entries({
         ...validateAliasObject(),
-        "@ui": ui,
         "@play": play,
         "@catalyst-api": catalystApi,
         "@shop": shopCore,

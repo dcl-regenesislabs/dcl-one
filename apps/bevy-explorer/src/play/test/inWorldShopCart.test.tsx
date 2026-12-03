@@ -23,7 +23,7 @@ vi.mock('@explorer-core/lib/shell', () => ({
 import InWorldShop, { type InWorldShopProps } from '@dcl/one-ui/apps/shop/InWorldShop'
 import { inWorldCart } from '@dcl/one-ui/apps/shop/cartStore'
 import { beginCartReconcile, confirmCartReconcile, editCartReconcile, useCartReconciliations } from '@dcl/one-ui/apps/shop/purchaseQuery'
-import { primeRemoteFlags } from '@ui/shop/discovery/lib/remoteFlags'
+import { primeRemoteFlags } from '@dcl/one-ui/apps/shop/remote-flags'
 import { dispatchCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { LEGACY_SHOP_BUSY_MESSAGE, SHOP_EVENT, shopBusy } from '@dcl/one-ui/apps/shop/shopProtocol'
 import type { Wearable } from '@explorer-core/engine/protocol'

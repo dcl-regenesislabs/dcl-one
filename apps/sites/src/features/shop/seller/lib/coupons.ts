@@ -13,9 +13,9 @@ import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { type ShopClient } from "@shop/api/shop";
 import type { ChainId } from "@shop/model/chain";
 import { COLLECTION_DISCOUNT_COUPON, COUPON_MANAGER_ABI, COUPON_MANAGERS, type ContractData } from "@shop/market/lib/contracts";
-import { readContract } from "@ui/shop/market/lib/rpc";
-import { networkOf, OFFCHAIN_MARKETPLACE_TYPES, randomSalt, type TradeChecks } from "@ui/shop/market/lib/trades";
-import { chainSalt, sendCall, signTypedData, waitForReceipt, walletAccount, type WaitOptions } from "@ui/shop/market/lib/tx";
+import { readContract } from "../../market/lib/rpc";
+import { networkOf, OFFCHAIN_MARKETPLACE_TYPES, randomSalt, type TradeChecks } from "../../market/lib/trades";
+import { chainSalt, sendCall, signTypedData, waitForReceipt, walletAccount, type WaitOptions } from "../../market/lib/tx";
 import { standardMerkleRoot } from "./merkle";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 

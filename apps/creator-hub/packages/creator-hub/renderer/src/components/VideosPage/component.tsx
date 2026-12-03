@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router';
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 import { t } from '/@/modules/store/translation/utils';
 
 import { openLearnResource } from '/@/lib/openLearnResource';

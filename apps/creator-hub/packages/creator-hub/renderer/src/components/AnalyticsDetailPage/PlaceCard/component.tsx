@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
-import Button from '@ui/atoms/Button';
-import Text from '@ui/atoms/Text';
+import Button from '/@/atoms/Button';
+import Text from '/@/atoms/Text';
 import { Tooltip } from '@dcl/one-ui';
 
 import {
@@ -12,7 +12,7 @@ import {
   PlaceIcon,
   PublicIcon,
   ThumbUpAltIcon as ThumbUpIcon,
-} from '@ui/atoms/icons-material';
+} from '/@/atoms/icons-material';
 
 import type { PlaceDetails } from '/shared/types/place-analytics';
 import { PlaceAccess } from '/shared/types/place-analytics';

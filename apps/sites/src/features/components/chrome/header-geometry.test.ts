@@ -10,7 +10,6 @@ import {
 
 const root = new URL("../../../../../../", import.meta.url);
 const css = [
-  "apps/ui3/src/components/site-navigation.css",
   "library/ui/components/AppChrome/SiteLayout.module.css",
   "apps/sites/src/routes/shop/frames/shoptheme.css",
 ]
@@ -121,7 +120,7 @@ describe("when native and legacy chrome hosts resolve their header offsets", () 
         mobile: false,
       });
       await session.navigate(
-        `data:text/html,${encodeURIComponent(`<style>${css}</style><div class="ui2" id="legacy"></div><div class="ui2 shop-chrome" id="shop"></div>`)}`,
+        `data:text/html,${encodeURIComponent(`<style>${css}</style><div class="root" id="legacy"></div><div class="ui2 shop-chrome" id="shop"></div>`)}`,
       );
       const response = await session.send("Runtime.evaluate", {
         expression: `[...document.querySelectorAll('[id]')].map(el=>getComputedStyle(el).getPropertyValue('--site-header-h').trim())`,

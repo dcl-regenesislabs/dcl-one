@@ -1,18 +1,17 @@
 // The in-world Shop's host (`@shop-host`, typed by library/ui/apps/shop/hostContract.ts): what it takes from
-// this page, the web Shop's own client, reads, switches, LAND/NAME chain and credits mark. It stays in ui3
-// with the web Shop modules it names, until the /play HUD leaves ui3.
+// this page, the web Shop's own client, reads, switches, LAND/NAME chain and credits mark.
 
 import type { ShopHostContract } from '@dcl/one-ui/apps/shop/hostContract'
 import type { ShopWalletKind } from '@dcl/one-ui/apps/shop/shopProtocol'
-import { shopClient as webShopClient } from '@ui/shop/api/host'
+import { shopClient as webShopClient } from './shop/api/host'
 import { ShopCreditMark } from '@dcl/one-ui'
-import { shopReads as webShopReads } from '@ui/shop/discovery/reads'
-import { hostOr as webHostOr } from '@ui/shop/discovery/flags'
-import { primeRemoteFlags as webPrimeRemoteFlags, readRemoteFlags as webReadRemoteFlags } from '@ui/shop/discovery/lib/remoteFlags'
-import { landChainId as webLandChainId } from '@ui/shop/land/chain'
-import { rpcReader as webRpcReader } from '@ui/shop/land/evm'
-import { readBannedNames as webReadBannedNames } from '@ui/shop/names/reads'
-import type { WalletKind } from '@ui/shop/wallet/session'
+import { shopReads as webShopReads } from '../../../sites/src/features/shop/discovery/reads'
+import { hostOr as webHostOr } from '@dcl/one-ui/apps/shop/flags'
+import { primeRemoteFlags as webPrimeRemoteFlags, readRemoteFlags as webReadRemoteFlags } from '@dcl/one-ui/apps/shop/remote-flags'
+import { landChainId as webLandChainId } from '@dcl/one-ui/apps/shop/land/chain'
+import { rpcReader as webRpcReader } from '@dcl/one-ui/apps/shop/land/evm'
+import { readBannedNames as webReadBannedNames } from '../../../sites/src/features/shop/names/reads'
+import type { WalletKind } from '@dcl/one-ui/apps/shop/session'
 
 /** This page's host, checked against the contract. */
 const shopHost: ShopHostContract = {

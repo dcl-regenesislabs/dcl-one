@@ -8,9 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { BOOK } from "@shop/payment/fixtures";
 import { StoryShell } from "./market-test-harness";
-import { fakeShop } from "@ui/shop/market/testing";
+import { fakeShop } from "@/features/shop/market/testing";
 import { marketplaceOn } from "@/features/shop/market/testing-flags";
-import { shopFavorites } from "@ui/shop/market/store/favorites";
+import { shopFavorites } from "@/features/shop/market/store/favorites";
 import FavoriteButton from "@/features/shop/market/components/FavoriteButton";
 import { setShopClient } from "@shop/api/document-client";
 

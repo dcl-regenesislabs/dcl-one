@@ -1095,6 +1095,10 @@
           "kind": "regular"
         },
         {
+          "name": "api.test.ts",
+          "kind": "regular"
+        },
+        {
           "name": "api.ts",
           "kind": "regular"
         },
@@ -6712,8 +6716,16 @@
           "kind": "regular"
         },
         {
+          "name": "checkout",
+          "kind": "directory"
+        },
+        {
           "name": "checkout-services.tsx",
           "kind": "regular"
+        },
+        {
+          "name": "credits",
+          "kind": "directory"
         },
         {
           "name": "creditsProtocol.ts",
@@ -6758,6 +6770,10 @@
         {
           "name": "itemLinks.ts",
           "kind": "regular"
+        },
+        {
+          "name": "land",
+          "kind": "directory"
         },
         {
           "name": "namesQuery.ts",
@@ -7246,6 +7262,10 @@
           "kind": "directory"
         },
         {
+          "name": "primitives.css",
+          "kind": "regular"
+        },
+        {
           "name": "profile",
           "kind": "directory"
         },
@@ -7268,6 +7288,10 @@
         {
           "name": "status",
           "kind": "directory"
+        },
+        {
+          "name": "surface-tokens.css",
+          "kind": "regular"
         },
         {
           "name": "useBrokenImage.ts",
@@ -11216,6 +11240,10 @@
           "kind": "regular"
         },
         {
+          "name": "docs.test.ts",
+          "kind": "regular"
+        },
+        {
           "name": "docs.ts",
           "kind": "regular"
         },
@@ -11408,7 +11436,7 @@
   "controls": [
     {
       "path": "library/shop/tsconfig.json",
-      "sha256": "3b1c02f83a3c2a36241951e90a58ed61985dd5e5e2e3cf2b4085f71e19443b38"
+      "sha256": "60f682754d7a131ecdaa5e91323b699e5335c4826b533c5ec4061b00e85675ff"
     },
     {
       "path": "library/ui/foundations/typography/font-source.json",
@@ -11424,7 +11452,7 @@
     },
     {
       "path": "library/web-core/tsconfig.json",
-      "sha256": "029577b9485ca3994c5fd0221d12513234d42c3c31719dc7d398b7deeb41307d"
+      "sha256": "17d16cafc1011234e498ddb138e1e8e597440ee2e4e324fa969d5ee6a397cbdc"
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/boot.js",
@@ -12953,7 +12981,7 @@
     },
     {
       "path": "library/shop/discovery/lib/rarity.ts",
-      "sha256": "731b638ac4feddb5b42807388c191bb7e0bc3311f215d5ee179943d9bbdc49f0"
+      "sha256": "8306f06464fe3802798fe4ba25c7e359044a9ebbe30401454cfa87c19a8eb976"
     },
     {
       "path": "library/shop/discovery/lib/sale.ts",
@@ -15537,7 +15565,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/map/useMapGridAge.ts",
-      "sha256": "582d9bea1e355bdfc094fd7fa40483c3c7748e7ce8f6a3e89f36163ae53371fe"
+      "sha256": "d2f27681e36135da58f96c1fbe3ed594e231482e64c601091c4a0ead89d6c24e"
     },
     {
       "path": "library/ui/apps/hud/features/map/useMapLayerData.ts",
@@ -19221,7 +19249,7 @@
     },
     {
       "path": "library/ui/components/ModalCard/ModalCard.tsx",
-      "sha256": "f8691f28743b60fb918cb4d89608b941afb967164661001efa16867ca2c69fa5"
+      "sha256": "05aaf0b4c0a578bc1739de3b38ad09db9fa9cc6adf4b1fc1744758dcb6156641"
     },
     {
       "path": "library/ui/components/NavBar/NavBar.module.css",

@@ -476,7 +476,7 @@ type ShopFacts = {
 };
 
 /**
- * A Shop page (ui3/src/shop) from its SSR head and the public facts its loader read. Prices are left
+ * A Shop page (src/features/shop) from its SSR head and the public facts its loader read. Prices are left
  * out: what an item costs, and in which currency, is the server's purchase offer, which the page shows.
  */
 export function shopPageToMarkdown(data: ShopPageData): string {

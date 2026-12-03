@@ -3,8 +3,8 @@ import {
   VisibilityOutlinedIcon as VisibilityIcon,
   VisibilityOffOutlinedIcon as VisibilityOffIcon,
   WarningAmberIcon as WarningIcon,
-} from '@ui/atoms/icons-material';
-import IconButton from '@ui/atoms/IconButton';
+} from '/@/atoms/icons-material';
+import IconButton from '/@/atoms/IconButton';
 
 import { t } from '/@/modules/store/translation/utils';
 

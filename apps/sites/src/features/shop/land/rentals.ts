@@ -35,7 +35,7 @@ import {
   walletReader,
   type ApprovalStage,
   type ChainReader,
-} from "@ui/shop/land/evm";
+} from "@dcl/one-ui/apps/shop/land/evm";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";

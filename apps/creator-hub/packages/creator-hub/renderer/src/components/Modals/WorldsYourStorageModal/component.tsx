@@ -1,18 +1,18 @@
 import React, { useMemo } from 'react';
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 
 import {
   CheckCircleIcon,
   OpenInNewIcon,
   InfoOutlinedIcon as InfoIcon,
-} from '@ui/atoms/icons-material';
+} from '/@/atoms/icons-material';
 import { t } from '/@/modules/store/translation/utils';
 import type { WorldsWalletStats } from '/@/lib/worlds';
 import { formatSize } from '/@/modules/file';
 import { getMbsFromAccountHoldings, type AccountHoldings } from '/@/lib/account';
 import { analytics, misc } from '#preload';
 import { Modal } from '..';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 import './styles.css';
 
 type Props = {

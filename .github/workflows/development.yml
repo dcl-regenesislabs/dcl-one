@@ -22,7 +22,6 @@ on:
       - '!library/js-sdk-toolchain/**'
       - '.cargo/**'
       - 'apps/sites/**'
-      - 'apps/ui3/**'
       # the Sites /play web host, which Sites compiles
       - 'apps/bevy-explorer/src/play/**'
       - 'schemas/**'
@@ -456,7 +455,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [sites, ui3]
+        app: [sites, play]
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.run != 'false' }}
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
@@ -470,7 +469,7 @@ jobs:
         with:
           primary-key: nix-store-${{ runner.os }}-${{ runner.arch }}-default-${{ hashFiles('flake.nix', 'flake.lock', 'services/catalyst/rust-toolchain.toml', 'infra/dev/**', 'infra/packages/**') }}
           restore-prefixes-first-match: nix-store-${{ runner.os }}-${{ runner.arch }}-default-
-          save: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' && matrix.app == 'ui3' }}
+          save: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' && matrix.app == 'sites' }}
           gc-max-store-size: 0
       - name: Root the shell and the flake inputs
         run: |
@@ -487,26 +486,18 @@ jobs:
           key: foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/*/pnpm-lock.yaml', 'apps/bevy-explorer/src/play/pnpm-lock.yaml') }}
           restore-keys: |
             foundation-dev-pnpm-${{ runner.os }}-${{ runner.arch }}-
-      # The /play web host's tests load the apps/ui3 modules it imports, which resolve their packages from apps/ui3.
+      # Sites compiles the /play web host, and the browser tests of both serve their pages with Sites' Vite.
       - name: Install web dependencies
         run: |
-          nix develop --command pnpm --dir apps/ui3 install --frozen-lockfile
           nix develop --command pnpm --dir apps/bevy-explorer/src/play install --frozen-lockfile
           nix develop --command pnpm --dir apps/sites install --frozen-lockfile
-      - name: Run UI3 unit tests
-        if: matrix.app == 'ui3' && needs.changes.outputs.web-units != 'false'
-        timeout-minutes: 20
-        run: nix develop --command pnpm --dir apps/ui3 test
+      # Also library/shop's and library/web-core's tests (its shop-core and web-core projects).
       - name: Run the /play web host unit tests
-        if: matrix.app == 'ui3' && needs.changes.outputs.web-units != 'false'
+        if: matrix.app == 'play' && needs.changes.outputs.web-units != 'false'
         timeout-minutes: 20
         run: nix develop --command pnpm --dir apps/bevy-explorer/src/play test
-      - name: Run UI3 browser tests
-        if: matrix.app == 'ui3' && needs.changes.outputs.web-units != 'false'
-        timeout-minutes: 10
-        run: nix develop --command pnpm --dir apps/ui3 test:browser
       - name: Run the /play web host browser tests
-        if: matrix.app == 'ui3' && needs.changes.outputs.web-units != 'false'
+        if: matrix.app == 'play' && needs.changes.outputs.web-units != 'false'
         timeout-minutes: 10
         run: nix develop --command pnpm --dir apps/bevy-explorer/src/play test:browser
       - name: Run Sites unit tests
@@ -518,12 +509,12 @@ jobs:
         if: ${{ failure() && steps.sites-tests.outcome == 'failure' && steps.sites-tests.outputs.capture-missing-port == 'true' }}
         timeout-minutes: 4
         run: nix develop --command pnpm --dir apps/sites test src/features/components/chrome/header-geometry.test.ts
-      - name: Check UI3 types
-        if: matrix.app == 'ui3'
-        timeout-minutes: 15
-        run: nix develop --command pnpm --dir apps/ui3 typecheck
+      - name: Run Sites browser tests
+        if: matrix.app == 'sites' && needs.changes.outputs.web-units != 'false'
+        timeout-minutes: 10
+        run: nix develop --command pnpm --dir apps/sites test:browser
       - name: Check the /play web host types
-        if: matrix.app == 'ui3'
+        if: matrix.app == 'play'
         timeout-minutes: 15
         run: nix develop --command pnpm --dir apps/bevy-explorer/src/play typecheck
       - name: Check Sites types and generated artifacts
@@ -535,8 +526,9 @@ jobs:
           for check in gen:schemas:check schemas:honesty:check schemas:dupes:check telemetry:check check:flowmap; do
             nix develop --command pnpm --dir apps/sites "$check"
           done
+      # Both legs install Sites and Play and share a cache key.
       - name: Save the pnpm store from main
-        if: matrix.app == 'ui3' && github.ref == 'refs/heads/main' && steps.pnpm-cache.outputs.cache-hit != 'true'
+        if: matrix.app == 'sites' && github.ref == 'refs/heads/main' && steps.pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.PNPM_STORE }}

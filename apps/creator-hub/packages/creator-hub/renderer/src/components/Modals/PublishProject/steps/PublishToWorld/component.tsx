@@ -6,11 +6,11 @@ import {
   GridOnIcon as ParcelsIcon,
   GridViewOutlinedIcon as OutlinedParcelsIcon,
   LocationOnIcon as LocationIcon,
-} from '@ui/atoms/icons-material';
+} from '/@/atoms/icons-material';
 import type { SceneParcels, WorldConfiguration } from '@dcl/schemas';
-import { Select, SelectOption } from '@ui/atoms/Select';
-import Text from '@ui/atoms/Text';
-import Toggle from '@ui/atoms/Toggle';
+import { Select, SelectOption } from '/@/atoms/Select';
+import Text from '/@/atoms/Text';
+import Toggle from '/@/atoms/Toggle';
 
 import type { Project } from '/shared/types/projects';
 import FallbackThumbnail from '/assets/images/scene-thumbnail-fallback.png';
@@ -42,7 +42,7 @@ import LogoDCLSVG from '/assets/images/logo-dcl.svg';
 import LogoENSSVG from '/assets/images/logo-ens.svg';
 
 import { Row } from '/@/components/Row';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 import { Loader } from '/@/components/Loader';
 import { Image } from '/@/components/Image';
 import { type AtlasScene, WorldAtlas, WorldAtlasColors } from '/@/components/WorldAtlas';

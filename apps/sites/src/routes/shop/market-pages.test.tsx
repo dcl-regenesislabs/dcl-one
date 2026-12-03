@@ -7,10 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 
 import salesEmptyArt from "@/features/shop/components/empty-art/sales-empty.svg?url";
 import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
-import { resetArchivedBidsForTests } from "@ui/shop/market/store/archivedBids";
-import { FIXTURE_NOW, LEGACY_BID_ROW, MADE_BIDS, MANA, nftRow, OWNED_NAMES, OWNED_WEARABLES, RECEIVED_BIDS } from "@ui/shop/market/fixtures";
+import { resetArchivedBidsForTests } from "@/features/shop/market/store/archivedBids";
+import { FIXTURE_NOW, LEGACY_BID_ROW, MADE_BIDS, MANA, nftRow, OWNED_NAMES, OWNED_WEARABLES, RECEIVED_BIDS } from "@/features/shop/market/fixtures";
 import { COLLECTION_V2_ABI, ERC20_ABI, ERC721_ABI, latestOffChainMarketplace, MARKETPLACE_ABI, manaToken } from "@shop/market/lib/contracts";
-import { fakeChain, fakeWallet, type FakeRoute } from "@ui/shop/market/testing";
+import { fakeChain, fakeWallet, type FakeRoute } from "@/features/shop/market/testing";
 import { mountShop } from "./market-test-harness";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 

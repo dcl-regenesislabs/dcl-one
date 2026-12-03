@@ -18,7 +18,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: '@', replacement: resolve(__dirname, './src') },
-      { find: '@ui', replacement: resolve(__dirname, '../../../ui3/src') },
+      { find: '@atoms', replacement: resolve(__dirname, '../creator-hub/renderer/src/atoms') },
       // The `@dcl/one-ui` entry gives this React 18 host its icon set only, as in build.js.
       {
         find: /^@dcl\/one-ui$/,
@@ -26,7 +26,7 @@ export default defineConfig({
       },
       { find: '@dcl/one-ui', replacement: resolve(__dirname, '../../../../library/ui') },
     ],
-    // The ui3 sources sit outside this workspace and must use the React installed here.
+    // The atom and library sources sit outside this package and must use the React installed here.
     dedupe: ['react', 'react-dom'],
   },
   optimizeDeps: {

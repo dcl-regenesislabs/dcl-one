@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import Spinner from '@ui/atoms/Spinner';
-import Text from '@ui/atoms/Text';
-import TextField from '@ui/atoms/TextField';
+import Spinner from '/@/atoms/Spinner';
+import Text from '/@/atoms/Text';
+import TextField from '/@/atoms/TextField';
 
 import { t } from '/@/modules/store/translation/utils';
 import { getBaseName, isValidFolderName } from '/shared/utils';
 
 import { Modal } from '..';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import type { Props } from './types';
 

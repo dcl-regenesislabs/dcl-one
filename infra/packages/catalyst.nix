@@ -18,7 +18,7 @@ let
       (backend + /src)
       (root + /schemas)
       # Embedded by the events fallback-image route.
-      (root + /apps/ui3/public/assets/event-default.webp)
+      (root + /apps/sites/public/assets/event-default.webp)
       (root + /apps/dcl-scene-cli/Cargo.toml)
       (root + /apps/dcl-scene-cli/src/main.rs)
       # All that the build reads under library/, beside the crates. A change to any other library

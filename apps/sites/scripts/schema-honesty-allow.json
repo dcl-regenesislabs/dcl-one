@@ -24,12 +24,6 @@
     "why": "The object names its own failure: `state` is still 'unavailable' on this path (it becomes 'ready' only after the load resolves), so the page renders the section as unavailable rather than as an empty shop. The scanner cannot see it because the property is a shorthand variable, not a literal."
   },
   {
-    "file": "../ui3/src/data/screens/play-client.ts",
-    "rule": "fabricated-default",
-    "text": "early.response.catch(() => fetch(url, {\n    signal: AbortSignal.timeout(5_000),\n    headers: { accept: \"application/x-ndjson\" },\n  }))",
-    "why": "A failed speculative request is retried with a real fetch of the same URL. The caller receives that network response, and a failed retry rejects. No data or successful status is fabricated."
-  },
-  {
     "file": "src/data/lib/catalyst/landings/referral.server.ts",
     "rule": "fabricated-default",
     "text": "fetchReferrerProfile(address, { signal }).catch(() => referrerFromAddress(address))",

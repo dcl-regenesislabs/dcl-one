@@ -1,6 +1,6 @@
 import type { InputHTMLAttributes, ReactNode, Ref, TextareaHTMLAttributes } from 'react';
 import { cx } from '/@/lib/cx';
-import TextField from '@ui/atoms/TextField';
+import TextField from '/@/atoms/TextField';
 
 import styles from './TextInput.module.css';
 

@@ -6,7 +6,7 @@
 // it is in; a failure after the old listing came down says the item is now unlisted.
 
 import accessibility from "../../ShopAccessibility.module.css";
-import { useReviewAttempts } from "@ui/shop/checkout/useReviewAttempts";
+import { useReviewAttempts } from "@dcl/one-ui/apps/shop/checkout/useReviewAttempts";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";

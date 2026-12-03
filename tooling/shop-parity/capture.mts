@@ -1,4 +1,4 @@
-// Compare apps/ui3/src/shop with the pinned reference shop over a local recording (record.mts).
+// Compare apps/sites/src/features/shop with the pinned reference shop over a local recording (record.mts).
 //
 //   node capture.mts [--set <recording>] [--pages overview,items] [--viewports desktop,mobile] [--out <dir>] [--build]
 //

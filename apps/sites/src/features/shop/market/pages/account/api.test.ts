@@ -2,7 +2,7 @@
 import "../../../test-setup";
 import { describe, expect, it } from "vitest";
 
-import { fakeShop } from "@ui/shop/market/testing";
+import { fakeShop } from "../../testing";
 import { fetchAccountNfts, type Section } from "@shop/market/lib/accountInventory";
 
 const OWNER = "0x0000000000000000000000000000000000000b0b";

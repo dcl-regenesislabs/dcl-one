@@ -2,7 +2,7 @@
   "name": "shop-parity",
   "private": true,
   "type": "module",
-  "description": "Visual and functional parity of apps/ui3/src/shop against the pinned decentraland/shop, over recorded API responses.",
+  "description": "Visual and functional parity of apps/sites/src/features/shop against the pinned decentraland/shop, over recorded API responses.",
   "engines": {
     "node": ">=24"
   },

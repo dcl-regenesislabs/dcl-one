@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import type { Enrollment, PayoutWallet } from '/shared/types/creator-fund';
 

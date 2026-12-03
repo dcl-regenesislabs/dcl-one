@@ -1,6 +1,6 @@
 import { useId } from 'react';
-import Text from '@ui/atoms/Text';
-import Toggle from '@ui/atoms/Toggle';
+import Text from '/@/atoms/Text';
+import Toggle from '/@/atoms/Toggle';
 
 /** A switch with its text at the right. A click on the text also flips the switch. */
 export function ToggleRow({

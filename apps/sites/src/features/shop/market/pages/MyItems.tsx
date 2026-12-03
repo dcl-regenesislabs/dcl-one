@@ -17,7 +17,7 @@ import { useMyStoreAccess, useMarketplace, useMarketplaceAccess } from "@dcl/one
 import { fetchImportable } from "../../seller/lib/import";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchBidsByAddress, fetchMyAssets, type Bid, type MyAsset, type MyAssetsCategory } from "@shop/market/lib/api";
-import { useArchivedBids } from "@ui/shop/market/store/archivedBids";
+import { useArchivedBids } from "../store/archivedBids";
 import AssetTile from "../components/AssetTile";
 import BidRow from "../components/BidRow";
 import { EnsureQueryClient, LoadFailure, Loading } from "../components/kit";

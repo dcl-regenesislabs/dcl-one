@@ -228,7 +228,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const catalystBase = data?.catalystBase
     ? `;window.__CATALYST_BASE__=${JSON.stringify(data.catalystBase).replace(/</g, "\\u003c")}`
     : "";
-  // The Shop client's legacy-alias fallback (ui3/src/shop/api) while the node has not mounted /shop-api.
+  // The Shop client's legacy-alias fallback (library/shop/api) while the node has not mounted /shop-api.
   const shopApiMode = data?.shopApiMode === "legacy" ? `;window.__SHOP_API_MODE__="legacy"` : "";
 
   return (
@@ -386,9 +386,8 @@ function installClientErrorReporter(): () => void {
 let appHydrated = false;
 
 export default function App() {
-  // The @ui components read profiles and the like through react-query hooks
-  // (ui3/src/data/hooks); one client per request on the server, one per page
-  // in the browser, so SSR never shares a cache between visitors.
+  // The Shop and /play components read profiles and the like through react-query hooks; one client per
+  // request on the server, one per page in the browser, so SSR never shares a cache between visitors.
   const [queryClient] = useState(() => new QueryClient(QUERY_CLIENT_CONFIG));
   useRoutePageView();
   useSessionChangeRevalidation();

@@ -15,15 +15,15 @@ pub(crate) const STYLE: &str = concat!(include_str!("tokens.css"), include_str!(
 const UI3_SHEETS: [&str; 3] = [
     include_str!(concat!(
         env!("DCL_ONE_ROOT"),
-        "/apps/ui3/src/atoms/primitives.css"
+        "/library/ui/apps/sites/primitives.css"
     )),
     include_str!(concat!(
         env!("DCL_ONE_ROOT"),
-        "/apps/ui3/src/atoms/button.css"
+        "/apps/creator-hub/packages/creator-hub/renderer/src/atoms/button.css"
     )),
     include_str!(concat!(
         env!("DCL_ONE_ROOT"),
-        "/apps/ui3/src/components/surface.css"
+        "/apps/sites/src/features/components/chrome/surface.css"
     )),
 ];
 

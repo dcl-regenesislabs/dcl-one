@@ -1,5 +1,5 @@
-import UiStackedBarChart from '@ui/atoms/StackedBarChart';
-import Text from '@ui/atoms/Text';
+import UiStackedBarChart from '/@/atoms/StackedBarChart';
+import Text from '/@/atoms/Text';
 
 import { t } from '/@/modules/store/translation/utils';
 

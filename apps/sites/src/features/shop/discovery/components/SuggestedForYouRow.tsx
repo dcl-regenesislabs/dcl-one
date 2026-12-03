@@ -19,7 +19,7 @@ import { reasonInterpolatesItemName, reasonKey, reasonLinksToItem, triggerItemPa
 import { buildSuggestionSeeds, seedsKey } from "@shop/discovery/lib/suggestionSeeds";
 import { prefetchShopQuery, useShopQuery } from "@dcl/one-ui";
 import { keyOf } from "@shop/discovery/queryCache";
-import AssetCard from "@ui/shop/discovery/components/AssetCard";
+import AssetCard from "./AssetCard";
 import Rail from "./Rail";
 import { isResale } from "@shop/market/access-rule";
 import { shopReads } from "@/data/lib/shop/reads";

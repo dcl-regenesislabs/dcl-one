@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 
 import { Tooltip } from '@dcl/one-ui';
 
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import type { Cycle } from '/shared/types/creator-fund';
 

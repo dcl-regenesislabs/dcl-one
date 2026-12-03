@@ -18,9 +18,9 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 
 import { CHAIN } from "@shop/model/chain";
-import { fakeChain, fakeWallet, noWait } from "@ui/shop/market/testing";
+import { fakeChain, fakeWallet, noWait } from "../testing";
 import { COLLECTION_V2_ABI, COUPON_MANAGER_ABI, ERC721_ABI, latestOffChainMarketplace, MARKETPLACE_ABI, marketplaceForTrade } from "@shop/market/lib/contracts";
-import { executeMetaTransactionData, MetaTransactionError, metaTransactionTypedData, normalizeV, sendMetaTransaction } from "@ui/shop/market/lib/metaTx";
+import { executeMetaTransactionData, MetaTransactionError, metaTransactionTypedData, normalizeV, sendMetaTransaction } from "./metaTx";
 import {
   cancelTrade,
   createBidTrade,
@@ -37,7 +37,7 @@ import {
   tradeTypedData,
   TRADE_ASSET,
   type Trade,
-} from "@ui/shop/market/lib/trades";
+} from "./trades";
 
 const FIXTURES = join(__dirname, "../../../../../../../services/catalyst/tests/fixtures/shop/offchain-marketplace-contract@87350c63e/derived");
 const selectors = JSON.parse(readFileSync(join(FIXTURES, "selectors.json"), "utf8")) as Record<string, { functions: Record<string, string> }>;

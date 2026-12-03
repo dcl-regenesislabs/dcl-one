@@ -6,7 +6,7 @@ import type { ReactElement } from "react";
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { catalogClient, COLLECTION, CREATOR, ShopHarness, type CatalogAnswers, type CatalogScenario } from "@ui/shop/discovery/fixtures";
+import { catalogClient, COLLECTION, CREATOR, ShopHarness, type CatalogAnswers, type CatalogScenario } from "../fixtures";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import Collection from "./Collection";
 import Creator from "./Creator";

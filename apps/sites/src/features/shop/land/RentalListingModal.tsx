@@ -8,14 +8,14 @@
 // priced in credits.
 
 import type { ReviewToken } from "@shop/model/review";
-import { useReviewAttempts } from "@ui/shop/checkout/useReviewAttempts";
+import { useReviewAttempts } from "@dcl/one-ui/apps/shop/checkout/useReviewAttempts";
 import { useEffect, useMemo, useState, type RefObject } from "react";
 
 import { Button, Modal } from "@dcl/one-ui";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ShopClient } from "@shop/api/shop";
 import { landCategoryOf, landNetwork } from "@shop/land/contracts";
-import { addressHref, ensureOperatorApproval, erc721Abi, readContract, walletReader, type ChainReader } from "@ui/shop/land/evm";
+import { addressHref, ensureOperatorApproval, erc721Abi, readContract, walletReader, type ChainReader } from "@dcl/one-ui/apps/shop/land/evm";
 import { Mana } from "./format";
 import {
   daysByPeriod,

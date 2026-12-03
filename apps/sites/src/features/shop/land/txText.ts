@@ -6,7 +6,7 @@ import { isShopApiError } from "@shop/api/client";
 import { chainLabel } from "@shop/model/chain";
 import type { WrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import { isUserRejection, isWrongNetworkError } from "@shop/checkout/chain/wallet-network";
-import { AccountChangedError, TxPendingError, TxRevertedError } from "@ui/shop/land/evm";
+import { AccountChangedError, TxPendingError, TxRevertedError } from "@dcl/one-ui/apps/shop/land/evm";
 import { RentalIndexLagError, RentalInputError } from "./rentals";
 
 export type TxOutcome =

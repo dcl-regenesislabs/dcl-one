@@ -6,16 +6,11 @@
 
 /* The Inter faces are global: the Sites Inter sheet (library/ui/apps/sites/inter.css). */
 
-/* The apps/ui3 tokens (atoms/primitives.css names) the Shop's stylesheets still read, scoped to the Shop: neither
-   the Sites document nor the Explorer's, where the native Shop mounts, defines them on :root. A value the
-   foundations have comes from their token; the rest keep the value primitives.css gives them. `.modal__backdrop`
-   is ui3's Modal, which the Shop's buy, bid and name dialogs portal to the body. A stylesheet that moves to the
-   foundation tokens takes its names out of this list. The Shop block below overrides --brand, --on-brand and
-   --font-sans inside the chrome. */
+/* The Shop's legacy tokens are scoped to its chrome and portaled dialogs. Both the Sites document and
+   the native Explorer provide the foundation tokens. */
 .shop-chrome,
 [data-site-layout]:has(.shop-chrome),
-[data-shop-tokens],
-.modal__backdrop {
+[data-shop-tokens] {
   --brand: var(--dcl-brand-ruby);
   --brand-ink: #ff6b87;
   --on-brand: var(--dcl-neutrals-white);
@@ -89,7 +84,7 @@
   --modal-radius: var(--dcl-radius-md);
 }
 /* The page-wide radii, for a Shop surface portaled outside the chrome. */
-:is([data-shop-tokens], .modal__backdrop):not(.ui2 *) {
+[data-shop-tokens]:not(.ui2 *) {
   --r-control: 10px;
   --r-card: 14px;
 }

@@ -11,7 +11,7 @@ import { Button, EmptyState, ShopBrowseLayout as BrowseLayout, ShopCollectionHer
 import { shortAddress } from "@shop/model/address";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { fetchCatalogItems, fetchCollection } from "@shop/discovery/api";
-import AssetCard from "@ui/shop/discovery/components/AssetCard";
+import AssetCard from "../components/AssetCard";
 import Filters from "../components/Filters";
 import { SORTS, STATUSES, type FilterStatus } from "@shop/discovery/lib/itemsGrid";
 import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";

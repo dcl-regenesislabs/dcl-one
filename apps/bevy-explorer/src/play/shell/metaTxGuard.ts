@@ -12,7 +12,7 @@
 // that the operation is still wanted (a signature for one closed meanwhile is dropped, never relayed). Anything else
 // is refused before it reaches the wallet.
 
-import { chainSalt } from '@ui/shop/market/lib/tx'
+import { chainSalt } from '../../../../sites/src/features/shop/market/lib/tx'
 import type { ChainId } from '@shop/model/chain'
 import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { assertWalletAccount, sameFields, sameKeys, WalletRefusal } from './shop/walletGuard'

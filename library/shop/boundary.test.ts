@@ -6,7 +6,7 @@
 //   tests may also import vitest and node builtins;
 // - it reaches for no host: it compiles under library/shop/tsconfig.json, ES only plus the globals in
 //   globals.d.ts, so window, document, fetch, storage, location, WebSocket, process or import.meta.env
-//   do not compile (apps/ui3's typecheck runs that profile). Tests run in node and are not held to it;
+//   do not compile (the /play web host's typecheck runs that profile). Tests run in node and are not held to it;
 // - every module loads in node, with no DOM.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";

@@ -20,7 +20,7 @@
 // run checks the `presentation:state` and `presentation:stopped` broadcasts and the slide colour
 // the watcher shows.
 //
-// Needs: this app's dependencies installed (and apps/ui3's); `CATALYST_TEST_DATABASE_URL`, a
+// Needs: this app's dependencies installed; `CATALYST_TEST_DATABASE_URL`, a
 // PostgreSQL the run creates (and drops) a scratch database on; the `catalyst` binary
 // (CATALYST_BIN, else services/catalyst/target/debug/catalyst) and `cast-bot` (CAST_BOT_BIN, else
 // services/catalyst/cast-bot/target/debug/cast-bot); `livekit-server` and `valkey-server`
@@ -462,8 +462,8 @@ window.__castCodec = (() => {
 // ── the sites dev server ──
 
 async function startSites(node: string, port: number, dir: string): Promise<string> {
-  const sync = spawnSync(process.execPath, ["scripts/sync-ui3-public.mts"], { cwd: APP, stdio: "inherit" });
-  if (sync.status !== 0) throw new Error("scripts/sync-ui3-public.mts failed; are apps/ui3's dependencies installed?");
+  const sync = spawnSync(process.execPath, ["scripts/prepare-public.mts"], { cwd: APP, stdio: "inherit" });
+  if (sync.status !== 0) throw new Error("scripts/prepare-public.mts failed");
   const bin = path.join(APP, "node_modules/.bin/react-router");
   if (!fs.existsSync(bin)) throw new Error("apps/sites dependencies are not installed (pnpm install)");
   const log = fs.openSync(path.join(dir, "sites.log"), "w");

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { MouseEvent, ReactNode } from 'react';
 import { cx } from '/@/lib/cx';
-import { Select } from '@ui/atoms/Select';
+import { Select } from '/@/atoms/Select';
 
 import { ChevronDownIcon } from '../../Icons';
 import viewBar from '../../ManagePage/ViewBar/ViewBar.module.css';

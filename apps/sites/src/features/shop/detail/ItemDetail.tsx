@@ -24,9 +24,9 @@ import { shopPath } from "@shop/route-pages";
 import FavoriteButton from "../market/components/FavoriteButton";
 import { fetchCatalogItems, fetchCollection, fetchCollectionItems, fetchRelatedItems, type UnifiedListing } from "@shop/discovery/api";
 import { cardEligibility } from "@shop/discovery/cardPrice";
-import { cartInputFor } from "@ui/shop/discovery/components/AssetCard";
+import { cartInputFor } from "../discovery/components/AssetCard";
 import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
-import { DetailCollection, DetailCreator } from "@ui/shop/detail/components/DetailBadges";
+import { DetailCollection, DetailCreator } from "./components/DetailBadges";
 
 import Rail from "../discovery/components/Rail";
 import { ShopSaleTag as SaleTag } from "@dcl/one-ui";
@@ -38,7 +38,7 @@ import { useSeo } from "../discovery/catalogue-document";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { categoryHref, rarityHref, smartHref } from "@shop/discovery/lib/chip-links";
-import { categoryIcon, genderIcon } from "@ui/shop/discovery/lib/itemIcons";
+import { categoryIcon, genderIcon } from "../discovery/lib/itemIcons";
 import { isListingForSale } from "@shop/discovery/lib/pricing";
 import { MAX_SUPPLY, rarityCardPalette, rarityDescription, rarityGlowCoreRgb, rarityGlowRgb, rarityLabel } from "@shop/discovery/lib/rarity";
 import { recordViewed } from "../discovery/lib/recently-viewed";
@@ -61,21 +61,21 @@ import {
 } from "@shop/detail/api";
 import type { LegacyOrderRef } from "@shop/detail/api";
 import { fetchItemVideoUrl, fetchSmartWearableRequiredPermissions } from "./builder";
-import ItemPreview from "@ui/shop/detail/components/ItemPreview";
+import ItemPreview from "./components/ItemPreview";
 import NotifyMe from "./components/NotifyMe";
 import { pdpText } from "@shop/detail/lib/copy";
-import PaymentPanel from "@ui/shop/detail/components/PaymentPanel";
+import PaymentPanel from "./components/PaymentPanel";
 import ResaleOffers from "./components/ResaleOffers";
 import { ItemOwners, LatestSales } from "./components/TradeHistory";
 import { itemIdFromTokenId } from "@shop/detail/lib/token-id";
 import { railIdentity } from "./lib/railIdentity";
 import { DialogBoundary, preloadable } from "./lib/preloadable";
 import { itemUrn } from "@shop/detail/lib/urn";
-import { fetchVrmExportBlocked } from "@ui/shop/detail/lib/wearable-rules";
+import { fetchVrmExportBlocked } from "./lib/wearable-rules";
 import { purchaseIdentity, purchaseReviewKey } from "./lib/purchaseIdentity";
 import { offerQueryKey, offersRevalidation, useOffers, type OfferQuery } from "./offers";
 import { EnsureQueryClient, useShopServices } from "../checkout/services";
-import { useManaBalance } from "@ui/shop/credits/hooks";
+import { useManaBalance } from "../credits/hooks";
 import { useBuysInPlace, usePurchaseLauncher } from "./purchase";
 import { takeBuyNowReturn, type BuyNowReturn } from "../credits/returns";
 import { listingTypeFor } from "@shop/market/access-rule";
@@ -88,8 +88,8 @@ import "./itemdetail.css";
 // The purchase dialogs and the LAND page carry the checkout and LAND code: a visitor needs them only after a buy click
 // or on a LAND token, so they load on demand and the item page hydrates without them.
 const BuyModal = preloadable(() => import("./components/BuyModal"));
-const CombinedBuy = preloadable(() => import("@ui/shop/detail/components/CombinedBuy"));
-const LegacyOrderBuy = preloadable(() => import("@ui/shop/detail/components/LegacyOrderBuy"));
+const CombinedBuy = preloadable(() => import("./components/CombinedBuy"));
+const LegacyOrderBuy = preloadable(() => import("./components/LegacyOrderBuy"));
 const LandBranch = preloadable(() => import("./components/LandBranch"));
 
 type IdleWindow = Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number; cancelIdleCallback?: (handle: number) => void };

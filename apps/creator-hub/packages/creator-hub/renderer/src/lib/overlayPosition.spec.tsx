@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { useOverlayPosition } from '@ui/atoms/useOverlayPosition';
+import { useOverlayPosition } from '/@/atoms/useOverlayPosition';
 
 // ui3's own tests run on React 19. The loop below needs React 18's update queue, which is what the app
 // runs, so the regression test lives here.

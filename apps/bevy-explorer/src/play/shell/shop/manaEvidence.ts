@@ -29,10 +29,10 @@
 
 import { decodeAbiParameters, decodeEventLog, keccak256, parseAbiItem, type Hex } from 'viem'
 import type { ChainId } from '@shop/model/chain'
-import { readMetaTxNonce } from '@ui/shop/checkout/chain/metatx'
-import { rpcUrl } from '@ui/shop/checkout/chain/config'
-import type { ChainReader, TxReceipt } from '@ui/shop/checkout/chain/rpc'
-import type { MetaTxStyle } from '@ui/shop/checkout/chain/contracts'
+import { readMetaTxNonce } from '@dcl/one-ui/apps/shop/checkout/chain/metatx'
+import { rpcUrl } from '@dcl/one-ui/apps/shop/checkout/chain/config'
+import type { ChainReader, TxReceipt } from '@dcl/one-ui/apps/shop/checkout/chain/rpc'
+import type { MetaTxStyle } from '@dcl/one-ui/apps/shop/checkout/chain/contracts'
 import type { ManaAttemptRecord } from './manaPurchase'
 
 /** One execution at a venue, as its log reads. */

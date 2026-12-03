@@ -38,9 +38,9 @@
  * every entry MUST carry a one-line `reason` saying why the duplicate cannot
  * or must not be fixed by import -- `--check` fails on a reasonless entry.
  * The two standing exception classes:
- *   - ui3/src/data and library/web-core: the schema tree ui3 and Sites share
- *     has no import path into sites' generated-schemas (web-core and ui3
- *     never import an app).
+ *   - library/web-core: the schema tree the /play web host and Sites share
+ *     has no import path into sites' generated-schemas (web-core never
+ *     imports an app).
  *   - shape collisions: a hand schema for a service that has no ts-rs export
  *     of that shape, flagged only because it happens to share its property
  *     names with an unrelated generated schema.
@@ -61,7 +61,8 @@ const GENERATED_DIR = join(
 const SCAN_ROOTS = [
   join(SITES, "src"),
   join(SITES, "scripts"),
-  join(SITES, "..", "ui3", "src"),
+  join(SITES, "..", "bevy-explorer", "src", "play", "data"),
+  join(SITES, "..", "bevy-explorer", "src", "play", "generated"),
   join(SITES, "..", "..", "library", "web-core"),
 ];
 const BASELINE_PATH = join(SITES, "scripts", "schema-dupes-baseline.json");

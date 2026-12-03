@@ -41,7 +41,7 @@ import {
   waitForReceipt,
   walletReader,
   type ChainReader,
-} from "@ui/shop/land/evm";
+} from "@dcl/one-ui/apps/shop/land/evm";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { NAME_PRICE_IN_WEI, NAME_PRICE_WEI, nameTokenIdOf, registrarAbi } from "@shop/names/name";
 import { submitNameWithMana } from "@shop/names/mana";

@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeEach, vi } from "vitest";
 
 import { resetProfileCache } from "@web-core/catalyst/shopProfileCache";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
-import { FIXTURE_NOW } from "@ui/shop/market/fixtureNow";
+import { FIXTURE_NOW } from "./market/fixtureNow";
 
 vi.hoisted(() => {
   Object.assign(window, {

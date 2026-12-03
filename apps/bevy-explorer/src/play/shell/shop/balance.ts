@@ -7,7 +7,7 @@ import type { ShopSigner } from '@shop/api/signer'
 import { getUsdBalance, type UsdBalance } from '@shop/credits/credits'
 import { loginExpired, rootAddress, type StoredLogin } from '@explorer-core/features/auth/sso'
 import { SHOP_PROTOCOL, type ShopBalance } from '@dcl/one-ui/apps/shop/shopProtocol'
-import { hostApiOptions } from '@ui/shop/api/host'
+import { hostApiOptions } from '../../shop/api/host'
 import { loginSigner } from '../loginSigner'
 
 /** The login the shell reads and buys as: not a guest's, not expired, with its key. `buyer` is its account, lowercased. */

@@ -24,7 +24,7 @@ vi.mock('@explorer-core/lib/shell', () => ({
 
 import InWorldShop, { type InWorldShopProps } from '@dcl/one-ui/apps/shop/InWorldShop'
 import shopStyles from '@dcl/one-ui/apps/shop/InWorldShop.module.css'
-import { primeRemoteFlags } from '@ui/shop/discovery/lib/remoteFlags'
+import { primeRemoteFlags } from '@dcl/one-ui/apps/shop/remote-flags'
 import { LEGACY_SHOP_BUSY_MESSAGE, SHOP_EVENT, shopBusy } from '@dcl/one-ui/apps/shop/shopProtocol'
 import type { Wearable } from '@explorer-core/engine/protocol'
 import { fakeProfileState } from '@hud/test/harness'

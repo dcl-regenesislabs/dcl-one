@@ -1,8 +1,8 @@
 import { useCallback, useEffect } from 'react';
-import Button from '@ui/atoms/Button';
-import IconButton from '@ui/atoms/IconButton';
-import { CloseIcon, InfoOutlinedIcon } from '@ui/atoms/icons-material';
-import Text from '@ui/atoms/Text';
+import Button from '/@/atoms/Button';
+import IconButton from '/@/atoms/IconButton';
+import { CloseIcon, InfoOutlinedIcon } from '/@/atoms/icons-material';
+import Text from '/@/atoms/Text';
 
 import { t } from '/@/modules/store/translation/utils';
 import InfluencePng from '/assets/images/influence.png';

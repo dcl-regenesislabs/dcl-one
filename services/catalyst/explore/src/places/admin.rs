@@ -1079,13 +1079,11 @@ pub struct PoiRow {
     pub updated_at: chrono::DateTime<Utc>,
 }
 
-const POIS_LIST: &str = "pois";
-
 async fn poi_row(state: &SharedState, position: &str) -> Result<Option<PoiRow>, ApiError> {
     let row: Option<(bool, chrono::NaiveDateTime)> = sqlx::query_as(
         "SELECT present, updated_at FROM explore_api.lists_local WHERE list = $1 AND value = $2",
     )
-    .bind(POIS_LIST)
+    .bind(crate::api::lists::POIS)
     .bind(position)
     .fetch_optional(&state.pool)
     .await?;
@@ -1106,7 +1104,7 @@ pub async fn get_pois(
     _admin: RequireAdmin,
 ) -> Result<Json<ApiData<Vec<PoiRow>>>, ApiError> {
     let rows: Vec<(String, bool, chrono::NaiveDateTime)> = sqlx::query_as("SELECT value, present, updated_at FROM explore_api.lists_local WHERE list = $1 ORDER BY value ASC")
-        .bind(POIS_LIST)
+        .bind(crate::api::lists::POIS)
         .fetch_all(&state.pool)
         .await?;
     Ok(Json(ApiData::ok(
@@ -1144,7 +1142,7 @@ pub async fn post_poi(
     }
     crate::api::lists::set_local(
         &state.pool,
-        POIS_LIST,
+        crate::api::lists::POIS,
         position,
         body.enabled.unwrap_or(true),
     )
@@ -1172,7 +1170,8 @@ pub async fn patch_poi(
         return Err(ApiError::not_found(format!("POI \"{position}\" not found")));
     };
     if let Some(enabled) = body.enabled {
-        crate::api::lists::set_local(&state.pool, POIS_LIST, &position, enabled).await?;
+        crate::api::lists::set_local(&state.pool, crate::api::lists::POIS, &position, enabled)
+            .await?;
         return Ok(Json(ApiData::ok(
             poi_row(&state, &position).await?.unwrap_or(current),
         )));
@@ -1189,7 +1188,7 @@ pub async fn delete_poi(
     if poi_row(&state, &position).await?.is_none() {
         return Err(ApiError::not_found(format!("POI \"{position}\" not found")));
     }
-    crate::api::lists::set_local(&state.pool, POIS_LIST, &position, false).await?;
+    crate::api::lists::set_local(&state.pool, crate::api::lists::POIS, &position, false).await?;
     Ok(Json(
         json!({ "ok": true, "data": { "position": position } }),
     ))

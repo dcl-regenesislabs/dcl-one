@@ -569,6 +569,7 @@ impl ExploreState {
                 self.settings.content_public_url.clone(),
                 self.storage.clone(),
             );
+            places::poi::spawn_job(jobs, self.pool.clone());
         }
         if let Some(source) = self.settings.places_upstream.clone() {
             let (client, pool, interval) = (

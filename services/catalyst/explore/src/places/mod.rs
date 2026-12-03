@@ -15,6 +15,7 @@ pub mod interactions;
 pub mod live;
 pub mod mirror;
 pub mod moderation;
+pub mod poi;
 pub mod query;
 pub mod ranking;
 pub mod reports;

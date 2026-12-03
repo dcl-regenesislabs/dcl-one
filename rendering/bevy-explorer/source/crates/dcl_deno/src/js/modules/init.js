@@ -170,6 +170,23 @@ globalThis.DOMException = DOMException;
 globalThis.AbortController = AbortController;
 globalThis.AbortSignal = AbortSignal;
 
+// deno_web reports an exception thrown by an event listener by dispatching a cancelable ErrorEvent
+// on the global it was given. If the event isn't cancelled, or that dispatch throws, it calls
+// `core.reportUnhandledException`, which terminates the running script. Scenes have no global
+// event target, so this private one logs the error and cancels the event, and the listeners after
+// it still run. It must not throw: logging reads scene values and calls the scene-writable
+// `console.error`.
+const { saveGlobalThisReference } = loadExtScript("ext:deno_web/02_event.js");
+saveGlobalThisReference({
+    __proto__: null,
+    dispatchEvent(event) {
+        try {
+            console.error("Uncaught error in event listener: ", event.error);
+        } catch {}
+        return false;
+    },
+});
+
 // A key the scripts read and nobody set would otherwise be looked up on Object.prototype.
 Object.setPrototypeOf(internals, null);
 

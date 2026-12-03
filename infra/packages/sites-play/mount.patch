@@ -1,7 +1,0 @@
---- cli.js
-+++ cli.js
-@@ -114 +114,3 @@
--	let expressPublicPath = getExpressPath(build.publicPath);
-+	const { engineStatic } = await import("./engine-static.mjs");
-+	app.use(engineStatic(express, process.env.PLAY_WEB_DIR));
-+	let expressPublicPath = getExpressPath(build.publicPath);

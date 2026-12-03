@@ -40,6 +40,10 @@ let
       test -e node_modules/.bin/react-router-serve
       mkdir -p "$out"
       cp -a node_modules "$out/node_modules"
+      cli=$(dirname "$(realpath "$out/node_modules/@react-router/serve/dist/cli.js")")
+      chmod u+w "$cli"
+      patch --fuzz=0 "$cli/cli.js" < ${./sites-play/mount.patch}
+      cp ${./sites-play/engine-static.mjs} "$cli/engine-static.mjs"
     '';
   };
   docsContent = runCommand "foundation-sites-docs" {
@@ -176,17 +180,8 @@ in runCommand "foundation-sites${settlementSuffix}-${version}" {
   mkdir "$out/build/client/avatar-preview"
   ln -s ${playWeb}/avatar-preview/index.html "$out/build/client/avatar-preview/index.html"
   ln -s ${playWeb}/avatar-preview/assets "$out/build/client/assets/avatar-preview"
-  # /play/ holds the client's own static files (play/assets, play/favicon) next to
-  # /play/engine, /play/bridge-scene, /play/movement-scene and /play/service_worker.js from our
-  # Bevy build.
-  for entry in ${app}/build/client/play/* ${playWeb}/*; do
-    [ "$entry" != ${playWeb}/avatar-preview ] || continue
-    if [ -e "$out/build/client/play/''${entry##*/}" ]; then
-      echo "/play/''${entry##*/} exists in both the Sites client and the Explorer build" >&2
-      exit 1
-    fi
-    ln -s "$entry" "$out/build/client/play/"
-  done
+  source ${./sites-play/assemble.sh}
+  assemblePlayServer "$out" ${app}/build/client/play ${playWeb} ${nodejs-slim_26}/bin/node
   # /ui-gallery/ is the hosted component gallery (library/ui/gallery), static files the
   # server answers before its routes. The Sites client must not own that path.
   if [ -e ${app}/build/client/ui-gallery ]; then
@@ -195,16 +190,11 @@ in runCommand "foundation-sites${settlementSuffix}-${version}" {
   fi
   ln -s ${uiGallery} "$out/build/client/ui-gallery"
   ln -s ${docsContent} "$out/content/docs"
-  # react-router-serve resolves the client directory beside the server path it is given,
-  # without following symlinks, so the assembled tree serves the Explorer files.
-  makeWrapper ${nodejs-slim_26}/bin/node "$out/bin/sites-server" \
-    --add-flags "$out/node_modules/@react-router/serve/bin.cjs $out/build/server/index.js" \
-    --set-default SITES_STATE_DIR /data \
-    --set PLAY_WEB_DIR "$out/build/client/play" \
-    --chdir "$out"
   test -s "$out/build/server/index.js"
   test -s "$out/build/client/play/sites-play.json"
   test -s "$out/build/client/avatar-preview/index.html"
   test -s "$out/build/client/ui-gallery/index.html"
   test -s "$out/content/docs/manifest.json"
+  source ${./sites-play/test-server.sh}
+  testPlayServer "$out" ${nodejs-slim_26}/bin/node ${./sites-play/test-server.mjs}
 ''

@@ -391,6 +391,7 @@ describe("NAMEs being resold", () => {
     );
     const card = await screen.findByRole("link", { name: "Nacho.dcl.eth, 250 MANA" });
     expect(card).toHaveAttribute("href", `/shop/token/${NET.nameRegistrar}/1`);
+    expect(screen.getByText("Decentraland Name · Ethereum")).toBeVisible();
     const q = new URL(client.requests[0]!.url).searchParams;
     expect([q.get("category"), q.get("isOnSale")]).toEqual(["ens", "true"]);
     expect(screen.getByText(/This is a resale: the seller is paid in MANA\./)).toBeInTheDocument();

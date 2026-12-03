@@ -12,5 +12,15 @@ export type NameCardProps = {
 
 export default function NameCard({ name, priceWei, price, href, onClick }: NameCardProps) {
   const shown = priceWei != null ? manaText(priceWei) : price != null ? String(price) : null;
-  return <ShopNameCard name={name} linkLabel={`${name}.dcl.eth${shown === null ? "" : `, ${shown} MANA`}`} price={shown === null ? undefined : <ShopCardPrice kind="mana" network="ethereum" amount={shown} />} href={href} onSelect={onClick} linkComponent={ChromeLink} />;
+  return (
+    <ShopNameCard
+      name={name}
+      networkLabel="Ethereum"
+      linkLabel={`${name}.dcl.eth${shown === null ? "" : `, ${shown} MANA`}`}
+      price={shown === null ? undefined : <ShopCardPrice kind="mana" network="ethereum" amount={shown} />}
+      href={href}
+      onSelect={onClick}
+      linkComponent={ChromeLink}
+    />
+  );
 }

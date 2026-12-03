@@ -15,6 +15,7 @@ import styles from './ShopNameCard.module.css'
 export interface ShopNameCardProps {
   /** The NAME, without `.dcl.eth`. */
   name: string
+  networkLabel?: string
   href?: string
   linkLabel?: string
   linkComponent?: ShopCardLinkComponent
@@ -26,6 +27,7 @@ export interface ShopNameCardProps {
 
 export function ShopNameCard({
   name,
+  networkLabel,
   price,
   onSelect,
   href,
@@ -63,7 +65,9 @@ export function ShopNameCard({
         <span className={styles.name} title={name}>
           {name}
         </span>
-        <span className={styles.kind}>Decentraland Name</span>
+        <span className={styles.kind}>
+          Decentraland Name{networkLabel ? ` · ${networkLabel}` : ''}
+        </span>
         {price != null && <span className={styles.price}>{price}</span>}
       </span>
     </div>

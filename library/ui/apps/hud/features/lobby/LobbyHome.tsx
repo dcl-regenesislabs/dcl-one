@@ -13,6 +13,7 @@ import mouseLeft from '../../assets/lobby/icon-mouse-left.png'
 import notificationsOff from '../../assets/lobby/notifications-off.png'
 import notificationsOn from '../../assets/lobby/notifications-on.png'
 import placesIcon from '../../assets/lobby/places-off.png'
+import shopIcon from '../../assets/sidebar-rail/shop.svg?no-inline'
 import { BarButton, MaskIcon } from '@dcl/one-ui'
 import { ContextMenu, showToast } from '../../design'
 import { isNativeHud, serviceUrl } from '@hud-host'
@@ -48,6 +49,7 @@ import { useReelList } from '../gallery/useReelList'
 import { useStoredProfile } from '../login/useStoredProfile'
 import { openPlaceDetail } from '../places/PlaceDetail'
 import { openPassport } from '../profile/Passport'
+import { openWebShop, shopInWorld } from '../shop/whereShopOpens'
 import { signOutOfWorld } from '../gate/signOutOfWorld'
 import { useSession } from '../session/SessionContext'
 import { SIGNING_IN_PICK, type Destination } from '../session/useEngineSession'
@@ -309,6 +311,15 @@ export function LobbyHome({
     moveOn()
     openExploreSection(section)
   }
+  // The whole in-world Shop, over the lobby, where this HUD runs it (as the navigation bar's Shop decides);
+  // otherwise the web Shop in a new tab.
+  const [inWorldShop] = useState(shopInWorld)
+  const openShop = (): void => {
+    clickButton('SHOP', 'LOBBY')
+    moveOn()
+    if (inWorldShop) session.shop.toggle()
+    else openWebShop()
+  }
 
   /** False when the place names nowhere to travel to or the pick is refused. */
   const jumpPlace = (p: LobbyPlace, origin: lobbyAnalytics.CardOrigin): boolean => {
@@ -560,7 +571,9 @@ export function LobbyHome({
   )
 
   return (
-    <div ref={rootRef} className={cx(styles.root, editing && styles.editing)} style={backpackHole}>
+    // Under the full-screen Shop the lobby paints nothing: the Shop's avatar window is the engine's, and the lobby's widgets
+    // and gradient would show through it. Its stage stays where it is, measured, and the lobby comes back as it was.
+    <div ref={rootRef} className={cx(styles.root, editing && styles.editing, session.shop.open && styles.underShop)} style={backpackHole}>
       {/* the Backpack opens over the lobby: the engine sets the lobby's stage aside, as it is, until it closes */}
       <div className={styles.stage}>
         <EngineViewport region="lobby" report={setEngineViewport} />
@@ -624,6 +637,10 @@ export function LobbyHome({
         <BarButton onClick={() => openSection('events')}>
           <img src={eventsIcon} alt="" width={32} height={32} />
           <span className={styles.pillLabel}>Events</span>
+        </BarButton>
+        <BarButton open={inWorldShop && session.shop.open} onClick={openShop}>
+          <img src={shopIcon} alt="" width={32} height={32} draggable={false} />
+          <span className={styles.pillLabel}>Shop</span>
         </BarButton>
         {credits != null && (
           <BarButton aria-label={`${wholeCredits(credits)} Credits. Buy Credits`} onClick={(e) => buyCredits(e.detail === 0 ? 'keyboard' : 'pointer')}>

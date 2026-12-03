@@ -59,8 +59,8 @@ import { NearbyVoiceWidget } from '../voice/NearbyVoiceWidget'
 import { PermissionsPopover } from '../permissions/PermissionsPopover'
 import { PortablesPopover, portablesTooltip, showPortables } from '../portables/PortablesPopover'
 import { useNearbyVoice } from '../voice/useNearbyVoice'
-import { withUtm } from '@explorer-core/lib/utm'
-import { IN_WORLD_SHOP, isNativeHud, siteUrl } from '@hud-host'
+import { isNativeHud } from '@hud-host'
+import { openWebShop, shopInWorld } from '../shop/whereShopOpens'
 import { useCredits } from '../credits/useCredits'
 
 /** A glyph of the design, drawn as it is in the 32px box inside the circle. */
@@ -75,10 +75,6 @@ const PANEL_RISE: Record<PanelId, number | undefined> = { me: 13, discover: 3, s
 
 /** The panels that open over the place the minimap takes. */
 const OVER_MAP: ReadonlySet<PanelId> = new Set<PanelId>(['me', 'discover', 'shop', 'system'])
-
-/** The mock HUD (`?mock=1`: no engine, no session to shop with) draws the Shop panel on a host
- *  without the in-world Shop too, so the panel can be seen beside the bar. */
-const mockHud = (): boolean => new URLSearchParams(location.search).get('mock') === '1'
 
 /** The engine's name for the setting the Volume popover moves (`volume_settings.rs`: "<name> Volume"). */
 const MASTER_VOLUME = 'Master Volume'
@@ -178,7 +174,7 @@ export function Sidebar({
   }, [permissionsScene, loadPermissionRules])
   const closePortables = useCallback(() => setPortablesAnchor(null), [])
   const isOpen = (id: PanelId): boolean => panel?.id === id
-  const [shopPanel] = useState(() => IN_WORLD_SHOP || mockHud())
+  const [shopPanel] = useState(shopInWorld)
   const credits = useCredits(isOpen('shop'))
   // The notifications lie where the top panels and the minimap open, and no outside press closes
   // them: whichever of those opens next takes their place.
@@ -279,7 +275,7 @@ export function Sidebar({
           {shopPanel ? (
             <IconButton icon="marketplace" art={glyph(isOpen('shop') ? shopOnArt : shopArt)} label="Shop" active={isOpen('shop')} quiet={isOpen('shop')} onClick={togglePanel('shop')} />
           ) : (
-            <IconButton icon="marketplace" art={glyph(shopArt)} label="Shop" onClick={() => window.open(withUtm(siteUrl('/shop')), '_blank', 'noopener')} />
+            <IconButton icon="marketplace" art={glyph(shopArt)} label="Shop" onClick={openWebShop} />
           )}
           <IconButton
             icon="settings"

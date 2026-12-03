@@ -75,12 +75,12 @@ import { EDITOR_BUILD, editorOffered, FEATURES_PARAM } from '@explorer-core/feat
 import { EditorOffered } from './features/editorHost/EditorOffered'
 import { useTipEmote } from './features/donate/useDonate'
 import { useGiftTransfers } from './features/gifting/giftTracking'
+import { openWebShop, shopInWorld } from './features/shop/whereShopOpens'
+import { menuPageRoute } from './features/menu/menuPageRoute'
 // The scene editor's host and Create page: loaded once Create is first opened. lazy() keeps a
 // failed load, so a crash swaps in a fresh one for the next open.
 const loadEditorHost = () => lazy(() => import('./features/editorHost/EditorHost'))
 let EditorHost = /* @__PURE__ */ loadEditorHost()
-
-const STARTUP_LOBBY_PAGES = ['backpack', 'settings', 'communities', 'map', 'places', 'events', 'gallery', 'profile']
 
 const params = new URLSearchParams(location.search)
 // MOCK (?mock=1): UI only, no engine, fake bridge (?previousLogin=1 → returning user).
@@ -402,11 +402,10 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
   // Top-nav navigation between the full-screen menu pages (Settings/Backpack/Map)
   // and the Communities panel. Each toggle is mutually exclusive.
   const goToMenuPage = (page: string): void => {
-    // over the startup lobby LOBBY closes the menus, and only the pages a destination is found in open
-    if (session.phase === 'lobby') {
-      if (page === 'lobby') return session.closeAllPanels()
-      if (!STARTUP_LOBBY_PAGES.includes(page)) return
-    }
+    const route = menuPageRoute(session.phase, page, shopInWorld())
+    if (route === 'closeAll') return session.closeAllPanels()
+    if (route === 'drop') return
+    if (route === 'webShop') return openWebShop()
     if (page === 'lobby') session.lobbyPage.toggle()
     else if (page === 'settings') session.settings.toggle()
     else if (page === 'backpack') session.backpack.toggle()
@@ -450,6 +449,19 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
         <GalleryPage gallery={session.gallery} profile={session.profile} onNavigate={goToMenuPage} onJumpIn={(place) => travelToPhoto(place, session.map)} onViewProfile={(u) => openPassport(u.address)} />
       </SurfaceBoundary>
     </>
+  )
+  // The Shop opens over the world and over the lobby (its Shop button), before the world as in it.
+  const shopPage = (
+    <SurfaceBoundary
+      name="Shop"
+      open={session.shop.open}
+      onCrash={() => {
+        host.onShopCrash?.()
+        session.closeAllPanels()
+      }}
+    >
+      <host.ShopPage session={session} onNavigate={goToMenuPage} mock={MODE === 'mock'} />
+    </SurfaceBoundary>
   )
 
 
@@ -502,6 +514,7 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
             <BackpackPage backpack={session.backpack} emotes={session.emotes} profile={session.profile} onNavigate={goToMenuPage} setEngineViewport={session.setEngineViewport} previewReady={session.avatarPreviewReady} initialTab={backpackTab} modal />
           </SurfaceBoundary>
           {discoveryPages}
+          {shopPage}
         </>
       )}
       {loadingShown && (
@@ -564,16 +577,7 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
             <BackpackPage backpack={session.backpack} emotes={session.emotes} profile={session.profile} onNavigate={goToMenuPage} setEngineViewport={session.setEngineViewport} previewReady={session.avatarPreviewReady} initialTab={backpackTab} modal={session.lobbyPage.open} />
           </SurfaceBoundary>
           {discoveryPages}
-          <SurfaceBoundary
-            name="Shop"
-            open={session.shop.open}
-            onCrash={() => {
-              host.onShopCrash?.()
-              session.closeAllPanels()
-            }}
-          >
-            <host.ShopPage session={session} onNavigate={goToMenuPage} mock={MODE === 'mock'} />
-          </SurfaceBoundary>
+          {shopPage}
         </EditorOffered.Provider>
       )}
       {EDITOR_BUILD && EDITOR && editorWanted && (

@@ -1376,7 +1376,8 @@ fn candidate_legs(
         // of scanning every open listing for every candidate row, which on
         // 8,000 listed tokens and 4,600 listings took 2.9 s.
         let trades = unified_trades_cte(&now_p, &since_p);
-        debug_assert!(trades.starts_with("unified_trades AS ("));
+        // The listing legs put their gate CTEs first (`trade_listing`).
+        debug_assert!(trades.contains("unified_trades AS ("));
         let mut prefix = format!(
             "{}, ",
             trades.replacen(
@@ -2230,7 +2231,7 @@ async fn admitted_last_sales(
     clippy::too_many_arguments,
     reason = "the page's inputs, its clock and its admitted latest sales"
 )]
-async fn list_page_at(
+pub(super) async fn list_page_at(
     state: &MarketplaceState,
     f: &NftFilters,
     first: i64,

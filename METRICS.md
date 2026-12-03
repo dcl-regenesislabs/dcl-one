@@ -1236,3 +1236,64 @@ A PostgreSQL fixture contained 200,000 Polygon account-day rows across 365 UTC d
 | First 96 successful orders in a 250,000-block window | Primary key scan filtered 4,704 events in 0.313 ms | The partial order index returned 96 rows in 0.108 ms |
 
 These measurements cover the SQL lookups. Receipt RPC time and production replay throughput remain unmeasured.
+
+## Catalogue listing legs on a restored mainnet-shaped fixture
+
+Measured on 2026-12-02 with PostgreSQL 17.6 on Apple M5 Pro, 256 MiB shared
+buffers, 12,432 items, 5,498,953 NFTs, 1,165,458 legacy orders and 157,686
+public trades. The baseline was `69b7036e4`. The candidate used the same
+base with the SQL and indexes from `91c6c8c4d` (test merge `d735ee679`).
+Both used the same restored data and fixed read clock. The candidate tables
+were analyzed after their initial drain. The stored legs and indexes occupied
+164,126,720 bytes.
+
+The ten routes returned the same ordered payloads and totals. The whole-fixture
+multiset comparison covered all projected columns in both directions. It found
+zero differences with 78,843 visible rows at the fixture clock and zero visible
+rows after publication aged out. Adding a repeated payment and a different
+payment to one visible trade added exactly two matching rows.
+
+Each cold value is a single first read after a restart and verified eviction
+of the database's filesystem pages. Each warm value is the immediate repeat.
+Timings include SQL and local page assembly with a pinned MANA rate. The
+measurement excludes HTTP, publication preflight and response caching. Buffers
+are summed across the route's statements; one shared block is 8 KiB. The
+[driver and route definitions](tooling/catalogue-verification/README.md)
+describe how to reproduce the measurements.
+
+### Cold reads
+
+| Page | Baseline ms | Candidate ms | Baseline hits / reads | Candidate hits / reads | Total |
+|---|---:|---:|---:|---:|---:|
+| Unified newest | 10,159 | 2,275 | 3,240,427 / 32,982 | 937,165 / 13,415 | 53,879 |
+| Unified most expensive | 11,455 | 2,716 | 3,240,427 / 32,982 | 937,165 / 13,415 | 53,879 |
+| Unified epic, cheapest | 12,143 | 1,847 | 3,240,418 / 32,982 | 937,159 / 13,415 | 0 |
+| Unified grouped wearables | 11,188 | 2,276 | 3,240,430 / 32,982 | 937,168 / 13,415 | 8,371 |
+| Unified primary | 988 | 456 | 868,464 / 16,955 | 162,113 / 3,848 | 14,578 |
+| Polygon NFTs | 19,847 | 7,798 | 14,023,739 / 41,983 | 4,583,133 / 19,771 | 69,712 |
+| Ethereum NFTs | 8,708 | 7,432 | 5,706,121 / 31,893 | 1,245,285 / 11,440 | 0 |
+| Polygon orders | 2,229 | 2,295 | 704,446 / 22,541 | 675,573 / 20,389 | 6,000 |
+| Ethereum orders | 338 | 311 | 15,577 / 7,797 | 15,577 / 7,797 | 936 |
+| Catalogue recently listed | 1,004 | 1,156 | 166,467 / 13,422 | 166,467 / 13,422 | 5,885 |
+
+### Warm reads
+
+| Page | Baseline ms | Candidate ms | Baseline hits / reads | Candidate hits / reads | Total |
+|---|---:|---:|---:|---:|---:|
+| Unified newest | 7,653 | 874 | 3,264,547 / 8,862 | 950,580 / 0 | 53,879 |
+| Unified most expensive | 10,022 | 876 | 3,264,547 / 8,862 | 950,580 / 0 | 53,879 |
+| Unified epic, cheapest | 6,946 | 910 | 3,264,538 / 8,862 | 950,574 / 0 | 0 |
+| Unified grouped wearables | 9,233 | 1,217 | 3,264,550 / 8,862 | 950,583 / 0 | 8,371 |
+| Unified primary | 577 | 225 | 885,419 / 0 | 165,961 / 0 | 14,578 |
+| Polygon NFTs | 15,972 | 5,683 | 14,051,330 / 14,392 | 4,602,904 / 0 | 69,712 |
+| Ethereum NFTs | 8,923 | 3,730 | 5,738,014 / 0 | 1,256,725 / 0 | 0 |
+| Polygon orders | 675 | 664 | 726,987 / 0 | 695,962 / 0 | 6,000 |
+| Ethereum orders | 42 | 92 | 23,374 / 0 | 23,374 / 0 | 936 |
+| Catalogue recently listed | 278 | 265 | 179,889 / 0 | 179,889 / 0 | 5,885 |
+
+Eight of ten cold reads finished within three seconds. Polygon and Ethereum NFT
+reads took 7.80 and 7.43 seconds. The Polygon count and page each performed
+69,712 token-index lookups. On the earlier `c38d19ce4` index layout the first
+Polygon count after a rebuild reached the 300-second statement timeout. Under
+the revised layout it used the reader key of network, contract, and token for
+each lookup.

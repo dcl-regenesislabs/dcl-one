@@ -305,7 +305,9 @@ mod tests {
         assert!(
             sql.contains("AS price FROM (")
                 && sql.contains("unified_trades")
-                && !sql.contains("LIMIT"),
+                && !sql
+                    .replace(&crate::market::catalog::listing_nft_tail_ctes_sql(), "")
+                    .contains("LIMIT"),
             "{sql}"
         );
         assert!(is_fetching_land(

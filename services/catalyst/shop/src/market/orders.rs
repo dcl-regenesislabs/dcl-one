@@ -1078,7 +1078,7 @@ fn book_row(served: &Served, r: &sqlx::postgres::PgRow) -> Order {
 
 /// The legacy orders of `f` over the merged `window` from
 /// `shop.legacy_order` on a [`book_snapshot`].
-async fn book_rows(
+pub(super) async fn book_rows(
     conn: &mut PgConnection,
     state: &MarketplaceState,
     f: &OrderFilters,
@@ -1113,7 +1113,7 @@ async fn book_rows(
 
 /// How many legacy orders match `f` at `now_ms`: each network's count
 /// capped at `cap`, summed, as the subgraph reader counts them.
-async fn book_total(
+pub(super) async fn book_total(
     conn: &mut PgConnection,
     state: &MarketplaceState,
     f: &OrderFilters,

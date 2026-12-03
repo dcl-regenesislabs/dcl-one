@@ -1669,6 +1669,9 @@ fn visit_projections(
 /// `state` enables, logging each switch that is on with no endpoint for it.
 pub fn spawn_jobs(state: &Arc<MarketplaceState>, jobs: &Jobs, rentals: Option<bool>) {
     log_switches(state, rentals);
+    // The open-trade listing legs the catalogue reads serve from (#2852):
+    // one fleet-wide drain of the journal its triggers keep.
+    super::trade_listing::spawn(jobs, state.pool.clone());
     for net in ChainNet::ALL {
         if state.settings.market.indexes.sales_enabled
             && state.settings.market.indexes.serves_mainnet(net)

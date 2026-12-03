@@ -42,6 +42,9 @@ pub async fn run(mut config: Config) -> anyhow::Result<()> {
             ],
         )
         .await?;
+    // The index jobs build what the readers serve (the trade listing legs
+    // record the chains they were built for), so they use the same chains.
+    shop::market::catalog::install_served_chains(&settings.market.indexes);
     let market = Arc::new(shop::market::MarketplaceState::new(
         pool.clone(),
         http.clone(),
@@ -80,6 +83,7 @@ fn registry() -> anyhow::Result<dcl_metrics::Registry> {
         crate::chain_index::portal::FAMILIES,
         crate::chain_index::graph::FAMILIES,
         crate::shop::market::SALES_REPAIR_METRICS,
+        crate::shop::market::TRADE_LISTING_METRICS,
         crate::shop::market::mirrors::FAMILIES,
         crate::shop::market::collections_v1::FAMILIES,
         metrics::FAMILIES,
@@ -118,6 +122,28 @@ pub(crate) mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn the_index_registry_renders_the_subgraph_series() {
         assert_registry_renders_subgraph_series(super::registry().unwrap()).await;
+    }
+
+    /// The trade listing drain's duration renders as the histogram its
+    /// family declares, with HELP and buckets, from the index process.
+    #[test]
+    fn the_index_registry_declares_the_trade_listing_drain() {
+        let recorder = super::registry()
+            .unwrap()
+            .build_recorder(dcl_metrics::PrometheusBuilder::new())
+            .unwrap();
+        let _recording = dcl_metrics::set_default_local_recorder(&recorder);
+        dcl_metrics::histogram!("catalyst_trade_listing_drain_seconds", "network" => "matic")
+            .record(0.2);
+        dcl_metrics::counter!("catalyst_trade_listing_drain_failures_total", "network" => "matic")
+            .increment(1);
+        let rendered = recorder.handle().render();
+        assert!(
+            rendered.contains("# HELP catalyst_trade_listing_drain_seconds ")
+                && rendered.contains("catalyst_trade_listing_drain_seconds_bucket{network=\"matic\",le=\"0.25\"} 1")
+                && rendered.contains("# HELP catalyst_trade_listing_drain_failures_total "),
+            "{rendered}"
+        );
     }
 
     #[test]

@@ -2623,9 +2623,13 @@ mod tests {
             ManaUsdRate::parse_usd_per_mana("0.5").unwrap(),
             FeedClock::unbounded(),
         );
+        // Two branches of the feed's own, besides the open-trade CTE's parts.
+        let trades_parts = crate::market::catalog::unified_trades_cte("$1", "$2")
+            .matches("UNION ALL")
+            .count();
         assert_eq!(
             unified.sql.matches("UNION ALL").count(),
-            2,
+            2 + trades_parts,
             "{}",
             unified.sql
         );
@@ -2644,7 +2648,13 @@ mod tests {
             FeedClock::unbounded(),
         );
         assert!(
-            !native.sql.contains("UNION ALL") && !native.sql.contains("store"),
+            native.sql.matches("UNION ALL").count()
+                == if native.sql.contains("unified_trades AS (") {
+                    trades_parts
+                } else {
+                    0
+                }
+                && !native.sql.contains("store"),
             "{}",
             native.sql
         );

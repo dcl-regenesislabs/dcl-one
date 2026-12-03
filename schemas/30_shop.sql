@@ -18456,6 +18456,349 @@ CREATE TABLE shop.collection_projection (
     CONSTRAINT collection_projection_pending_nonneg CHECK (pending >= 0)
 );
 
+-- The open-trade listing legs (#2852): `unified_trades` without the per-token
+-- NFT probes. One row per (trade, sent leg, received leg) that the listing
+-- join produces and that passes its static clauses, with the trade's and the
+-- legs' columns copied as the join projects them, and for an NFT order off
+-- the LAND branch a copy of its token's `shop.nft` facts (present, owner,
+-- transferred_block). No decision is stored: a read applies today's
+-- predicate fragments to these rows, and reads every other input live
+-- (`catalog::unified_trades_cte_for_listing`). `network` is the trade's own
+-- spelling (projected as is); `network_key` is lower(network), for every
+-- match. Written only by the drain (`market::trade_listing`), which recomputes
+-- the trades `shop.trade_listing_dirty` names; a trade it names is read live
+-- until then. No foreign key: a deleted trade is journaled, read live (it
+-- finds nothing), and removed by the next drain. The key leads with the
+-- network: a trade that moved keeps its leg ids, and each network's drain
+-- writes its own copy in either order.
+CREATE TABLE shop.trade_listing_legs (
+    trade_id uuid NOT NULL,
+    sent_asset_id uuid NOT NULL,
+    received_asset_id uuid NOT NULL,
+    network text NOT NULL,
+    network_key text NOT NULL,
+    chain_id integer NOT NULL,
+    type text NOT NULL,
+    signer varchar(42) NOT NULL,
+    trade_contract text NOT NULL,
+    hashed_signature text NOT NULL,
+    created_at timestamp(3) without time zone NOT NULL,
+    expires_at timestamp(3) without time zone NOT NULL,
+    effective_since timestamp(3) without time zone NOT NULL,
+    mirrored_from text,
+    mirrored_at timestamp without time zone,
+    contract_address_sent varchar(42) NOT NULL,
+    item_id numeric,
+    item_num numeric,
+    token_num numeric,
+    token_id text,
+    received_asset_type integer NOT NULL,
+    received_contract varchar(42) NOT NULL,
+    amount_received numeric(78,0) NOT NULL,
+    beneficiary varchar(42),
+    land_branch boolean NOT NULL,
+    nft_present boolean NOT NULL,
+    nft_owner varchar(42),
+    nft_transferred_block bigint,
+    PRIMARY KEY (network_key, trade_id, sent_asset_id, received_asset_id)
+);
+-- A read's scans: by network and kind, newest first (v1/orders, v3 sorts).
+CREATE INDEX trade_listing_legs_kind_created ON shop.trade_listing_legs (network_key, type, created_at DESC);
+-- One token's listings (v1/nfts) and the drain's NFT-key mapping.
+CREATE INDEX trade_listing_legs_token ON shop.trade_listing_legs (network_key, contract_address_sent, token_num);
+-- The readers' per-row lookups, as they spell them (`lower(u.network)`): one
+-- token's listings (v1/nfts' lateral, the orders' candidate legs) and one
+-- item's (the items lateral). The network_key indexes don't serve them.
+CREATE INDEX trade_listing_legs_read_token ON shop.trade_listing_legs (lower(network), contract_address_sent, token_id);
+CREATE INDEX trade_listing_legs_read_item ON shop.trade_listing_legs (lower(network), contract_address_sent, item_id);
+-- A journaled asset's earlier legs (the drain's and the readers' mapping).
+CREATE INDEX trade_listing_legs_sent_asset ON shop.trade_listing_legs (network_key, sent_asset_id);
+CREATE INDEX trade_listing_legs_received_asset ON shop.trade_listing_legs (network_key, received_asset_id);
+
+-- What the listing legs owe: every change to a materialized source, written
+-- by the triggers below in the writer's own transaction, whichever binary
+-- writes, under identities the writer knows itself. `trade` names a trade: a
+-- trade's own write journals its network (both sides of a move), a leg's
+-- write journals its trade (old and new) on every network. `asset` names a
+-- leg's id (old and new), journaled by its detail rows on every network.
+-- `nft` names a token key of `shop.nft`. The drain and the readers map
+-- assets and keys to trades on their own snapshot, through current parentage
+-- and the legs projected earlier. `rebuild` names a whole network (a
+-- TRUNCATE, or a statement past 10,000 keys). `network` is lower-case.
+-- Consumed only by the drain that recomputes what it removed; while an entry
+-- is visible its trade is read live, and a `rebuild` (or more than 10,000
+-- entries) reads the network live.
+CREATE TABLE shop.trade_listing_dirty (
+    id bigserial PRIMARY KEY,
+    network text NOT NULL,
+    kind text NOT NULL,
+    trade_id uuid,
+    asset_id uuid,
+    contract_address varchar(42),
+    token_id numeric(78,0),
+    at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    CONSTRAINT trade_listing_dirty_kind_known CHECK (kind IN ('trade', 'asset', 'nft', 'rebuild')),
+    CONSTRAINT trade_listing_dirty_trade CHECK ((kind = 'trade') = (trade_id IS NOT NULL)),
+    CONSTRAINT trade_listing_dirty_asset CHECK ((kind = 'asset') = (asset_id IS NOT NULL)),
+    CONSTRAINT trade_listing_dirty_nft CHECK ((kind = 'nft') = (contract_address IS NOT NULL AND token_id IS NOT NULL))
+);
+CREATE INDEX trade_listing_dirty_network ON shop.trade_listing_dirty (network, kind);
+
+-- One row per network the listing legs were built for, by the drain's
+-- rebuild: the predicate version and the served chain it built with, when
+-- (`built_at`), and the last pass of that drain (`drained_at`). A reader of
+-- another version or chain reads the network live; an older drain stands
+-- down while a newer version's drain passes, and takes the network over
+-- once that drain has gone ten minutes without one (a rollback).
+CREATE TABLE shop.trade_listing_state (
+    network text PRIMARY KEY,
+    predicate_version integer NOT NULL,
+    served_chain_id bigint NOT NULL,
+    built_at timestamp without time zone NOT NULL,
+    drained_at timestamp without time zone NOT NULL
+);
+
+-- Every trigger below counts its statement's rows first, up to 10,001: past
+-- 10,000 it journals one `rebuild` per network the statement touched and
+-- nothing else, so a bulk write (a backfill, a refold, an import) never
+-- builds its keys. Trade-derived entries name only the networks a drain
+-- consumes (`ethereum`, `matic`); each side of a move is kept on its own.
+
+-- `shop.trades` inserted or deleted (`written`).
+CREATE FUNCTION shop.note_trade_listing_trades() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF (SELECT count(*) FROM (SELECT 1 FROM written LIMIT 10001) x) > 10000 THEN
+        INSERT INTO shop.trade_listing_dirty (network, kind)
+        SELECT DISTINCT lower(w.network), 'rebuild' FROM written w
+        WHERE lower(w.network) IN ('ethereum', 'matic');
+    ELSE
+        INSERT INTO shop.trade_listing_dirty (network, kind, trade_id)
+        SELECT DISTINCT lower(w.network), 'trade', w.id FROM written w
+        WHERE lower(w.network) IN ('ethereum', 'matic');
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+-- `shop.trades` updated: both sides, so a trade whose id or network moved
+-- is journaled where it was and where it is.
+CREATE FUNCTION shop.note_trade_listing_trades_moved() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF (SELECT count(*) FROM (SELECT 1 FROM new_rows LIMIT 10001) x) > 10000 THEN
+        INSERT INTO shop.trade_listing_dirty (network, kind)
+        SELECT DISTINCT k.network, 'rebuild' FROM (
+            SELECT lower(o.network) AS network FROM old_rows o UNION SELECT lower(n.network) FROM new_rows n
+        ) k WHERE k.network IN ('ethereum', 'matic');
+    ELSE
+        INSERT INTO shop.trade_listing_dirty (network, kind, trade_id)
+        SELECT DISTINCT k.network, 'trade', k.id FROM (
+            SELECT lower(o.network) AS network, o.id FROM old_rows o
+            UNION SELECT lower(n.network), n.id FROM new_rows n
+        ) k WHERE k.network IN ('ethereum', 'matic');
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+-- `shop.trade_assets` inserted or deleted: the leg's trade, on every network.
+-- The leg knows its trade, not the trade's network (a concurrent move may be
+-- changing it), so each network's drain recomputes the trade.
+CREATE FUNCTION shop.note_trade_listing_assets() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF (SELECT count(*) FROM (SELECT 1 FROM written LIMIT 10001) x) > 10000 THEN
+        INSERT INTO shop.trade_listing_dirty (network, kind) VALUES ('ethereum', 'rebuild'), ('matic', 'rebuild');
+    ELSE
+        INSERT INTO shop.trade_listing_dirty (network, kind, trade_id)
+        SELECT n.network, 'trade', w.trade_id FROM (SELECT DISTINCT w.trade_id FROM written w) w
+        CROSS JOIN (VALUES ('ethereum'), ('matic')) AS n(network);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+-- `shop.trade_assets` updated: the old and the new trade of each leg, on
+-- every network.
+CREATE FUNCTION shop.note_trade_listing_assets_moved() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF (SELECT count(*) FROM (SELECT 1 FROM new_rows LIMIT 10001) x) > 10000 THEN
+        INSERT INTO shop.trade_listing_dirty (network, kind) VALUES ('ethereum', 'rebuild'), ('matic', 'rebuild');
+    ELSE
+        INSERT INTO shop.trade_listing_dirty (network, kind, trade_id)
+        SELECT n.network, 'trade', w.trade_id
+        FROM (SELECT o.trade_id FROM old_rows o UNION SELECT n.trade_id FROM new_rows n) w
+        CROSS JOIN (VALUES ('ethereum'), ('matic')) AS n(network);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+-- An asset's detail row (`trade_assets_erc721`, `_erc20`, `_item`) inserted
+-- or deleted: its leg's id, on every network. The detail row knows its leg,
+-- not the leg's trade or network; the drain and the readers resolve it.
+CREATE FUNCTION shop.note_trade_listing_asset_details() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF (SELECT count(*) FROM (SELECT 1 FROM written LIMIT 10001) x) > 10000 THEN
+        INSERT INTO shop.trade_listing_dirty (network, kind) VALUES ('ethereum', 'rebuild'), ('matic', 'rebuild');
+    ELSE
+        INSERT INTO shop.trade_listing_dirty (network, kind, asset_id)
+        SELECT n.network, 'asset', w.asset_id FROM (SELECT DISTINCT w.asset_id FROM written w) w
+        CROSS JOIN (VALUES ('ethereum'), ('matic')) AS n(network);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+-- An asset's detail row updated: its old and its new leg, on every network.
+CREATE FUNCTION shop.note_trade_listing_asset_details_moved() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF (SELECT count(*) FROM (SELECT 1 FROM new_rows LIMIT 10001) x) > 10000 THEN
+        INSERT INTO shop.trade_listing_dirty (network, kind) VALUES ('ethereum', 'rebuild'), ('matic', 'rebuild');
+    ELSE
+        INSERT INTO shop.trade_listing_dirty (network, kind, asset_id)
+        SELECT n.network, 'asset', w.asset_id
+        FROM (SELECT o.asset_id FROM old_rows o UNION SELECT n.asset_id FROM new_rows n) w
+        CROSS JOIN (VALUES ('ethereum'), ('matic')) AS n(network);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+-- `shop.nft` inserted or deleted: the token keys.
+CREATE FUNCTION shop.note_trade_listing_tokens() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF (SELECT count(*) FROM (SELECT 1 FROM written LIMIT 10001) x) > 10000 THEN
+        INSERT INTO shop.trade_listing_dirty (network, kind)
+        SELECT DISTINCT w.network, 'rebuild' FROM written w;
+    ELSE
+        INSERT INTO shop.trade_listing_dirty (network, kind, contract_address, token_id)
+        SELECT DISTINCT w.network, 'nft', w.contract_address, w.token_id FROM written w;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+-- `shop.nft` updated: OLD and NEW compared as sets by key. A key on one side
+-- only (a row moved to another key: both keys), and a matched key whose owner
+-- or transferred block changed. Other columns journal nothing.
+CREATE FUNCTION shop.note_trade_listing_tokens_moved() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF (SELECT count(*) FROM (SELECT 1 FROM new_rows LIMIT 10001) x) > 10000 THEN
+        INSERT INTO shop.trade_listing_dirty (network, kind)
+        SELECT DISTINCT k.network, 'rebuild' FROM (
+            SELECT o.network FROM old_rows o UNION SELECT n.network FROM new_rows n
+        ) k;
+    ELSE
+        INSERT INTO shop.trade_listing_dirty (network, kind, contract_address, token_id)
+        SELECT DISTINCT COALESCE(n.network, o.network), 'nft',
+               COALESCE(n.contract_address, o.contract_address), COALESCE(n.token_id, o.token_id)
+        FROM new_rows n FULL JOIN old_rows o
+          ON o.network = n.network AND o.contract_address = n.contract_address AND o.token_id = n.token_id
+        WHERE n.network IS NULL OR o.network IS NULL
+           OR n.owner IS DISTINCT FROM o.owner OR n.transferred_block IS DISTINCT FROM o.transferred_block;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+-- A TRUNCATE is not MVCC-safe: a read whose snapshot predates it loses the
+-- source rows while it still sees the copied legs and none of the markers.
+-- So a TRUNCATE of a materialized source is an offline reset only: refused
+-- unless the session sets `shop.trade_listing_offline_reset = on` (with the
+-- readers stopped). An online reset deletes, which journals.
+CREATE FUNCTION shop.refuse_online_truncate() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF current_setting('shop.trade_listing_offline_reset', true) IS DISTINCT FROM 'on' THEN
+        RAISE EXCEPTION 'TRUNCATE of %.% is an offline reset: stop the readers and set shop.trade_listing_offline_reset = on, or DELETE', TG_TABLE_SCHEMA, TG_TABLE_NAME;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+-- A TRUNCATE of a materialized source (the DML triggers do not fire for it):
+-- both networks rebuild.
+CREATE FUNCTION shop.note_trade_listing_truncate() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO shop.trade_listing_dirty (network, kind) VALUES ('ethereum', 'rebuild'), ('matic', 'rebuild');
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER trades_listing_insert AFTER INSERT ON shop.trades
+REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_trades();
+CREATE TRIGGER trades_listing_delete AFTER DELETE ON shop.trades
+REFERENCING OLD TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_trades();
+CREATE TRIGGER trades_listing_update AFTER UPDATE ON shop.trades
+REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_trades_moved();
+CREATE TRIGGER trades_listing_offline_truncate BEFORE TRUNCATE ON shop.trades
+FOR EACH STATEMENT EXECUTE FUNCTION shop.refuse_online_truncate();
+CREATE TRIGGER trades_listing_truncate AFTER TRUNCATE ON shop.trades
+FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_truncate();
+
+CREATE TRIGGER trade_assets_listing_insert AFTER INSERT ON shop.trade_assets
+REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_assets();
+CREATE TRIGGER trade_assets_listing_delete AFTER DELETE ON shop.trade_assets
+REFERENCING OLD TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_assets();
+CREATE TRIGGER trade_assets_listing_update AFTER UPDATE ON shop.trade_assets
+REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_assets_moved();
+CREATE TRIGGER trade_assets_listing_offline_truncate BEFORE TRUNCATE ON shop.trade_assets
+FOR EACH STATEMENT EXECUTE FUNCTION shop.refuse_online_truncate();
+CREATE TRIGGER trade_assets_listing_truncate AFTER TRUNCATE ON shop.trade_assets
+FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_truncate();
+
+CREATE TRIGGER trade_assets_erc721_listing_insert AFTER INSERT ON shop.trade_assets_erc721
+REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_asset_details();
+CREATE TRIGGER trade_assets_erc721_listing_delete AFTER DELETE ON shop.trade_assets_erc721
+REFERENCING OLD TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_asset_details();
+CREATE TRIGGER trade_assets_erc721_listing_update AFTER UPDATE ON shop.trade_assets_erc721
+REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_asset_details_moved();
+CREATE TRIGGER trade_assets_erc721_listing_offline_truncate BEFORE TRUNCATE ON shop.trade_assets_erc721
+FOR EACH STATEMENT EXECUTE FUNCTION shop.refuse_online_truncate();
+CREATE TRIGGER trade_assets_erc721_listing_truncate AFTER TRUNCATE ON shop.trade_assets_erc721
+FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_truncate();
+
+CREATE TRIGGER trade_assets_erc20_listing_insert AFTER INSERT ON shop.trade_assets_erc20
+REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_asset_details();
+CREATE TRIGGER trade_assets_erc20_listing_delete AFTER DELETE ON shop.trade_assets_erc20
+REFERENCING OLD TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_asset_details();
+CREATE TRIGGER trade_assets_erc20_listing_update AFTER UPDATE ON shop.trade_assets_erc20
+REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_asset_details_moved();
+CREATE TRIGGER trade_assets_erc20_listing_offline_truncate BEFORE TRUNCATE ON shop.trade_assets_erc20
+FOR EACH STATEMENT EXECUTE FUNCTION shop.refuse_online_truncate();
+CREATE TRIGGER trade_assets_erc20_listing_truncate AFTER TRUNCATE ON shop.trade_assets_erc20
+FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_truncate();
+
+CREATE TRIGGER trade_assets_item_listing_insert AFTER INSERT ON shop.trade_assets_item
+REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_asset_details();
+CREATE TRIGGER trade_assets_item_listing_delete AFTER DELETE ON shop.trade_assets_item
+REFERENCING OLD TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_asset_details();
+CREATE TRIGGER trade_assets_item_listing_update AFTER UPDATE ON shop.trade_assets_item
+REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_asset_details_moved();
+CREATE TRIGGER trade_assets_item_listing_offline_truncate BEFORE TRUNCATE ON shop.trade_assets_item
+FOR EACH STATEMENT EXECUTE FUNCTION shop.refuse_online_truncate();
+CREATE TRIGGER trade_assets_item_listing_truncate AFTER TRUNCATE ON shop.trade_assets_item
+FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_truncate();
+
+CREATE TRIGGER nft_listing_insert AFTER INSERT ON shop.nft
+REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_tokens();
+CREATE TRIGGER nft_listing_delete AFTER DELETE ON shop.nft
+REFERENCING OLD TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_tokens();
+CREATE TRIGGER nft_listing_update AFTER UPDATE ON shop.nft
+REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_tokens_moved();
+CREATE TRIGGER nft_listing_offline_truncate BEFORE TRUNCATE ON shop.nft
+FOR EACH STATEMENT EXECUTE FUNCTION shop.refuse_online_truncate();
+CREATE TRIGGER nft_listing_truncate AFTER TRUNCATE ON shop.nft
+FOR EACH STATEMENT EXECUTE FUNCTION shop.note_trade_listing_truncate();
+
 -- Commit-ordered publication marker for this owner's display cache.
 CREATE TABLE shop.picks_revision (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),

@@ -334,6 +334,9 @@ pub struct PlaceListFilters {
     pub only_excluded_from_ranking: bool,
     pub search: Option<String>,
     pub creator_address: Option<String>,
+    /// `creator_address` matches the served column alone (`GET /api/places`'
+    /// `only_served_creator`), not the creators a document names.
+    pub only_served_creator: bool,
     pub sdk: Option<String>,
     pub order_by: PlaceOrderBy,
     pub order_desc: bool,

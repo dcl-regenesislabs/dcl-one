@@ -2947,6 +2947,40 @@ credentials and compliance metric outcomes. Delayed DNS, combined network phases
 and deployed providers remain unverified; the probes do not establish exhaustive
 provider equivalence.
 
+## Place creator filter workload
+
+`GET /api/places`, `/api/map/places` and `/api/destinations` filter by
+`creator_address` as an OR of three lowercased equalities over
+`explore.place` (`places/query.rs` `CREATOR_FILTER_EXPRS`): the served column,
+`raw->>'metadata_creator'` and `raw->>'creator_address'`. Each has its own
+index (`place_creator_idx`, `place_metadata_creator_idx`,
+`place_raw_creator_idx`), so the filter is a BitmapOr of three index scans.
+With `only_served_creator=true`, `GET /api/places` keeps the column leg alone:
+one equality probe of `place_creator_idx` per request, sent by the sites tip
+screen once per tip shown. The probe returns only the rows whose column is
+that wallet, however many scenes name it in their metadata. The parameter adds
+no index and no write.
+
+The object pass of `catalyst schema migrate` builds the three indexes in the
+migrate transaction, not concurrently, so every write to `explore.place` (the
+places mirror's and the scene derivation's among them) waits until that
+transaction commits. The build time is unmeasured. To build them outside that
+window, run beforehand, outside a transaction, with the same definitions as
+`schemas/10_explore.sql`:
+
+```sql
+CREATE INDEX CONCURRENTLY place_creator_idx ON explore.place (LOWER(creator_address));
+CREATE INDEX CONCURRENTLY place_metadata_creator_idx ON explore.place (LOWER(raw->>'metadata_creator'));
+CREATE INDEX CONCURRENTLY place_raw_creator_idx ON explore.place (LOWER(raw->>'creator_address'));
+```
+
+The object pass checks the schema-qualified index name only and creates only
+the objects the database lacks, so it then skips the three. Before migrating,
+verify `pg_index.indisvalid` for each and compare
+`pg_get_indexdef(indexrelid)` with the schema. A failed concurrent build
+leaves an invalid index of that name: drop it and rebuild it before running
+migrate.
+
 ## Community place ids
 
 `social.community_places.place_id` holds a places catalogue id or a world name,

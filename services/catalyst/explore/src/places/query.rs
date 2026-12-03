@@ -254,6 +254,36 @@ pub(super) fn own_rows_sql() -> impl Iterator<Item = &'static str> {
     crate::copies::origin::place_rows_sql().into_iter()
 }
 
+/// The reads a `creator_address` filter matches, each served by an index of
+/// its own (schemas/10_explore.sql; a test pins them): the row's column (a
+/// derived place's deployer, a mirrored place's owner, else its creator), the
+/// creator a derived place's scene.json names, and a mirrored place's own
+/// `creator_address` (a derived document repeats its deployer there).
+pub(super) const CREATOR_FILTER_EXPRS: [&str; 3] = [
+    SERVED_CREATOR_EXPR,
+    "LOWER(raw->>'metadata_creator')",
+    "LOWER(raw->>'creator_address')",
+];
+
+/// The column a row serves as `creator_address` (rows.rs `place_columns`),
+/// lowercased as its index (`place_creator_idx`) is.
+const SERVED_CREATOR_EXPR: &str = "LOWER(creator_address)";
+
+/// `CREATOR_FILTER_EXPRS` against the lowercased bind `$idx`, a BitmapOr over
+/// their indexes. With `served_only` (`only_served_creator`) the column alone,
+/// so every row matched serves the wallet asked for as its `creator_address`:
+/// no wallet a scene.json or a mirrored document names selects a row.
+fn creator_filter_sql(idx: usize, served_only: bool) -> String {
+    if served_only {
+        return format!("{SERVED_CREATOR_EXPR} = ${idx}");
+    }
+    let legs: Vec<String> = CREATOR_FILTER_EXPRS
+        .iter()
+        .map(|expr| format!("{expr} = ${idx}"))
+        .collect();
+    format!("({})", legs.join(" OR "))
+}
+
 #[cfg(test)]
 pub(super) fn build_where(f: &PlaceListFilters, road_positions: bool) -> (String, Vec<Bind>) {
     build_where_from(f, road_positions, 1, false)
@@ -412,7 +442,7 @@ pub(super) fn build_where_from(
         idx += 1;
     }
     if let Some(addr) = &f.creator_address {
-        clauses.push(format!("LOWER(creator_address) = ${idx}"));
+        clauses.push(creator_filter_sql(idx, f.only_served_creator));
         binds.push(Bind::Text(addr.to_lowercase()));
         idx += 1;
     }
@@ -634,6 +664,18 @@ mod tests {
             4,
             "schemas/10_explore.sql must generate place and place_world_local with {expr}"
         );
+    }
+
+    /// Every read a creator filter matches has an index of the same
+    /// expression on `explore.place`, which holds the derived and the
+    /// mirrored rows alike, so the filter stays a BitmapOr of index scans.
+    #[test]
+    fn every_creator_filter_read_has_an_index() {
+        let schema = squeezed(SCHEMA);
+        for expr in CREATOR_FILTER_EXPRS {
+            let index = format!("ON explore.place ({expr});");
+            assert_eq!(schema.matches(index.as_str()).count(), 1, "{index}");
+        }
     }
 
     /// Both catalogue legs generate every typed column from the expression
@@ -1210,11 +1252,38 @@ mod tests {
             ..Default::default()
         };
         let (where_clause, binds) = build_where(&f, false);
-        assert!(where_clause.contains("LOWER(creator_address) ="));
+        assert!(
+            where_clause.contains(
+                "(LOWER(creator_address) = $1 OR LOWER(raw->>'metadata_creator') = $1 \
+                 OR LOWER(raw->>'creator_address') = $1)"
+            ),
+            "{where_clause}"
+        );
         match binds.last().unwrap() {
             Bind::Text(s) => assert_eq!(s, "0xabc"),
             _ => panic!("expected creator text bind"),
         }
+        // `only_served_creator` keeps the column leg alone, and is nothing
+        // without a creator to match.
+        let served = PlaceListFilters {
+            only_served_creator: true,
+            ..f
+        };
+        let (where_clause, binds) = build_where(&served, false);
+        assert!(
+            where_clause.ends_with("LOWER(creator_address) = $1"),
+            "{where_clause}"
+        );
+        assert!(!where_clause.contains("metadata_creator"), "{where_clause}");
+        assert!(matches!(binds.as_slice(), [Bind::Text(s)] if s == "0xabc"));
+        let flag_alone = PlaceListFilters {
+            only_served_creator: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            build_where(&flag_alone, false).0,
+            build_where(&PlaceListFilters::default(), false).0
+        );
     }
 
     /// `Place/model.ts:630`: the places with players lead the `most_active`

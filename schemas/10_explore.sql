@@ -150,6 +150,14 @@ CREATE INDEX place_textsearch_gin ON explore.place USING gin (textsearch);
 -- `LOWER(COALESCE(raw->>'owner', creator_address)) = $1` of an owner-filtered
 -- list: the served owner is the document's, else the deployer's.
 CREATE INDEX place_owner_idx ON explore.place (LOWER(COALESCE(raw->>'owner', creator_address)));
+-- The creator filter of a list (query.rs CREATOR_FILTER_EXPRS), a BitmapOr
+-- over the three: the row's column (a derived place's deployer, a mirrored
+-- place's owner, else its creator), the creator a derived place's scene.json
+-- names, and a mirrored place's own creator_address. Without them each leg
+-- reads every row's document.
+CREATE INDEX place_creator_idx ON explore.place (LOWER(creator_address));
+CREATE INDEX place_metadata_creator_idx ON explore.place (LOWER(raw->>'metadata_creator'));
+CREATE INDEX place_raw_creator_idx ON explore.place (LOWER(raw->>'creator_address'));
 
 -- The local leg: worlds this node serves itself. Plain world/world_name columns
 -- plus a CHECK, so an unnamed world is rejected at write time. Same column

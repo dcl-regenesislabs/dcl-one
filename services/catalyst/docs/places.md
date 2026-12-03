@@ -2,6 +2,14 @@
 
 The places routes answer the old places service (`decentraland/places@e660fbc2`) for the Explorer and its website; `tests/fixtures/explore_parity/README.md` describes the fixtures that pin them. This page covers what a node operator configures or runs for them.
 
+## Places derived from scene deployments
+
+A Genesis City place this node derives from scene deployments differs from the old places service in two fields, an accepted difference: the old service takes `creator_address` from the creator the scene's `scene.json` names (else the entity metadata's `creator`) and `owner` from `metadata.owner`, while a derived place serves the signed deployer as both, so the served `creator_address` and `owner` of a derived place, and the curation and tips that follow them, never name a wallet that scene metadata claims. The derived document keeps those scene-authored values as `metadata_creator` and `metadata_owner`.
+
+The `creator_address` filter of `/api/places`, `/api/map/places` and `/api/destinations` matches, case-insensitively, any of three values: the row's `creator_address` column, `metadata_creator`, and the document's own `creator_address`. On a derived place these are the deployer and the creator its `scene.json` names. On a mirrored place the column holds the old service's `owner` when it has one, else its `creator_address`, so the filter matches both the owner and the creator. Because a deployer can write any wallet into `scene.json`, the filter returns a derived place under a wallet that neither deployed it nor receives its tips; that place's served `creator_address` is still its deployer. Three indexes, `place_creator_idx`, `place_metadata_creator_idx` and `place_raw_creator_idx`, serve the filter.
+
+`GET /api/places` also reads `only_served_creator`, a parameter of this node's own. As `true` beside `creator_address`, it narrows the filter to the column alone, so every row answered serves that wallet as its `creator_address`, and the page and `total` count nothing else; any other value, or the flag without `creator_address`, changes nothing. It reads `place_creator_idx` only. The tip screen in `apps/sites` (`fetchCreatorPlace`) asks with it, so the creator a derived place's `scene.json` names never selects the place it shows and cannot crowd the wallet's own place off the page. The screen applies the same comparison to the rows it receives, which covers a node that does not read the parameter.
+
 ## Player counts
 
 Genesis City cards and the most-active sort use the player count recorded for each hot scene’s base parcel. World cards use the recorded world population. Both come from the latest presence snapshot, collected every five minutes by default and cached by Places for 30 seconds. The optional connected-wallet list comes from the scene or world room. The catalogue’s `as_of` marks the catalogue mirror’s last pass.

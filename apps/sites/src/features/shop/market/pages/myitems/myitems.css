@@ -1,0 +1,6 @@
+/* The category nav and dcl-one's own sections read as one list. */
+.shop-myitems__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

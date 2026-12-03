@@ -1,0 +1,108 @@
+/* from: shop@3a322cf9:app/src/components/CreatorBadge/badge.styles.ts, app/src/components/CollectionBadge/CollectionBadge.styles.ts,
+   app/src/pages/ItemDetail.styles.ts (badgeDetailCss), app/src/pages/Cart.styles.ts (Creator: the sm size) */
+.root {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--dcl-neutrals-snow);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.root:hover .name {
+  text-decoration: underline;
+}
+
+.ava {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border: 2px solid rgba(255, 255, 255, 0.5);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  object-fit: cover;
+  overflow: hidden;
+}
+.ava[data-letter] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dcl-neutrals-white);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.name {
+  overflow: hidden;
+  color: var(--dcl-neutrals-snow);
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.display {
+  color: #a0abff;
+}
+
+/* A 2×2 collage of the collection's thumbnails in the avatar's circle; the avatar's fill shows through the 1px gaps. */
+.collage {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.row {
+  display: flex;
+  flex: 1 1 50%;
+  min-height: 0;
+  gap: 1px;
+}
+.row[data-full] {
+  flex-basis: 100%;
+}
+.row img {
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The cart line's creator: a small ringed avatar and the bare name in the line's ink. */
+.root:is([data-size='sm'], [data-size='card']) {
+  font-size: 12px;
+  font-weight: 400;
+}
+.root:is([data-size='sm'], [data-size='card']) .ava {
+  width: 20px;
+  height: 20px;
+  border-width: 1.43px;
+}
+.root:is([data-size='sm'], [data-size='card']) .ava[data-letter] {
+  font-size: 11px;
+}
+.root:is([data-size='sm'], [data-size='card']) .name {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.2;
+}
+.root:is([data-size='sm'], [data-size='card']) .display {
+  color: inherit;
+}
+
+.root[data-size='card']:hover .name {
+  text-decoration: none;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

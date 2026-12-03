@@ -1,7 +1,7 @@
 import React from 'react';
-import Address from '@ui/atoms/Address';
-import AvatarFace, { type AvatarFaceProps } from '@ui/atoms/AvatarFace';
-import Text from '@ui/atoms/Text';
+import Address from '/@/atoms/Address';
+import AvatarFace, { type AvatarFaceProps } from '/@/atoms/AvatarFace';
+import Text from '/@/atoms/Text';
 import { useProfile } from '/@/hooks/useProfile';
 import { Row } from '/@/components/Row';
 import { CopyToClipboard } from '/@/components/CopyToClipboard';

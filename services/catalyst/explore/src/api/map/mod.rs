@@ -16,6 +16,26 @@
 //! a newer revision. A pass whose sources are not all published builds
 //! nothing and keeps the held grid; until a grid exists the map routes answer
 //! the unavailable envelope naming the source the build waits for.
+//!
+//! Not carried: the atlas's status checks (`/health/live`, `/health/ready`,
+//! `/health/startup`). The map reports its readiness in the node's own
+//! readiness report, the root `/health`, which requires a `map` check (the
+//! grid is held) wherever the map is configured, so the map mounts no
+//! `/health/*` of its own under `/api`.
+//!
+//! Not carried either: the atlas's S3 tile snapshots. It wrote `tiles/v1/latest.json`,
+//! `tiles/v2/latest.json` and `tiles/timestamp.json` to `AWS_S3_BUCKET`
+//! (served through assets-cdn.decentraland.org) and, behind the
+//! `atlas-redirect-to-s3` flag, redirected unfiltered `/v{1,2}/tiles` there
+//! with a 302. This node answers those routes directly with 200, so it
+//! writes none. The other references found in the organization are
+//! `decentraland/explorer-e2e-infra`'s map fixture, which stubs that 302's
+//! target (`/tiles/v1/latest.json` and `/assets-cdn/tiles/v1/latest.json`)
+//! for its local stack, and atlas-server's own tests; Unity Explorer's URL
+//! table (`DecentralandUrlsSource.cs`) names no tile object. At cutover,
+//! operations should confirm no explorer build requests the CDN objects
+//! directly and then expire `tiles/*` in the atlas's bucket, so a reader that
+//! was missed fails visibly instead of reading frozen tiles.
 
 pub mod build;
 pub mod http_cache;
@@ -125,6 +145,12 @@ pub struct Grid {
     pub digest: [u8; 32],
     /// Mixed into ETags and cache keys, so two grids with one stamp still differ.
     pub content_tag: u64,
+    /// `/v2/tiles/info`'s `landVersion` ([`tiles::land_version`]) and
+    /// `overlayVersion` ([`tiles::overlay_version`]), computed once when the
+    /// grid is built or loaded, so every process serving a revision answers
+    /// the same pair; never stored in the row.
+    pub land_version: String,
+    pub overlay_version: String,
     /// estate id -> coords of its owned parcels (estate map.png selection).
     pub estates_owned: HashMap<String, Vec<(i32, i32)>>,
     /// estate id -> coords of every parcel carrying it (the fallback selection).
@@ -215,12 +241,16 @@ impl Grid {
             content_tag ^= b as u64;
             content_tag = content_tag.wrapping_mul(0x0000_0100_0000_01b3);
         }
+        let land_version = tiles::land_version(&tiles);
+        let overlay_version = tiles::overlay_version(&land_version, &tiles);
         Self {
             tiles,
             last_updated_at,
             fetched_at,
             digest,
             content_tag,
+            land_version,
+            overlay_version,
             estates_owned,
             estates_all,
             bounds,
@@ -1052,9 +1082,13 @@ async fn publish(
         items: casts::len_i64(tiles.len()),
         cursor: Some(stamp.to_string()),
     };
-    state
-        .map
-        .install_newer(Grid::from_parts(tiles, stamp, built_at, digest));
+    // Indexing the grid and hashing its versions walks every tile: off the
+    // async workers, as the load path does.
+    let grid =
+        tokio::task::spawn_blocking(move || Grid::from_parts(tiles, stamp, built_at, digest))
+            .await
+            .context("indexing the built grid")?;
+    state.map.install_newer(grid);
     if state.map.last_updated_at() == stamp {
         state
             .map

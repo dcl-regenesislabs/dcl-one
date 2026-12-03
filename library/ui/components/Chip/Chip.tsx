@@ -19,6 +19,8 @@ export type ChipProps = {
   clearLabel?: string
   /** The clear button's glyph, 10px. A cross by default. */
   clearIcon?: ReactNode
+  /** The whole chip is one removal action, without a separate category toggle. */
+  clearOnly?: boolean
 }
 
 const cross = (
@@ -39,11 +41,21 @@ export function Chip({
   onClick,
   onClear,
   clearLabel = 'Clear',
+  clearOnly = false,
   clearIcon = cross
 }: ChipProps) {
   const classes = [styles.root, variant === 'dark' && styles.dark, selected && styles.selected]
     .filter(Boolean)
     .join(' ')
+  if (clearOnly) {
+    return (
+      <button type="button" className={`${classes} ${styles.clearOnly}`} onClick={onClear} aria-label={clearLabel}>
+        {icon}
+        <span className={styles.label}>{label}</span>
+        {clearIcon}
+      </button>
+    )
+  }
   return (
     <span className={classes}>
       <button type="button" className={styles.main} aria-pressed={selected} onClick={onClick}>

@@ -2078,6 +2078,8 @@ export interface operations {
                 only_favorites?: string;
                 search?: string;
                 creator_address?: string;
+                /** @description With creator_address, true to match only the places that serve that wallet as their creator_address */
+                only_served_creator?: string;
                 sdk?: string;
                 order_by?: string;
                 order?: string;

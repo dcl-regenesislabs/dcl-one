@@ -735,7 +735,7 @@ async fn the_creator_plane_end_to_end_against_a_running_node() {
     assert_eq!(image["isPublic"], false);
     assert_eq!(image["metadata"]["placeId"], place);
     assert_eq!(uploaded.body["currentImages"], 1);
-    assert_eq!(uploaded.body["maxImages"], 500);
+    assert_eq!(uploaded.body["maxImages"], 1000);
 
     let bytes = node.get(&format!("{REEL}/api/images/{image_hash}")).await;
     assert_eq!(bytes.status, 200);
@@ -792,7 +792,7 @@ async fn the_creator_plane_end_to_end_against_a_running_node() {
             count.body["currentImages"].as_u64(),
             count.body["maxImages"].as_u64()
         ),
-        (Some(0), Some(500)),
+        (Some(0), Some(1000)),
         "the boot corpus row 34 shape"
     );
     let meta = node

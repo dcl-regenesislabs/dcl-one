@@ -1,8 +1,8 @@
 import {
   ArrowDownwardIcon as ArrowDownIcon,
   ArrowUpwardIcon as ArrowUpIcon,
-} from '@ui/atoms/icons-material';
-import Text from '@ui/atoms/Text';
+} from '/@/atoms/icons-material';
+import Text from '/@/atoms/Text';
 
 import './styles.css';
 

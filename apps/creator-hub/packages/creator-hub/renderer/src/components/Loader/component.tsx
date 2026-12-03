@@ -1,5 +1,5 @@
 import type { ComponentPropsWithoutRef } from 'react';
-import Spinner from '@ui/atoms/Spinner';
+import Spinner from '/@/atoms/Spinner';
 
 import styles from './component.module.css';
 

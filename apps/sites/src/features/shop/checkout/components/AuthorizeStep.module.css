@@ -1,0 +1,25 @@
+.root {
+  display: grid;
+  gap: 12px;
+  color: var(--dcl-neutrals-snow);
+  font-size: var(--dcl-font-size-body-sm);
+  line-height: 1.5;
+}
+
+.root p {
+  margin: 0;
+}
+
+.count {
+  color: var(--dcl-transparencies-white-60);
+  font-size: 13px;
+}
+
+.note {
+  color: var(--dcl-transparencies-white-60);
+  font-size: 13px;
+}
+
+.error {
+  color: var(--dcl-feedback-error);
+}

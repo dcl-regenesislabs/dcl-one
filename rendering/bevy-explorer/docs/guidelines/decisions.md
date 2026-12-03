@@ -937,10 +937,13 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 - **The MANA price comes from the deployment.** unity-explorer reads the MANA/USD rate from
   CoinGecko; the panel reads the catalyst's price service (`/price/api/v3/simple/price`), which
   answers in the same shape.
-- **The creator is the scene's deployer, or a World's owner.** The places service's
-  `creator_address`, which the tip goes to, is the deployer of the place's scene in Genesis City
-  and the owner of the World for a World, whichever of its scenes the player stands in. The minimap
-  and the map's place panel both offer Donate for a World.
+- **The shell reads the creator from the deployed scene, and offers no tip to oneself.** The tip
+  goes to the wallet the scene names as `creator`, as in unity-explorer, and a scene that names
+  none has no Donate. unity-explorer takes that address from the places service; here the shell
+  reads the scene's own metadata from the node's content routes, because this places service
+  fills `creator_address` with the deployer or the World's owner for every place. A World picked
+  on the map shows Donate only when all of its scenes name the same creator. unity-explorer also
+  offers Donate to the creator in their own scene; here it is hidden and refused.
 - **Donate's buttons.** The minimap's uses unity-explorer's tip icon, beside the collapse button;
   the map's place panel has it in its row of actions, between Home and Share, as there. The fourth
   amount choice reads OTHER, and the minimum reads "Tips must be ≥ 1 MANA".

@@ -25,7 +25,7 @@ export function itemShapes(item: ItemLike): BodyShapeUrn[] {
 }
 
 /** The avatar's body shape from its profile (`avatar.bodyShape`), or null when unknown. */
-export function avatarShape(profile?: { avatar?: { bodyShape?: string } } | null): BodyShapeUrn | null {
+export function avatarShape(profile?: { avatar?: { bodyShape?: string | null } | null } | null): BodyShapeUrn | null {
   const urn = profile?.avatar?.bodyShape;
   if (!urn) return null;
   return urn.includes("BaseFemale") ? BASE_FEMALE : BASE_MALE;

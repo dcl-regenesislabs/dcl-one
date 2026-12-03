@@ -3,7 +3,13 @@ import type { ReactElement } from 'react'
 import { join } from 'node:path'
 import { fireEvent, render, screen, within, type RenderResult } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { ShopCard, ShopCardPrice, ShopCardSkeleton, type ShopCardLinkProps } from './ShopCard'
+import {
+  ShopCard,
+  ShopCardFavorite,
+  ShopCardPrice,
+  ShopCardSkeleton,
+  type ShopCardLinkProps
+} from './ShopCard'
 
 const item = { name: 'Golden Armor', image: 'https://example.org/armor.png', rarity: 'epic' }
 const setup = (props: Partial<Parameters<typeof ShopCard>[0]> = {}) =>
@@ -37,6 +43,36 @@ describe('ShopCard', () => {
     it('should tint the card by its rarity', () => {
       expect(screen.getByRole('article')).toHaveAttribute('data-rarity', 'epic')
     })
+  })
+
+  it('tints mixed-case feed values and uses the supplied rarity label', () => {
+    setup({ rarity: 'Epic', rarityLabel: 'Épico' })
+    expect(screen.getByRole('article')).toHaveAttribute('data-rarity', 'epic')
+    expect(screen.getByText('Épico')).toBeVisible()
+  })
+
+  it('exposes the catalogue title, slots and host attributes without duplicating artwork or creators', () => {
+    setup({
+      variant: 'catalogue',
+      'data-testid': 'asset',
+      'data-mode': 'view',
+      creator: { name: 'Unused' },
+      subtitle: 'Edition 2',
+      artwork: <img src="/optimized.webp" alt="" />,
+      mediaBadges: 'Three listings',
+      favorite: <button type="button">Save item</button>,
+      compactAction: <button type="button">Add one</button>,
+      footer: 'Only two remain'
+    })
+    expect(screen.getByRole('article')).toHaveAttribute('data-mode', 'view')
+    expect(screen.getByTestId('asset-name')).toHaveTextContent('Golden Armor')
+    expect(screen.getByTestId('asset-media').querySelectorAll('img')).toHaveLength(1)
+    expect(screen.getByTestId('asset-media')).toHaveTextContent('Three listings')
+    expect(screen.queryByText('Unused')).not.toBeInTheDocument()
+    expect(screen.getByText('Edition 2')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save item' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add one' })).toBeInTheDocument()
+    expect(screen.getByText('Only two remain')).toBeInTheDocument()
   })
 
   describe('when rendered with a creator', () => {
@@ -651,5 +687,17 @@ describe('ShopCard motion', () => {
       expect(blockOf(css, '.name')).toContain('pointer-events: none')
       expect(blockOf(css, '.control')).toContain('pointer-events: auto')
     })
+  })
+})
+
+describe('ShopCardFavorite', () => {
+  it('shows the saved state and count and invokes the supplied action', () => {
+    const onClick = vi.fn()
+    render(<ShopCardFavorite saved label="Remove from favorites" count={1234} onClick={onClick} />)
+
+    const favorite = screen.getByRole('button', { name: 'Remove from favorites', pressed: true })
+    expect(within(favorite).getByText('1,234')).toBeVisible()
+    fireEvent.click(favorite)
+    expect(onClick).toHaveBeenCalledTimes(1)
   })
 })

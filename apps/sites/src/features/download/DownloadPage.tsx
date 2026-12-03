@@ -23,7 +23,7 @@ import iosLogo from "./assets/ios-logo.svg?url";
 import microsoftLogo from "./assets/microsoft-logo.svg?url";
 import styles from "./DownloadPage.module.css";
 
-const WearablePreview = lazy(() => import("@ui/wearable-preview/WearablePreview"));
+const WearablePreview = lazy(() => import("../wearable-preview/WearablePreview"));
 
 // The Explorer's download page. Signed out it shows only the
 // logo and Sign In; signed in, the site nav, the account's ready line and its avatar. The reference renders the

@@ -1,0 +1,48 @@
+/* from: shop@2d3bf62:app/src/styles/index.css (.page), app/src/styles/collectionPage.styles.ts (Page, Crumbs),
+   app/src/styles/crumbs.styles.ts (crumbGutter), app/src/styles/browseLayout.styles.ts (Root, Sidebar).
+   The page's root is .shop-creatorpage: .shop-creator is an asset card's creator line (AssetCard.module.css), whose
+   inline-flex centring would otherwise shrink the hero and the grid to their content. */
+.shop-page.shop-creatorpage {
+  padding: 28px var(--ui-page-pad, 54px) 80px;
+  max-width: 1760px;
+  gap: 0;
+  overflow-x: clip;
+}
+
+.shop-creatorpage > .shop-crumbs {
+  box-sizing: border-box;
+  width: 100vw;
+  margin-left: calc(-50vw + 50%);
+  padding: 0 54px;
+  margin-bottom: 18px;
+}
+
+.shop-creatorpage [data-shop-browse="root"] {
+  grid-template-columns: 265px minmax(0, 1fr);
+}
+.shop-creatorpage [data-shop-browse="main"] {
+  gap: 0;
+}
+.shop-creatorpage [data-shop-browse="main"] > .shop-grid + *,
+.shop-creatorpage [data-shop-browse="main"] > section > .shop-grid + * {
+  margin-top: 16px;
+}
+.shop-creatorpage [data-shop-browse="main"] > .shop-page__error,
+.shop-creatorpage [data-shop-browse="main"] > section > .shop-page__error {
+  margin-bottom: 16px;
+}
+
+@media (max-width: 900px) {
+  .shop-creatorpage [data-shop-browse="root"] {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+}
+@media (max-width: 768px) {
+  .shop-page.shop-creatorpage {
+    padding: 16px 16px 56px;
+  }
+  .shop-creatorpage > .shop-crumbs {
+    padding: 0 16px;
+  }
+}

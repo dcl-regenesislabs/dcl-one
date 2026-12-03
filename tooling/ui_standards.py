@@ -14,8 +14,8 @@ comments, then prints the totals. It measures how far a surface has moved onto
 the shared foundations (docs/ui-standards.md, "Verification").
 
 `--token-floor` is a check: for every stylesheet under FLOOR_PATHS it fails when
-the `var(--dcl-` uses drop below, or the `var()` uses of an apps/ui3
-atoms/primitives.css property rise above, what tooling/ui-token-floor.json
+the `var(--dcl-` uses drop below, or the `var()` reads of a legacy property
+from the Scene CLI primitives stylesheet rise above, what tooling/ui-token-floor.json
 records (a stylesheet it does not list may use no primitives property), and
 when the file records a stylesheet that is not there, so a move or a removal
 is a reviewed change of the floor. `--write-token-floor` records the current
@@ -387,13 +387,13 @@ SHARED_UI_DEEP = re.compile(r'^@dcl/one-ui/(?!apps/(?:shop|hud)/)(?!\S*\.css(?:\
 # Preserve the isolated lazy chunk and mock the exact module that LivePromo loads.
 LAZY_ANIMATED_BACKGROUND = '@dcl/one-ui/components/AnimatedBackground/AnimatedBackground'
 SHARED_IMPORT_KEPT = frozenset(
-    (f'apps/ui3/src/shop/discovery/components/{name}', LAZY_ANIMATED_BACKGROUND)
+    (f'apps/sites/src/features/shop/discovery/components/{name}', LAZY_ANIMATED_BACKGROUND)
     for name in ('LivePromo.tsx', 'LivePromo.test.tsx')
 ) | {
-    ('apps/ui3/src/shop/detail/components/ItemPreview.tsx', SHOP_PREVIEW_ENTRY),
-    ('apps/ui3/src/shop/detail/components/AvatarStage.tsx', SHOP_PREVIEW_ENTRY),
-    ('apps/ui3/src/shop/detail/components/AvatarStage.test.tsx', SHOP_PREVIEW_ENTRY),
-    ('apps/ui3/src/shop/discovery/components/LivePromo.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/sites/src/features/shop/detail/components/ItemPreview.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/sites/src/features/shop/detail/components/AvatarStage.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/sites/src/features/shop/detail/components/AvatarStage.test.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/sites/src/features/shop/discovery/components/LivePromo.tsx', SHOP_PREVIEW_ENTRY),
     ('apps/creator-hub/packages/inspector/src/components/ui/Tooltip.ts',
      '@dcl/one-ui/components/Tooltip/Tooltip'),
 }
@@ -565,10 +565,9 @@ def tokens_report(paths, lengths=None):
 
 
 FLOOR_FILE = ROOT / 'tooling' / 'ui-token-floor.json'
-PRIMITIVES_CSS = ROOT / 'apps' / 'ui3' / 'src' / 'atoms' / 'primitives.css'
+PRIMITIVES_CSS = ROOT / 'library' / 'ui' / 'apps' / 'sites' / 'primitives.css'
 # The parity pages, their chrome and the shared components: surfaces that have moved onto library/ui.
-FLOOR_PATHS = ('apps/sites/src/features', 'apps/sites/src/pages', 'apps/ui3/src/web', 'apps/ui3/src/explorer/pages',
-               'apps/ui3/src/landings', 'library/ui/components', 'library/ui/apps/sites/profile',
+FLOOR_PATHS = ('apps/sites/src/features', 'apps/sites/src/pages', 'library/ui/components', 'library/ui/apps/sites/profile',
                'library/ui/apps/sites/CopyAddress.module.css', 'library/ui/apps/sites/cast',
                'library/ui/apps/sites/social', 'library/ui/apps/sites/invite')
 PROPERTY_DEFINITION = re.compile(r'(?<![\w-])(--[\w-]+)\s*:')
@@ -576,7 +575,7 @@ VAR_USE = re.compile(r'var\(\s*(--[\w-]+)')
 
 
 def primitive_names(css=None):
-    """The custom properties apps/ui3 atoms/primitives.css defines."""
+    """The custom properties library/ui/apps/sites/primitives.css defines."""
     text = PRIMITIVES_CSS.read_text(encoding='utf-8') if css is None else css
     return set(PROPERTY_DEFINITION.findall(CSS_COMMENT.sub(' ', text)))
 
@@ -609,16 +608,16 @@ def floor_issues(floor, current):
         if counts['tokens'] < recorded['tokens']:
             issues.append(f"{name}: {counts['tokens']} var(--dcl- uses, the floor is {recorded['tokens']}")
         if counts['primitives'] > recorded['primitives']:
-            issues.append(f"{name}: {counts['primitives']} uses of atoms/primitives.css properties, "
+            issues.append(f"{name}: {counts['primitives']} uses of primitives.css properties, "
                           f"the ceiling is {recorded['primitives']}")
     return issues
 
 
 KIT_FILE = 'tooling/ui-kit-ceiling.json'
 # App-owned component kits that library/ui/components replaces, and whose consumers can already import
-# @dcl/one-ui. The apps/ui3 atoms, the Explorer HUD's kit and the inspector's join when the surfaces that
+# @dcl/one-ui. The Creator Hub atoms, the Explorer HUD's kit and the inspector's join when the surfaces that
 # build from them can (docs/adr/2026-11-24-library-ui-single-source.md).
-KIT_PATHS = ('apps/ui3/src/components', 'library/ui/apps/sites/shared')
+KIT_PATHS = ('library/ui/apps/sites/shared',)
 KIT_TEST = re.compile(r'\.(?:test|spec|stories)\.[jt]sx$')
 
 

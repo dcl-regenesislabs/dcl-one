@@ -156,6 +156,63 @@ describe('FlowMapPage', () => {
     })
   })
 
+  describe('when one source chip has keyboard focus', () => {
+    beforeEach(async () => {
+      renderPage([
+        { ...SECTIONS[0]!, machines: ['Gate', 'Session'] },
+        { ...SECTIONS[1]!, machines: ['Gate'] }
+      ])
+      // The back link and both section links precede the first source chip.
+      for (let i = 0; i < 4; i += 1) await user.tab()
+    })
+
+    it('should show only the hovered path while leaving keyboard focus on the first chip', async () => {
+      await user.hover(screen.getByText('Session'))
+      expect(screen.getByRole('tooltip')).toHaveTextContent('library/Session.tsx')
+      expect(screen.getAllByText('Gate')[0]).toHaveFocus()
+      await user.unhover(screen.getByText('Session'))
+      expect(screen.getByRole('tooltip')).toHaveTextContent('library/Gate.tsx')
+      await user.hover(screen.getByText('Session'))
+      await user.keyboard('{Escape}')
+      await user.unhover(screen.getByText('Session'))
+      expect(screen.queryByRole('tooltip')).toBeNull()
+      await user.hover(screen.getByText('Session'))
+      await user.unhover(screen.getByText('Session'))
+      expect(screen.queryByRole('tooltip')).toBeNull()
+      await user.tab()
+      expect(screen.getByRole('tooltip')).toHaveTextContent('library/Session.tsx')
+    })
+
+    it('should keep a dismissed focused path closed until its chip is hovered or focused again', async () => {
+      const gate = screen.getAllByText('Gate')[0]!
+      const session = screen.getByText('Session')
+      await user.keyboard('{Escape}')
+      await user.hover(session)
+      expect(screen.getByRole('tooltip')).toHaveTextContent('library/Session.tsx')
+      await user.unhover(session)
+      expect(gate).toHaveFocus()
+      expect(screen.queryByRole('tooltip')).toBeNull()
+      await user.hover(gate)
+      expect(screen.getByRole('tooltip')).toHaveTextContent('library/Gate.tsx')
+      await user.unhover(gate)
+      expect(screen.queryByRole('tooltip')).toBeNull()
+      await user.tab()
+      await user.tab({ shift: true })
+      expect(gate).toHaveFocus()
+      expect(screen.getByRole('tooltip')).toHaveTextContent('library/Gate.tsx')
+    })
+
+    it('should distinguish chips with the same name in different sections', async () => {
+      const otherSection = screen.getByRole('region', { name: 'Boot' })
+      const otherChip = within(otherSection).getByText('Gate')
+      await user.hover(otherChip)
+      expect(screen.getByRole('tooltip')).toHaveTextContent('library/Gate.tsx')
+      expect(otherChip.parentElement).toHaveAccessibleDescription('library/Gate.tsx')
+      const firstChip = within(screen.getByRole('region', { name: 'Entry' })).getByText('Gate')
+      expect(firstChip.parentElement).not.toHaveAttribute('aria-describedby')
+    })
+  })
+
   describe('when no source path is given for a chip', () => {
     it('should show the chip name as its tip', async () => {
       render(

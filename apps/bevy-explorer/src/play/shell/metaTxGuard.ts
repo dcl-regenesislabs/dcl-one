@@ -12,7 +12,7 @@
 // that the operation is still wanted (a signature for one closed meanwhile is dropped, never relayed). Anything else
 // is refused before it reaches the wallet.
 
-import { chainSalt } from '@ui/shop/market/lib/tx'
+import { chainSalt } from '../../../../sites/src/features/shop/market/lib/tx'
 import type { ChainId } from '@shop/model/chain'
 import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { assertWalletAccount, sameFields, sameKeys, WalletRefusal } from './shop/walletGuard'
@@ -32,6 +32,7 @@ export interface MetaTxIntent {
 export interface MetaTxGuard {
   /** What the refusals name: "Donate", "Gift". */
   feature: string
+  action: string
   /** What it refuses typed data other than the one meta-transaction with ("Donate only signs the tip you confirmed."). */
   only: string
   /** What it refuses with once the sign-in changed or the operation was given up. */
@@ -95,7 +96,7 @@ export function guardedMetaTxProvider(provider: Eip1193Provider, intent: MetaTxI
   const changed = guard.changed
   const ready = async (): Promise<void> => {
     if (!intent.current()) refuse(changed)
-    await assertWalletAccount(provider, intent.from)
+    await assertWalletAccount(provider, intent.from, false, guard.action)
     if (!intent.current()) refuse(changed)
   }
   return {
@@ -104,7 +105,7 @@ export function guardedMetaTxProvider(provider: Eip1193Provider, intent: MetaTxI
       switch (method) {
         case 'eth_accounts':
         case 'eth_requestAccounts':
-          await assertWalletAccount(provider, intent.from, method === 'eth_requestAccounts')
+          await assertWalletAccount(provider, intent.from, method === 'eth_requestAccounts', guard.action)
           return [intent.from]
         case 'eth_chainId':
           return provider.request({ method, params })

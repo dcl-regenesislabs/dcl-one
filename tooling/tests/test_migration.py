@@ -1663,6 +1663,28 @@ class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigration
         self.assertEqual(images, [f'copied.dcl.eth\t{base}{cid}', f'pending.dcl.eth\t{base}{unknown}',
                                   f'scene.dcl.eth\t{base}bafkreiexample'])
 
+    def test_when_an_operator_set_a_highlight_image_a_places_reimport_should_keep_it(self):
+        tgt = self.catalyst_db('places_highlight_image')
+        step = next(s for s in migrate.load_source(migrate.SOURCES / 'places').steps if s.name == 'place')
+        defs = ', '.join(f'{migrate.ident(c)} {t}' for c, t in step.columns)
+        operated, imported = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'
+        rows = []
+        for pid in (operated, imported):
+            raw = json.dumps({'id': pid, 'highlighted_image': '/images/places/upstream.jpg', 'ranking': 5,
+                              'source': 'places', 'local': True})
+            rows.append(f"('{pid}', '1,1', 't', '', NULL, 'E', '{{}}', now(), false, true, NULL, "
+                        f"'{raw}'::jsonb, false, NULL, '{{\"ranking\": 5}}'::jsonb)")
+        self.sql(tgt, "INSERT INTO explore.place_ranking (place_id, overlay, set_by) VALUES "
+                      f"('{operated}', '{{\"ranking\": 5, \"highlighted_image\": \"https://img.example.org/op.jpg\"}}', "
+                      "'0xoperator');\n")
+        self.sql(tgt, migrate.CHECKPOINT_DDL + 'BEGIN;\n' + '\n'.join(migrate.step_vars(step, False))
+                 + f'\nCREATE TEMP TABLE stage ({defs});\nINSERT INTO stage VALUES {", ".join(rows)};\n'
+                 + f'\\i {step.load}\nCOMMIT;\n')
+        images = self.sql(tgt, "SELECT p.id, p.raw->>'highlighted_image', r.set_by FROM explore.place p "
+                               "JOIN explore.place_ranking r ON r.place_id = p.id ORDER BY 1;\n").splitlines()
+        self.assertEqual(images, [f'{operated}\thttps://img.example.org/op.jpg\t0xoperator',
+                                  f'{imported}\t/images/places/upstream.jpg\tmigration:places'])
+
     def test_when_the_bookkeeping_ddl_is_replayed_in_a_transaction_it_should_hold_no_blocking_table_lock(self):
         db = self.fresh_db('bookkeeping_ddl_locks')
         self.sql(db, migrate.CHECKPOINT_DDL)

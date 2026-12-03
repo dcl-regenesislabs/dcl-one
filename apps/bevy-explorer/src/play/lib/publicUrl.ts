@@ -15,7 +15,7 @@ export const pageDir = (href: string): string => {
 export const PAGE_DIR = pageDir(location.href)
 
 // Public-dir assets referenced at RUNTIME (JSX src strings). Sites serves the HUD's public files
-// (apps/ui3/public/play) and the engine artifact under the same /play/ directory as the page.
+// (apps/sites/public/play) and the engine artifact under the same /play/ directory as the page.
 const BASE = PAGE_DIR
 
 export const publicUrl = (path: string): string => new URL(path, BASE).href

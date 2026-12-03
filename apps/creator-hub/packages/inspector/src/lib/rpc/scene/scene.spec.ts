@@ -25,7 +25,9 @@ vi.mock('../../../redux/data-layer', () => ({
   getDataLayerInterface: vi.fn(),
   refreshUndoRedoState: vi.fn(() => ({ type: 'data-layer/refreshUndoRedoState' })),
 }));
-vi.mock('../../../redux/store', () => ({ store: { dispatch: vi.fn() } }));
+vi.mock('../../../redux/store', () => ({
+  store: { dispatch: vi.fn(), getState: () => ({ app: {} }) },
+}));
 vi.mock('./index', () => ({ getSceneClient: vi.fn() }));
 vi.mock('../../logic/config', async orig => ({
   ...(await (orig as () => Promise<Record<string, unknown>>)()),

@@ -1,7 +1,7 @@
 import { parseEvmAddress } from "../../model/address";
 import { fetchCatalogItems, fetchShopItems, type EmoteAttributeFilters, type ShopSort } from "../api";
 import { CATEGORIES, SUBCAT_MAP } from "./categories";
-import type { FilterParams } from "./urlFilters";
+import type { FilterParams, FilterStatus } from "./urlFilters";
 
 export type SortOption = { key: string; label: string; server: ShopSort };
 
@@ -16,7 +16,7 @@ export const RELEVANCE_SORT: SortOption = { key: "relevance", label: "filterBar.
 
 export const DEALS_SORTS: SortOption[] = [{ key: "discount", label: "filterBar.sortBiggestDiscount", server: "discount" }, ...SORTS];
 
-export type FilterStatus = "all" | "on_sale" | "not_for_sale";
+export type { FilterStatus } from "./urlFilters";
 export const STATUSES: FilterStatus[] = ["all", "on_sale", "not_for_sale"];
 
 export const ITEMS_PAGE_SIZE = 48;

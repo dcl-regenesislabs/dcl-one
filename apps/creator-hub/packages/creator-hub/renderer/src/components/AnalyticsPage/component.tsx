@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router';
-import { SelectOption } from '@ui/atoms/Select';
-import Text from '@ui/atoms/Text';
+import { SelectOption } from '/@/atoms/Select';
+import Text from '/@/atoms/Text';
 
 import { SortBy } from '/shared/types/place-analytics';
 

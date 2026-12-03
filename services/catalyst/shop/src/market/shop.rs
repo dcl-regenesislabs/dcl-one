@@ -2623,9 +2623,13 @@ mod tests {
             ManaUsdRate::parse_usd_per_mana("0.5").unwrap(),
             FeedClock::unbounded(),
         );
+        // Two branches of the feed's own, besides the open-trade CTE's parts.
+        let trades_parts = crate::market::catalog::unified_trades_cte("$1", "$2")
+            .matches("UNION ALL")
+            .count();
         assert_eq!(
             unified.sql.matches("UNION ALL").count(),
-            2,
+            2 + trades_parts,
             "{}",
             unified.sql
         );
@@ -2644,13 +2648,19 @@ mod tests {
             FeedClock::unbounded(),
         );
         assert!(
-            !native.sql.contains("UNION ALL") && !native.sql.contains("store"),
+            native.sql.matches("UNION ALL").count()
+                == if native.sql.contains("unified_trades AS (") {
+                    trades_parts
+                } else {
+                    0
+                }
+                && !native.sql.contains("store"),
             "{}",
             native.sql
         );
         let importable = build_importable_listings_sql("0xABC", FeedClock::unbounded());
         assert!(
-            importable.sql.contains("lower(sub.signer) =")
+            importable.sql.contains("WHERE sub.signer =")
                 && !importable.sql.contains(" AND u.type = 'public_item_order'"),
             "{}",
             importable.sql
@@ -2667,6 +2677,25 @@ mod tests {
             ManaUsdRate::parse_usd_per_mana("0.5").unwrap(),
             FeedClock::unbounded(),
         );
+        let creator = build_shop_listings_sql(
+            &parse_shop_filters(&pairs(&[("creator", "0xabc")])),
+            FeedClock::unbounded(),
+        );
+        assert!(
+            creator.sql.contains("JOIN shop.items i ON i.contract_address = u.contract_address_sent AND i.item_id = u.item_id AND i.network = lower(u.network)")
+                && !creator.sql.contains("OFFSET 0) i ON TRUE"),
+            "creator-filtered items keep the ordinary full-key join: {}",
+            creator.sql
+        );
+        for feed in [&shop, &legacy, &related, &importable] {
+            assert!(
+                feed.sql.contains(
+                    "i.item_id = u.item_id AND i.network = lower(u.network) OFFSET 0) i ON TRUE"
+                ),
+                "keep the full item key inside the per-trade lookup: {}",
+                feed.sql
+            );
+        }
         assert!(
             related.sql.contains("CASE lower(d.rarity)")
                 && related.sql.contains("NOT ILIKE 'emote%'"),

@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react';
-import Checkbox from '@ui/atoms/Checkbox';
+import Checkbox from '/@/atoms/Checkbox';
 
 import { t } from '/@/modules/store/translation/utils';
 
 import { Modal } from '..';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import type { Props } from './types';
 

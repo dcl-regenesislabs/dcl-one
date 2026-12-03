@@ -88,7 +88,6 @@ IMAGES_INPUTS = (
     ':(exclude)library/js-sdk-toolchain',
     '.cargo/**',
     'apps/sites/**',
-    'apps/ui3/**',
     PLAY_HOST + '**',
     'apps/creator-hub/packages/zip-extract/**',
     'tooling/image-*',
@@ -389,6 +388,11 @@ def select(base, head):
                               'rendering/bevy-explorer/source/deploy/web/')):
             # These are runtime web assets, not inputs to Cargo's native tests
             # or headless engine. The web producer builds/tests the HUD and bridge.
+            affected = ('web',)
+        elif path.startswith(SOURCE + 'movement-scene/') or path == SOURCE + 'scripts/scene-export.mjs':
+            # The web app exports the movement scene beside the engine, which compiles none of it,
+            # with the script that exports the bridge scene; the scene's own checks are the
+            # "Movement scene" job.
             affected = ('web',)
         elif path.startswith('rendering/bevy-explorer/source/deploy/headless/'):
             # Launcher/package assembly cannot affect web or graphical/native tests.

@@ -2,9 +2,9 @@
 import { act } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { shopFlags } from "@ui/shop/discovery/flags";
-import { primeRemoteFlags } from "@ui/shop/discovery/lib/remoteFlags";
-import type { ShopHost } from "@ui/shop/native-contract";
+import type { ShopHost } from "./native-contract";
+import { shopFlags } from "@dcl/one-ui/apps/shop/flags";
+import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 
 import { mountShop } from "./native.client";
 

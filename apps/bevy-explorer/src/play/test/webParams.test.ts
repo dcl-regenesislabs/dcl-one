@@ -207,3 +207,14 @@ describe('untrustedLaunchParams', () => {
     }
   })
 })
+
+describe('the default portables', () => {
+  it('is the movement scene of the engine artifact Sites serves, unless the link names its own', async () => {
+    const { engineLaunch, MOVEMENT_SCENE } = await import('../lib/engineLaunch')
+    expect(new URL(MOVEMENT_SCENE).pathname).toBe('/movement-scene/static/MovementScene')
+    // the host's own set goes apart from a link's; no link names the host's set
+    expect(engineLaunch(new URLSearchParams('')).options).toMatchObject({ portables: undefined, bundledPortables: MOVEMENT_SCENE })
+    expect(engineLaunch(new URLSearchParams('?portables=a;b')).options.portables).toBe('a;b')
+    expect(engineLaunch(new URLSearchParams('?bundledPortables=a')).options.bundledPortables).toBe(MOVEMENT_SCENE)
+  })
+})

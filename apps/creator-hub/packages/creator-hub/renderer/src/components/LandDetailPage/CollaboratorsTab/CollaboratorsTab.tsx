@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { SelectOption } from '@ui/atoms/Select';
+import { SelectOption } from '/@/atoms/Select';
 
 import type { Land } from '/@/lib/land';
 import { LandType } from '/@/lib/land';

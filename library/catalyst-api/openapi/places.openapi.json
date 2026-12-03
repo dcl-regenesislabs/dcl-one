@@ -635,6 +635,15 @@
             }
           },
           {
+            "name": "only_served_creator",
+            "in": "query",
+            "description": "With creator_address, true to match only the places that serve that wallet as their creator_address",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "sdk",
             "in": "query",
             "required": false,

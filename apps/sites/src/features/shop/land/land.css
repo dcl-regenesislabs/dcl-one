@@ -1,0 +1,463 @@
+/* The LAND screens of the Shop: the map, the browse, the manage and rent pages and their dialogs.
+   The styles here do not display a credit price. */
+
+.shop-land-mana {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.shop-land-mana__suffix {
+  color: var(--dcl-transparencies-white-60);
+}
+
+.shop-land-page {
+  display: grid;
+  gap: var(--dcl-space-24);
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: var(--dcl-space-24) var(--dcl-space-16) var(--dcl-space-48);
+  color: var(--dcl-neutrals-snow);
+}
+.shop-land-page h1 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.15;
+}
+.shop-land-page__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--dcl-space-12);
+}
+.shop-land-page__sub {
+  margin: 4px 0 0;
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-sm);
+}
+.shop-land-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(255,255,255,.06);
+  color: rgba(255,255,255,.85);
+  font-size: 13px;
+}
+.shop-land-note--warn {
+  border-left: 3px solid var(--dcl-feedback-warning);
+}
+.shop-land-note--error {
+  border-left: 3px solid var(--dcl-feedback-error);
+}
+.shop-land-note p {
+  margin: 0;
+  flex: 1 1 240px;
+}
+.shop-land-back {
+  justify-self: start;
+  color: rgba(255,255,255,.85);
+  font-size: 13px;
+  text-decoration: none;
+}
+.shop-land-back:hover {
+  text-decoration: underline;
+}
+
+.shop-lands__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dcl-space-8) var(--dcl-space-12);
+}
+.shop-lands__segmented {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255,255,255,.06);
+}
+.shop-lands__segmented button {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255,255,255,.85);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.shop-lands__segmented button[aria-pressed="true"] {
+  background: rgba(255,255,255,.12);
+  color: var(--dcl-neutrals-snow);
+  font-weight: 600;
+}
+.shop-lands__body {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: var(--dcl-space-24);
+  align-items: start;
+}
+.shop-lands__filters {
+  display: grid;
+  gap: var(--dcl-space-16);
+  font-size: 13px;
+}
+.shop-lands__filters fieldset {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.shop-lands__filters legend {
+  margin-bottom: 6px;
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.shop-lands__filters label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.shop-lands__range {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.shop-land-input,
+.shop-lands__filters input[type="text"],
+.shop-lands__filters input[type="number"],
+.shop-lands__toolbar input[type="search"],
+.shop-lands__toolbar select {
+  min-height: 36px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 10px;
+  background: rgba(255,255,255,.04);
+  color: var(--dcl-neutrals-snow);
+  font: inherit;
+  font-size: 13px;
+}
+.shop-lands__toolbar input[type="search"] {
+  width: min(320px, 100%);
+}
+.shop-lands__toolbar select {
+  width: auto;
+}
+.shop-lands__toolbar option {
+  background: var(--dcl-neutrals-shadow);
+  color: var(--dcl-neutrals-snow);
+}
+.shop-lands__map {
+  height: min(70vh, 640px);
+}
+.shop-lands__count {
+  margin: 0;
+  color: var(--dcl-transparencies-white-60);
+  font-size: 13px;
+}
+.shop-lands__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--dcl-space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shop-lands__pager {
+  display: flex;
+  justify-content: center;
+  gap: var(--dcl-space-8);
+  margin-top: var(--dcl-space-16);
+}
+.shop-land-card {
+  display: grid;
+  gap: 8px;
+  height: 100%;
+  padding: 10px;
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 14px;
+  background: rgba(255,255,255,.04);
+  color: inherit;
+  text-decoration: none;
+  transition: background 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.shop-land-card:hover,
+.shop-land-card:focus-visible {
+  background: rgba(255,255,255,.08);
+}
+.shop-land-card__thumb {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #242129;
+}
+.shop-land-card__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.shop-land-card__badge {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.shop-land-card__name {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--dcl-font-size-body-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.shop-land-card__prices {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+.shop-land-card__label {
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
+}
+.shop-land-skeleton {
+  min-height: 230px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, rgba(255,255,255,.04), rgba(255,255,255,.08), rgba(255,255,255,.04));
+  background-size: 200% 100%;
+  animation: shop-land-shimmer 1.4s linear infinite;
+}
+@keyframes shop-land-shimmer {
+  to { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shop-land-skeleton { animation: none; }
+}
+
+.shop-land-detail {
+  display: grid;
+  grid-template-columns: minmax(260px, 360px) minmax(0, 1fr);
+  gap: var(--dcl-space-32);
+  align-items: start;
+}
+.shop-land-detail__aside,
+.shop-land-detail__main {
+  display: grid;
+  gap: var(--dcl-space-16);
+}
+.shop-land-detail__map {
+  height: 260px;
+}
+.shop-land-box {
+  display: grid;
+  gap: var(--dcl-space-12);
+  padding: var(--dcl-space-16);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 14px;
+  background: rgba(255,255,255,.04);
+}
+.shop-land-box h2,
+.shop-land-box h3 {
+  margin: 0;
+  font-size: var(--dcl-font-size-body-md);
+}
+.shop-land-box__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.shop-land-box__cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dcl-space-12) var(--dcl-space-32);
+}
+.shop-land-box__col {
+  display: grid;
+  gap: 4px;
+  font-size: var(--dcl-font-size-body-sm);
+}
+.shop-land-box__col > span:first-child,
+.shop-land-dl dt {
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
+}
+.shop-land-dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.shop-land-dl > div {
+  display: grid;
+  grid-template-columns: minmax(96px, max-content) 1fr;
+  gap: 12px;
+}
+.shop-land-dl dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.shop-land-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shop-land-highlights li {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255,255,255,.06);
+  font-size: 13px;
+}
+.shop-land-highlights li span {
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
+}
+.shop-land-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.shop-land-periods {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.shop-land-periods label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.shop-land-periods label:has(input:checked) {
+  border-color: var(--dcl-brand-ruby);
+  background: rgba(255,255,255,.06);
+}
+.shop-land-periods small {
+  display: block;
+  color: var(--dcl-transparencies-white-60);
+}
+.shop-land-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.shop-land-steps li[aria-current="step"] {
+  font-weight: 600;
+}
+.shop-land-steps li[data-done="true"] {
+  color: var(--dcl-transparencies-white-60);
+}
+.shop-land-form {
+  display: grid;
+  gap: var(--dcl-space-12);
+}
+.shop-land-form > label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.shop-land-form .shop-land-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.shop-land-form small {
+  color: var(--dcl-transparencies-white-60);
+}
+.shop-land-form small[role="alert"] {
+  color: var(--dcl-feedback-error);
+}
+.shop-land-dialog .shop-land-form small[role="alert"] {
+  color: var(--dcl-feedback-error-subtle);
+}
+.shop-land-dialog {
+  --shop-land-dialog-width: 440px;
+  width: min(var(--shop-land-dialog-width), calc(100vw - var(--dcl-space-32)));
+}
+.shop-land-dialog--listing {
+  --shop-land-dialog-width: 480px;
+}
+.shop-land-modal {
+  text-align: start;
+  display: grid;
+  gap: var(--dcl-space-16);
+  color: var(--dcl-neutrals-snow);
+}
+.shop-land-modal p {
+  margin: 0;
+  color: rgba(255,255,255,.85);
+  font-size: var(--dcl-font-size-body-sm);
+  line-height: 1.45;
+}
+.shop-land-cta-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shop-land-cta-list a {
+  display: grid;
+  gap: 2px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(255,255,255,.06);
+  color: inherit;
+  text-decoration: none;
+}
+.shop-land-cta-list a span {
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
+}
+
+@media (max-width: 860px) {
+  .shop-lands__body,
+  .shop-land-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.shop-land-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.shop-land-table th,
+.shop-land-table td {
+  padding: 8px 6px;
+  border-bottom: 1px solid rgba(255,255,255,.08);
+  text-align: left;
+}
+.shop-land-table th {
+  color: var(--dcl-transparencies-white-60);
+  font-weight: 500;
+}

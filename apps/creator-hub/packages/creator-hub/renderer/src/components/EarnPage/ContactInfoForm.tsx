@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import Button from '@ui/atoms/Button';
-import TextField from '@ui/atoms/TextField';
+import Button from '/@/atoms/Button';
+import TextField from '/@/atoms/TextField';
 
 import type { EnrollmentRequest } from '/shared/types/creator-fund';
 

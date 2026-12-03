@@ -1,5 +1,5 @@
 import React from 'react';
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 
 export type FooterProps = {
   version: string;

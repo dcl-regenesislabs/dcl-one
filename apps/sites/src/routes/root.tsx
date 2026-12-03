@@ -11,13 +11,13 @@ import {
   useMatches,
 } from "react-router";
 
-// The shared tokens, not foundations.css: the Inter faces are the app's own (@ui/atoms/inter.css, the faces the
+// The shared tokens, not foundations.css: the Inter faces are the app's own (the Sites Inter sheet, the faces the
 // Shop's text is set in, served from /fonts), and app.css holds the document's base rules.
 import "@dcl/one-ui/foundations/colors/colors.css";
 import "@dcl/one-ui/foundations/spacing/spacing.css";
 import "@dcl/one-ui/foundations/layout/layout.css";
 import "@dcl/one-ui/apps/sites/profile-tokens.css";
-import "@ui/atoms/inter.css";
+import "@dcl/one-ui/apps/sites/inter.css";
 import "./app.css";
 import {
   dclLogoUrl as logo,
@@ -38,7 +38,7 @@ import { reloadingForAccount } from "@/features/components/chrome/explorer-host"
 import { sessionChangePending, useSessionChangeRevalidation } from "@/data/lib/auth/session-change";
 import NotFoundPage from "@/features/not-found/NotFoundPage";
 import { EMBED_BOOT_SCRIPT } from "@/core/lib/embed";
-import { isShopPath } from "@ui/shop/native-contract";
+import { isShopPath } from "./shop/native-contract";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { isPublicResponsePath, pageSid, parseCookies, publicResponseContext, readVerifiedWallet, sessionMiddleware } from "@/core/lib/telemetry/session";
 import { useNotFoundPageView, useRoutePageView } from "@/core/lib/telemetry/page-view";
@@ -228,7 +228,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const catalystBase = data?.catalystBase
     ? `;window.__CATALYST_BASE__=${JSON.stringify(data.catalystBase).replace(/</g, "\\u003c")}`
     : "";
-  // The Shop client's legacy-alias fallback (ui3/src/shop/api) while the node has not mounted /shop-api.
+  // The Shop client's legacy-alias fallback (library/shop/api) while the node has not mounted /shop-api.
   const shopApiMode = data?.shopApiMode === "legacy" ? `;window.__SHOP_API_MODE__="legacy"` : "";
 
   return (
@@ -386,9 +386,8 @@ function installClientErrorReporter(): () => void {
 let appHydrated = false;
 
 export default function App() {
-  // The @ui components read profiles and the like through react-query hooks
-  // (ui3/src/data/hooks); one client per request on the server, one per page
-  // in the browser, so SSR never shares a cache between visitors.
+  // The Shop and /play components read profiles and the like through react-query hooks; one client per
+  // request on the server, one per page in the browser, so SSR never shares a cache between visitors.
   const [queryClient] = useState(() => new QueryClient(QUERY_CLIENT_CONFIG));
   useRoutePageView();
   useSessionChangeRevalidation();

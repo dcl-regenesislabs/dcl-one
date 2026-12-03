@@ -2571,6 +2571,7 @@ async fn map_grid_is_built_from_the_land_index_and_shop_and_waits_for_unpublishe
     map::run_pass(&node.state, &ctx).await.unwrap();
     let stamp = node.state.map.last_updated_at();
     assert!(stamp > 0);
+    let grid = node.state.map.snapshot().unwrap();
     let before = chrono::Utc::now().timestamp_millis();
     let (status, mut info) = call_json(&app, "GET", "/api/v2/tiles/info", None).await;
     let server_now = info["serverNow"].take().as_i64().expect("serverNow");
@@ -2582,7 +2583,13 @@ async fn map_grid_is_built_from_the_land_index_and_shop_and_waits_for_unpublishe
         (status, info),
         (
             StatusCode::OK,
-            json!({"lastUpdatedAt": stamp, "checkedAt": stamp, "serverNow": null}),
+            json!({
+                "lastUpdatedAt": stamp,
+                "landVersion": grid.land_version,
+                "overlayVersion": grid.overlay_version,
+                "checkedAt": stamp,
+                "serverNow": null,
+            }),
         ),
         "a build finds the grid it stores current"
     );
@@ -3255,9 +3262,17 @@ async fn the_map_grid_builds_when_its_inputs_move_and_records_checks() {
     )
     .await;
     assert!(info["serverNow"].take().as_i64().is_some());
+    let built = node.state.map.snapshot().unwrap();
     assert_eq!(
         info,
-        json!({"lastUpdatedAt": first, "checkedAt": checked_ms, "serverNow": null})
+        json!({
+            "lastUpdatedAt": first,
+            "landVersion": built.land_version,
+            "overlayVersion": built.overlay_version,
+            "checkedAt": checked_ms,
+            "serverNow": null,
+        }),
+        "a follower answers the builder's versions"
     );
     let (_, info) = call_json(&app, "GET", "/api/v2/tiles/info", None).await;
     assert!(info["checkedAt"].as_i64().unwrap() >= checked_ms);

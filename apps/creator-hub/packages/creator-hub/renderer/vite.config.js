@@ -2,14 +2,22 @@ import { join } from 'node:path';
 import { sentryVitePlugin } from '@sentry/vite-plugin';
 import react from '@vitejs/plugin-react';
 import { searchForWorkspaceRoot } from 'vite';
+import { configDefaults } from 'vitest/config';
 import vendors from '../.electron-vendors.cache.json' with { type: 'json' };
 import { rendererExpose } from '../preload/expose-plugin.js';
 
 const PACKAGE_ROOT = import.meta.dirname;
 const PACKAGE_DIR = join(PACKAGE_ROOT, '..');
-const UI3_SRC = join(PACKAGE_ROOT, '../../../../ui3/src').replaceAll('\\', '/');
 const SHOP_SRC = join(PACKAGE_ROOT, '../../../../../library/shop').replaceAll('\\', '/');
 const WEB_CORE_SRC = join(PACKAGE_ROOT, '../../../../../library/web-core').replaceAll('\\', '/');
+const CREATOR_UI = join(PACKAGE_ROOT, '../../../../../library/ui/apps/creatorHub.ts').replaceAll(
+  '\\',
+  '/',
+);
+const ATLAS_SRC = join(PACKAGE_ROOT, '../../../../../library/ui/components/ParcelAtlas').replaceAll(
+  '\\',
+  '/',
+);
 const TOOLTIP_SRC = join(PACKAGE_ROOT, '../../../../../library/ui/components/Tooltip').replaceAll(
   '\\',
   '/',
@@ -40,20 +48,26 @@ const config = {
         find: '#store',
         replacement: join(PACKAGE_ROOT, 'src', 'modules', 'store').replaceAll('\\', '/') + '/',
       },
-      { find: '@ui', replacement: UI3_SRC },
       { find: '@shop', replacement: SHOP_SRC },
       { find: '@web-core', replacement: WEB_CORE_SRC },
-      // This React 18 host supports only Tooltip. Extend the host types and tracked inputs with any new export.
-      { find: /^@dcl\/one-ui$/, replacement: join(TOOLTIP_SRC, 'Tooltip.tsx') },
+      // Only components supported by this React 18 renderer belong in its UI entry.
+      { find: /^@dcl\/one-ui$/, replacement: CREATOR_UI },
     ],
-    // The ui3 sources sit outside this workspace and must use the React installed here.
+    // The library sources sit outside this workspace and must use the React installed here.
     dedupe: ['react', 'react-dom'],
   },
   base: '',
   server: {
     fs: {
       strict: true,
-      allow: [searchForWorkspaceRoot(PACKAGE_ROOT), UI3_SRC, SHOP_SRC, WEB_CORE_SRC, TOOLTIP_SRC],
+      allow: [
+        searchForWorkspaceRoot(PACKAGE_ROOT),
+        SHOP_SRC,
+        WEB_CORE_SRC,
+        TOOLTIP_SRC,
+        ATLAS_SRC,
+        CREATOR_UI,
+      ],
     },
   },
   build: {
@@ -73,6 +87,12 @@ const config = {
     css: { include: /\.module\.css$/ },
     setupFiles: ['./tests/setupTests.ts'],
     include: ['./src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
+    // These atom tests use @testing-library/jest-dom and @testing-library/user-event, which this
+    // workspace does not install yet.
+    exclude: [
+      ...configDefaults.exclude,
+      './src/atoms/{Address,Alert,AvatarFace,Button,Checkbox,Chip,Collapse,Dialog,IconButton,LineChart,Menu,Popover,ProgressBar,Radio,Select,Slider,Spinner,StackedBarChart,Tabs,Text,TextField,Toast,Toggle}.test.tsx',
+    ],
   },
   plugins: [
     react(),

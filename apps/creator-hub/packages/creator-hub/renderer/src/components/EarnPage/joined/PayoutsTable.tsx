@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 
 import { Tooltip } from '@dcl/one-ui';
 
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import type { Cycle } from '/shared/types/creator-fund';
 
@@ -10,7 +10,7 @@ import { analytics, misc } from '#preload';
 import { useDispatch, useSelector } from '#store';
 import { actions } from '/@/modules/store/creatorFund';
 import type { CyclePayout, PayoutRow, PayoutStatus } from '/@/modules/store/creatorFund/payouts';
-import { MIN_PAYOUT_USDC, formatCycleLabel } from '/@/modules/store/creatorFund/utils';
+import { formatCycleLabel } from '/@/modules/store/creatorFund/utils';
 import { t } from '/@/modules/store/translation/utils';
 
 import { CollapseIcon, ExpandIcon, MapPinIcon, TransactionIcon } from '../icons';
@@ -42,7 +42,7 @@ function NotEligiblePill() {
   return (
     <Tooltip
       {...EARN_TOOLTIP}
-      content={t('earn.joined.payouts.table.not_eligible_tooltip', { amount: MIN_PAYOUT_USDC })}
+      content={t('earn.joined.payouts.table.not_eligible_tooltip')}
       anchor={pill}
     >
       <span

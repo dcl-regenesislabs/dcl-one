@@ -48,11 +48,18 @@ mod sql {
          ) \
          SELECT id::text, created_at FROM c";
 
+    /// The refreshed state, stored only over the state the refresh selected
+    /// the coupon with (`$5`, its `checked_at`; NULL for none): a read that
+    /// began before another write of the row does not replace that write.
+    /// Of two overlapping refreshes that selected the same state, the first
+    /// to write is kept, which may be the older chain read; uses, `cancelled`
+    /// and `revoked` only grow on chain, so the next refresh stores the rest.
     pub const UPSERT_COUPON_STATE: &str = "INSERT INTO shop.coupon_state (coupon_id, uses, cancelled, revoked, checked_at) \
          VALUES ($1::uuid, $2, $3, $4, timezone('UTC', now())) \
          ON CONFLICT (coupon_id) DO UPDATE SET \
            uses = EXCLUDED.uses, cancelled = EXCLUDED.cancelled, \
-           revoked = EXCLUDED.revoked, checked_at = EXCLUDED.checked_at";
+           revoked = EXCLUDED.revoked, checked_at = EXCLUDED.checked_at \
+         WHERE shop.coupon_state.checked_at = $5";
 
     const SELECT_WITH_STATE: &str = "SELECT c.id::text AS id, c.network, c.chain_id, c.signer, c.signature, c.state_key, \
                 c.coupon_manager, c.coupon_address, c.checks, c.discount_type, c.discount_ppm, \
@@ -631,10 +638,15 @@ impl CouponsComponent {
                             cancelled: state.cancelled,
                             revoked,
                         },
+                        row.state_checked_at,
                     )
                     .await
                 {
-                    Ok(()) => refreshed += 1,
+                    Ok(true) => refreshed += 1,
+                    Ok(false) => tracing::info!(
+                        coupon = %row.id,
+                        "coupon state written since this refresh read it; keeping the newer state"
+                    ),
                     Err(e) => {
                         tracing::warn!(error = %e, coupon = %row.id, "could not store the refreshed coupon state")
                     }
@@ -652,15 +664,23 @@ impl CouponsComponent {
         Ok(refreshed)
     }
 
-    async fn upsert_state(&self, id: &str, state: CouponStoredState) -> Result<(), CouponError> {
-        sqlx::query(sql::UPSERT_COUPON_STATE)
+    /// Stores `state` over the state read at `read_checked_at`; `false` when
+    /// the row was written since, which leaves it as it is.
+    async fn upsert_state(
+        &self,
+        id: &str,
+        state: CouponStoredState,
+        read_checked_at: Option<NaiveDateTime>,
+    ) -> Result<bool, CouponError> {
+        let stored = sqlx::query(sql::UPSERT_COUPON_STATE)
             .bind(id)
             .bind(uses_column(state.uses)?)
             .bind(state.cancelled)
             .bind(state.revoked)
+            .bind(read_checked_at)
             .execute(&self.pool)
             .await?;
-        Ok(())
+        Ok(stored.rows_affected() == 1)
     }
 }
 

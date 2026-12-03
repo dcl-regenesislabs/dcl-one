@@ -133,7 +133,7 @@ pub struct CreateConfig {
     )]
     pub catalyrst_camera_reel_admin_token: Option<String>,
 
-    #[arg(long, env = "MAX_IMAGES_PER_USER", default_value_t = 500)]
+    #[arg(long, env = "MAX_IMAGES_PER_USER", default_value_t = 1000)]
     pub camera_reel_max_images_per_user: u64,
 
     /// Cache lifetime for successful world-name lookups; zero disables retention.
@@ -242,7 +242,7 @@ mod tests {
                 c.create.camera_reel_max_images_per_user,
                 c.create.camera_reel_api_url.as_str()
             ),
-            (500, "")
+            (1000, "")
         );
 
         let cli = parse(&[

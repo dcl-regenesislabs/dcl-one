@@ -9,7 +9,9 @@
 //! decision is `explore.place_ranking` (keyed by the catalogue id, `overlay`
 //! the raw keys decided), merged into `raw` of the row in the same
 //! transaction and re-applied by the places mirror's upsert and the derive
-//! pass (`raw || overlay`), so a pass never undoes it.
+//! pass (`raw || overlay`), so a pass never undoes it. A highlight may also
+//! decide `highlighted_image` through the same overlay (`places::moderation`,
+//! `write_overlays` in the highlight's transaction).
 
 use std::collections::{HashMap, HashSet};
 
@@ -196,7 +198,7 @@ pub(super) async fn lock_world_scenes(
 
 /// Records `overlays` (catalogue id, raw keys decided) and merges them into
 /// both legs' `raw`. Returns the number of catalogue rows written.
-async fn write_overlays(
+pub(super) async fn write_overlays(
     conn: &mut PgConnection,
     overlays: &[(String, Value)],
     actor: &str,

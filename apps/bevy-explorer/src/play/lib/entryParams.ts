@@ -45,7 +45,6 @@ const INTERNAL_PARAMS = [
   'nogate',
   // forces the integrated-GPU guide (features/gate/IntegratedGpuGuide.tsx) for a look at it
   'gpuGuide',
-  'bundled',
   'simerror',
   'simhover',
   // the engine's scene loop scheduling mode (deploy/web/engine/boot.js)

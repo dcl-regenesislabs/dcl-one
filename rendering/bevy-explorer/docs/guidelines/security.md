@@ -108,6 +108,15 @@ asked each time. Fetch and WebSocket go through that path on native, where `dcl_
 for scene compatibility. Changing web permission gating requires a separate policy decision.
 WebSocket handshakes use the browser's WebSocket transport.
 
+**A native scene has its own heap cap and ArrayBuffer budget.** Crossing either requests
+termination of that scene (`crates/dcl_deno/src/js/mod.rs`, `array_buffers.rs`). Backing stores
+count toward the budget until V8 frees them, including stores awaiting collection. A request
+of at least 64 KiB is refused if it would push the count past twice the budget. Smaller requests
+bypass the budget ceiling. Every scene-reachable path that requests a large store must handle
+refusal. Keep `ImageData` out of the scene globals because its allocation can abort the sidecar
+on failure. The budget excludes buffers V8 adopts from Rust memory, Blob parts, resizable and
+growable buffers, and WebAssembly memory.
+
 ## Network capabilities
 
 Use engine-assigned scene identity for permission grants. Native Fetch and WebSocket use the
@@ -116,6 +125,17 @@ routed web Fetch uses the [guarded `dcl-http` client](../../../../library/dcl-ht
 Check the addresses each Rust transport actually dials, including addresses selected after a
 redirect where supported. Keep link-local and metadata addresses blocked. State the scope of each
 transport and platform in the [running guide](running.md).
+
+Scene connections may reach `198.18.0.0/15`, because fake-IP proxies (Clash, sing-box, Surge)
+resolve every hostname into it. On a machine running one, the proxy resolves and dials the real
+target itself, so the address check covers only IP literals there. Scenes block the local-use NAT64 prefix
+`64:ff9b:1::/48` because its IPv4 address layout is site-specific. On networks that use
+this prefix for DNS64, scenes cannot reach IPv4-only destinations through that translator. The address check cannot identify a network's custom NAT64
+prefix. For those prefixes, the translator controls access to the underlying IPv4 network.
+
+The native scene HTTP client ignores automatic proxy settings so the engine checks
+the addresses it dials. Native scene Fetch fails where an HTTP proxy is required
+for outbound connections. This policy is separate from the backend URL guard.
 
 On the web, the service worker adds a `Content-Security-Policy` to the
 sandbox script's response that allows `eval` and wasm while blocking script, module, worker and

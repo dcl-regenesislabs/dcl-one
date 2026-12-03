@@ -20,13 +20,28 @@ function isAncestorOf(ancestorId: Entity, targetId: Entity, nodes: Node[]): bool
   return ancestorEntity.children.some((childId: Entity) => isAncestorOf(childId, targetId, nodes));
 }
 
+// The tool picked while nothing is selected, applied to the next selection.
+const preferredGizmos = new WeakMap<IEngine, GizmoType>();
+
+export function setPreferredGizmo(engine: IEngine) {
+  return function setPreferredGizmo(gizmo: GizmoType) {
+    preferredGizmos.set(engine, gizmo);
+  };
+}
+
+export function getPreferredGizmo(engine: IEngine) {
+  return function getPreferredGizmo(): GizmoType {
+    return preferredGizmos.get(engine) ?? GizmoType.FREE;
+  };
+}
+
 export function updateSelectedEntity(engine: IEngine) {
   return function updateSelectedEntity(
     entity: Entity,
     multiple: boolean = false,
     preferredGizmo?: GizmoType,
   ) {
-    let gizmo = GizmoType.FREE;
+    let gizmo = getPreferredGizmo(engine)();
     let deletedSelection = false;
 
     // clear selection

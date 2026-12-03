@@ -25,6 +25,5 @@ export function installSitesShopClient(): void {
 
 export function sitesShopClient(): ShopClient {
   if (typeof window === "undefined") return createSitesShopClient();
-  installSitesShopClient();
   return getDocumentShopClient(createSitesShopClient);
 }

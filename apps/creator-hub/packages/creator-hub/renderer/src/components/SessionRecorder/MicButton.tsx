@@ -1,5 +1,5 @@
-import IconButton from '@ui/atoms/IconButton';
-import Spinner from '@ui/atoms/Spinner';
+import IconButton from '/@/atoms/IconButton';
+import Spinner from '/@/atoms/Spinner';
 import { Tooltip } from '@dcl/one-ui';
 
 import microphoneIcon from '/assets/images/recording/microphone.svg';

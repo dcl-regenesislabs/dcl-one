@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Explorer web engine, HUD and bridge scene."""
+"""Build the Explorer web engine, HUD, bridge scene and movement scene."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
@@ -167,10 +167,9 @@ def web(no_opt=False, engine_cache=None, shared_build=False, performance_profile
     revision = os.environ.get('GITHUB_SHA', 'local')
     with ThreadPoolExecutor(max_workers=2) as pool:
         installations = [
-            pool.submit(run, *pnpm(), '--dir', 'react-web',
-                        'install', '--frozen-lockfile', '--ignore-scripts', env=env),
-            pool.submit(run, *pnpm(), '--dir', 'react-web/bridge-scene',
-                        'install', '--frozen-lockfile', '--ignore-scripts', env=env),
+            pool.submit(run, *pnpm(), '--dir', scene,
+                        'install', '--frozen-lockfile', '--ignore-scripts', env=env)
+            for scene in ('react-web', 'react-web/bridge-scene', 'movement-scene')
         ]
         engine = prepare_engine(no_opt, engine_cache, shared_build, features, env)
         preview = prepare_preview(no_opt, preview_cache, shared_build, env)
@@ -197,13 +196,16 @@ def web(no_opt=False, engine_cache=None, shared_build=False, performance_profile
     node_options = ' '.join(filter(None, [env.get('NODE_OPTIONS'), '--no-experimental-webstorage']))
     run(*pnpm(), '--dir', 'react-web', 'run', 'test', env={**web_env, 'NODE_OPTIONS': node_options})
     run(*pnpm(), '--dir', 'react-web/bridge-scene', 'run', 'bundle', env=web_env)
+    # The engine's default portable on every web host, versioned with it (scripts/scene-export.mjs).
+    run(*pnpm(), '--dir', 'movement-scene', 'run', 'export-web', env=web_env)
     output = APP / 'dist/web'
     if output.exists():
         shutil.rmtree(output)
     shutil.copytree(SOURCE / 'deploy/web', output,
                     ignore=shutil.ignore_patterns('node_modules', '.env', '.gitignore', 'package*.json', 'scripts', '*.md'))
     for name in ('index.html', 'app.html', 'engine/pkg/webgpu_build_bg.wasm',
-                 'engine/pkg-scene/dcl_scene_wasm_bg.wasm', 'service_worker.js'):
+                 'engine/pkg-scene/dcl_scene_wasm_bg.wasm', 'service_worker.js',
+                 'movement-scene/static/MovementScene/about'):
         if not (output / name).is_file():
             raise SystemExit(f'Missing web build output: {name}')
     # Sites serves the page at /avatar-preview/ and its content-hashed files at /assets/avatar-preview/.

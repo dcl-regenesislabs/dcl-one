@@ -6,6 +6,7 @@ import { cx } from '../../lib/utils/cx';
 import { useSelectedEntity } from '../../hooks/sdk/useSelectedEntity';
 import { useInspectorUIState } from '../../hooks/sdk/useInspectorUIState';
 import { useSyncSceneRunWithMode } from '../../hooks/useSyncSceneRunWithMode';
+import { useAutosaveAlwaysOn } from '../../hooks/useAutosaveAlwaysOn';
 import { useRestorePersistedMode } from '../../hooks/useRestorePersistedMode';
 import { useWindowSize } from '../../hooks/useWindowSize';
 import { getConfig } from '../../lib/logic/config';
@@ -48,6 +49,7 @@ const App = () => {
   useRestorePersistedMode();
 
   useSyncSceneRunWithMode();
+  useAutosaveAlwaysOn();
 
   const modeResolved = uiState !== null;
 

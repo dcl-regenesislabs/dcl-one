@@ -21,6 +21,16 @@ export const entries: readonly GalleryEntry[] = [
  */
 export const exclusions: readonly Exclusion[] = [
   {
+    name: 'ParcelAtlasImage',
+    reason:
+      'Builds its image URL from the map service. The gallery loads bundled assets only; the LAND map and Creator Hub tile editor render the live atlas.'
+  },
+  {
+    name: 'InteractiveParcelMap',
+    reason:
+      'Paints listings over the live map service atlas or tiles. The gallery loads bundled assets only; the Shop LAND map and the Creator Hub tile editor render it with live data.'
+  },
+  {
     name: 'ChromeBody',
     reason: 'App chrome frame for a host page; it draws nothing of its own without the host layout.'
   },

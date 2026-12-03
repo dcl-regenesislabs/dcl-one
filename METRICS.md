@@ -319,6 +319,10 @@ creation reads. Deployment contention, provider catch-up and the job's
 pass and retry intervals can extend the cutover. The historical RPC
 walk is measured separately in [Ethereum collections-v1 first walk](#ethereum-collections-v1-first-walk).
 
+## Marketplace v1 items before listing enrichment
+
+On a PostgreSQL 17.6 fixture, selecting 24 unfiltered items after joining their current listings took 585.44 s with 66,714,255 shared hits and 156,638 reads. The plan ran its per-item listing lookup 12,432 times. Selecting the ordered network, contract and numeric item IDs first reduced that to 24 lookups, 25.43 ms, 699 shared hits and 172 reads. The two queries returned the same 24 full rows in the same order. Both measurements used 16 MiB of session work memory. Sale filters, searches and sorting by listing time still use enrichment to choose the page.
+
 ## Marketplace catalogue mirror proof
 
 `catalyst_catalogue_mirror_proof_outcomes_total` counts mainnet proof
@@ -334,6 +338,10 @@ collections and 1,000 items. The tables and indexes occupied 32 KiB and
 168 KiB. Publishing an unchanged full sweep took 0.56 ms for collections
 and 1.89 ms for items on the measured run. The publication leaves unchanged
 attribution rows in place and replaces the rows a completed sweep changes.
+
+## Marketplace trades page and exact count
+
+A PostgreSQL 17.6 fixture had 157,686 served trades. With 16 MiB of work memory, a 24-row page carrying the exact count in a window took 2.92 s, hit 412,492 shared blocks, read 8,623 and wrote 4,332 temporary blocks. Reading the 24 ordered rows separately took 0.10 ms (34 shared hits, 3 reads). The exact count took 1.67 s (268,411 shared hits, 5,631 reads). Neither statement wrote temporary blocks. The two statements share a repeatable-read snapshot. A short page with a known end gives the exact total directly.
 
 ## Unfiltered Marketplace order browse (2026-11-27)
 
@@ -524,6 +532,14 @@ custom and generic plans each performed zero NFT and transfer probes.
 These single-execution SQL timings reflect the local cache state.
 Primary, secondary, and mixed rails returned byte-identical pairs of
 15 rows in both plan modes, including listing counts and prices.
+
+## Seller and item lookups in v3 listings
+
+A single-client PostgreSQL 17.6 fixture replay compared the v3 listing reads with the catalogue's per-route trade verification predicates in place. Lowercasing the stored signer scanned 1,296,035 shared hits and read 14,798 blocks for an absent seller (1.52 s). Using the normalized seller parameter directly returned the same empty page in 3 ms with 3 reads. For a seller with three listings, the plans took 2.42 s and 2.71 ms respectively. The table enforces lowercase signers.
+
+Both queries matched the same network, contract and decoded item ID. Keeping that existing predicate inside a per-trade lateral lookup reduced the 24-listing legacy page from 1.94 s to 0.38 s (shared hits 1,363,952 to 683,156) and the shop page from 9.16 s to 6.76 s (2,990,664 to 2,676,442). The related page already probed the item primary key in the baseline plan and both runs took about 10 s. All four feeds returned identical ordered rows, including published totals. Omitting the decoded item ID produced 18 rows for the three-listing seller.
+
+On the unified catalogue without contract selection, both item joins performed 44,570 native and 3,862 legacy item probes. Four creator/search comparisons across grouped items and listings returned identical pages and totals. On creator-filtered listings, three alternating runs per shape measured median 5.32 s with the ordinary join and 5.70 s with the lateral fence. The first can discard other creators inside the item scan. Creator filters retain that ordinary join. With a name search, listings took 11.57 s and 9.85 s and grouped items took 5.62 s and 4.73 s respectively. These are local timings.
 
 ## Legacy catalogue listing sorts
 
@@ -1195,6 +1211,21 @@ sizes, request rates and latency are unmeasured.
 
 Building the two wallet indexes and the retired identity index on the synthetic tables took 64, 65 and 108 ms respectively.
 
+## Weekly sales rankings
+
+PostgreSQL 17.6, 200,000 published Polygon sales, one per minute, 5,000 buyers, 89 creators and 1,000 items. Half the sales were settled store mints. The seven-day window included 10,081 sales and 5,041 mints. Each comparison evicted the fixture's Shop relation buffers and verified zero resident OS pages for those files. Times are SQL execution from `EXPLAIN (ANALYZE, BUFFERS)`. The collector time sums the page query and its historical lookup. Shared hits and reads and temporary writes are PostgreSQL 8 KiB blocks.
+
+| Five-row weekly page | Before | Window first | Shared hits before / after | Shared reads before / after | Temp writes before / after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Collectors by spend | 790 ms | 88 ms | 1,395,437 / 81,660 | 12,370 / 1,015 | 11,375 / 350 |
+| Creators by earnings | 677 ms | 247 ms | 735,409 / 164,549 | 12,617 / 12,782 | 10,104 / 2,669 |
+
+Collectors grouped 10,081 window purchases to rank buyers, then 200 historical sales for the five returned wallets. The prior distinct-relationship aggregate grouped 200,000 sales. Creators ranked 5,041 window mints and grouped 6,000 historical relationships for the five winners. The prior query grouped all 100,000 mints. Older creator evidence can still require reading the mint history.
+
+Fresh loopback HTTP requests to `/v1/rankings/collectors/week?first=5` and `/v1/rankings/creators/week?first=5` returned five rows in 166 and 305 ms respectively. Each started with an empty application cache, a new connection pool and cold Shop relation data. The 10,081 qualifying sales were aligned to the route's current UTC week for this check.
+
+At the 5,000-row cap every active wallet qualified on this fixture. Collectors took 772 ms (previously 796 ms). Creators took 792 ms (previously 729 ms) and returned all 89 creators. At five wallets the buyer index lookup took 17 ms. At 1,000 and 5,000 wallets a hashed membership lookup took 164 and 640 ms in a separate comparison, against 232 and 1,090 ms for indexed array lookups.
+
 ## Sales accounting day and order lookups
 
 A PostgreSQL fixture contained 200,000 Polygon account-day rows across 365 UTC days and 250,000 NFT events with one successful order per 50 events. Each figure is one local `EXPLAIN (ANALYZE, BUFFERS)` run.
@@ -1205,3 +1236,64 @@ A PostgreSQL fixture contained 200,000 Polygon account-day rows across 365 UTC d
 | First 96 successful orders in a 250,000-block window | Primary key scan filtered 4,704 events in 0.313 ms | The partial order index returned 96 rows in 0.108 ms |
 
 These measurements cover the SQL lookups. Receipt RPC time and production replay throughput remain unmeasured.
+
+## Catalogue listing legs on a restored mainnet-shaped fixture
+
+Measured on 2026-12-02 with PostgreSQL 17.6 on Apple M5 Pro, 256 MiB shared
+buffers, 12,432 items, 5,498,953 NFTs, 1,165,458 legacy orders and 157,686
+public trades. The baseline was `69b7036e4`. The candidate used the same
+base with the SQL and indexes from `91c6c8c4d` (test merge `d735ee679`).
+Both used the same restored data and fixed read clock. The candidate tables
+were analyzed after their initial drain. The stored legs and indexes occupied
+164,126,720 bytes.
+
+The ten routes returned the same ordered payloads and totals. The whole-fixture
+multiset comparison covered all projected columns in both directions. It found
+zero differences with 78,843 visible rows at the fixture clock and zero visible
+rows after publication aged out. Adding a repeated payment and a different
+payment to one visible trade added exactly two matching rows.
+
+Each cold value is a single first read after a restart and verified eviction
+of the database's filesystem pages. Each warm value is the immediate repeat.
+Timings include SQL and local page assembly with a pinned MANA rate. The
+measurement excludes HTTP, publication preflight and response caching. Buffers
+are summed across the route's statements; one shared block is 8 KiB. The
+[driver and route definitions](tooling/catalogue-verification/README.md)
+describe how to reproduce the measurements.
+
+### Cold reads
+
+| Page | Baseline ms | Candidate ms | Baseline hits / reads | Candidate hits / reads | Total |
+|---|---:|---:|---:|---:|---:|
+| Unified newest | 10,159 | 2,275 | 3,240,427 / 32,982 | 937,165 / 13,415 | 53,879 |
+| Unified most expensive | 11,455 | 2,716 | 3,240,427 / 32,982 | 937,165 / 13,415 | 53,879 |
+| Unified epic, cheapest | 12,143 | 1,847 | 3,240,418 / 32,982 | 937,159 / 13,415 | 0 |
+| Unified grouped wearables | 11,188 | 2,276 | 3,240,430 / 32,982 | 937,168 / 13,415 | 8,371 |
+| Unified primary | 988 | 456 | 868,464 / 16,955 | 162,113 / 3,848 | 14,578 |
+| Polygon NFTs | 19,847 | 7,798 | 14,023,739 / 41,983 | 4,583,133 / 19,771 | 69,712 |
+| Ethereum NFTs | 8,708 | 7,432 | 5,706,121 / 31,893 | 1,245,285 / 11,440 | 0 |
+| Polygon orders | 2,229 | 2,295 | 704,446 / 22,541 | 675,573 / 20,389 | 6,000 |
+| Ethereum orders | 338 | 311 | 15,577 / 7,797 | 15,577 / 7,797 | 936 |
+| Catalogue recently listed | 1,004 | 1,156 | 166,467 / 13,422 | 166,467 / 13,422 | 5,885 |
+
+### Warm reads
+
+| Page | Baseline ms | Candidate ms | Baseline hits / reads | Candidate hits / reads | Total |
+|---|---:|---:|---:|---:|---:|
+| Unified newest | 7,653 | 874 | 3,264,547 / 8,862 | 950,580 / 0 | 53,879 |
+| Unified most expensive | 10,022 | 876 | 3,264,547 / 8,862 | 950,580 / 0 | 53,879 |
+| Unified epic, cheapest | 6,946 | 910 | 3,264,538 / 8,862 | 950,574 / 0 | 0 |
+| Unified grouped wearables | 9,233 | 1,217 | 3,264,550 / 8,862 | 950,583 / 0 | 8,371 |
+| Unified primary | 577 | 225 | 885,419 / 0 | 165,961 / 0 | 14,578 |
+| Polygon NFTs | 15,972 | 5,683 | 14,051,330 / 14,392 | 4,602,904 / 0 | 69,712 |
+| Ethereum NFTs | 8,923 | 3,730 | 5,738,014 / 0 | 1,256,725 / 0 | 0 |
+| Polygon orders | 675 | 664 | 726,987 / 0 | 695,962 / 0 | 6,000 |
+| Ethereum orders | 42 | 92 | 23,374 / 0 | 23,374 / 0 | 936 |
+| Catalogue recently listed | 278 | 265 | 179,889 / 0 | 179,889 / 0 | 5,885 |
+
+Eight of ten cold reads finished within three seconds. Polygon and Ethereum NFT
+reads took 7.80 and 7.43 seconds. The Polygon count and page each performed
+69,712 token-index lookups. On the earlier `c38d19ce4` index layout the first
+Polygon count after a rebuild reached the 300-second statement timeout. Under
+the revised layout it used the reader key of network, contract, and token for
+each lookup.

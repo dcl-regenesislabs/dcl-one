@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 
 import { RENDERER } from '/shared/types/settings';
 import { t } from '/@/modules/store/translation/utils';

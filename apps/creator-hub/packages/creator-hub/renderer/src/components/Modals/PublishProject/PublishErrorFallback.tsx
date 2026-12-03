@@ -1,5 +1,5 @@
 import { cx } from '/@/lib/cx';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import { Actions, Description } from '/@/components/ErrorBoundary';
 import { t } from '/@/modules/store/translation/utils';

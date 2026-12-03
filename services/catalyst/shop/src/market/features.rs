@@ -1,5 +1,5 @@
 //! The `dapps` rollout flags this node enforces: decentraland.org's feature-flags file, the one sites and the
-//! Shop's pages read (apps/ui3 discovery/lib/remoteFlags.ts), asked as decentraland.org (the service answers by
+//! Shop's pages read (library/shop/discovery/lib/rolloutFlags.ts), asked as decentraland.org (the service answers by
 //! Referer). The fetched document is held in memory only: `explore_api.feature_flags` also has a `dapps` row,
 //! which Social writes asking as its own service, and the two answers may differ. On top of it go this node's
 //! local overrides (`explore_api.feature_flags_local`, app `dapps`). Before the first answer, and when the service
@@ -22,7 +22,7 @@ use crate::shared::feature_flags;
 /// The application the Shop's flags are read under: a key `shop-x` is `dapps-shop-x` in the file.
 pub const APP: &str = "dapps";
 
-/// The Marketplace inside the Shop (apps/ui3 market/access.tsx): resales, bids, LAND, NAME resale, listing an
+/// The Marketplace inside the Shop (apps/sites/src/features/shop/market/access.tsx): resales, bids, LAND, NAME resale, listing an
 /// owned token, favorites lists. Off, this node refuses them: a resale or a rental is not quoted, an NFT order or
 /// a bid is not accepted, a list is not written, a LAND rental is not listed, and the federation log takes no bid
 /// or order. The refusal holds on every mount of these routes, `/marketplace-api` included: scoping it to the
@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn the_marketplace_key_is_the_one_the_pages_read() {
-        // apps/ui3 discovery/lib/remoteFlags.ts: REMOTE_FLAG.marketplaceFeatures, read as `dapps-` + key.
+        // library/shop/discovery/lib/rolloutFlags.ts: REMOTE_FLAG.marketplaceFeatures, read as `dapps-` + key.
         assert_eq!(
             format!("{APP}-{MARKETPLACE_FEATURES}"),
             "dapps-shop-marketplace-features"

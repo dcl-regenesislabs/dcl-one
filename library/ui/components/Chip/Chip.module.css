@@ -60,6 +60,13 @@
 
   /* The keyboard's focus: a ring in the chip's own text colour, so it shows on the light, the dark and the
      selected chip. */
+  .clearOnly {
+    border: none;
+    font-family: inherit;
+    cursor: pointer;
+  }
+
+  .clearOnly:focus-visible,
   .main:focus-visible,
   .clear:focus-visible {
     outline: 2px solid currentColor;

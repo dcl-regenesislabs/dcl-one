@@ -46,6 +46,7 @@ ts = ["dep:ts-rs"]
 test-support = ["dep:alloy", "dep:tower"]
 
 [dev-dependencies]
+catalyst-db = { path = "../db", features = ["scratch"] }
 alloy.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }

@@ -6,9 +6,14 @@ import type * as Chokidar from 'chokidar';
 import { watch } from 'chokidar';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { PROJECT_ASSETS_CHANGED_EVENT } from '/shared/types/ipc';
+import { PROJECT_ASSETS_CHANGED_EVENT, PROJECT_SCENE_SAVED_EVENT } from '/shared/types/ipc';
 
-import { isCatalogAsset, startProjectWatcher, stopProjectWatcher } from './project-watcher';
+import {
+  isCatalogAsset,
+  isSceneSaveFile,
+  startProjectWatcher,
+  stopProjectWatcher,
+} from './project-watcher';
 import { getWindow } from './window';
 
 vi.mock('chokidar', async importOriginal => {
@@ -72,6 +77,22 @@ describe('project-watcher isCatalogAsset', () => {
   });
 });
 
+describe('project-watcher isSceneSaveFile', () => {
+  it('accepts the composite the editor autosaves', () => {
+    expect(isSceneSaveFile(ROOT, under('assets/scene/main.composite'))).toBe(true);
+  });
+
+  it('accepts scene.json', () => {
+    expect(isSceneSaveFile(ROOT, under('scene.json'))).toBe(true);
+  });
+
+  it('ignores the other files of the project', () => {
+    expect(isSceneSaveFile(ROOT, under('assets/scene/entity-names.ts'))).toBe(false);
+    expect(isSceneSaveFile(ROOT, under('assets/models/tree.glb'))).toBe(false);
+    expect(isSceneSaveFile(ROOT, under('src/index.ts'))).toBe(false);
+  });
+});
+
 describe('startProjectWatcher', () => {
   let project: string;
   let send: ReturnType<typeof vi.fn>;
@@ -88,6 +109,7 @@ describe('startProjectWatcher', () => {
     project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'project-watcher-')));
     for (const folder of [
       'assets/models',
+      'assets/scene',
       'src',
       'node_modules/pkg/assets',
       '.git/objects',
@@ -138,6 +160,25 @@ describe('startProjectWatcher', () => {
         { timeout: 10_000, interval: 500 },
       );
       expect(send).toHaveBeenCalledWith(PROJECT_ASSETS_CHANGED_EVENT, { path: project });
+    });
+  });
+
+  // Retried like the model above, for the same reason.
+  describe('when the data layer writes the scene composite', { timeout: 15_000 }, () => {
+    it('should tell the main window that the scene of the project was saved', async () => {
+      startProjectWatcher(project);
+      await watchedFolders();
+
+      const composite = path.join(project, 'assets/scene/main.composite');
+      await vi.waitFor(
+        () => {
+          if (send.mock.calls.length === 0) fs.writeFileSync(composite, '{}');
+          expect(send).toHaveBeenCalled();
+        },
+        { timeout: 10_000, interval: 500 },
+      );
+      expect(send).toHaveBeenCalledWith(PROJECT_SCENE_SAVED_EVENT, { path: project });
+      expect(send).not.toHaveBeenCalledWith(PROJECT_ASSETS_CHANGED_EVENT, { path: project });
     });
   });
 

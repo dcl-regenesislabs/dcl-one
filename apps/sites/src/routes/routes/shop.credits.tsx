@@ -1,6 +1,6 @@
 import { redirect } from "react-router";
 
-import Page from "@ui/shop/pages/Credits";
+import Page from "@/features/shop/credits/CreditsPage";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";
@@ -27,9 +27,9 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs) {
 export const meta = shopMeta("credits");
 export const headers = shopHeaders;
 
-export default function ShopCreditsRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopCreditsRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

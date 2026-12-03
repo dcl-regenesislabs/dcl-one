@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import { useSelector } from '#store';
 import { selectors, type PayoutSetupStep } from '/@/modules/store/creatorFund';

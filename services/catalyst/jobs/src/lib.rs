@@ -23,9 +23,14 @@
 //! notices a lost lease within a few keepalives. Cancellation is cooperative:
 //! a periodic job stops between passes, and the pass already running when
 //! the lease is lost finishes while another process may already have taken
-//! the lease and started its own. Advisory locks carry no fencing token, so a
-//! fleet-wide job whose durable effects must not be applied twice fences them
-//! itself (a row lock, a claim, or a compare against a stamp it read).
+//! the lease and started its own. An advisory lock carries no fencing token,
+//! so each acquisition claims a generation in `ops.job_lease_fence` on the
+//! session that holds the lock ([`Fence`]). A pass checks it in each of its
+//! transactions just before the commit ([`JobContext::check_fence`]): once the
+//! successor's claim committed, no transaction of the older pass that makes
+//! the check commits. Effects outside a database transaction (an upstream
+//! call, a blob) cannot be made atomic with the check and keep their own
+//! guard (a durable claim on the row, a compare against a value read).
 
 mod instrumentation;
 pub use instrumentation::FAMILIES;
@@ -94,6 +99,96 @@ pub struct LeaseControl {
     name: Arc<str>,
     lost: CancellationToken,
     acquisition: u64,
+    fence: Fence,
+}
+
+/// The fencing generation one acquisition of a lease claimed. A transaction
+/// that writes under the lease calls [`Fence::check`] just before its commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fence {
+    namespace: Arc<str>,
+    name: Arc<str>,
+    generation: i64,
+}
+
+/// Why a fenced transaction must not commit.
+#[derive(Debug)]
+pub enum FenceError {
+    /// Another acquisition claimed the lease: this pass is stale.
+    Fenced {
+        name: String,
+        held: i64,
+        current: Option<i64>,
+    },
+    /// The check itself failed; the transaction is not known to be current.
+    Database(sqlx::Error),
+}
+
+impl std::fmt::Display for FenceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Fenced {
+                name,
+                held,
+                current,
+            } => write!(
+                f,
+                "the lease {name:?} was taken again (this pass holds generation {held}, the lease is at {}): the transaction is not committed",
+                current.map_or("none".to_string(), |g| g.to_string())
+            ),
+            Self::Database(err) => write!(f, "checking the lease generation: {err}"),
+        }
+    }
+}
+
+impl std::error::Error for FenceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Fenced { .. } => None,
+            Self::Database(err) => Some(err),
+        }
+    }
+}
+
+impl FenceError {
+    /// Whether the pass is stale, as opposed to a check that failed.
+    pub fn is_fenced(&self) -> bool {
+        matches!(self, Self::Fenced { .. })
+    }
+}
+
+impl Fence {
+    /// The generation this acquisition claimed.
+    pub fn generation(&self) -> i64 {
+        self.generation
+    }
+
+    /// Fails unless this acquisition is still the lease's latest. Call it in
+    /// the transaction that writes, as its last statement before `COMMIT`:
+    /// it holds the fence row `FOR SHARE` until the transaction ends, and the
+    /// next acquisition's claim waits for that lock. So a transaction that
+    /// passed the check commits before the claim, and one that checks after
+    /// the claim is refused. Checked early, a long transaction would hold the
+    /// next acquisition back until it ends (or until that claim times out).
+    pub async fn check(&self, tx: &mut PgConnection) -> Result<(), FenceError> {
+        let current: Option<i64> = sqlx::query_scalar(
+            "SELECT generation FROM ops.job_lease_fence WHERE namespace = $1 AND name = $2 FOR SHARE",
+        )
+        .bind(&*self.namespace)
+        .bind(&*self.name)
+        .fetch_optional(tx)
+        .await
+        .map_err(FenceError::Database)?;
+        if current == Some(self.generation) {
+            Ok(())
+        } else {
+            Err(FenceError::Fenced {
+                name: self.name.to_string(),
+                held: self.generation,
+                current,
+            })
+        }
+    }
 }
 
 static LEASE_ACQUISITIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -105,7 +200,13 @@ impl LeaseControl {
             name: Arc::from(guard.name.as_str()),
             lost: guard.lost.clone(),
             acquisition: guard.acquisition,
+            fence: guard.fence.clone(),
         }
+    }
+
+    /// This acquisition's fencing generation.
+    pub fn fence(&self) -> &Fence {
+        &self.fence
     }
 
     /// Distinct for every time this process took a lease: a body that grants
@@ -138,6 +239,22 @@ impl LeaseControl {
 impl JobContext {
     /// The lease this body runs under, when the job is leased and this
     /// process has leases.
+    /// The fencing generation of the lease this body runs under; `None`
+    /// without leases.
+    pub fn fence(&self) -> Option<&Fence> {
+        self.lease.as_ref().map(LeaseControl::fence)
+    }
+
+    /// [`Fence::check`] for the lease this body runs under, as the last
+    /// statement of a transaction that writes. Without leases (tests, a node
+    /// that never runs a second process) there is nothing to check.
+    pub async fn check_fence(&self, tx: &mut PgConnection) -> Result<(), FenceError> {
+        match self.fence() {
+            Some(fence) => fence.check(tx).await,
+            None => Ok(()),
+        }
+    }
+
     pub fn lease(&self) -> Option<&LeaseControl> {
         self.lease.as_ref()
     }
@@ -191,6 +308,8 @@ pub struct Jobs {
     root: CancellationToken,
     jobs: Mutex<Vec<Job>>,
     leases: Option<Arc<Leases>>,
+    /// The lease names this process spawned jobs under.
+    leased: Mutex<Vec<String>>,
     fleet_jobs: bool,
     first_pass_now: bool,
 }
@@ -207,6 +326,7 @@ impl Jobs {
         Self {
             root: CancellationToken::new(),
             jobs: Mutex::new(Vec::new()),
+            leased: Mutex::new(Vec::new()),
             leases: None,
             fleet_jobs: true,
             first_pass_now: false,
@@ -221,6 +341,7 @@ impl Jobs {
         let jobs = Self {
             root: CancellationToken::new(),
             jobs: Mutex::new(Vec::new()),
+            leased: Mutex::new(Vec::new()),
             leases: Some(leases.clone()),
             fleet_jobs: true,
             first_pass_now: false,
@@ -280,6 +401,23 @@ impl Jobs {
 
     pub fn leases(&self) -> Option<&Arc<Leases>> {
         self.leases.as_ref()
+    }
+
+    /// Fails when two leased jobs spawned so far have one lock key: they
+    /// would share one advisory lock and run together, or never. A process
+    /// calls it once its jobs are spawned and refuses to start on an error.
+    /// A name taken later is checked when it is acquired.
+    pub async fn verify_lease_names(&self) -> anyhow::Result<()> {
+        let Some(leases) = &self.leases else {
+            return Ok(());
+        };
+        let names = self.leased.lock().clone();
+        let collisions = leases.name_collisions(&names).await?;
+        if collisions.is_empty() {
+            return Ok(());
+        }
+        let list: Vec<String> = collisions.iter().map(ToString::to_string).collect();
+        anyhow::bail!("{}", list.join("; "))
     }
 
     /// Spawns `body` on the runtime as job `name`. An `Err` return or a panic
@@ -400,6 +538,9 @@ impl Jobs {
         let lease_name = name.clone();
         let leases = self.leases.clone();
         let fleet_jobs = self.fleet_jobs;
+        if fleet_jobs && leases.is_some() {
+            self.leased.lock().push(name.clone());
+        }
         self.spawn_with_token(name, self.root.child_token(), true, move |ctx| async move {
             if !fleet_jobs {
                 ctx.set_state(Some(JobState::StoodDown));
@@ -461,7 +602,13 @@ impl Jobs {
                     }
                     None => {
                         tracing::warn!(job = %lease_name, "lease lost; stopping and standing by");
-                        ctx.error("lease lost: the lease connection dropped");
+                        ctx.error(format!(
+                            "lease lost: {}",
+                            leases
+                                .last_loss()
+                                .as_deref()
+                                .unwrap_or("the lease connection dropped")
+                        ));
                         ctx.progress("lease lost; stopping");
                         if let Err(err) = fut.await {
                             tracing::warn!(job = %lease_name, error = %format!("{err:#}"), "run ended with an error after the lease was lost");
@@ -751,6 +898,75 @@ pub struct LeaseSettings {
 }
 
 impl LeaseSettings {
+    /// The settings a process reads from its configuration, in milliseconds
+    /// (`JOB_LEASE_KEEPALIVE_MS`, `JOB_LEASE_POLL_MS`), checked with
+    /// [`LeaseSettings::check`].
+    pub fn from_millis(
+        namespace: impl Into<String>,
+        keepalive_ms: u64,
+        poll_ms: u64,
+    ) -> Result<Self, String> {
+        let settings = Self {
+            namespace: namespace.into(),
+            poll: Duration::from_millis(poll_ms),
+            keepalive: Duration::from_millis(keepalive_ms),
+        };
+        settings.check()?;
+        Ok(settings)
+    }
+
+    /// Refuses timings a fleet cannot run on: a keepalive under
+    /// [`MIN_LEASE_KEEPALIVE_MS`], and a poll shorter than the keepalive,
+    /// which asks for a lease more often than its holder can notice losing
+    /// it.
+    pub fn check(&self) -> Result<(), String> {
+        if self.namespace.is_empty() {
+            return Err("the job lease namespace is empty".into());
+        }
+        if self.keepalive < Duration::from_millis(MIN_LEASE_KEEPALIVE_MS) {
+            return Err(format!(
+                "the job lease keepalive is {} ms; it must be at least {MIN_LEASE_KEEPALIVE_MS} ms",
+                millis(self.keepalive)
+            ));
+        }
+        if self.poll < self.keepalive {
+            return Err(format!(
+                "the job lease poll ({} ms) is shorter than its keepalive ({} ms)",
+                millis(self.poll),
+                millis(self.keepalive)
+            ));
+        }
+        Ok(())
+    }
+
+    /// The server's bound on one statement, and on one lock wait, of the lease
+    /// session: four fifths of the keepalive. The server ends a slow statement
+    /// with an error, which keeps the session and its leases, before the
+    /// client's own bound ([`LeaseSettings::keepalive`]) gives the session up.
+    /// A control operation that sets its own bound (`SET LOCAL`) replaces
+    /// this one inside its transaction.
+    fn statement_timeout(&self) -> Duration {
+        (self.keepalive * 4 / 5).max(Duration::from_millis(1))
+    }
+
+    /// How long the server lets the session sit in an open transaction: three
+    /// keepalives. A control operation that failed leaves its transaction
+    /// aborted until the rollback sent after it; the keeper runs once per
+    /// keepalive plus the length of its pass, so the bound has to clear two of
+    /// them. Past it the server ends the backend and its locks with it, which
+    /// frees the leases of a process that stalled inside a transaction.
+    fn idle_in_transaction_timeout(&self) -> Duration {
+        self.keepalive * 3
+    }
+
+    /// The session's TCP keepalives (idle, interval, count), from the
+    /// keepalive: 5 s, 2 s and 3 probes at the default.
+    fn tcp_keepalives(&self) -> (u64, u64, u64) {
+        let idle = self.keepalive.as_secs() + u64::from(self.keepalive.subsec_nanos() > 0);
+        let idle = idle.max(1);
+        (idle, (idle * 2 / 5).max(1), 3)
+    }
+
     /// How long a job standing by waits before it asks for the lease `name`
     /// again: [`LeaseSettings::poll`] plus up to a quarter of it, so standby
     /// processes started together do not ask in lockstep.
@@ -759,12 +975,23 @@ impl LeaseSettings {
     }
 }
 
+/// `JOB_LEASE_KEEPALIVE_MS` when unset.
+pub const DEFAULT_LEASE_KEEPALIVE_MS: u64 = 5000;
+/// `JOB_LEASE_POLL_MS` when unset.
+pub const DEFAULT_LEASE_POLL_MS: u64 = 15000;
+/// The shortest keepalive a process may configure. Control operations bound
+/// their own transactions at 2 s (`SET LOCAL statement_timeout`), which
+/// replaces the session's bound inside them: the client's bound, the
+/// keepalive, must stay above that, or it would fire first and lose every
+/// lease.
+pub const MIN_LEASE_KEEPALIVE_MS: u64 = 3000;
+
 impl Default for LeaseSettings {
     fn default() -> Self {
         Self {
             namespace: "catalyst".to_string(),
-            poll: Duration::from_secs(15),
-            keepalive: Duration::from_secs(5),
+            poll: Duration::from_millis(DEFAULT_LEASE_POLL_MS),
+            keepalive: Duration::from_millis(DEFAULT_LEASE_KEEPALIVE_MS),
         }
     }
 }
@@ -796,7 +1023,22 @@ macro_rules! lease_lock_held {
 /// and forgets the leases; the next acquire reconnects. Every statement on the
 /// session runs under [`LeaseSettings::keepalive`], and one that overruns it
 /// counts as a lost session: a connection that went silent never stalls the
-/// keeper.
+/// keeper. The server bounds each statement a little sooner
+/// ([`LeaseSettings::statement_timeout`]) and answers a slow one with an
+/// error, which keeps the session.
+///
+/// The locks belong to one backend, so the session needs a direct connection
+/// or a pooler in session mode. Each keeper pass reads the backend's pid and
+/// its granted locks: a pid that changed (a pooler that moves statements
+/// between backends) or a missing lock loses every lease.
+///
+/// The lock key of a name is `hashtext(name)`, 32 bits. Two names with one
+/// key would hold one lock, so a name whose key another name already used, in
+/// this process or in `ops.job_lease_fence`, is refused
+/// ([`LeaseNameCollision`]).
+///
+/// Taking a lease claims its next generation in `ops.job_lease_fence` on this
+/// session ([`Fence`]); a lease whose claim fails is not taken.
 pub struct Leases {
     pool: PgPool,
     settings: LeaseSettings,
@@ -812,7 +1054,50 @@ pub struct Leases {
     held: Mutex<HashMap<String, Holding>>,
     /// Dropped guards' leases the keeper unlocks: (name, acquisition).
     pending_release: Mutex<Vec<(String, u64)>>,
+    /// The name this process first asked each lock key for.
+    keys: Mutex<HashMap<i32, String>>,
+    /// Why the leases were last lost, for the jobs that held them.
+    last_loss: Mutex<Option<String>>,
+    /// Whether an acquisition claims a generation ([`Leases::unfenced`]).
+    fenced: bool,
 }
+
+/// Two lease names with one lock key (`hashtext`): they would share one
+/// advisory lock, so neither may run under it. Rename one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaseNameCollision {
+    pub name: String,
+    pub other: String,
+    pub key: i32,
+}
+
+impl std::fmt::Display for LeaseNameCollision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "lease names {:?} and {:?} share the lock key {}; rename one of them",
+            self.name, self.other, self.key
+        )
+    }
+}
+
+impl std::error::Error for LeaseNameCollision {}
+
+/// The lease session is not one backend: a pooler in transaction mode moved
+/// its statements, so no advisory lock taken on it is held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaseSessionMoved;
+
+impl std::fmt::Display for LeaseSessionMoved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(SESSION_MOVED)
+    }
+}
+
+impl std::error::Error for LeaseSessionMoved {}
+
+const SESSION_MOVED: &str = "the lease session moved to another backend: job leases need a direct \
+     connection or a pooler in session mode";
 
 /// One held lease: its loss token and the acquisition that took it. Every
 /// release and control operation names the acquisition, so one that ended
@@ -825,6 +1110,7 @@ struct Holding {
     backend_started_at: Option<String>,
     namespace_hash: i32,
     name_hash: i32,
+    generation: i64,
 }
 
 /// Sampled lease identity for diagnostics. It never authorizes work.
@@ -836,6 +1122,8 @@ pub struct LeaseObservation {
     pub backend_started_at: Option<String>,
     pub namespace_hash: i32,
     pub name_hash: i32,
+    /// The fencing generation this acquisition claimed.
+    pub generation: i64,
 }
 
 /// Whether `err` ended the session. A statement the database refused with
@@ -858,6 +1146,7 @@ pub struct LeaseGuard {
     name: String,
     lost: CancellationToken,
     acquisition: u64,
+    fence: Fence,
     released: bool,
 }
 
@@ -865,6 +1154,11 @@ impl LeaseGuard {
     /// Cancelled when the lease connection was lost while this lease was held.
     pub fn lost(&self) -> &CancellationToken {
         &self.lost
+    }
+
+    /// This acquisition's fencing generation.
+    pub fn fence(&self) -> &Fence {
+        &self.fence
     }
 
     /// This acquisition's control, as a leased job body gets it
@@ -949,9 +1243,26 @@ impl Leases {
         // Bounded like every statement on the session, so a partitioned
         // socket never holds the session mutex past the keepalive.
         let result = self.bounded(operation(connection)).await;
-        if result.as_ref().is_err_and(session_ended) {
-            *slot = None;
-            self.lose_all("a lease-held control operation failed");
+        match &result {
+            Err(err) if session_ended(err) => {
+                *slot = None;
+                self.lose_all("a lease-held control operation failed");
+            }
+            // A failed statement inside the operation's transaction leaves it
+            // aborted, and dropping the transaction only queues its rollback
+            // for the next statement. Sent now, the session does not sit in a
+            // transaction until the server's idle-in-transaction bound ends
+            // it, and the locks with it. Outside a transaction it is a no-op.
+            Err(_) => {
+                let rolled_back = self
+                    .bounded(sqlx::query("ROLLBACK").execute(&mut *connection))
+                    .await;
+                if rolled_back.is_err() {
+                    *slot = None;
+                    self.lose_all("the lease connection failed after a control operation");
+                }
+            }
+            Ok(_) => {}
         }
         result
     }
@@ -966,7 +1277,25 @@ impl Leases {
             between_lose_and_mark: Mutex::new(None),
             held: Mutex::new(HashMap::new()),
             pending_release: Mutex::new(Vec::new()),
+            keys: Mutex::new(HashMap::new()),
+            last_loss: Mutex::new(None),
+            fenced: true,
         }
+    }
+
+    /// Leases that claim no generation and write no table: for a holder that
+    /// fences its work with a record of its own (the Pulse generation row).
+    /// Their [`Fence`] is at generation 0, which no check accepts.
+    pub fn unfenced(pool: PgPool, settings: LeaseSettings) -> Self {
+        Self {
+            fenced: false,
+            ..Self::new(pool, settings)
+        }
+    }
+
+    /// Why this process last lost its leases, if it did.
+    pub fn last_loss(&self) -> Option<String> {
+        self.last_loss.lock().clone()
     }
 
     pub fn settings(&self) -> &LeaseSettings {
@@ -996,6 +1325,7 @@ impl Leases {
                 backend_started_at: holding.backend_started_at.clone(),
                 namespace_hash: holding.namespace_hash,
                 name_hash: holding.name_hash,
+                generation: holding.generation,
             })
             .collect()
     }
@@ -1032,13 +1362,34 @@ impl Leases {
 
     async fn connect(&self) -> sqlx::Result<PgConnection> {
         let mut conn = self.bounded(self.pool.acquire()).await?.detach();
-        for statement in [
-            "SET tcp_keepalives_idle = 5",
-            "SET tcp_keepalives_interval = 2",
-            "SET tcp_keepalives_count = 3",
+        let (idle, interval, count) = self.settings.tcp_keepalives();
+        let statement = millis(self.settings.statement_timeout());
+        for setting in [
+            format!("SET tcp_keepalives_idle = {idle}"),
+            format!("SET tcp_keepalives_interval = {interval}"),
+            format!("SET tcp_keepalives_count = {count}"),
+            format!("SET statement_timeout = {statement}"),
+            format!("SET lock_timeout = {statement}"),
+            format!(
+                "SET idle_in_transaction_session_timeout = {}",
+                millis(self.settings.idle_in_transaction_timeout())
+            ),
         ] {
-            self.bounded(sqlx::query(statement).execute(&mut conn))
+            self.bounded(sqlx::query(sqlx::AssertSqlSafe(setting)).execute(&mut conn))
                 .await?;
+        }
+        // Two statements of one session run on one backend. A pooler in
+        // transaction mode may answer them from two, and then no lock taken
+        // here would be held.
+        let mut pids = [0i32; 2];
+        for pid in &mut pids {
+            *pid = self
+                .bounded(sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut conn))
+                .await?;
+        }
+        if pids[0] != pids[1] {
+            instrumentation::session_fault("backend_changed");
+            return Err(sqlx::Error::Configuration(Box::new(LeaseSessionMoved)));
         }
         Ok(conn)
     }
@@ -1069,8 +1420,67 @@ impl Leases {
                     .fetch_one(&mut *conn),
             )
             .await;
+        if let Ok((locked, _, _, _, key)) = &taken
+            && let Some(other) = self.key_of_another(name, *key)
+        {
+            // The lock is reentrant on this session: give back the one this
+            // call took, so the other name's hold is counted once.
+            if *locked {
+                let unlocked = self
+                    .bounded(
+                        sqlx::query("SELECT pg_advisory_unlock(hashtext($1), hashtext($2))")
+                            .bind(&self.settings.namespace)
+                            .bind(name)
+                            .execute(&mut *conn),
+                    )
+                    .await;
+                if unlocked.is_err() {
+                    *slot = None;
+                    self.lose_all("the lease connection failed while releasing");
+                }
+            }
+            return Err(sqlx::Error::Configuration(Box::new(LeaseNameCollision {
+                name: name.to_string(),
+                other,
+                key: *key,
+            })));
+        }
         match taken {
             Ok((true, backend_pid, backend_started_at, namespace_hash, name_hash)) => {
+                // No lease without a generation: the claim is what fences
+                // the previous holder's transactions.
+                let claimed = if self.fenced {
+                    self.bounded(self.claim(conn, name)).await
+                } else {
+                    Ok(0)
+                };
+                let generation = match claimed {
+                    Ok(generation) => generation,
+                    Err(err) => {
+                        let ended = session_ended(&err)
+                            || self
+                                .bounded(
+                                    sqlx::query(
+                                        "SELECT pg_advisory_unlock(hashtext($1), hashtext($2))",
+                                    )
+                                    .bind(&self.settings.namespace)
+                                    .bind(name)
+                                    .execute(&mut *conn),
+                                )
+                                .await
+                                .is_err();
+                        if ended {
+                            *slot = None;
+                            self.lose_all("the lease connection failed while claiming");
+                        }
+                        return Err(err);
+                    }
+                };
+                let fence = Fence {
+                    namespace: Arc::from(self.settings.namespace.as_str()),
+                    name: Arc::from(name),
+                    generation,
+                };
                 let lost = CancellationToken::new();
                 let acquisition =
                     LEASE_ACQUISITIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -1084,6 +1494,7 @@ impl Leases {
                         backend_started_at,
                         namespace_hash,
                         name_hash,
+                        generation,
                     },
                 );
                 Ok(Some(LeaseGuard {
@@ -1091,6 +1502,7 @@ impl Leases {
                     name: name.to_string(),
                     lost,
                     acquisition,
+                    fence,
                     released: false,
                 }))
             }
@@ -1101,6 +1513,88 @@ impl Leases {
                 Err(err)
             }
         }
+    }
+
+    /// Raises the generation of `name` on the lease session, which holds its
+    /// lock. The statement waits, up to the session's lock timeout, for the
+    /// transactions of the previous holder that already passed their check
+    /// ([`Fence::check`]); once it commits, none of that holder's commits. A
+    /// name whose lock key another name of the namespace claimed is refused
+    /// ([`LeaseNameCollision`]).
+    async fn claim(&self, conn: &mut PgConnection, name: &str) -> sqlx::Result<i64> {
+        let claimed = sqlx::query_scalar(
+            "INSERT INTO ops.job_lease_fence (namespace, name, name_hash, generation, backend_pid) \
+             VALUES ($1, $2, hashtext($2), 1, pg_backend_pid()) \
+             ON CONFLICT (namespace, name) DO UPDATE SET \
+               generation = ops.job_lease_fence.generation + 1, \
+               backend_pid = EXCLUDED.backend_pid, \
+               claimed_at = timezone('UTC', clock_timestamp()) \
+             RETURNING generation",
+        )
+        .bind(&self.settings.namespace)
+        .bind(name)
+        .fetch_one(&mut *conn)
+        .await;
+        match claimed {
+            Err(sqlx::Error::Database(db))
+                if db.constraint() == Some("job_lease_fence_one_name_per_lock_key") =>
+            {
+                let (other, key): (String, i32) = sqlx::query_as(
+                    "SELECT name, name_hash FROM ops.job_lease_fence \
+                     WHERE namespace = $1 AND name_hash = hashtext($2)",
+                )
+                .bind(&self.settings.namespace)
+                .bind(name)
+                .fetch_one(&mut *conn)
+                .await?;
+                Err(sqlx::Error::Configuration(Box::new(LeaseNameCollision {
+                    name: name.to_string(),
+                    other,
+                    key,
+                })))
+            }
+            other => other,
+        }
+    }
+
+    /// Records `key` as `name`'s lock key; `Some(other)` when this process
+    /// already asked for that key under another name.
+    fn key_of_another(&self, name: &str, key: i32) -> Option<String> {
+        let mut keys = self.keys.lock();
+        match keys.get(&key) {
+            Some(known) if known != name => Some(known.clone()),
+            Some(_) => None,
+            None => {
+                keys.insert(key, name.to_string());
+                None
+            }
+        }
+    }
+
+    /// The names of `names` that share a lock key, each pair once: what
+    /// [`Jobs::verify_lease_names`] refuses at startup.
+    pub async fn name_collisions(&self, names: &[String]) -> sqlx::Result<Vec<LeaseNameCollision>> {
+        let keyed: Vec<(String, i32)> = sqlx::query_as(
+            "SELECT n, hashtext(n) FROM (SELECT DISTINCT n FROM unnest($1::text[]) AS n) names ORDER BY n",
+        )
+        .bind(names)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut first: HashMap<i32, String> = HashMap::new();
+        let mut collisions = Vec::new();
+        for (name, key) in keyed {
+            match first.get(&key) {
+                Some(other) => collisions.push(LeaseNameCollision {
+                    name,
+                    other: other.clone(),
+                    key,
+                }),
+                None => {
+                    first.insert(key, name);
+                }
+            }
+        }
+        Ok(collisions)
     }
 
     /// Forgets and unlocks `name` when `acquisition` still holds it, and
@@ -1146,6 +1640,9 @@ impl Leases {
             tracing::warn!(leases = ?held.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), "{why}: every lease of this process is lost");
         }
         let any = !held.is_empty();
+        if any {
+            *self.last_loss.lock() = Some(why.to_string());
+        }
         for (_, holding) in held {
             holding.lost.cancel();
         }
@@ -1154,8 +1651,9 @@ impl Leases {
     }
 
     /// One keeper pass: unlocks leases whose guards were dropped, then proves
-    /// the session alive with a bounded `SELECT 1`. A session another call
-    /// holds past the keepalive counts as lost.
+    /// with one bounded statement that the session is the backend that took
+    /// the leases and still holds each lock. A session another call holds
+    /// past the keepalive counts as lost.
     pub async fn keepalive_once(&self) {
         let Ok(mut slot) = tokio::time::timeout(self.settings.keepalive, self.session()).await
         else {
@@ -1200,12 +1698,44 @@ impl Leases {
                 return;
             }
         }
-        let alive = tokio::time::timeout(
+        // Read under the session mutex, as every change of the locks is made.
+        let (names, pids): (Vec<String>, Vec<i32>) = {
+            let held = self.held.lock();
+            (
+                held.keys().cloned().collect(),
+                held.values().map(|h| h.backend_pid).collect(),
+            )
+        };
+        let alive: Result<sqlx::Result<(i32, i64)>, _> = tokio::time::timeout(
             self.settings.keepalive,
-            sqlx::query("SELECT 1").execute(&mut *conn),
+            sqlx::query_as(concat!(
+                "SELECT pg_backend_pid(), (SELECT count(*) FROM unnest($2::text[]) AS n \
+                 WHERE EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = pg_backend_pid() AND ",
+                lease_lock_held!("$1", "n"),
+                "))"
+            ))
+            .bind(&self.settings.namespace)
+            .bind(&names)
+            .fetch_one(&mut *conn),
         )
         .await;
         match alive {
+            Ok(Ok((pid, _))) if pids.iter().any(|taken| *taken != pid) => {
+                tracing::error!(backend_pid = pid, "{SESSION_MOVED}");
+                instrumentation::session_fault("backend_changed");
+                *slot = None;
+                self.lose_all(SESSION_MOVED);
+            }
+            Ok(Ok((_, locks))) if usize::try_from(locks).ok() != Some(names.len()) => {
+                tracing::error!(
+                    held = names.len(),
+                    granted = locks,
+                    "the lease session no longer holds every lock it took"
+                );
+                instrumentation::session_fault("lock_missing");
+                *slot = None;
+                self.lose_all("the lease session no longer holds every lock it took");
+            }
             Ok(Ok(_)) => {}
             Ok(Err(err)) => {
                 tracing::warn!(error = %err, "lease keepalive failed");
@@ -2563,5 +3093,527 @@ mod lease_tests {
         assert_eq!(names, vec!["once".to_string()]);
         assert_eq!(state_of(&jobs, "once"), Some(JobState::Running));
         jobs.shutdown(Duration::from_secs(2)).await;
+    }
+
+    #[test]
+    fn lease_timings_from_configuration_are_checked() {
+        let settings = LeaseSettings::from_millis("fleet", 5000, 15000).unwrap();
+        assert_eq!(settings.keepalive, Duration::from_secs(5));
+        assert_eq!(settings.poll, Duration::from_secs(15));
+        assert_eq!(settings.statement_timeout(), Duration::from_secs(4));
+        assert_eq!(settings.tcp_keepalives(), (5, 2, 3));
+        assert_eq!(
+            settings.idle_in_transaction_timeout(),
+            Duration::from_secs(15)
+        );
+        assert!(LeaseSettings::default().check().is_ok());
+        assert_eq!(
+            LeaseSettings::from_millis("fleet", 3000, 3000)
+                .unwrap()
+                .tcp_keepalives(),
+            (3, 1, 3)
+        );
+        for (namespace, keepalive, poll, want) in [
+            ("fleet", 2999, 15000, "at least 3000 ms"),
+            ("fleet", 0, 15000, "at least 3000 ms"),
+            ("fleet", 5000, 4999, "shorter than its keepalive"),
+            ("", 5000, 15000, "namespace is empty"),
+        ] {
+            let refused = LeaseSettings::from_millis(namespace, keepalive, poll).unwrap_err();
+            assert!(refused.contains(want), "{refused}");
+        }
+    }
+
+    /// The lock of a held lease that is gone from the session (another client
+    /// of a shared backend released it, or the backend is not the one that
+    /// took it) costs every lease at the next keeper pass.
+    #[tokio::test]
+    async fn a_keeper_pass_that_misses_a_lock_loses_every_lease() {
+        let Some(pool) = catalyst_db::scratch::pool(6).await else {
+            return;
+        };
+        let settings = settings("missing");
+        let leases = Arc::new(Leases::new(pool.clone(), settings.clone()));
+        let a = leases.try_acquire("a").await.unwrap().expect("free lease");
+        let b = leases.try_acquire("b").await.unwrap().expect("free lease");
+        leases.keepalive_once().await;
+        assert_eq!(leases.held(), vec!["a".to_string(), "b".to_string()]);
+        let pid = leases.backend_pid().await.expect("connected");
+
+        let unlocked: bool =
+            sqlx::query_scalar("SELECT pg_advisory_unlock(hashtext($1), hashtext('a'))")
+                .bind(&settings.namespace)
+                .fetch_one(leases.conn.lock().await.as_mut().expect("connected"))
+                .await
+                .unwrap();
+        assert!(unlocked);
+        leases.keepalive_once().await;
+        assert_eq!(leases.held_count(), 0);
+        assert!(a.lost().is_cancelled() && b.lost().is_cancelled());
+        assert_eq!(
+            leases.last_loss().as_deref(),
+            Some("the lease session no longer holds every lock it took")
+        );
+
+        // The session was dropped with the lock of `b` on it: both are free.
+        let other = Arc::new(Leases::new(pool.clone(), settings));
+        let mut taken = None;
+        for _ in 0..500 {
+            taken = other.try_acquire("b").await.unwrap();
+            if taken.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        taken.expect("the lost lease is free").release().await;
+        let again = leases.try_acquire("a").await.unwrap().expect("free lease");
+        assert_ne!(leases.backend_pid().await, Some(pid), "a new session");
+        again.release().await;
+    }
+
+    /// A pooler in transaction mode answers the keeper from a backend that
+    /// took none of the locks.
+    #[tokio::test]
+    async fn a_keeper_pass_on_another_backend_loses_every_lease() {
+        let Some(pool) = catalyst_db::scratch::pool(6).await else {
+            return;
+        };
+        let leases = Arc::new(Leases::new(pool.clone(), settings("moved")));
+        let held = leases.try_acquire("a").await.unwrap().expect("free lease");
+        for holding in leases.held.lock().values_mut() {
+            holding.backend_pid += 1;
+        }
+        leases.keepalive_once().await;
+        assert_eq!(leases.held_count(), 0);
+        assert!(held.lost().is_cancelled());
+        assert_eq!(leases.last_loss().as_deref(), Some(SESSION_MOVED));
+        assert!(SESSION_MOVED.contains("session mode"));
+    }
+
+    /// Two names with one `hashtext` key, checked against the database.
+    async fn colliding_names(pool: &PgPool) -> (String, String) {
+        let (first, second) = ("job-1000586", "job-1343171");
+        let same: bool = sqlx::query_scalar("SELECT hashtext($1) = hashtext($2)")
+            .bind(first)
+            .bind(second)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert!(same, "{first} and {second} no longer share a key");
+        (first.to_string(), second.to_string())
+    }
+
+    #[tokio::test]
+    async fn a_name_with_the_lock_key_of_another_is_refused_and_leaves_that_lease_whole() {
+        let Some(pool) = catalyst_db::scratch::pool(6).await else {
+            return;
+        };
+        let (first, second) = colliding_names(&pool).await;
+        let settings = settings("collision");
+        let leases = Arc::new(Leases::new(pool.clone(), settings.clone()));
+        let held = leases.try_acquire(&first).await.unwrap().expect("free");
+        for _ in 0..2 {
+            let refused = leases.try_acquire(&second).await.err().expect("refused");
+            let sqlx::Error::Configuration(source) = &refused else {
+                panic!("{refused:?}");
+            };
+            let collision = source
+                .downcast_ref::<LeaseNameCollision>()
+                .expect("a collision");
+            assert_eq!(
+                (collision.name.as_str(), collision.other.as_str()),
+                (second.as_str(), first.as_str())
+            );
+        }
+        assert_eq!(leases.held(), vec![first.clone()]);
+        leases.keepalive_once().await;
+        assert_eq!(leases.held(), vec![first.clone()], "its lock is still held");
+
+        // The refused calls left no second hold on the reentrant lock: one
+        // release frees it for another process.
+        held.release().await;
+        let other = Arc::new(Leases::new(pool.clone(), settings.clone()));
+        other
+            .try_acquire(&first)
+            .await
+            .unwrap()
+            .expect("released once, free")
+            .release()
+            .await;
+
+        // A process that never asked for the first name is refused the
+        // second by the fence table, where the first is claimed.
+        let third = Arc::new(Leases::new(pool.clone(), settings.clone()));
+        let refused = third.try_acquire(&second).await.err().expect("refused");
+        let sqlx::Error::Configuration(source) = &refused else {
+            panic!("{refused:?}");
+        };
+        let collision = source
+            .downcast_ref::<LeaseNameCollision>()
+            .expect("a collision");
+        assert_eq!(
+            (collision.name.as_str(), collision.other.as_str()),
+            (second.as_str(), first.as_str())
+        );
+        assert_eq!(third.held_count(), 0);
+        // The refused claim gave its lock back.
+        let fourth = Arc::new(Leases::new(pool.clone(), settings));
+        fourth
+            .try_acquire(&first)
+            .await
+            .unwrap()
+            .expect("the key is free")
+            .release()
+            .await;
+    }
+
+    #[tokio::test]
+    async fn two_leased_jobs_with_one_lock_key_fail_the_startup_check() {
+        let Some(pool) = catalyst_db::scratch::pool(6).await else {
+            return;
+        };
+        let (first, second) = colliding_names(&pool).await;
+        let idle = |ctx: JobContext| async move {
+            ctx.cancel.cancelled().await;
+            Ok(())
+        };
+
+        let jobs = Jobs::with_leases(pool.clone(), settings("startup"));
+        jobs.spawn_leased("one", idle);
+        jobs.spawn_leased("two", idle);
+        jobs.spawn_periodic_leased(
+            "three",
+            PeriodicCfg::every(Duration::from_secs(60)),
+            |_| async { Ok(()) },
+        );
+        jobs.verify_lease_names().await.expect("distinct keys");
+        jobs.spawn_leased(first.clone(), idle);
+        jobs.spawn_periodic_leased(
+            second.clone(),
+            PeriodicCfg::every(Duration::from_secs(60)),
+            |_| async { Ok(()) },
+        );
+        let refused = jobs.verify_lease_names().await.unwrap_err().to_string();
+        assert!(
+            refused.contains(&format!("{first:?}")) && refused.contains(&format!("{second:?}")),
+            "{refused}"
+        );
+        jobs.shutdown(Duration::from_secs(5)).await;
+
+        // Without leases, or standing fleet jobs down, no lock is taken.
+        let unleased = Jobs::new();
+        unleased.spawn_leased(first.clone(), idle);
+        unleased.spawn_leased(second.clone(), idle);
+        unleased.verify_lease_names().await.expect("no leases");
+        unleased.shutdown(Duration::from_secs(5)).await;
+        let replica = Jobs::with_leases(pool.clone(), settings("replica")).with_fleet_jobs(false);
+        replica.spawn_leased(first, idle);
+        replica.spawn_leased(second, idle);
+        replica.verify_lease_names().await.expect("stood down");
+        replica.shutdown(Duration::from_secs(5)).await;
+    }
+
+    /// The server ends a statement that outlasts its bound with an error
+    /// before the client gives the session up, so the other leases survive a
+    /// slow control operation.
+    #[tokio::test]
+    async fn a_slow_statement_in_a_control_operation_keeps_the_leases() {
+        let Some(pool) = catalyst_db::scratch::pool(6).await else {
+            return;
+        };
+        let settings = LeaseSettings {
+            keepalive: Duration::from_secs(2),
+            ..settings("slow")
+        };
+        let leases = Arc::new(Leases::new(pool.clone(), settings));
+        let guard = leases.try_acquire("name").await.unwrap().expect("free");
+        let other = leases.try_acquire("other").await.unwrap().expect("free");
+        let pid = leases.backend_pid().await;
+        let slow = guard
+            .with_connection(|conn| {
+                Box::pin(async move {
+                    sqlx::query("SELECT pg_sleep(30)")
+                        .execute(conn)
+                        .await
+                        .map(|_| ())
+                })
+            })
+            .await;
+        let Err(sqlx::Error::Database(refused)) = &slow else {
+            panic!("{slow:?}");
+        };
+        // The server's cancellation, not the client's bound (an I/O error).
+        assert_eq!(refused.code().as_deref(), Some("57014"), "{refused:?}");
+        assert!(!guard.lost().is_cancelled() && !other.lost().is_cancelled());
+        leases.keepalive_once().await;
+        assert_eq!(leases.held(), vec!["name".to_string(), "other".to_string()]);
+        assert_eq!(leases.backend_pid().await, pid, "the same session");
+        guard.release().await;
+        other.release().await;
+    }
+
+    /// Ends the lease session of `leases` on the server without telling it:
+    /// the process still believes it holds its leases, as one whose
+    /// connection dropped does until its next keeper pass.
+    async fn end_session_silently(pool: &PgPool, leases: &Leases) {
+        let pid = leases.backend_pid().await.expect("connected");
+        sqlx::query("SELECT pg_terminate_backend($1)")
+            .bind(pid)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    /// Polls until another process's lock on `name` is gone and `leases` takes it.
+    async fn acquire_soon(leases: &Arc<Leases>, name: &str) -> LeaseGuard {
+        for _ in 0..500 {
+            if let Some(guard) = leases.try_acquire(name).await.unwrap() {
+                return guard;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the lease {name} stayed held");
+    }
+
+    /// The first acceptance criterion of the fence: once another process
+    /// claimed the lease, no transaction of the stale pass that makes the
+    /// check commits.
+    #[tokio::test]
+    async fn a_stale_pass_is_refused_once_its_successor_claimed_the_lease() {
+        let Some(pool) = catalyst_db::scratch::pool(8).await else {
+            return;
+        };
+        let settings = settings("fenced");
+        let old = Arc::new(Leases::new(pool.clone(), settings.clone()));
+        let stale = old.try_acquire("job").await.unwrap().expect("free");
+        let mut tx = pool.begin().await.unwrap();
+        stale.fence().check(&mut tx).await.expect("current");
+        tx.commit().await.unwrap();
+
+        end_session_silently(&pool, &old).await;
+        assert!(
+            !stale.lost().is_cancelled(),
+            "the stale holder has not noticed"
+        );
+        let new = Arc::new(Leases::new(pool.clone(), settings.clone()));
+        let current = acquire_soon(&new, "job").await;
+        assert_eq!(current.fence().generation(), stale.fence().generation() + 1);
+
+        let mut tx = pool.begin().await.unwrap();
+        let refused = stale.fence().check(&mut tx).await.unwrap_err();
+        assert!(refused.is_fenced(), "{refused}");
+        let FenceError::Fenced {
+            held, current: at, ..
+        } = &refused
+        else {
+            unreachable!()
+        };
+        assert_eq!((*held, *at), (stale.fence().generation(), Some(held + 1)));
+        tx.rollback().await.unwrap();
+        // The control of the stale acquisition carries the same fence.
+        let mut tx = pool.begin().await.unwrap();
+        assert!(stale.control().fence().check(&mut tx).await.is_err());
+        tx.rollback().await.unwrap();
+
+        let mut tx = pool.begin().await.unwrap();
+        current.fence().check(&mut tx).await.expect("current");
+        tx.commit().await.unwrap();
+        assert_eq!(
+            new.observations()[0].generation,
+            current.fence().generation()
+        );
+        let released = current.fence().clone();
+        current.release().await;
+
+        // A release keeps the generation: the next acquisition raises it.
+        let again = new.try_acquire("job").await.unwrap().expect("free");
+        assert_eq!(again.fence().generation(), released.generation() + 1);
+        let mut tx = pool.begin().await.unwrap();
+        assert!(released.check(&mut tx).await.unwrap_err().is_fenced());
+        tx.rollback().await.unwrap();
+        again.release().await;
+    }
+
+    /// A transaction of the stale pass that already passed its check commits
+    /// before the successor's claim does: the claim waits for it.
+    #[tokio::test]
+    async fn a_claim_waits_for_a_transaction_that_passed_its_check() {
+        let Some(pool) = catalyst_db::scratch::pool(8).await else {
+            return;
+        };
+        let settings = LeaseSettings {
+            keepalive: Duration::from_secs(5),
+            ..settings("waits")
+        };
+        let old = Arc::new(Leases::new(pool.clone(), settings.clone()));
+        let stale = old.try_acquire("job").await.unwrap().expect("free");
+        end_session_silently(&pool, &old).await;
+
+        let mut tx = pool.begin().await.unwrap();
+        stale.fence().check(&mut tx).await.expect("not yet claimed");
+        let new = Arc::new(Leases::new(pool.clone(), settings));
+        let claiming = tokio::spawn({
+            let new = new.clone();
+            async move { acquire_soon(&new, "job").await }
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            !claiming.is_finished(),
+            "the claim waits for the checked transaction"
+        );
+        assert_eq!(new.held_count(), 0, "no lease before its claim");
+        tx.commit().await.unwrap();
+        let current = claiming.await.unwrap();
+        assert_eq!(current.fence().generation(), stale.fence().generation() + 1);
+        current.release().await;
+    }
+
+    /// A claim that cannot be made within the session's lock timeout takes no
+    /// lease and gives the lock back.
+    #[tokio::test]
+    async fn a_lease_whose_claim_times_out_is_not_taken() {
+        let Some(pool) = catalyst_db::scratch::pool(8).await else {
+            return;
+        };
+        let settings = LeaseSettings {
+            keepalive: Duration::from_secs(1),
+            ..settings("timeout")
+        };
+        let old = Arc::new(Leases::new(pool.clone(), settings.clone()));
+        let stale = old.try_acquire("job").await.unwrap().expect("free");
+        let other = old.try_acquire("other").await.unwrap().expect("free");
+        let stale = {
+            let fence = stale.fence().clone();
+            stale.release().await;
+            fence
+        };
+
+        let mut tx = pool.begin().await.unwrap();
+        stale.check(&mut tx).await.expect("not yet claimed");
+        let refused = old
+            .try_acquire("job")
+            .await
+            .err()
+            .expect("the claim times out");
+        let sqlx::Error::Database(database) = &refused else {
+            panic!("{refused:?}");
+        };
+        // The statement and lock timeouts are equal: either ends the wait.
+        assert!(
+            matches!(database.code().as_deref(), Some("55P03" | "57014")),
+            "{database:?}"
+        );
+        assert_eq!(
+            old.held(),
+            vec!["other".to_string()],
+            "the session and its other lease stay"
+        );
+        assert!(!other.lost().is_cancelled());
+        tx.rollback().await.unwrap();
+
+        let new = Arc::new(Leases::new(pool.clone(), settings));
+        let taken = new
+            .try_acquire("job")
+            .await
+            .unwrap()
+            .expect("the lock was given back");
+        assert_eq!(taken.fence().generation(), stale.generation() + 1);
+        taken.release().await;
+        other.release().await;
+    }
+
+    #[tokio::test]
+    async fn a_leased_body_checks_its_fence_and_an_unleased_one_has_none() {
+        let Some(pool) = catalyst_db::scratch::pool(8).await else {
+            return;
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let body = |pool: PgPool, tx: tokio::sync::mpsc::UnboundedSender<(Option<i64>, bool)>| {
+            move |ctx: JobContext| {
+                let (pool, tx) = (pool.clone(), tx.clone());
+                async move {
+                    let mut conn = pool.acquire().await?;
+                    let checked = ctx.check_fence(&mut conn).await.is_ok();
+                    let _ = tx.send((ctx.fence().map(Fence::generation), checked));
+                    ctx.cancel.cancelled().await;
+                    Ok(())
+                }
+            }
+        };
+        let leased = Jobs::with_leases(pool.clone(), settings("body"));
+        leased.spawn_leased("job", body(pool.clone(), tx.clone()));
+        assert_eq!(rx.recv().await, Some((Some(1), true)));
+        leased.shutdown(Duration::from_secs(5)).await;
+
+        let unleased = Jobs::new();
+        unleased.spawn_leased("job", body(pool.clone(), tx));
+        assert_eq!(rx.recv().await, Some((None, true)));
+        unleased.shutdown(Duration::from_secs(5)).await;
+    }
+
+    #[tokio::test]
+    async fn unfenced_leases_claim_nothing_and_their_fence_accepts_nothing() {
+        let Some(pool) = catalyst_db::scratch::pool(6).await else {
+            return;
+        };
+        let settings = settings("unfenced");
+        let leases = Arc::new(Leases::unfenced(pool.clone(), settings.clone()));
+        let held = leases.try_acquire("job").await.unwrap().expect("free");
+        assert_eq!(held.fence().generation(), 0);
+        let rows: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM ops.job_lease_fence WHERE namespace = $1")
+                .bind(&settings.namespace)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, 0);
+        let mut tx = pool.begin().await.unwrap();
+        assert!(held.fence().check(&mut tx).await.unwrap_err().is_fenced());
+        tx.rollback().await.unwrap();
+        held.release().await;
+    }
+
+    /// A statement that fails inside a control operation's transaction leaves
+    /// it aborted. The rollback is sent with the failure, so the session is
+    /// not idle in a transaction when the server's bound on that passes.
+    #[tokio::test]
+    async fn a_failed_transaction_in_a_control_operation_does_not_cost_the_session() {
+        let Some(pool) = catalyst_db::scratch::pool(6).await else {
+            return;
+        };
+        let settings = settings("aborted");
+        let idle = settings.idle_in_transaction_timeout();
+        let leases = Arc::new(Leases::new(pool.clone(), settings));
+        let guard = leases.try_acquire("name").await.unwrap().expect("free");
+        let other = leases.try_acquire("other").await.unwrap().expect("free");
+        let pid = leases.backend_pid().await.expect("connected");
+        let failed = guard
+            .with_connection(|conn| {
+                Box::pin(async move {
+                    use sqlx::Connection;
+                    let mut tx = conn.begin().await?;
+                    sqlx::query("SELECT 1/0").execute(&mut *tx).await?;
+                    tx.commit().await
+                })
+            })
+            .await;
+        assert!(
+            matches!(failed, Err(sqlx::Error::Database(_))),
+            "{failed:?}"
+        );
+        let state: String = sqlx::query_scalar("SELECT state FROM pg_stat_activity WHERE pid = $1")
+            .bind(pid)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(state, "idle", "no transaction is left open");
+
+        tokio::time::sleep(idle + Duration::from_millis(300)).await;
+        leases.keepalive_once().await;
+        assert_eq!(leases.held(), vec!["name".to_string(), "other".to_string()]);
+        assert_eq!(leases.backend_pid().await, Some(pid), "the same session");
+        assert!(!guard.lost().is_cancelled() && !other.lost().is_cancelled());
+        guard.release().await;
+        other.release().await;
     }
 }

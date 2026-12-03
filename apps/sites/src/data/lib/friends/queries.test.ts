@@ -19,6 +19,7 @@ describe("friends keys", () => {
       friendsKeys.mutualCount(ME, OTHER),
       friendsKeys.mutualList(ME, OTHER),
       friendsKeys.blocking(ME),
+      friendsKeys.profiles(ME),
     ]) {
       expect(key.slice(0, 3)).toEqual(prefix);
     }
@@ -30,7 +31,7 @@ describe("friends keys", () => {
     const addresses = [THIRD, OTHER, THIRD];
 
     expect(friendProfilesQuery(owner, addresses).queryKey).toEqual([
-      ...friendsKeys.list(ME), "profiles", [OTHER, THIRD],
+      ...friendsKeys.profiles(ME), [OTHER, THIRD],
     ]);
     expect(friendProfilesQuery(another, addresses).queryKey).not.toEqual(friendProfilesQuery(owner, addresses).queryKey);
     expect(friendProfilesQuery(owner, []).enabled).toBe(false);
@@ -54,6 +55,7 @@ describe("invalidateFriendship", () => {
       friendsKeys.mutualList(ME, OTHER),
       friendsKeys.mutualCount(ME, THIRD),
       friendsKeys.blocking(ME),
+      friendProfilesQuery({ signer: ME } as AuthIdentity, [OTHER, THIRD]).queryKey,
     ];
     const untouched = [friendsKeys.friendship(ME, THIRD), friendsKeys.count(THIRD), friendsKeys.mutualList(THIRD, OTHER)];
     for (const key of [...changed, ...untouched]) client.setQueryData(key, 1);

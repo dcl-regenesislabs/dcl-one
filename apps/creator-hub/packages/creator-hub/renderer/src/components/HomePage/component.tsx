@@ -10,9 +10,9 @@ import {
   CodeIcon,
   AccountTreeOutlinedIcon,
   WidgetsOutlinedIcon,
-} from '@ui/atoms/icons-material';
-import Spinner from '@ui/atoms/Spinner';
-import Text from '@ui/atoms/Text';
+} from '/@/atoms/icons-material';
+import Spinner from '/@/atoms/Spinner';
+import Text from '/@/atoms/Text';
 
 import { misc } from '#preload';
 

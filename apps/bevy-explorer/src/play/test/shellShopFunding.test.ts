@@ -2,7 +2,7 @@
 // Explorer runs against another deployment (?baseDomain=): on a page Sites serves, the checkout reads this page's own
 // node, so topping up anywhere else would fund a balance the checkout never sees.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { batchAuthorization, createFakeChain, createFakeShop, createFakeWallet } from '@ui/shop/checkout/fakes'
+import { batchAuthorization, createFakeChain, createFakeShop, createFakeWallet } from '@dcl/one-ui/apps/shop/checkout/fakes'
 import type { CatalogItem } from '@shop/discovery/lib/catalogItem'
 import type { UsdCents } from '@shop/model/money'
 import { BOOK, ITEM, storeMint } from '@shop/payment/fixtures'

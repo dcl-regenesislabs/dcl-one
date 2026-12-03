@@ -43,6 +43,44 @@ CREATE TABLE ops.process_jobs (
 );
 CREATE INDEX process_jobs_sampled_at_idx ON ops.process_jobs (sampled_at);
 
+-- The fencing generation of each fleet job lease (`catalyst-jobs`, `Leases`).
+-- The process that takes a lease raises `generation` on the session holding
+-- the lease's advisory lock; a transaction of a pass run under that lease
+-- reads its row FOR SHARE just before it commits and refuses a generation
+-- other than its own, so no write of a pass commits after its successor's
+-- claim. One row per lease name ever taken in a namespace. `name_hash` is the
+-- name's 32-bit lock key (`hashtext(name)`): two names of a namespace with one
+-- key would share one lock, and the second to claim is refused. `backend_pid`
+-- and `claimed_at` are diagnostics only.
+CREATE TABLE ops.job_lease_fence (
+    namespace text NOT NULL,
+    name text NOT NULL,
+    name_hash integer NOT NULL,
+    generation bigint NOT NULL CHECK (generation > 0),
+    backend_pid integer NOT NULL,
+    claimed_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', clock_timestamp()),
+    PRIMARY KEY (namespace, name),
+    CONSTRAINT job_lease_fence_one_name_per_lock_key UNIQUE (namespace, name_hash)
+);
+
+-- Rate limit buckets every process of the node shares
+-- (`shared::fleet_limit`): one row per (limit, key) that has spent tokens.
+-- `full_at` is when the bucket is back to full, so a row whose `full_at` has
+-- passed and no row are the same bucket; the sweep deletes those. One
+-- conditional upsert per admitted spend, by primary key; the index orders
+-- the sweep. Rows are disposable: losing them re-opens the budgets once. The
+-- database clock supplies the time, so processes share it. No FK: a key is
+-- a wallet, a client address or a pair the limit's owner names.
+CREATE TABLE ops.rate_limit_buckets (
+    scope text NOT NULL,
+    key text NOT NULL,
+    full_at timestamp without time zone NOT NULL,
+    CONSTRAINT rate_limit_buckets_pkey PRIMARY KEY (scope, key),
+    CONSTRAINT rate_limit_buckets_scope_check CHECK (length(scope) BETWEEN 1 AND 64),
+    CONSTRAINT rate_limit_buckets_key_check CHECK (octet_length(key) <= 512)
+);
+CREATE INDEX rate_limit_buckets_full_at_idx ON ops.rate_limit_buckets (full_at);
+
 -- ══════════════════════════════════════════════════════════════════════════
 -- credits
 -- ══════════════════════════════════════════════════════════════════════════

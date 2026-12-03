@@ -1,13 +1,13 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import AvatarFace from '@ui/atoms/AvatarFace';
-import { Tab, Tabs } from '@ui/atoms/Tabs';
+import AvatarFace from '/@/atoms/AvatarFace';
+import { Tab, Tabs } from '/@/atoms/Tabs';
 
 import { useProfile } from '/@/hooks/useProfile';
 import { t } from '/@/modules/store/translation/utils';
 
 import { AvatarWithInfo } from '../AvatarWithInfo';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 import { Container } from '../Container';
 import { useDisplayName } from '../LandDetailPage/access/useDisplayName';
 import { EmptyState } from '../ManagePage/EmptyState';

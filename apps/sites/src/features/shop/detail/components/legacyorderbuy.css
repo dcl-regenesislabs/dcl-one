@@ -1,0 +1,69 @@
+.shop-orderbuy {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: var(--dcl-font-size-body-sm);
+}
+.shop-orderbuy h2 {
+  margin: 0;
+  font-size: var(--dcl-font-size-body-lg);
+}
+.shop-orderbuy__terms {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.shop-orderbuy__terms > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.shop-orderbuy__terms dt {
+  color: var(--ui-muted);
+}
+.shop-orderbuy__terms dd {
+  margin: 0;
+  text-align: right;
+  color: var(--ui-text);
+}
+.shop-orderbuy__note {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: 13px;
+}
+.shop-orderbuy__note p {
+  margin: 0;
+}
+.shop-orderbuy__moved {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+}
+.shop-orderbuy__moved input {
+  accent-color: var(--ui-accent);
+}
+/* A page that can clear what holds the purchase back (another item's purchase still confirming). */
+.shop-orderbuy__link {
+  color: var(--ui-text);
+  text-decoration: underline;
+}
+.shop-orderbuy__link:hover {
+  color: var(--ui-accent);
+}
+.shop-orderbuy__link:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: 2px;
+}
+.shop-orderbuy__error {
+  margin: 0;
+  color: var(--dcl-feedback-error);
+  font-size: 13px;
+}
+.shop-orderbuy__actions {
+  display: flex;
+  gap: 8px;
+}

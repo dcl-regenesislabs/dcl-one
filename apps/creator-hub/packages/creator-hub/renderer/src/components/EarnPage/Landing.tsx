@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import { analytics, misc } from '#preload';
 

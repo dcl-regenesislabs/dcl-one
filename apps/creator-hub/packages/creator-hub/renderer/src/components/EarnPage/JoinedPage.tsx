@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { Tab, Tabs } from '@ui/atoms/Tabs';
+import { Tab, Tabs } from '/@/atoms/Tabs';
 
 import { analytics } from '#preload';
 import { useSelector } from '#store';

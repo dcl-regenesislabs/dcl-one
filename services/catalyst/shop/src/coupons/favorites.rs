@@ -276,6 +276,13 @@ async fn announce(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
+    // The caps are read and spent in one transaction under a lock of every
+    // announcement: two passes that overlap (a pass still running after its
+    // lease moved) would otherwise both read the caps before either spends.
+    let mut txn = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('favorite-discount-caps'))")
+        .execute(&mut *txn)
+        .await?;
     let recent: Vec<(String, String, String, bool)> = sqlx::query_as(
         "SELECT address, COALESCE(metadata->>'contractAddress', ''), COALESCE(metadata->>'itemId', ''), \
                 occurred_at > $2 - interval '24 hours' \
@@ -286,7 +293,7 @@ async fn announce(
     .bind(now)
     .bind(KIND)
     .bind(f64::from(ITEM_COOLDOWN_SECS))
-    .fetch_all(pool)
+    .fetch_all(&mut *txn)
     .await?;
     let mut already = HashSet::new();
     let mut today: HashMap<String, usize> = HashMap::new();
@@ -312,7 +319,6 @@ async fn announce(
             })
         })
         .collect();
-    let mut txn = pool.begin().await?;
     let inserted = insert_notifications(&mut *txn, &batch).await?;
     sqlx::query(
         "INSERT INTO shop.coupon_favorites_announcement (coupon_id, notified_at) VALUES ($1, $2) \
@@ -623,6 +629,112 @@ mod tests {
         .await
         .unwrap();
         assert!(closed.is_some(), "history is closed, not announced");
+        db.drop().await;
+    }
+
+    /// The caps are read under the announcements' lock: a pass that waits for
+    /// another one counts what that one sent.
+    #[tokio::test]
+    async fn an_announcement_reads_the_caps_after_the_one_it_waited_for() {
+        let Some(db) = crate::market::tests::support::OwnDb::create("favcaps").await else {
+            return;
+        };
+        let pool = &db.pool;
+        let contract = "0x00000000000000000000000000000000000000c0";
+        let creator = "0x00000000000000000000000000000000000000cc";
+        let u = "0x00000000000000000000000000000000000000a1";
+        let t0 = crate::shared::now_utc().trunc_subsecs(3);
+        let fake = move |_: PendingCoupon| -> BoxFuture<'static, anyhow::Result<Vec<Discounted>>> {
+            let found = ["1", "2", "3", "4"]
+                .iter()
+                .map(|i| listing(contract, i, creator))
+                .collect();
+            Box::pin(async move { Ok(found) })
+        };
+        assert_eq!(
+            run_once(pool, "https://x/shop/", t0, &fake).await.unwrap(),
+            (0, 0)
+        );
+        let list: Uuid = sqlx::query_scalar(
+            "INSERT INTO shop.lists (name, user_address) VALUES ('Favorites', $1) RETURNING id",
+        )
+        .bind(u)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        for item in ["1", "2", "3", "4"] {
+            sqlx::query(
+                "INSERT INTO shop.picks (item_id, user_address, list_id) VALUES ($1, $2, $3)",
+            )
+            .bind(item_key(contract, item))
+            .bind(u)
+            .bind(list)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        let sig = format!("0x{}", Uuid::new_v4().simple());
+        sqlx::query(
+            "INSERT INTO shop.coupons (network, chain_id, signer, signature, hashed_signature, state_key, coupon_manager, coupon_address, checks, \
+                discount_type, discount_ppm, root, collections, effective_since, expires_at, created_at) \
+             VALUES ('MATIC', 137, $1, $2, $2, $2, '0x00', '0x00', '{\"uses\": 10}'::jsonb, 1, 300000, '0x00', ARRAY[$3], $4, $4 + interval '3 days', $4)",
+        )
+        .bind(creator)
+        .bind(sig)
+        .bind(contract)
+        .bind(t0 + D::minutes(1))
+        .execute(pool)
+        .await
+        .unwrap();
+        let t1 = t0 + D::minutes(2);
+
+        // Another pass holds the lock and spends the user's day.
+        let mut other = pool.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext('favorite-discount-caps'))")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        let waiting = {
+            let pool = pool.clone();
+            tokio::spawn(async move { run_once(&pool, "https://x/shop/", t1, &fake).await })
+        };
+        // The pass is waiting once its lock request shows ungranted.
+        for attempt in 0.. {
+            let queued: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                   AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if queued {
+                break;
+            }
+            assert!(attempt < 1000, "the pass never asked for the lock");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(!waiting.is_finished(), "the pass waits for the lock");
+        let spent: Vec<NewNotification> = ["7", "8", "9"]
+            .iter()
+            .map(|item| NewNotification {
+                id: Uuid::new_v4(),
+                address: Address::parse(u).unwrap(),
+                kind: KIND.into(),
+                metadata: json!({"contractAddress": contract, "itemId": item}),
+                occurred_at: t1,
+            })
+            .collect();
+        assert_eq!(insert_notifications(&mut *other, &spent).await.unwrap(), 3);
+        other.commit().await.unwrap();
+
+        assert_eq!(waiting.await.unwrap().unwrap(), (1, 0), "the day is spent");
+        let sent: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM social.notifications WHERE type = $1")
+                .bind(KIND)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(sent, 3);
         db.drop().await;
     }
 

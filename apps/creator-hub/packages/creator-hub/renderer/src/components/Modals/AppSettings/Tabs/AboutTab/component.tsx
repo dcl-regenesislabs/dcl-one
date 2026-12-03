@@ -1,4 +1,4 @@
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 
 import { t } from '/@/modules/store/translation/utils';
 import { UpdateSettings } from '../../UpdateSettings';

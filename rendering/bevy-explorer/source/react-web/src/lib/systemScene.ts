@@ -17,19 +17,19 @@ import { serviceUrl } from './baseDomain'
 //     realm's extensionless files (`about`, bafk… content hashes) and 404s them, while the CDN
 //     serves the full package. The engine only ever FETCHES the realm (CORS, ACAO:* on the CDN),
 //     so it doesn't need to be same-origin — and version-pinning it avoids mirror skew anyway.
-//   • DEV default: the LIVE preview realm from `sdk-commands start` on :8100 (started by the vite
-//     plugin) — fast iteration, the scene hot-reloads. (BASE_URL is '/' in dev, so ?bundled=1
-//     still resolves to this origin's /bridge-scene/static.) `?bridgePort=` moves it to another
-//     loopback port, so a gate run gets a bridge of its own.
-export const SYSTEM_SCENE =
-  import.meta.env.PROD || new URLSearchParams(location.search).has('bundled')
-    ? new URL('bridge-scene/static/BevyExplorerUI', new URL(import.meta.env.BASE_URL, PAGE_DIR)).href
-    : `http://localhost:${devBridgePort(location.search)}`
+//   • DEV: the LIVE preview realm from `sdk-commands start` on :8100 (started by the vite
+//     plugin, beside the movement scene's) — fast iteration, the scene hot-reloads. There is no
+//     switch to the export. `?bridgePort=` moves it to another loopback port, so a gate run gets
+//     a bridge of its own.
+export const SYSTEM_SCENE = import.meta.env.PROD
+  ? new URL('bridge-scene/static/BevyExplorerUI', new URL(import.meta.env.BASE_URL, PAGE_DIR)).href
+  : `http://localhost:${devScenePort('bridgePort', 8100)}`
 
-/** The dev bridge scene's port: `?bridgePort=<port>`, else 8100. Only ever a loopback port. */
-function devBridgePort(search: string): number {
-  const port = Number(/^\d{1,5}$/.exec(new URLSearchParams(search).get('bridgePort') ?? '')?.[0])
-  return port > 0 && port < 65536 ? port : 8100
+/** A dev scene preview's port (vite.config.ts): `?<param>=<port>`, else `fallback`. Only ever a
+ *  loopback port. */
+export function devScenePort(param: string, fallback: number): number {
+  const port = Number(/^\d{1,5}$/.exec(new URLSearchParams(location.search).get(param) ?? '')?.[0])
+  return port > 0 && port < 65536 ? port : fallback
 }
 
 // Worlds we ship as first-party UI scenes. Accepted bare or as a full worlds-content-server url —

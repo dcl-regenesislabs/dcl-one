@@ -4,7 +4,7 @@
 // or Chromium.
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { browserPage } from "@ui/test/browser/harness";
+import { browserPage } from "../../../../../sites/src/features/test-utils/browser/harness";
 
 // Served from this package, with its Vitest aliases (@hud-host is this host).
 const page = browserPage("/test/browser/backpackEmptyState.tsx", {

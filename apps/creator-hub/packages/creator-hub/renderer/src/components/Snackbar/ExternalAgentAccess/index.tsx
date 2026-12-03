@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
-import { SmartToyOutlinedIcon } from '@ui/atoms/icons-material';
-import Button from '@ui/atoms/Button';
+import { SmartToyOutlinedIcon } from '/@/atoms/icons-material';
+import Button from '/@/atoms/Button';
 
 import { t } from '/@/modules/store/translation/utils';
 import { useSettings } from '/@/hooks/useSettings';

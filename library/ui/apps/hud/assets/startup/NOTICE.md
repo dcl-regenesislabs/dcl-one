@@ -1,7 +1,7 @@
 # Third-party assets
 
 The files in this folder, and `splash-logo.webp` in
-`rendering/bevy-explorer/source/react-web/public/assets/` and `apps/ui3/public/play/assets/`,
+`rendering/bevy-explorer/source/react-web/public/assets/` and `apps/sites/public/play/assets/`,
 are copied from [decentraland/unity-explorer](https://github.com/decentraland/unity-explorer)
 at revision `59c3766303b02b8e4f776b5f11d5b97b565c0cb3`, under the Apache License 2.0
 (`LICENSE` in this directory); the licence applies to these files. Copyright Decentraland.

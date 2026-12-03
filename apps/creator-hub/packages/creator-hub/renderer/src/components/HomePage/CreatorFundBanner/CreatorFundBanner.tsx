@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { cx } from '/@/lib/cx';
-import Button from '@ui/atoms/Button';
-import { CloseIcon } from '@ui/atoms/icons-material';
+import Button from '/@/atoms/Button';
+import { CloseIcon } from '/@/atoms/icons-material';
 
 import { analytics } from '#preload';
 import { useDispatch, useSelector } from '#store';

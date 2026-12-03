@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
-import IconButton from '@ui/atoms/IconButton';
-import Spinner from '@ui/atoms/Spinner';
+import IconButton from '/@/atoms/IconButton';
+import Spinner from '/@/atoms/Spinner';
 
 import sendIcon from '/assets/images/recording/send.svg';
 import stopIcon from '/assets/images/recording/stop.svg';

@@ -1,4 +1,5 @@
-import Page from "@ui/shop/components/RemoveListingModal";
+import Page from "@/features/shop/seller/components/RemoveListingModal";
+import { MarketplaceGate } from "@/features/shop/market/MarketplaceGate";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";
@@ -10,10 +11,12 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("tokenCancel");
 export const headers = shopHeaders;
 
-export default function ShopTokenCancelRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopTokenCancelRoute() {
   return (
-    <ShopPage data={loaderData}>
-      <Page />
+    <ShopPage>
+      <MarketplaceGate>
+        <Page />
+      </MarketplaceGate>
     </ShopPage>
   );
 }

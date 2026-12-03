@@ -11,7 +11,7 @@ or emote as a gift. Both are on-chain transfers the player signs.
 The Explorer's engine cannot sign them. On native, the remote-signing path has never run end to end. On the web,
 the engine's signer signs EIP-191 messages only. The Sites `/play` host is different: its web shell (the
 top-level page around the app's frame) holds the player's login and wallet, and already signs in-world Shop
-purchases through a provider that lets through only the confirmed purchase (`apps/ui3/src/play/shell/shop`).
+purchases through a provider that lets through only the confirmed purchase (`apps/bevy-explorer/src/play/shell/shop`).
 
 ## Decision
 
@@ -19,9 +19,18 @@ Donate runs in the `/play` web shell, the same way the Shop's purchases do.
 
 - **The HUD names a place, nothing else.** The shared HUD reads Donate from `@hud-host`'s `donations`
   (`library/explorer-core/hostContract.ts`). It is null on the Explorer's own HUD, so no button shows there.
-  `/play` implements it over a protocol of its own, `apps/ui3/src/play/lib/donateProtocol.ts`, and the request
-  carries a Genesis City parcel or a World name only. The shell resolves the place's creator itself from the
-  places service. The recipient, the amount, the token and the chain never come from the app.
+  `/play` implements it over a protocol of its own, `apps/bevy-explorer/src/play/lib/donateProtocol.ts`, and the request
+  carries a Genesis City parcel, or a World name with the parcel stood on, only. The shell resolves the place's
+  creator itself. The recipient, the amount, the token and the chain never come from the app.
+- **The creator is the wallet the scene names.** The recipient is the `creator` of the deployed scene's
+  metadata (scene.json; Creator Hub's "Creator wallet address"), read by the shell from the node: the content
+  server's active entity for a parcel (`POST /content/entities/active`), and the World's scenes for a World
+  (`/worlds-content-server/world/{name}/scenes`, asked for the parcel stood on). The node reads a World it does
+  not hold yet only when asked for all its scenes, so an empty answer for a parcel is followed by that read. A
+  scene that names no valid address has no Donate. A World picked on the map names no scene, so Donate shows there only when every scene of
+  the World names the same creator.
+- **Nobody tips themselves.** Donate is not offered where the creator is the signed-in account, `donate.open`
+  refuses it, and the guard refuses a transfer to the signer.
 - **The shell draws the panel.** The amount is chosen and confirmed in the shell's own overlay, where the wallet
   is, and the overlay shows the creator the shell resolved.
 - **A per-tip guard.** The wallet the shell signs with is wrapped by `shell/donate/guard.ts`. It forwards one
@@ -61,9 +70,11 @@ the player owns.
 - Donate exists on `/play` only. The desktop Explorer still has no signing path for transfers.
 - The relay cannot tell a web3 sign-in from an in-app one, so restricting Donate to web3 sign-ins is the
   shell's check, not the relay's.
-- The recipient is the places service's `creator_address`: for a Genesis City place dcl-one derives it from the
-  scene's deployer, and for a World it is the World's owner, one recipient for all of the World's scenes
-  (`services/catalyst/explore/src/places/derive.rs`, `mirror.rs`).
+- Whoever may deploy a scene chooses its recipient: the scene's deployer and a World's owner receive nothing
+  unless the scene names them. The places service's `creator_address` (the deployer, or a World's owner) plays no
+  part in Donate.
+- A World with more than 100 scenes, or whose scenes name different creators, shows no Donate on the map's place
+  panel; inside it, the scene stood on decides.
 - A player whose tip the relay refuses cannot tip from the wallet instead.
 - One tab at a time sends or watches an account's tip: a Web Lock per account (as the Shop takes one per purchase)
   is held from SEND until the tip settles. Another tab opening Donate meanwhile says a tip is in progress there and

@@ -67,6 +67,9 @@ fn typed_scene_rows(rows: &str) -> String {
 }
 
 impl PlacesComponent {
+    /// A scene takes its world's highlight and its world's operator
+    /// `highlighted_image` unless its own overlays decide them: its own image,
+    /// or its own clear (`null`), wins over the world's.
     fn scene_rows_sql(&self, content_index: usize) -> String {
         let binding = super::scene_identity::BOUND_WORLD_SCENE_FROM;
         let local = super::scene_identity::LOCAL_WORLD_SCENE;
@@ -98,11 +101,15 @@ impl PlacesComponent {
                'is_private', w.access_type <> 'unrestricted', 'show_in_places', w.show_in_places,
                'single_player', w.single_player, 'skybox_time', w.skybox_time,
                'settings_version', w.settings_version
-           ) || COALESCE(r.overlay, '{{}}'::jsonb) AS raw
+           ) || CASE WHEN wr.overlay ? 'highlighted_image'
+                     THEN jsonb_build_object('highlighted_image', wr.overlay->'highlighted_image')
+                     ELSE '{{}}'::jsonb END
+             || COALESCE(r.overlay, '{{}}'::jsonb) AS raw
     {binding}
     LEFT JOIN explore.place_moderation m ON m.place_id = p.identity::text
     LEFT JOIN explore.place_moderation wm ON wm.place_id = w.name
     LEFT JOIN explore.place_ranking r ON r.place_id = p.identity::text
+    LEFT JOIN explore.place_ranking wr ON wr.place_id = w.name
     WHERE {valid_parcels}
       AND w.blocked_since IS NULL AND w.show_in_places
       AND NOT COALESCE(m.disabled, false) AND NOT COALESCE(wm.disabled, false)

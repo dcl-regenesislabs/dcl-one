@@ -24,15 +24,15 @@
 // still the one confirmed. Anything else is refused before it reaches the wallet.
 
 import { decodeAbiParameters, decodeFunctionData, getAbiItem, toFunctionSelector, type Hex } from 'viem'
-import { idToSalt } from '@ui/shop/checkout/purchase/encoding'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import { idToSalt } from '@dcl/one-ui/apps/shop/checkout/purchase/encoding'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { COLLECTION_STORE_ABI, CREDITS_MANAGER_ABI, ERC20_ABI, MARKETPLACE_ABI } from '@shop/checkout/chain/abi'
-import { requireContracts, type ContractInfo } from '@ui/shop/checkout/chain/contracts'
-import { chainIdSalt, DOMAIN_TYPE, metaTxType } from '@ui/shop/checkout/chain/metatx'
-import { RefusedBeforeWallet } from '@ui/shop/checkout/chain/wallet'
-import { ASSET_TYPE } from '@ui/shop/checkout/purchase/encoding'
+import { requireContracts, type ContractInfo } from '@dcl/one-ui/apps/shop/checkout/chain/contracts'
+import { chainIdSalt, DOMAIN_TYPE, metaTxType } from '@dcl/one-ui/apps/shop/checkout/chain/metatx'
+import { RefusedBeforeWallet } from '@dcl/one-ui/apps/shop/checkout/chain/wallet'
+import { ASSET_TYPE } from '@dcl/one-ui/apps/shop/checkout/purchase/encoding'
 import type { ChainId } from '@shop/model/chain'
-import { AMOY_ADD_PARAMS } from '@ui/shop/wallet/chain'
+import { AMOY_ADD_PARAMS } from '@shop/checkout/chain/wallet-network'
 import type { TrustedManager } from './config'
 
 /**
@@ -289,12 +289,12 @@ export function checkTransaction(tx: unknown, intent: PurchaseIntent): void {
 }
 
 /** The wallet's selected account, which must be the buyer's (a managed wallet names its own). */
-export async function assertWalletAccount(provider: Eip1193Provider, buyer: string, prompt = false): Promise<void> {
+export async function assertWalletAccount(provider: Eip1193Provider, buyer: string, prompt = false, action = 'buy'): Promise<void> {
   let accounts = (await provider.request({ method: 'eth_accounts' })) as unknown
   if (prompt && (!Array.isArray(accounts) || accounts.length === 0)) accounts = await provider.request({ method: 'eth_requestAccounts' })
   const first = Array.isArray(accounts) ? lower(accounts[0]) : ''
   if (first !== buyer) {
-    throw new WalletRefusal(`Your wallet is using ${first ? short(first) : 'no account'}. Switch it to ${short(buyer)}, the account you signed in with, to buy.`, 4100)
+    throw new WalletRefusal(`Your wallet is using ${first ? short(first) : 'no account'}. Switch it to ${short(buyer)}, the account you signed in with, to ${action}.`, 4100)
   }
 }
 

@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import Collapse from '@ui/atoms/Collapse';
-import IconButton from '@ui/atoms/IconButton';
-import Text from '@ui/atoms/Text';
-import { ExpandMoreIcon } from '@ui/atoms/icons-material';
+import Collapse from '/@/atoms/Collapse';
+import IconButton from '/@/atoms/IconButton';
+import Text from '/@/atoms/Text';
+import { ExpandMoreIcon } from '/@/atoms/icons-material';
 
 import type { Props } from './types';
 

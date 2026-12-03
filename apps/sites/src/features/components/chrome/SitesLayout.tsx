@@ -14,7 +14,8 @@ import {
   SiteLayout,
   NavCreditsBalance,
 } from "@dcl/one-ui";
-import { creditsBalanceQuery, formatCreditsBalance } from "@shop/credits/balance-query";
+import { creditsBalanceKey, formatCreditsBalance, nextBalancePoll } from "@shop/credits/balance-query";
+import { getUsdBalance, type UsdBalance } from "@shop/credits/credits";
 import { docsUrl } from "@web-core/docs";
 import { subscribeSiteNewsletter } from "@web-core/newsletter";
 
@@ -38,7 +39,13 @@ type SitesLayoutProps = {
 };
 
 function SitesCreditsChip({ account }: { account: string }) {
-  const { data, isLoading, isError } = useQuery(creditsBalanceQuery(account, sitesShopClient()));
+  const { data, isLoading, isError } = useQuery<UsdBalance>({
+    queryKey: creditsBalanceKey(account),
+    staleTime: 30_000,
+    refetchOnWindowFocus: (query) => !!query.state.data?.held,
+    refetchInterval: (query) => nextBalancePoll(query.state.data),
+    queryFn: ({ signal }) => getUsdBalance(account, sitesShopClient(), signal),
+  });
   if (isLoading || isError) return null;
   const shown = formatCreditsBalance(data?.credits ?? 0);
   return <NavCreditsBalance as={Link} to="/shop/credits" label={shown} aria-label={`${shown} credits`} />;

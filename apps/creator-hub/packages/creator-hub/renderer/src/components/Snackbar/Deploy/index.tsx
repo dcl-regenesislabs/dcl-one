@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useState } from 'react';
-import { CloseIcon } from '@ui/atoms/icons-material';
-import Button from '@ui/atoms/Button';
-import IconButton from '@ui/atoms/IconButton';
-import Spinner from '@ui/atoms/Spinner';
+import { CloseIcon } from '/@/atoms/icons-material';
+import Button from '/@/atoms/Button';
+import IconButton from '/@/atoms/IconButton';
+import Spinner from '/@/atoms/Spinner';
 
 import { t } from '/@/modules/store/translation/utils';
 import { useDeploy } from '/@/hooks/useDeploy';

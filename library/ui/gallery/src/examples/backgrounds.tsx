@@ -1,8 +1,25 @@
-import { AnimatedBackground } from '@dcl/one-ui'
+import { AnimatedBackground, ParcelMapGrid } from '@dcl/one-ui'
 import type { GalleryEntry } from '../registry'
 import layout from './layout.module.css'
 
 export const backgroundEntries: GalleryEntry[] = [
+  {
+    name: 'ParcelMapGrid',
+    group: 'Backgrounds',
+    summary: 'The base grid behind the LAND map, visible while parcel tiles load.',
+    components: ['ParcelMapGrid'],
+    examples: [
+      {
+        id: 'grid',
+        title: 'Parcel grid',
+        render: () => (
+          <div className={layout.parcelMap}>
+            <ParcelMapGrid />
+          </div>
+        )
+      }
+    ]
+  },
   {
     name: 'AnimatedBackground',
     group: 'Backgrounds',

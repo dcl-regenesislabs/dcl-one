@@ -3,7 +3,7 @@
 //!
 //! Authorization is the old route's: a signed fetch over `delete` and the
 //! request's own path (the 6.x payload, then the pre-6.0 folded one behind
-//! the canonical `signer` metadata key, which ui3 and dcl-scene-cli still
+//! the canonical `signer` metadata key, which the web clients and dcl-scene-cli still
 //! mint; a scene runtime's `decentraland-kernel-scene` signer refused), a
 //! 60-second window, and a deploy-granting leg for the signer on every parcel
 //! of the scene the request takes down, not just the requested one

@@ -6,16 +6,16 @@
     "start": "sdk-commands start",
     "deploy": "sdk-commands deploy",
     "build": "sdk-commands build",
-    "export-native": "sdk-commands build --production && sdk-commands export-static --destination ../../assets/bridge-scene --realmName BevyExplorerUI --baseUrl /bridge-scene/ --commsAdapter ws-room:ws-room-service.decentraland.org/rooms/bevy-explorer-ui",
-    "export-static": "node ../scripts/bridge-scene-export.mjs",
-    "bundle": "oxlint --deny-warnings src && sdk-commands build --production && node ../scripts/bridge-scene-export.mjs --web",
+    "export-native": "node ../../scripts/scene-export.mjs . BevyExplorerUI ../../assets/bridge-scene --baseUrl /bridge-scene/ --commsAdapter ws-room:ws-room-service.decentraland.org/rooms/bevy-explorer-ui",
+    "export-static": "node ../../scripts/scene-export.mjs . BevyExplorerUI static --commsAdapter ws-room:ws-room-service.decentraland.org/rooms/bevy-explorer-ui",
+    "bundle": "oxlint --deny-warnings src && pnpm run export-web",
     "lint": "oxlint --deny-warnings src",
     "lint:fix": "oxlint --deny-warnings --fix src",
     "format": "prettier --config .prettierrc -c \"./src/**/*.{ts,tsx}\"",
     "format:fix": "prettier -w --config .prettierrc \"./src/**/*.{ts,tsx}\"",
     "upgrade-sdk": "pnpm add @dcl/sdk@experimental-bevy @dcl/js-runtime@experimental-bevy @dcl/react-ecs@experimental-bevy @dcl/sdk-commands@experimental-bevy @dcl/ecs@experimental-bevy --save-exact",
     "server-logs": "sdk-commands sdk-server-logs",
-    "export-web": "node ../scripts/bridge-scene-export.mjs --web"
+    "export-web": "node ../../scripts/scene-export.mjs . BevyExplorerUI ../../deploy/web/bridge-scene/static --commsAdapter ws-room:ws-room-service.decentraland.org/rooms/bevy-explorer-ui"
   },
   "devDependencies": {
     "@dcl/ecs": "7.33.1-45449076924.commit-76c9960",

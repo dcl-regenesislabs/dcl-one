@@ -8,8 +8,8 @@ const root = read("./root.tsx");
 const stylesheets = [...root.matchAll(/^import "([^"]+\.css)";$/gm)].map((m) => m[1]);
 
 describe("the Sites document's stylesheets", () => {
-  it("loads Inter and its base rules itself, not apps/ui3's global primitives sheet", () => {
-    expect(stylesheets).toContain("@ui/atoms/inter.css");
+  it("loads Inter and document base rules without global primitives", () => {
+    expect(stylesheets).toContain("@dcl/one-ui/apps/sites/inter.css");
     expect(stylesheets).toContain("./app.css");
     expect(stylesheets.filter((path) => path.includes("primitives"))).toEqual([]);
   });

@@ -14,6 +14,12 @@ import unittest
 from unittest.mock import patch
 from hud_manifest_fixture import seal, SHARED, WEB, MANIFEST, corpus_files, index_corpus_payload, corpus_manifest
 
+# What the native bundle exports the movement scene from, under the Explorer source.
+MOVEMENT_SCENE_FILES = tuple('movement-scene/' + name for name in (
+    'src/index.ts', 'assets/clip.glb', 'scene.json', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
+    'tsconfig.json'))
+MOVEMENT_SCENE_INPUTS = (*MOVEMENT_SCENE_FILES, 'scripts/scene-export.mjs')
+
 SPEC = importlib.util.spec_from_file_location('hud_inputs', Path(__file__).parents[1] / 'hud_shared_inputs.py')
 reader = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(reader)
@@ -130,7 +136,8 @@ class CheckedGraphTests(unittest.TestCase):
         executable = tools / 'just'
         executable.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$NATIVE_CALLS"\n')
         executable.chmod(0o755)
-        for name in ('assets/react-hud/app.html', 'assets/bridge-scene/BevyExplorerUI/about'):
+        for name in ('assets/react-hud/app.html', 'assets/bridge-scene/BevyExplorerUI/about',
+                     'assets/movement-scene/MovementScene/about', *MOVEMENT_SCENE_INPUTS):
             self.write(str(source.relative_to(self.root) / name), 'built fixture')
         (source / 'crates/system_api_types').mkdir(parents=True, exist_ok=True)
         stamp = source / 'target/.bundle-native-stamp'
@@ -171,6 +178,100 @@ class CheckedGraphTests(unittest.TestCase):
                 result = run()
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertFalse(calls.exists())
+
+    def test_native_movement_scene_edit_deletion_or_missing_export_rebuilds(self):
+        source, calls, tools, recipe, env = self.native_recipe()
+        run = lambda: subprocess.run(['sh', '-c', recipe], cwd=source, env=env, capture_output=True, text=True)
+        rebuilt = lambda: (run().returncode, calls.exists() and calls.read_text().strip())
+        later = lambda path: os.utime(path, (time.time() + 60, time.time() + 60))
+        now = lambda path: os.utime(path, (time.time(), time.time()))
+        for name in MOVEMENT_SCENE_INPUTS:
+            with self.subTest(changed=name):
+                self.assertEqual(rebuilt(), (0, False))
+                self.write(str(source.relative_to(self.root) / name), 'changed movement scene')
+                later(source / name)
+                self.assertEqual(rebuilt(), (0, 'bundle-native'))
+                calls.unlink()
+                now(source / name)
+        # a deleted file changes only its directory
+        for name in MOVEMENT_SCENE_FILES:
+            with self.subTest(deleted=name):
+                (source / name).unlink()
+                later((source / name).parent)
+                self.assertEqual(rebuilt(), (0, 'bundle-native'))
+                calls.unlink()
+                self.write(str(source.relative_to(self.root) / name), 'built fixture')
+                now(source / name)
+                now((source / name).parent)
+                self.assertEqual(rebuilt(), (0, False))
+        (source / 'assets/movement-scene/MovementScene/about').unlink()
+        self.assertEqual(run().returncode, 0)
+        self.assertEqual(calls.read_text().strip(), 'bundle-native')
+
+    def test_native_movement_scene_build_output_does_not_rebuild_but_unpulled_assets_do(self):
+        source, calls, tools, recipe, env = self.native_recipe()
+        run = lambda: subprocess.run(['sh', '-c', recipe], cwd=source, env=env, capture_output=True, text=True)
+        rebuilt = lambda: (run().returncode, calls.exists() and calls.read_text().strip())
+        scene = source.relative_to(self.root) / 'movement-scene'
+        # the scene's build writes main.crdt, at every export
+        self.write(str(scene / 'main.crdt'), 'built scene')
+        os.utime(source / 'movement-scene/main.crdt', (time.time() + 60, time.time() + 60))
+        self.assertEqual(rebuilt(), (0, False))
+        # a missing export is made again with the scene's Git LFS files still pointers, so the
+        # bundle fails on them rather than a run going on without the scene
+        (source / 'assets/movement-scene/MovementScene/about').unlink()
+        self.write(str(scene / 'assets/clip.glb'),
+                   'version https://git-lfs.github.com/spec/v1\noid sha256:' + 'a' * 64 + '\nsize 1\n')
+        os.utime(source / 'movement-scene/assets/clip.glb', (time.time() - 60, time.time() - 60))
+        os.utime(source / 'movement-scene/assets', (time.time() - 60, time.time() - 60))
+        self.assertEqual(rebuilt(), (0, 'bundle-native'))
+
+    def test_native_bundle_fails_when_the_movement_scene_has_lfs_pointers(self):
+        # A pointer fails the scene's export and with it the bundle, as the shared UI's pointers do.
+        source, calls, tools, recipe, env = self.native_recipe()
+        tree = Path(__file__).parents[2] / 'rendering/bevy-explorer/source'
+        shutil.copy(tree / 'scripts/scene-export.mjs', source / 'scripts/scene-export.mjs')
+        scripts = json.loads((tree / 'movement-scene/package.json').read_text())['scripts']
+        (source / 'movement-scene/package.json').write_text(json.dumps({'scripts': {'export-native': scripts['export-native']}}))
+        sdk = source / 'movement-scene/node_modules/@dcl/sdk-commands'
+        sdk.mkdir(parents=True)
+        (sdk / 'package.json').write_text(json.dumps({'bin': {'sdk-commands': 'cli.js'}}))
+        (sdk / 'cli.js').write_text(FAKE_SDK)
+        # a pnpm that installs nothing and runs the scene's package script
+        pnpm = tools / 'pnpm'
+        pnpm.write_text('#!/bin/sh\n[ "$1" = run ] || exit 0\n'
+                        'exec sh -c "$(node -p "require(\'./package.json\').scripts[process.argv[1]]" "$2")"\n')
+        pnpm.chmod(0o755)
+        bundle = (tree / 'justfile').read_text()
+        bundle = bundle.split('bundle-native: ts-bindings\n', 1)[1].split('\n\n', 1)[0]
+        export = next(line.strip() for line in bundle.splitlines() if line.strip().startswith('cd movement-scene'))
+        export = export.replace('{{pnpm}}', shlex.quote(str(pnpm)))
+        run = lambda: subprocess.run(['sh', '-c', export], cwd=source, capture_output=True, text=True,
+                                     env={**env, 'SDK_CALLS': str(self.root / 'sdk-calls')})
+        about = source / 'assets/movement-scene/MovementScene/about'
+        clip = str(source.relative_to(self.root) / 'movement-scene/assets/clip.glb')
+        self.write(clip, 'version https://git-lfs.github.com/spec/v1\noid sha256:' + 'a' * 64 + '\nsize 1\n')
+        result = run()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('git lfs pull --include', result.stderr)
+        self.assertFalse(about.exists())
+        # the same bundle with the files pulled exports the scene
+        self.write(clip, 'pulled clip')
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(about.is_file())
+
+    def test_web_dev_runs_the_movement_scene_preview_and_exports_nothing(self):
+        # The dev server starts the scene's live preview beside the bridge scene's (vite.config.ts):
+        # the recipe installs the scene for it and exports neither.
+        recipe = (Path(__file__).parents[2] / 'rendering/bevy-explorer/source/justfile').read_text()
+        lines = [line.strip() for line in recipe.split('\nwasm: ts-bindings\n', 1)[1].split('\n\n', 1)[0].splitlines()]
+        install = [i for i, line in enumerate(lines)
+                   if line == 'cd movement-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts']
+        serve = [i for i, line in enumerate(lines) if line.endswith('run dev --open')]
+        self.assertEqual(len(install), 1, lines)
+        self.assertLess(install[0], serve[0])
+        self.assertEqual([line for line in lines if 'export' in line], [], lines)
 
     def test_native_owned_root_deletion_and_rename_are_safe_misses_but_strict_reads_fail(self):
         source, calls, tools, recipe, env = self.native_recipe()
@@ -753,6 +854,133 @@ class CheckedGraphTests(unittest.TestCase):
         revision = self.commit()
         with self.assertRaisesRegex(reader.ManifestError, 'Stale'):
             reader.read_manifest(self.root, revision)
+
+
+# A stand-in for a scene's installed sdk-commands: it records its arguments, and `export-static`
+# writes the realm a real export writes, naming the scene by SDK_URN or by its --baseUrl.
+FAKE_SDK = """
+const fs = require('fs'), path = require('path')
+const args = process.argv.slice(2)
+fs.appendFileSync(process.env.SDK_CALLS, JSON.stringify(args) + '\\n')
+if (args[0] === 'export-static') {
+  const at = (flag) => args[args.indexOf(flag) + 1]
+  const base = at('--baseUrl').endsWith('/') ? at('--baseUrl') : at('--baseUrl') + '/'
+  fs.mkdirSync(path.join(at('--destination'), at('--realmName')), { recursive: true })
+  const urn = process.env.SDK_URN || 'urn:decentraland:entity:bafkreiscene?=&baseUrl=' + base
+  fs.writeFileSync(path.join(at('--destination'), at('--realmName'), 'about'), JSON.stringify({ configurations: { scenesUrn: [urn] } }))
+}
+const [failing, status] = (process.env.SDK_FAIL || ':0').split(':')
+process.exit(args[0] === failing ? Number(status) : 0)
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class SceneExportTests(unittest.TestCase):
+    """scripts/scene-export.mjs, the bridge and movement scenes' one export, in a copy of the tree
+    it reads."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.source = Path(temporary.name)
+        self.script = self.source / 'scripts/scene-export.mjs'
+        self.script.parent.mkdir(parents=True)
+        shutil.copy(Path(__file__).parents[2] / 'rendering/bevy-explorer/source/scripts/scene-export.mjs', self.script)
+        self.calls = self.source / 'sdk-calls'
+        for scene in ('movement-scene', 'react-web/bridge-scene'):
+            sdk = self.source / scene / 'node_modules/@dcl/sdk-commands'
+            sdk.mkdir(parents=True)
+            (sdk / 'package.json').write_text(json.dumps({'bin': {'sdk-commands': 'cli.js'}}))
+            (sdk / 'cli.js').write_text(FAKE_SDK)
+            (self.source / scene / 'scene.json').write_text('{}')
+
+    def export(self, scene, *args, **env):
+        environment = {key: value for key, value in os.environ.items() if key != 'SCENE_BASE_URL'}
+        return subprocess.run(['node', str(self.script), *args], cwd=self.source / scene, capture_output=True, text=True,
+                              env={**environment, 'SDK_CALLS': str(self.calls), **env})
+
+    def sdk_calls(self):
+        return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
+
+    def test_each_scene_is_built_then_exported_by_its_scene_realm_name_and_destination(self):
+        movement = self.export('movement-scene', '.', 'MovementScene', '../assets/movement-scene', '--baseUrl', '../')
+        self.assertEqual(movement.returncode, 0, movement.stderr)
+        self.assertEqual(self.sdk_calls(), [
+            ['build', '--production', '--skip-install'],
+            ['export-static', '--destination', str(self.source / 'assets/movement-scene'), '--realmName', 'MovementScene',
+             '--baseUrl', '../']])
+        self.assertIn('urn:decentraland:entity:bafkreiscene?=&baseUrl=../', movement.stdout)
+        self.calls.unlink()
+        # the bridge scene's content url comes from SCENE_BASE_URL, as the CDN package job sets it
+        comms = 'ws-room:ws-room-service.decentraland.org/rooms/bevy-explorer-ui'
+        bridge = self.export('react-web/bridge-scene', '.', 'BevyExplorerUI', '../../deploy/web/bridge-scene/static',
+                             '--commsAdapter', comms, SCENE_BASE_URL='https://cdn.example/pkg/1.0.0/bridge-scene/static/')
+        self.assertEqual(bridge.returncode, 0, bridge.stderr)
+        self.assertEqual(self.sdk_calls(), [
+            ['build', '--production', '--skip-install'],
+            ['export-static', '--destination', str(self.source / 'deploy/web/bridge-scene/static'), '--realmName',
+             'BevyExplorerUI', '--baseUrl', 'https://cdn.example/pkg/1.0.0/bridge-scene/static/', '--commsAdapter', comms]])
+        self.assertTrue((self.source / 'deploy/web/bridge-scene/static/BevyExplorerUI/about').is_file())
+
+    def test_the_bridge_scenes_package_scripts_export_through_this_script(self):
+        # The desktop bundle's export too: its content at /bridge-scene/, checked and cleaned up as
+        # the web's is. `bundle` lints, then runs export-web.
+        tree = Path(__file__).parents[2] / 'rendering/bevy-explorer/source/react-web/bridge-scene'
+        scripts = json.loads((tree / 'package.json').read_text())['scripts']
+        comms = 'ws-room:ws-room-service.decentraland.org/rooms/bevy-explorer-ui'
+        self.assertEqual(scripts['bundle'], 'oxlint --deny-warnings src && pnpm run export-web')
+        self.assertEqual(sorted(name for name, script in scripts.items() if comms in script),
+                         ['export-native', 'export-static', 'export-web'])
+        environment = {key: value for key, value in os.environ.items() if key != 'SCENE_BASE_URL'}
+        # pnpm runs these with cmd.exe on Windows; Git Bash's sh would rewrite /bridge-scene/ as a path
+        environment['MSYS2_ARG_CONV_EXCL'] = '*'
+        run = lambda name, **env: subprocess.run(['sh', '-c', scripts[name]], cwd=self.source / 'react-web/bridge-scene',
+                                                 capture_output=True, text=True,
+                                                 env={**environment, 'SDK_CALLS': str(self.calls), **env})
+        for name, destination, base in (('export-native', 'assets/bridge-scene', '/bridge-scene/'),
+                                         ('export-web', 'deploy/web/bridge-scene/static', '../')):
+            with self.subTest(script=name):
+                if self.calls.exists():
+                    self.calls.unlink()
+                result = run(name)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.sdk_calls(), [
+                    ['build', '--production', '--skip-install'],
+                    ['export-static', '--destination', str(self.source / destination), '--realmName', 'BevyExplorerUI',
+                     '--baseUrl', base, '--commsAdapter', comms]])
+                self.assertTrue((self.source / destination / 'BevyExplorerUI/about').is_file())
+        # a realm that names the scene by another content url leaves no native export
+        result = run('export-native', SDK_URN='urn:decentraland:entity:bafkreiscene?=&baseUrl=../')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertFalse((self.source / 'assets/bridge-scene').exists())
+
+    def test_an_export_fails_on_lfs_pointers_and_leaves_no_earlier_export(self):
+        # The engine would load the earlier export as this build's scene.
+        clip = self.source / 'movement-scene/assets/clip.glb'
+        clip.parent.mkdir(parents=True)
+        clip.write_text('version https://git-lfs.github.com/spec/v1\noid sha256:' + 'a' * 64 + '\nsize 1\n')
+        for target in ('assets/movement-scene', 'deploy/web/movement-scene/static'):
+            with self.subTest(target=target):
+                about = self.source / target / 'MovementScene/about'
+                about.parent.mkdir(parents=True)
+                about.write_text('{}')
+                result = self.export('movement-scene', '.', 'MovementScene', '../' + target, '--baseUrl', '../')
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn('git lfs pull --include', result.stderr)
+                self.assertFalse((self.source / target).exists())
+                self.assertEqual(self.sdk_calls(), [])
+
+    def test_a_failed_command_or_a_misnamed_scene_leaves_no_export(self):
+        target = self.source / 'assets/movement-scene'
+        for env, status in (({'SDK_FAIL': 'build:3'}, 3), ({'SDK_FAIL': 'export-static:7'}, 7),
+                            ({'SDK_URN': 'urn:decentraland:entity:bafkreiscene?=&baseUrl=/movement-scene/'}, 1)):
+            with self.subTest(**env):
+                (target / 'MovementScene').mkdir(parents=True, exist_ok=True)
+                (target / 'MovementScene/about').write_text('{}')
+                result = self.export('movement-scene', '.', 'MovementScene', '../assets/movement-scene', '--baseUrl', '../',
+                                     **env)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertFalse(target.exists())
 
 
 if __name__ == '__main__':

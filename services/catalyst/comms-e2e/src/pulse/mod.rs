@@ -94,10 +94,15 @@ impl Shared {
 
     /// Takes one received frame; returns what to send back at once.
     pub(crate) fn received(&self, bytes: &[u8]) -> Vec<(Channel, Vec<u8>)> {
-        let seen = self.session.lock().on_frame(bytes);
+        // record under the session lock: a reader that sees the frame in the view then finds
+        // its entry on the timeline, as a scenario ending on the view and judging the timeline
+        // needs
+        let mut session = self.session.lock();
+        let seen = session.on_frame(bytes);
         if self.record_frames || !matches!(seen.kind, "delta" | "full state") {
             self.record(seen.kind, &seen.detail);
         }
+        drop(session);
         seen.replies
             .into_iter()
             .map(|(channel, message)| {

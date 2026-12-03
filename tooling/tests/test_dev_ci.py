@@ -30,10 +30,10 @@ class DevCiTest(unittest.TestCase):
         return dev.needs_macos(changed, self.dev)[0]
 
     def test_linux_covered_inputs_skip_macos(self):
-        for changed in (['apps/ui3/src/shop/Hud.tsx'], ['apps/sites/src/app.ts', 'apps/ui3/package.json'],
+        for changed in (['apps/sites/src/shop/Hud.tsx'], ['apps/sites/src/app.ts', 'apps/bevy-explorer/src/play/package.json'],
                         ['tooling/tests/test_dev.py'], ['tooling/bevy-ci.py'],
                         ['docs/development.md', 'rendering/bevy-explorer/source/react-web/src/App.tsx',
-                         'apps/ui3/src/a.ts'],
+                         'apps/sites/src/a.ts'],
                         ['services/catalyst/db/src/lib.rs'], ['library/protocol/proto/a.proto'],
                         ['schemas/50_create.sql'], ['apps/creator-hub/packages/zip-extract/index.js'],
                         ['.github/workflows/closed-pr-cache.yml'], ['.github/workflows/creator-hub-ci.yml'],
@@ -65,7 +65,7 @@ class DevCiTest(unittest.TestCase):
                      'tooling/tests/test_dev_regressions.py', 'tooling/tests/test_enet_provenance.py',
                      '.github/workflows/development.yml'):
             with self.subTest(path=path):
-                self.assertTrue(self.macos('apps/ui3/src/a.ts', path))
+                self.assertTrue(self.macos('apps/sites/src/a.ts', path))
 
     def test_descriptor_provisioning_is_confined_to_the_auth_stress_step(self):
         workflow = (dev.ROOT / '.github/workflows/development.yml').read_text()
@@ -114,9 +114,9 @@ class DevCiTest(unittest.TestCase):
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
 
     def test_unclassified_or_unfiltered_triggers_run_macos(self):
-        with patch.object(self.dev, 'workflow_paths', return_value=['apps/ui3/**', 'services/new/**']):
+        with patch.object(self.dev, 'workflow_paths', return_value=['apps/sites/**', 'services/new/**']):
             self.assertTrue(self.macos('services/new/src/lib.rs'))
-            self.assertFalse(self.macos('apps/ui3/src/a.ts'))
+            self.assertFalse(self.macos('apps/sites/src/a.ts'))
         with patch.object(self.dev, 'workflow_paths', return_value=None):
             self.assertTrue(self.macos('unknown/source.rs'))
             self.assertFalse(self.macos('docs/development.md'))
@@ -131,7 +131,7 @@ class DevCiTest(unittest.TestCase):
 
     def test_runs_the_jobs_only_for_what_the_workflow_tests(self):
         self.assertEqual(dev.watched_changes(['docs/development.md', 'README.md'], self.dev), [])
-        self.assertEqual(dev.watched_changes(['docs/a.md', 'apps/ui3/src/a.ts'], self.dev), ['apps/ui3/src/a.ts'])
+        self.assertEqual(dev.watched_changes(['docs/a.md', 'apps/sites/src/a.ts'], self.dev), ['apps/sites/src/a.ts'])
         self.assertTrue(dev.watched_changes(['services/catalyst/db/src/lib.rs'], self.dev))
         for path in ('.github/workflows/bevy-explorer-benchmark.yml', 'infra/gateway/smoke.py', '.github/workflows/closed-pr-cache.yml'):
             with self.subTest(path=path):
@@ -153,9 +153,9 @@ class DevCiTest(unittest.TestCase):
         self.assertEqual(dev.watched_changes(paths, self.dev), [paths[-1]])
 
     def test_watched_changes_respects_negative_workflow_patterns(self):
-        with patch.object(self.dev, 'workflow_paths', return_value=['apps/ui3/**', '!apps/ui3/skip.ts']):
-            self.assertEqual(dev.watched_changes(['apps/ui3/skip.ts', 'apps/ui3/keep.ts'], self.dev),
-                             ['apps/ui3/keep.ts'])
+        with patch.object(self.dev, 'workflow_paths', return_value=['apps/sites/**', '!apps/sites/skip.ts']):
+            self.assertEqual(dev.watched_changes(['apps/sites/skip.ts', 'apps/sites/keep.ts'], self.dev),
+                             ['apps/sites/keep.ts'])
 
     def test_unwatched_fixtures_do_not_select_development(self):
         paths = ['rendering/bevy-explorer/source/local-harness/benchmark/tests/fixtures/report/ok.md',
@@ -235,14 +235,14 @@ class DevCiTest(unittest.TestCase):
 
     def test_files_outside_the_rust_inputs_skip_the_rust_tests(self):
         self.scanned_once()
-        for changed in (['apps/ui3/src/shop/Hud.tsx'], ['apps/sites/src/app.ts', 'apps/ui3/package.json'],
+        for changed in (['apps/sites/src/shop/Hud.tsx'], ['apps/sites/src/app.ts', 'apps/bevy-explorer/src/play/package.json'],
                         ['library/ui/apps/hud/Hud.tsx', 'apps/sites/pnpm-lock.yaml', 'docs/development.md'],
                         ['rendering/bevy-explorer/source/src/main.rs', 'rendering/bevy-explorer/source/Cargo.lock'],
                         ['apps/bevy-explorer/e2e/play.spec.ts', '.github/workflows/bevy-explorer-ci.yml'],
                         ['apps/creator-hub/package.json', 'library/explorer-core/lib/hudAutomation.ts'],
                         ['tooling/bevy-ci.py', 'tooling/tests/test_bevy_ci.py', 'library/uix/a.ts'],
                         # A crate the Rust job does not compile, and names the scene CLI gives scene folders.
-                        ['apps/ui3/src-native/Cargo.toml', 'apps/ui3/src-native/src/lib.rs'],
+                        ['apps/sites/src-native/Cargo.toml', 'apps/sites/src-native/src/lib.rs'],
                         ['README.md', 'docs/a.md', '.claude/skills/implement-figma-design/SKILL.md'],
                         ['.github/workflows/closed-pr-cache.yml']):
             with self.subTest(changed=changed):
@@ -259,7 +259,7 @@ class DevCiTest(unittest.TestCase):
                      'tooling/tests/test_dev_regressions.py', '.github/workflows/development.yml'):
             with self.subTest(path=path):
                 self.assertTrue(self.rust(path))
-                self.assertTrue(self.rust('apps/ui3/src/shop/Hud.tsx', path))
+                self.assertTrue(self.rust('apps/sites/src/shop/Hud.tsx', path))
         self.assertEqual(dev.needs_rust([], 'HEAD', self.dev), (True, 'No changed files to compare'))
 
     def test_every_rust_input_is_a_path_the_workflow_watches(self):
@@ -277,7 +277,7 @@ class DevCiTest(unittest.TestCase):
     def test_files_that_rust_sources_name_run_the_rust_tests(self):
         references = self.scanned_once()
         # The event poster default that the backend embeds.
-        self.assertIn('apps/ui3/public/assets/event-default.webp', references)
+        self.assertIn('apps/sites/public/assets/event-default.webp', references)
         for reference in references:
             with self.subTest(reference=reference):
                 # One name alone counts only when a path is built on it.
@@ -288,20 +288,20 @@ class DevCiTest(unittest.TestCase):
 
     def test_a_failed_scan_runs_the_rust_tests(self):
         with patch.object(dev, 'rust_source_references', side_effect=ValueError('scan')):
-            self.assertEqual(dev.needs_rust(['apps/ui3/src/a.ts'], 'HEAD', self.dev),
+            self.assertEqual(dev.needs_rust(['apps/sites/src/a.ts'], 'HEAD', self.dev),
                              (True, 'Rust source scan unavailable: scan'))
         with patch.object(dev.subprocess, 'run', return_value=subprocess.CompletedProcess([], 2, '', 'fatal')):
-            self.assertTrue(dev.needs_rust(['apps/ui3/src/a.ts'], 'HEAD', self.dev)[0])
+            self.assertTrue(dev.needs_rust(['apps/sites/src/a.ts'], 'HEAD', self.dev)[0])
 
     def test_only_a_compared_pull_request_skips_the_rust_tests(self):
         self.assertTrue(dev.plan('push', 'HEAD^1', 'HEAD')[3])
         self.assertTrue(dev.plan('pull_request', 'not-a-revision', 'HEAD')[3])
         with patch.object(dev, 'load_ci_local', side_effect=FileNotFoundError('ci-local.py')):
             self.assertTrue(dev.plan('pull_request', 'HEAD', 'HEAD')[3])
-        with patch.object(dev.subprocess, 'check_output', return_value='apps/ui3/src/a.ts\0docs/a.md'), \
+        with patch.object(dev.subprocess, 'check_output', return_value='apps/sites/src/a.ts\0docs/a.md'), \
                 patch.object(dev, 'rust_source_references', return_value=set()):
             self.assertEqual(dev.plan('pull_request', 'base', 'head')[2:4], (True, False))
-        with patch.object(dev.subprocess, 'check_output', return_value='apps/ui3/src/a.ts\0schemas/a.sql'), \
+        with patch.object(dev.subprocess, 'check_output', return_value='apps/sites/src/a.ts\0schemas/a.sql'), \
                 patch.object(dev, 'rust_source_references', return_value=set()):
             self.assertEqual(dev.plan('pull_request', 'base', 'head')[2:4], (True, True))
 
@@ -422,7 +422,7 @@ class FrontendSelectionTest(unittest.TestCase):
         self.git('config', 'commit.gpgsign', 'false')
         self.backend = 'services/catalyst/worlds/src/storage/export.rs'
         self.write(self.backend, 'original')
-        self.write('apps/ui3/src/example.test.ts', 'frontend')
+        self.write('apps/bevy-explorer/src/play/example.test.ts', 'frontend')
         self.write('apps/sites/src/example.ts', 'sites')
         self.write('apps/bevy-explorer/src/play/test/example.test.ts', 'the /play web host')
         self.write('library/catalyst-api/example.ts', 'shared helper')
@@ -449,9 +449,9 @@ class FrontendSelectionTest(unittest.TestCase):
 
     def test_rust_sources_name_files_and_folders(self):
         self.write('services/catalyst/explore/src/posters.rs',
-                   'include_bytes!(concat!(env!("DCL_ONE_ROOT"), "/apps/ui3/public/assets/poster.webp"));\n'
-                   '// The Shop pages (apps/ui3 market/access.tsx) and library/ui-kit read this.\n')
-        self.write('apps/dcl-scene-cli/src/start/chrome.rs', 'const STYLES: &str = "apps/ui3/src/atoms/";\n'
+                   'include_bytes!(concat!(env!("DCL_ONE_ROOT"), "/apps/sites/public/assets/poster.webp"));\n'
+                   '// The Shop pages (apps/sites market/access.tsx) and library/ui-kit read this.\n')
+        self.write('apps/dcl-scene-cli/src/start/chrome.rs', 'const STYLES: &str = "apps/sites/src/atoms/";\n'
                    'const SKILLS: &str = ".claude/skills";\n')
         self.write('library/protocol/src/lib.rs', '// See library/ui/apps/hud/Hud.tsx.\n')
         self.write('.claude/skills/a/SKILL.md', 'a skill of this repository')
@@ -460,13 +460,13 @@ class FrontendSelectionTest(unittest.TestCase):
         self.write('tooling/dev.py', 'apps/sites')
         head = self.commit()
         self.assertEqual(dev.rust_source_references(head), {
-            'apps/ui3/public/assets/poster.webp', 'apps/ui3/src/atoms', 'library/ui/apps/hud/Hud.tsx',
+            'apps/sites/public/assets/poster.webp', 'apps/sites/src/atoms', 'library/ui/apps/hud/Hud.tsx',
             # A sentence end is kept both ways.
             'library/ui/apps/hud/Hud.tsx.'})
         ci = dev.load_ci_local()
-        for path, rust in (('apps/ui3/public/assets/poster.webp', True), ('apps/ui3/src/atoms/button.css', True),
-                           ('library/ui/apps/hud/Hud.tsx', True), ('apps/ui3/public/assets/other.webp', False),
-                           ('apps/ui3/src/atomsphere.ts', False), ('apps/sites/src/data/a.ts', False),
+        for path, rust in (('apps/sites/public/assets/poster.webp', True), ('apps/sites/src/atoms/button.css', True),
+                           ('library/ui/apps/hud/Hud.tsx', True), ('apps/sites/public/assets/other.webp', False),
+                           ('apps/sites/src/atomsphere.ts', False), ('apps/sites/src/data/a.ts', False),
                            ('.claude/skills/a/SKILL.md', False)):
             with self.subTest(path=path):
                 self.assertEqual(dev.needs_rust([path], head, ci)[0], rust)
@@ -475,8 +475,8 @@ class FrontendSelectionTest(unittest.TestCase):
         ci = dev.load_ci_local()
         self.write('docs/a.md', 'prose')
         for source, folder, other in (
-                ('let root = concat!(env!("DCL_ONE_ROOT"), "/apps/ui3/");', 'apps/ui3', 'apps/sites'),
-                ("let root = 'apps/sites';", 'apps/sites', 'apps/ui3'),
+                ('let root = concat!(env!("DCL_ONE_ROOT"), "/apps/sites/");', 'apps/sites', 'apps/creator-hub'),
+                ("let root = 'apps/creator-hub';", 'apps/creator-hub', 'apps/sites'),
                 ('let root = format!("{root}/library/ui/`");', 'library/ui', 'library/uix'),
                 ('let path = format!("{root}/apps/{name}");', 'apps', 'docs'),
                 # One name alone is a word.
@@ -499,8 +499,8 @@ class FrontendSelectionTest(unittest.TestCase):
         self.assertFalse(self.selected(self.commit()))
 
     def test_shared_frontend_config_manifests_and_unknown_files_keep_units(self):
-        for name in ('apps/ui3/src/example.test.ts', 'apps/sites/package.json',
-                     'apps/ui3/src/play/host.ts', 'schemas/storage.sql',
+        for name in ('apps/bevy-explorer/src/play/example.test.ts', 'apps/sites/package.json',
+                     'schemas/storage.sql',
                      'library/catalyst-api/worlds/schema.ts', 'services/catalyst/shared/src/lib.rs',
                      'services/catalyst/config/src/worlds.rs', 'services/catalyst/worlds/Cargo.toml',
                      'services/catalyst/Cargo.lock', 'services/catalyst/build.rs',
@@ -537,7 +537,7 @@ class FrontendSelectionTest(unittest.TestCase):
         self.assertEqual(dev.web_plan('pull_request', self.base, self.base),
                          {'run-web-unit-tests': False, 'reason': 'No changed files'})
         for name in ('DATABASE.md', 'services/catalyst/docs/events.md', 'docs/unknown.md',
-                     'rendering/bevy-explorer/docs/example.json', 'apps/ui3/README.md',
+                     'rendering/bevy-explorer/docs/example.json', 'apps/sites/README.md',
                      'services/catalyst/docs/example.json'):
             self.write(name, 'documentation')
         head = self.commit()
@@ -545,17 +545,17 @@ class FrontendSelectionTest(unittest.TestCase):
                          {'run-web-unit-tests': False, 'reason': 'Documentation-only changes'})
 
     def test_renaming_frontend_source_to_markdown_keeps_units(self):
-        (self.root / 'apps/ui3/src/example.test.ts').rename(self.root / 'apps/ui3/example.md')
+        (self.root / 'apps/bevy-explorer/src/play/example.test.ts').rename(self.root / 'apps/bevy-explorer/src/play/example.md')
         self.assertTrue(self.selected(self.commit()))
 
     def test_backend_deletion_can_skip_but_frontend_deletion_cannot(self):
         (self.root / self.backend).unlink()
         self.assertFalse(self.selected(self.commit()))
-        (self.root / 'apps/ui3/src/example.test.ts').unlink()
+        (self.root / 'apps/bevy-explorer/src/play/example.test.ts').unlink()
         self.assertTrue(self.selected(self.commit()))
 
     def test_rename_from_frontend_into_backend_keeps_units(self):
-        source = self.root / 'apps/ui3/src/example.test.ts'
+        source = self.root / 'apps/bevy-explorer/src/play/example.test.ts'
         target = self.root / 'services/catalyst/worlds/src/renamed.rs'
         source.rename(target)
         self.assertTrue(self.selected(self.commit()))
@@ -592,7 +592,7 @@ class FrontendSelectionTest(unittest.TestCase):
         self.write(self.backend, 'PR change')
         pr_head = self.commit()
         self.git('checkout', '-qb', 'base-changes', self.base)
-        self.write('apps/ui3/src/example.test.ts', 'base update')
+        self.write('apps/bevy-explorer/src/play/example.test.ts', 'base update')
         actual_base = self.commit()
         self.git('checkout', '-q', '--detach', pr_head)
         self.git('merge', '-q', '--no-edit', actual_base)
@@ -623,7 +623,7 @@ class FrontendSelectionTest(unittest.TestCase):
                 self.assertTrue(self.selected(self.commit(), before))
 
     def test_helper_and_source_references_are_not_limited_to_test_filenames(self):
-        for helper in ('apps/ui3/src/helpers/backend-source.ts',
+        for helper in ('apps/sites/src/helpers/backend-source.ts',
                        'apps/sites/src/backend-source.mjs',
                        'apps/bevy-explorer/src/play/test/backend-source.ts',
                        'library/catalyst-api/backend-source.ts',
@@ -667,7 +667,7 @@ class FrontendSelectionTest(unittest.TestCase):
         self.assertTrue(self.selected(self.commit(), before))
 
     def test_referenced_backend_deletion_and_rename_keep_units(self):
-        self.write('apps/ui3/src/helper.ts', f'const source = "{self.backend}";')
+        self.write('apps/sites/src/helper.ts', f'const source = "{self.backend}";')
         before = self.commit()
         (self.root / self.backend).rename(self.root / 'services/catalyst/worlds/src/renamed.rs')
         self.assertTrue(self.selected(self.commit(), before))
@@ -677,11 +677,11 @@ class FrontendSelectionTest(unittest.TestCase):
         self.assertTrue(self.selected(self.commit(), before))
 
     def test_frontend_scan_reads_tested_tree_not_working_files(self):
-        self.write('apps/ui3/src/helper.ts', f'const source = "{self.backend}";')
+        self.write('apps/sites/src/helper.ts', f'const source = "{self.backend}";')
         before = self.commit()
         self.write(self.backend, 'changed')
         head = self.commit()
-        (self.root / 'apps/ui3/src/helper.ts').unlink()
+        (self.root / 'apps/sites/src/helper.ts').unlink()
         self.assertTrue(self.selected(head, before))
 
     def test_dependency_scan_error_keeps_units(self):

@@ -5,8 +5,8 @@ import { reviewAttempt } from '@shop/model/review'
 import { describe, expect, it, vi } from 'vitest'
 import { encodeFunctionData, parseAbi, parseUnits } from 'viem'
 import { MANA_TOKEN } from '@shop/market/lib/contracts'
-import { metaTransactionTypedData } from '@ui/shop/market/lib/metaTx'
-import { signTypedData } from '@ui/shop/market/lib/tx'
+import { metaTransactionTypedData } from '../../../../sites/src/features/shop/market/lib/metaTx'
+import { signTypedData } from '../../../../sites/src/features/shop/market/lib/tx'
 import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { DONATE_PROTOCOL, isDonateEvent, parseDonateCapabilities, parseDonateRequest } from '../lib/donateProtocol'
 import { guardedDonationProvider, type DonationIntent } from '../shell/donate/guard'
@@ -21,8 +21,9 @@ const TRANSFER = parseAbi(['function transfer(address to, uint256 amount) return
 const transfer = (to: string, wei: bigint): `0x${string}` => encodeFunctionData({ abi: TRANSFER, functionName: 'transfer', args: [to as `0x${string}`, wei] })
 
 describe('the donate.open request', () => {
-  it('admits a parcel or a World, and a display hint', () => {
+  it('admits a parcel or a World, with or without the parcel of its scene, and a display hint', () => {
     expect(parseDonateRequest({ v: 1, place: { parcel: { x: -10, y: 20 } } })).toEqual({ v: 1, place: { parcel: { x: -10, y: 20 } } })
+    expect(parseDonateRequest({ v: 1, place: { world: 'A.dcl.eth', parcel: { x: 2, y: -3 } } })).toEqual({ v: 1, place: { world: 'a.dcl.eth', parcel: { x: 2, y: -3 } } })
     expect(parseDonateRequest({ v: 1, place: { world: 'Lorux0r.dcl.eth' }, input: 'keyboard' })).toEqual({ v: 1, place: { world: 'lorux0r.dcl.eth' }, input: 'keyboard' })
   })
 
@@ -30,7 +31,8 @@ describe('the donate.open request', () => {
     ['a recipient', { v: 1, place: { parcel: { x: 0, y: 0 } }, to: CREATOR }],
     ['an amount', { v: 1, place: { parcel: { x: 0, y: 0 } }, amount: 166 }],
     ['another version', { v: 2, place: { parcel: { x: 0, y: 0 } } }],
-    ['a parcel and a World', { v: 1, place: { parcel: { x: 0, y: 0 }, world: 'a.dcl.eth' } }],
+    ['a World with another field', { v: 1, place: { world: 'a.dcl.eth', creator: CREATOR } }],
+    ['a World with a parcel off the map', { v: 1, place: { world: 'a.dcl.eth', parcel: { x: 0, y: 1001 } } }],
     ['a parcel off the map', { v: 1, place: { parcel: { x: 1001, y: 0 } } }],
     ['part of a parcel', { v: 1, place: { parcel: { x: 0.5, y: 0 } } }],
     ['a field in a parcel', { v: 1, place: { parcel: { x: 0, y: 0, z: 1 } } }],
@@ -94,6 +96,12 @@ describe('the tip wallet', () => {
   ])('refuses to sign %s', async (_, build) => {
     const w = fakeWallet()
     await expect(signTypedData(guardedDonationProvider(w.provider, intent()), FROM, build(), reviewAttempt())).rejects.toThrow()
+    expect(w.reached('eth_signTypedData_v4')).toBe(false)
+  })
+
+  it('refuses to sign a tip to the tipper’s own account', async () => {
+    const w = fakeWallet()
+    await expect(signTypedData(guardedDonationProvider(w.provider, intent({ to: FROM })), FROM, typedFor(transfer(FROM, WEI)), reviewAttempt())).rejects.toThrow(/own account/)
     expect(w.reached('eth_signTypedData_v4')).toBe(false)
   })
 

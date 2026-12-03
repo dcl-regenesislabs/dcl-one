@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import Text from '@ui/atoms/Text';
+import Text from '/@/atoms/Text';
 
 import { useDispatch } from '#store';
 import { unpublishEntireWorld } from '/@/modules/store/management';
 import { t } from '/@/modules/store/translation/utils';
 
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 import { Loader } from '../../Loader';
 import { Modal } from '../../Modals';
 

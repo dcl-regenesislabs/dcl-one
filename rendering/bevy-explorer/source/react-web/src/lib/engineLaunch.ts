@@ -1,14 +1,15 @@
 // How react-web launches the web engine (the shared EngineHost reads it through `@hud-host`): every
 // launch param the engine's web param table lists, read from the entry url, the services this HUD
 // resolved for itself (lib/baseDomain.ts), the ui scene (our bundled bridge scene unless a link
-// overrode it), and the benchmark's switches where they count.
+// overrode it), the portables we ship (our bundled movement scene, run unless a link named its
+// own), and the benchmark's switches where they count.
 import type { EngineLaunch } from '@explorer-core/hostContract'
 import { AUTOPILOT_PARAMS, launchOptionsFromUrl, type LaunchOptions } from '@explorer-core/lib/webParams'
 import { BASE_DOMAIN, GATEWAY, SERVICE_OVERRIDES } from './baseDomain'
 import { benchmarkSwitchesHonoured, bootMode } from './bootMode'
 import { perfStreamPath } from './entryParams'
 import { PAGE_DIR } from './publicUrl'
-import { SYSTEM_SCENE } from './systemScene'
+import { devScenePort, SYSTEM_SCENE } from './systemScene'
 
 /**
  * What the entry url asks of the engine: its launch options and the benchmark stream (`perfStream`,
@@ -28,6 +29,17 @@ export function entryEngineOptions(
   }
 }
 
+/** The movement scene the engine runs as its default portable. A build names the export this
+ *  package ships (`deploy/web/movement-scene`), from the same base as the bridge scene, so the
+ *  engine runs the scene of its own build. The dev server names the scene's live preview, which
+ *  vite.config.ts starts on :8101 beside the bridge scene's (`?movementPort=` moves it, as
+ *  `?bridgePort=` moves the bridge's); there is no switch to the export. It goes as
+ *  `bundledPortables`, a host option no link sets: the engine runs it only when the link names no
+ *  `?portables=`, and never writes it to the url. */
+export const MOVEMENT_SCENE = import.meta.env.PROD
+  ? new URL('movement-scene/static/MovementScene', new URL(import.meta.env.BASE_URL, PAGE_DIR)).href
+  : `http://localhost:${devScenePort('movementPort', 8101)}`
+
 /** This host's engine runs without a bridge session of its own. */
 export function seedBridgeSession(): void {}
 
@@ -36,6 +48,7 @@ export function engineLaunch(params: URLSearchParams): EngineLaunch {
   return {
     options: {
       ...launch,
+      bundledPortables: MOVEMENT_SCENE,
       ...SERVICE_OVERRIDES,
       ...(GATEWAY != null ? { gateway: GATEWAY.prefix } : {}),
       baseDomain: BASE_DOMAIN,

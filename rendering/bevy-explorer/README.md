@@ -34,7 +34,7 @@ The rest of `apps/bevy-explorer/src/play` adapts `source/react-web/src` with the
 - `main.tsx` → `mount.tsx` (`mountPlayApp`), `shell/main.ts` → `shell/mount.ts` (`mountPlayShell`).
 - Same-origin paths resolve against `/play/`: `lib/engineLaunch.ts` (the engine artifact under
   `/play/engine`), `lib/systemScene.ts` (no `sdk-commands` live preview), `lib/publicUrl.ts`
-  (`apps/ui3/public/play`).
+  (`apps/sites/public/play`).
 - Off `decentraland.org`, service URLs come from the gateway's prefix table (`lib/baseDomain.ts`);
   `?baseDomain=decentraland.org` selects the Foundation deployments.
 - The shell mounts its app once per document.

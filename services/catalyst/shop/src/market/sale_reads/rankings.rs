@@ -66,6 +66,9 @@ pub(in crate::market) async fn collector_rankings(
         key,
         snap.expires_at,
         async {
+            if filters.from > 0 {
+                return period_collectors(&mut snap.transaction, nets, filters).await;
+            }
             let (Json(rows),): (Json<Vec<crate::market::rankings::CollectorRank>>,) =
                 sales_query!(nets, "collector_ranks.sql")
                     .bind(filters.from / 1000)
@@ -79,6 +82,77 @@ pub(in crate::market) async fn collector_rankings(
     )
     .await?;
     Ok(RankingResponse::Collectors(rows))
+}
+
+async fn period_collectors(
+    conn: &mut sqlx::PgConnection,
+    nets: &[ChainNet],
+    filters: &crate::market::rankings::RankingsFilters,
+) -> Result<Vec<crate::market::rankings::CollectorRank>, Response> {
+    use crate::market::rankings::{CollectorRank, RankingsSortBy};
+    #[derive(sqlx::FromRow)]
+    struct ActiveBuyer {
+        buyer: String,
+        purchases: i64,
+        spent: String,
+        ethereum: bool,
+        matic: bool,
+    }
+
+    sqlx::query("SET LOCAL plan_cache_mode = force_custom_plan")
+        .execute(&mut *conn)
+        .await
+        .map_err(db_error)?;
+    let page: Vec<ActiveBuyer> =
+        sales_query!(nets, scope "period_rank_assets.sql"; "collector_period_page.sql")
+            .bind(filters.from / 1000)
+            .bind(filters.sort_by == Some(RankingsSortBy::MostSales))
+            .bind(ranking_limit(filters))
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(db_error)?;
+    if page.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ethereum = page
+        .iter()
+        .filter(|row| row.ethereum)
+        .map(|row| row.buyer.as_str())
+        .collect::<Vec<_>>();
+    let matic = page
+        .iter()
+        .filter(|row| row.matic)
+        .map(|row| row.buyer.as_str())
+        .collect::<Vec<_>>();
+    let counts: Vec<(String, i64, i64)> =
+        sales_query!(nets, scope "collector_history_assets.sql"; "collector_period_history.sql")
+            .bind(ethereum)
+            .bind(matic)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(db_error)?;
+    let mut history: std::collections::HashMap<_, _> = counts
+        .into_iter()
+        .map(|(id, supported, rare)| (id, (supported, rare)))
+        .collect();
+    page.into_iter()
+        .map(|row| {
+            let (creators_supported, unique_and_mythic_items) =
+                history.remove(&row.buyer).ok_or_else(|| {
+                    unavailable(
+                        Source::SalesIndex,
+                        "the ranked buyer's published history is unavailable",
+                    )
+                })?;
+            Ok(CollectorRank {
+                id: row.buyer,
+                purchases: row.purchases,
+                spent: row.spent,
+                unique_and_mythic_items,
+                creators_supported,
+            })
+        })
+        .collect()
 }
 
 pub(in crate::market) async fn creator_rankings(
@@ -129,14 +203,18 @@ pub(in crate::market) async fn creator_rankings(
                 .execute(&mut *snap.transaction)
                 .await
                 .map_err(db_error)?;
+            let query = if from > 0 {
+                sales_query!(nets, scope "period_rank_assets.sql";
+                    "settled_sales.sql", "collection_counts.sql", "period_mint_inputs.sql", "mint_creators.sql",
+                    "creator_period_page.sql", "public_sales.sql", "old_mint_inputs.sql", "mint_creators.sql",
+                    "creator_period_history.sql")
+            } else {
+                sales_query!(nets, scope "creator_rank_assets.sql";
+                    "settled_sales.sql", "account_values.sql", "collection_counts.sql", "period_mint_inputs.sql",
+                    "mint_creators.sql", "creator_ranks.sql")
+            };
             let (Json(rows), unknown_money, unknown_creator): (Json<Vec<CreatorRank>>, bool, bool) =
-                sales_query!(
-                    nets, scope "creator_rank_assets.sql";
-                    "settled_sales.sql",
-                    "account_values.sql",
-                    "collection_counts.sql",
-                    "creator_ranks.sql"
-                )
+                query
                 .bind(from)
                 .bind(sort)
                 .bind(first)

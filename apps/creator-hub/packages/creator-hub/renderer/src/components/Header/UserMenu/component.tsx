@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
-import AvatarFace from '@ui/atoms/AvatarFace';
-import Button from '@ui/atoms/Button';
-import { Menu, MenuItem } from '@ui/atoms/Menu';
+import AvatarFace from '/@/atoms/AvatarFace';
+import Button from '/@/atoms/Button';
+import { Menu, MenuItem } from '/@/atoms/Menu';
 import { Tooltip } from '@dcl/one-ui';
 import { t } from '/@/modules/store/translation/utils';
 import type { Props } from './types';

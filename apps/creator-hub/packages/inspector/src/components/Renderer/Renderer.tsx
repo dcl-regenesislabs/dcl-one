@@ -72,6 +72,7 @@ import { Shortcuts } from './Shortcuts';
 import { TransformInput } from './TransformInput';
 import { Metrics } from './Metrics';
 import { SceneMinimap } from './SceneMinimap';
+import { PreviewStatus } from './PreviewStatus';
 import { deleteSelectedEntities, duplicateSelectedEntities } from './entity-shortcuts';
 
 import './Renderer.css';
@@ -513,6 +514,7 @@ const Renderer: React.FC = () => {
         />
       )}
       {isLoading && <Loading />}
+      <PreviewStatus />
       <Warnings />
       <CameraSpeed />
       <TransformInput />

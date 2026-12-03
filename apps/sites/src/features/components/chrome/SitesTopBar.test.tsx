@@ -11,7 +11,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { getAddress } from "viem";
+import { getAddress, toHex } from "viem";
 import {
   dclLogoUrl as sitesLogo,
   SitesLocaleContext,
@@ -35,10 +35,10 @@ vi.hoisted(() => {
   });
 });
 
-const { readManaBalanceWei } = vi.hoisted(() => ({ readManaBalanceWei: vi.fn() }));
-vi.mock("@ui/shop/checkout/lib/mana", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@ui/shop/checkout/lib/mana")>(),
-  readManaBalanceWei,
+const { callBalance } = vi.hoisted(() => ({ callBalance: vi.fn() }));
+vi.mock("@/data/lib/shop/checkout/chain/rpc", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/lib/shop/checkout/chain/rpc")>(),
+  shopChainReader: () => ({ call: callBalance }),
 }));
 
 let baseAuth: ChromeAuth;
@@ -655,8 +655,8 @@ describe("when Nav Profile reads the matching browser wallet", () => {
     });
     vi.stubGlobal("ethereum", { ...wallet, request });
     recordSignIn(shopAccount, "web3");
-    readManaBalanceWei.mockImplementation(async (_account, chain: number) => {
-      if (chain === 1) return 0n;
+    callBalance.mockImplementation(async (chain: number) => {
+      if (chain === 1) return toHex(0n, { size: 32 });
       throw new Error("Polygon RPC unavailable");
     });
     render(
@@ -678,7 +678,7 @@ describe("when Nav Profile reads the matching browser wallet", () => {
     });
 
     it("should defer MANA until the panel opens", () => {
-      expect(readManaBalanceWei).not.toHaveBeenCalled();
+      expect(callBalance).not.toHaveBeenCalled();
     });
   });
 
@@ -770,7 +770,7 @@ describe("when Nav Profile reads the matching browser wallet", () => {
       });
 
       it("should read both networks", () => {
-        expect(readManaBalanceWei).toHaveBeenCalledTimes(2);
+        expect(callBalance).toHaveBeenCalledTimes(2);
       });
 
       it("should drop the failed Polygon balance", () => {
@@ -785,7 +785,7 @@ describe("when Nav Profile reads the matching browser wallet", () => {
     describe("and the connected wallet changes", () => {
       beforeEach(async () => {
         await screen.findByRole("combobox", { name: "Red de la billetera" });
-        await waitFor(() => expect(readManaBalanceWei).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(callBalance).toHaveBeenCalledTimes(2));
         await act(async () => wallet.emit("accountsChanged", [otherAccount]));
       });
 
@@ -806,19 +806,19 @@ describe("when Nav Profile reads the matching browser wallet", () => {
         });
 
         it("should not read MANA again", () => {
-          expect(readManaBalanceWei).toHaveBeenCalledTimes(2);
+          expect(callBalance).toHaveBeenCalledTimes(2);
         });
       });
     });
   });
 
   describe("and the eligible MANA reads are pending when the panel opens", () => {
-    let resolveBalance: (value: bigint) => void;
+    let resolveBalance: (value: string) => void;
 
     beforeEach(async () => {
       resolveBalance = () => undefined;
-      const pending = new Promise<bigint>((resolve) => { resolveBalance = resolve; });
-      readManaBalanceWei.mockReturnValue(pending);
+      const pending = new Promise<string>((resolve) => { resolveBalance = resolve; });
+      callBalance.mockReturnValue(pending);
       await act(async () => { await request.mock.results[0]!.value; });
       avatar = screen.getByRole("button", { name: "Cuenta: Ada" });
       fireEvent.click(avatar);
@@ -835,7 +835,7 @@ describe("when Nav Profile reads the matching browser wallet", () => {
 
     describe("and the reads resolve", () => {
       beforeEach(async () => {
-        await act(async () => resolveBalance(0n));
+        await act(async () => resolveBalance(toHex(0n, { size: 32 })));
         await waitFor(() => expect(panel.querySelector('[aria-busy="true"]')).toBeNull());
       });
 
@@ -849,7 +849,7 @@ describe("when Nav Profile reads the matching browser wallet", () => {
     let row: Element | null;
 
     beforeEach(async () => {
-      readManaBalanceWei.mockRejectedValue(new Error("RPC unavailable"));
+      callBalance.mockRejectedValue(new Error("RPC unavailable"));
       await act(async () => { await request.mock.results[0]!.value; });
       avatar = screen.getByRole("button", { name: "Cuenta: Ada" });
       fireEvent.click(avatar);
@@ -867,7 +867,7 @@ describe("when Nav Profile reads the matching browser wallet", () => {
       });
 
       it("should have read both networks", () => {
-        expect(readManaBalanceWei).toHaveBeenCalledTimes(2);
+        expect(callBalance).toHaveBeenCalledTimes(2);
       });
 
       it("should retain the balance row", () => {

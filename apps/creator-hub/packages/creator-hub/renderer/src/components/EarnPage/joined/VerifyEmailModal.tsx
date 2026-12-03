@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import { cx } from '/@/lib/cx';
 
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import type { Events } from '/shared/types/analytics';
 

@@ -3,7 +3,8 @@ import {
   proxySignTypedData,
   type Eip712TypedData,
 } from "./thirdweb";
-import { signTypedData as injectedSignTypedData } from "./wallet";
+import { magicClient, magicSigningKeyFor, requireMagicAccount } from "./magic-session";
+import { signTypedData as walletSignTypedData, WalletError } from "./wallet";
 
 type TypedDataInput = {
   domain: Record<string, unknown> & { chainId?: string | number; salt?: string };
@@ -54,13 +55,16 @@ export async function signTypedData(
       resolveChainId(typedData),
     );
   }
-  try {
-    return await injectedSignTypedData(typedData, from);
-  } catch (err) {
+  const key = magicSigningKeyFor(from);
+  if (key) {
+    const magic = await magicClient(key);
+    await requireMagicAccount(magic, from);
+    if (magicSigningKeyFor(from) === key) return walletSignTypedData(typedData, from, magic.rpcProvider);
+  } else {
     const dev = await import("./dev-identity")
       .then((m) => m.devSignTypedData(typedData, from))
       .catch(() => null);
     if (dev) return dev;
-    throw err;
   }
+  throw new WalletError("Your wallet sign-in has ended. Sign in again.", 4100);
 }

@@ -4,13 +4,12 @@ The Sites `/play` web host of the Explorer: the entry points (`mount.tsx`, `shel
 
 Sites compiles this folder through its `@play/*`, `@hud-host` and `@shop-host` aliases, with its own packages. This package exists for the host's type check and tests, under the compiler profile and harness of `rendering/bevy-explorer/source/react-web`. `test/versions.test.ts` checks that its versions match `apps/sites/package.json`.
 
-Imports into `apps/ui3/src` (the Shop and data modules it shares with the web Shop) go through `@ui/*`. Those modules resolve their packages from `apps/ui3`, so install it first:
+It also runs the tests of `library/shop` and `library/web-core`, and type-checks their own compile profiles: those folders have no packages of their own and resolve theirs from here.
 
 ```sh
-pnpm --dir apps/ui3 install --frozen-lockfile
 pnpm --dir apps/bevy-explorer/src/play install --frozen-lockfile
 pnpm --dir apps/bevy-explorer/src/play typecheck
 pnpm --dir apps/bevy-explorer/src/play test
 ```
 
-`pnpm test` runs two Vitest projects: `play`, this folder's tests, and `play-shared`, the shared HUD's tests (`library/ui/apps/hud`, `library/explorer-core`) against this host. `pnpm test:browser` runs `play-browser`, the tests under `test/browser` that drive Chrome or Chromium through `apps/ui3`'s browser harness (`BROWSER_PATH` or `CHROME_PATH` names the browser when it is not in a usual place). The end-to-end suite in `apps/bevy-explorer/e2e` does not read this folder.
+`pnpm test` runs four Vitest projects: `play`, this folder's tests; `play-shared`, the shared HUD's tests (`library/ui/apps/hud`, `library/explorer-core`) against this host; `shop-core`, `library/shop`'s tests; and `web-core`, `library/web-core`'s tests. `pnpm test:browser` runs `play-browser`, the tests under `test/browser` that drive Chrome or Chromium through Sites' browser harness (`apps/sites/src/features/test-utils/browser/harness.ts`; `BROWSER_PATH` or `CHROME_PATH` names the browser when it is not in a usual place), so Sites' packages must be installed too. The end-to-end suite in `apps/bevy-explorer/e2e` does not read this folder.

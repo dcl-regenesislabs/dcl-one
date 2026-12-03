@@ -31,7 +31,6 @@
 // exactly; letters case-insensitively.
 const BARE_SHORTCUT_KEYS = new Set([
   'f', // focus selected
-  '`', // toggle free camera
   'm', // position gizmo
   'g', // position gizmo (Blender's grab)
   'r', // rotation gizmo
@@ -66,7 +65,15 @@ const TRANSFORM_INPUT_KEYS = new Set([
   'Escape',
 ]);
 
+// Shift+C switches the camera between the player and the free camera. It is a
+// preview control, not an editing shortcut, so it reaches the editor in Interact
+// mode too, while the scene runs.
+function isCameraToggle(e: KeyboardEvent): boolean {
+  return e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.code === 'KeyC';
+}
+
 function isForwardedKey(e: KeyboardEvent, isTransformInputArmed: () => boolean): boolean {
+  if (isCameraToggle(e)) return true;
   // Modifier combos are always editor shortcuts (undo/redo/copy/paste/save/dup).
   if (e.metaKey || e.ctrlKey) return true;
   if (BARE_SHORTCUT_KEYS.has(e.key) || BARE_SHORTCUT_KEYS.has(e.key.toLowerCase())) return true;
@@ -83,7 +90,7 @@ export interface InputFocusBridgeOptions {
   /** The engine iframe element, refocused on viewport pointer-down. */
   iframe?: HTMLIFrameElement;
   /** True while editing is on (default). When editing is OFF (the "Interact"
-   * toggle, #1458), BARE editor-shortcut keys (F, `, Delete…) are NOT forwarded to
+   * toggle, #1458), BARE editor-shortcut keys (F, Delete…) are NOT forwarded to
    * the editor — they reach only the running scene (F = IA_SECONDARY). Modifier
    * combos (undo/save/copy) are still forwarded (they don't conflict with scene
    * input). Defaults to always-on. */
@@ -107,11 +114,11 @@ export function createInputFocusBridge(options: InputFocusBridgeOptions): () => 
   const onKey = (e: KeyboardEvent) => {
     if (!isForwardedKey(e, isTransformInputArmed)) return;
     const isModifierCombo = e.metaKey || e.ctrlKey;
-    // In Interact mode (editing off), a BARE editor-shortcut key (F, `, Delete…)
+    // In Interact mode (editing off), a BARE editor-shortcut key (F, Delete…)
     // must reach only the running scene, not fire the editor action — don't forward
     // it. Modifier combos (undo/save/copy) don't map to scene input, so keep
     // forwarding those regardless. The engine always receives the raw event.
-    if (!isEditingEnabled() && !isModifierCombo) return;
+    if (!isEditingEnabled() && !isModifierCombo && !isCameraToggle(e)) return;
     // The re-dispatched host event can't cancel the real engine event, so cancel
     // the BROWSER default here for modifier combos (e.g. Cmd+D = bookmark).
     if (isModifierCombo) e.preventDefault();

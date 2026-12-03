@@ -1,6 +1,6 @@
 import React, { useEffect, useCallback, useMemo, useState, useRef } from 'react';
 
-import DclLogomark from '@ui/atoms/DclLogomark';
+import DclLogomark from '@atoms/DclLogomark';
 
 import {
   getBuiltInEmote,

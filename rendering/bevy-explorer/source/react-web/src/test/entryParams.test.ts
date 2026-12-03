@@ -50,6 +50,12 @@ describe('unrecognisedEntryParams', () => {
     expect(unrecognisedEntryParams(stream)).toEqual(['perfStream', 'perfCsv'])
   })
 
+  it("calls out `bundled`: dev runs the scenes' live previews and a build their exports, with no switch", () => {
+    expect(unrecognisedEntryParams(new URLSearchParams('?bundled=1&realm=x'))).toEqual(['bundled'])
+    // the dev server's own: the ports a gate run moves the previews to (lib/systemScene.ts, lib/engineLaunch.ts)
+    expect(unrecognisedEntryParams(new URLSearchParams('?bridgePort=8110&movementPort=8111'))).toEqual([])
+  })
+
   it('names each unknown key once, including the host-only editor flag', () => {
     const q = new URLSearchParams('?realm=x&reaml=y&editor&reaml=z&initialRealm=w')
     expect(unrecognisedEntryParams(q)).toEqual(['reaml', 'editor', 'initialRealm'])

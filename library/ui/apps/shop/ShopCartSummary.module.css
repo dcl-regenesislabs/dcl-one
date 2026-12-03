@@ -1,0 +1,102 @@
+@layer dcl.components {
+  /* from: shop@2d3bf62:app/src/pages/Cart.styles.ts (TotalLine, TotalLabel, TotalValue, TotalSide). Scoped to
+     .root. */
+  .root {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    color: var(--dcl-neutrals-snow);
+  }
+
+  .total {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .total dt {
+    color: var(--shop-gray-4, var(--dcl-neutrals-gray));
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.57;
+  }
+
+  .values {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 8px;
+    margin: 0;
+  }
+
+  .value {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    font-size: 24px;
+    font-weight: 700;
+  }
+
+  .value .mana {
+    gap: 8px;
+    font-size: inherit;
+    font-weight: inherit;
+  }
+
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 12px;
+    font-size: 14px;
+  }
+
+  .row dt {
+    color: var(--shop-gray-4, var(--dcl-neutrals-gray));
+  }
+
+  .row dd {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px 8px;
+    margin: 0;
+  }
+
+  .sub {
+    color: var(--shop-gray-4, var(--dcl-neutrals-gray));
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1;
+  }
+
+  @media (max-width: 880px) {
+    .root {
+      gap: 8px;
+    }
+  }
+
+  /* Scoped past the shared .shop-price__credits (CreditsAmount), whose gap and weight are the cards'. */
+  .value .amount {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--dcl-neutrals-snow);
+    font-weight: inherit;
+  }
+
+  .amount .coin {
+    width: 30px;
+    height: 30px;
+    color: var(--dcl-neutrals-snow);
+    -webkit-mask-size: 24px 24px;
+    mask-size: 24px 24px;
+    -webkit-mask-position: left center;
+    mask-position: left center;
+  }
+}

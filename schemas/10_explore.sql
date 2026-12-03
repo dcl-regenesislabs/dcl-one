@@ -150,6 +150,14 @@ CREATE INDEX place_textsearch_gin ON explore.place USING gin (textsearch);
 -- `LOWER(COALESCE(raw->>'owner', creator_address)) = $1` of an owner-filtered
 -- list: the served owner is the document's, else the deployer's.
 CREATE INDEX place_owner_idx ON explore.place (LOWER(COALESCE(raw->>'owner', creator_address)));
+-- The creator filter of a list (query.rs CREATOR_FILTER_EXPRS), a BitmapOr
+-- over the three: the row's column (a derived place's deployer, a mirrored
+-- place's owner, else its creator), the creator a derived place's scene.json
+-- names, and a mirrored place's own creator_address. Without them each leg
+-- reads every row's document.
+CREATE INDEX place_creator_idx ON explore.place (LOWER(creator_address));
+CREATE INDEX place_metadata_creator_idx ON explore.place (LOWER(raw->>'metadata_creator'));
+CREATE INDEX place_raw_creator_idx ON explore.place (LOWER(raw->>'creator_address'));
 
 -- The local leg: worlds this node serves itself. Plain world/world_name columns
 -- plus a CHECK, so an unnamed world is rejected at write time. Same column
@@ -279,8 +287,10 @@ CREATE TABLE explore.place_moderation (
 
 -- An operator's ranking of a catalogue row (src/explore/places/ranking.rs: the
 -- admin routes' ranking and ranking-exclusion, the destinations ranking
--- replace): `overlay` holds the raw keys decided (`ranking`: number or null,
--- `exclude_from_ranking`: boolean), merged into `raw` of the row in the same
+-- replace) and its highlight image (places::moderation, with a highlight):
+-- `overlay` holds the raw keys decided (`ranking`: number or null,
+-- `exclude_from_ranking`: boolean, `highlighted_image`: string or null to
+-- clear upstream's), merged into `raw` of the row in the same
 -- transaction and re-applied by the places mirror's upsert and the derive
 -- pass (`raw || overlay`). No FK to explore.place, as place_moderation. The
 -- PK serves the writer's upsert and the mirror's join.
@@ -290,7 +300,7 @@ CREATE TABLE explore.place_ranking (
     set_by     text NOT NULL,
     updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
     CONSTRAINT place_ranking_known_keys
-        CHECK (overlay <> '{}'::jsonb AND (overlay - 'ranking' - 'exclude_from_ranking') = '{}'::jsonb)
+        CHECK (overlay <> '{}'::jsonb AND (overlay - 'ranking' - 'exclude_from_ranking' - 'highlighted_image') = '{}'::jsonb)
 );
 
 -- A viewer's report of a place (src/explore/places/reports.rs): POST /api/report

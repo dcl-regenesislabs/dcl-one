@@ -1,0 +1,399 @@
+/* from: shop@2d3bf62:app/src/styles/index.css (the page field, the drifting DCL symbols, the Inter face),
+         app/src/styles/theme.ts (colors, gradients, radii), app/index.html (the Inter weights);
+         shop@3a322cf9:app/src/pages/Overview.styles.ts (Hero at 1920/300 capped at 300px, HeroCta),
+         app/src/styles/cta.styles.ts (creditsCtaCss), app/src/components/TopNav/TopNav.styles.ts (the site nav's
+         wash and outlined SIGN IN), app/src/styles/index.css (--nav-h) */
+
+/* The Inter faces are global: the Sites Inter sheet (library/ui/apps/sites/inter.css). */
+
+/* The Shop's legacy tokens are scoped to its chrome and portaled dialogs. Both the Sites document and
+   the native Explorer provide the foundation tokens. */
+.shop-chrome,
+[data-site-layout]:has(.shop-chrome),
+[data-shop-tokens] {
+  --brand: var(--dcl-brand-ruby);
+  --brand-ink: #ff6b87;
+  --on-brand: var(--dcl-neutrals-white);
+  --accent: var(--dcl-brand-orange);
+  --gold: var(--dcl-brand-yellow);
+  --purple: #982de2;
+  --error: var(--dcl-system-red);
+  --warning: var(--dcl-system-orange);
+  --info: var(--dcl-system-blue);
+  --success: var(--dcl-system-green);
+  --text: var(--dcl-neutrals-snow);
+  --panel: var(--dcl-neutrals-shadow);
+  --panel-2: #242129;
+  --fill-1: rgba(255, 255, 255, 0.04);
+  --fill-2: rgba(255, 255, 255, 0.06);
+  --fill-3: rgba(255, 255, 255, 0.08);
+  --fill-4: var(--dcl-transparencies-white-10);
+  --fill-5: rgba(255, 255, 255, 0.12);
+  --line: rgba(255, 255, 255, 0.08);
+  --ink-85: rgba(255, 255, 255, 0.85);
+  --ink-7: rgba(255, 255, 255, 0.7);
+  --ink-6: var(--dcl-transparencies-white-60);
+  --ink-45: rgba(255, 255, 255, 0.5);
+  --scrim: rgba(0, 0, 0, 0.5);
+  --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --modal-grad: linear-gradient(135deg, #3a0653 0%, #341a5c 34%, #2d3753 60%, #1f5b54 86%, #175e52 100%);
+  --lm-bg: var(--dcl-neutrals-shadow);
+  --lm-ink: var(--dcl-neutrals-snow);
+  --lm-ink-2: rgba(255, 255, 255, 0.78);
+  --lm-ink-3: var(--dcl-transparencies-white-60);
+  --lm-line: var(--dcl-transparencies-white-10);
+  --rar-uncommon: var(--dcl-rarities-uncommon);
+  --rar-rare: var(--dcl-rarities-rare);
+  --rar-epic: var(--dcl-rarities-epic);
+  --rar-legendary: #a755f4;
+  --rar-mythic: var(--dcl-rarities-mythic);
+  --font-sans: Inter, system-ui, sans-serif;
+  --fs-11: 11px;
+  --fs-12: var(--dcl-font-size-body-xs);
+  --fs-13: 13px;
+  --fs-14: var(--dcl-font-size-body-sm);
+  --fs-15: 15px;
+  --fs-16: var(--dcl-font-size-body-md);
+  --fs-18: var(--dcl-font-size-body-lg);
+  --fs-20: var(--dcl-font-size-heading-4);
+  --fs-24: var(--dcl-font-size-heading-2);
+  --fs-28: 28px;
+  --fs-34: 34px;
+  --fw-semibold: 600;
+  --lh-tight: 1.15;
+  --lh-ui: 1.45;
+  --s-2: var(--dcl-space-8);
+  --s-3: var(--dcl-space-12);
+  --s-4: var(--dcl-space-16);
+  --s-5: var(--dcl-space-24);
+  --s-6: var(--dcl-space-32);
+  --s-8: var(--dcl-space-48);
+  --r-pill: 999px;
+  --dur-fast: 140ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --z-overlay: 60;
+  --z-modal: 100;
+  --focus-ring-color: var(--dcl-brand-ruby);
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+}
+/* The chrome's control and card radii: ShopChrome's SiteLayout and ChromeBody carry `ui2`. */
+.ui2 {
+  --r-control: var(--dcl-radius-xs);
+  --r-card: var(--dcl-radius-md);
+  --modal-radius: var(--dcl-radius-md);
+}
+/* The page-wide radii, for a Shop surface portaled outside the chrome. */
+[data-shop-tokens]:not(.ui2 *) {
+  --r-control: 10px;
+  --r-card: 14px;
+}
+/* Global classes the Shop's markup still names. u-sr-only: SellerSignIn, CartPage, SettingsPage, ItemCard, kit,
+   FavoriteList, RankingsTable, ImportListings and AcceptBid. u-truncate: NameCard and AssetTile. */
+.u-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.u-truncate {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* `[data-shop-tokens]`: a Shop surface portaled outside the chrome (Buy now's dialog) keeps the same tokens. */
+.shop-chrome,
+[data-site-layout]:has(.shop-chrome),
+[data-shop-tokens] {
+  --shop-text: #161518;
+  --shop-muted: #716b7c;
+  --shop-muted-1: #5e5b67;
+  --shop-muted-2: #a09ba8;
+  --shop-gray-0: #43404a;
+  --shop-gray-4: #cfcdd4;
+  --shop-gray-5: #ecebed;
+  --shop-media: #ecebed;
+  --shop-soft-white: #fcfcfc;
+  --shop-accent: #691fa9;
+  --shop-brand-violet: #a524b3;
+  --shop-dcl-red: #ff2d55;
+  --shop-orange: #ff7439;
+  --shop-field-border: #c6bcd7;
+  --shop-field-bottom-washed: #3c1556;
+  --shop-overlay: rgba(0, 0, 0, 0.4);
+  --shop-modal-tile: #3f1365;
+  --shop-success: #34ce74;
+  --shop-warning: #f48221;
+  --shop-white: #ffffff;
+  --shop-glass: rgba(255, 255, 255, 0.2);
+  --shop-glass-strong: rgba(255, 255, 255, 0.3);
+  --shop-glass-faint: rgba(255, 255, 255, 0.1);
+  --shop-flare-amber: #ffbc5b;
+  --shop-flare: linear-gradient(157.44deg, #ffbc5b 0%, #ff2d55 50.52%, #c640cd 100%);
+  /* The warm wash behind a warning or a notice in the checkout dialogs. */
+  --shop-warning-wash: rgba(255, 162, 90, 0.3);
+  --shop-card-line: rgba(160, 155, 168, 0.25);
+  --shop-buy-btn: linear-gradient(180.93deg, #ff7439 2.82%, #ff2d55 97.47%);
+  --shop-cerise: linear-gradient(135deg, #ff2d55 0%, #c640cd 100%);
+  --shop-amethyst: linear-gradient(180deg, #c640cd 0%, #691fa9 100%);
+  --shop-radius-card: 12px;
+  --shop-radius-btn: 8px;
+  --shop-radius-pill: 50px;
+  --shop-radius-tile: 16px;
+  /* darkSurface.ts and theme.ts tokens the dark popovers draw from. */
+  --shop-hairline: rgba(255, 255, 255, 0.12);
+  --shop-raised: rgba(255, 255, 255, 0.06);
+  --shop-glass-text: rgba(255, 255, 255, 0.7);
+  --shop-name-link: #a0abff;
+  --shop-field: radial-gradient(61.64% 109.58% at 50% 54.49%, #952dc6 0%, #7c27a8 25%, #642089 50%, #4b1a6b 75%, #32134c 100%);
+  --shop-gutter: 54px;
+  --shop-nav-h: var(--native-site-header-h, 92px);
+  --shop-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+
+  --ui-canvas: #32134c;
+  --ui-shell: #32134c;
+  --ui-panel: #2e0f45;
+  --ui-raised: #3c1556;
+  --ui-hover: rgba(255, 255, 255, 0.12);
+  --ui-border: rgba(255, 255, 255, 0.14);
+  --ui-border-strong: rgba(255, 255, 255, 0.3);
+  --ui-text: #fcfcfc;
+  --ui-muted: #cfcdd4;
+  --ui-accent: #ff7439;
+  --ui-action: #ff2d55;
+  --ui-selected: rgba(255, 255, 255, 0.12);
+  --ui-card-radius: 12px;
+  --ui-font: var(--shop-sans);
+  --ui-title-size: 20px;
+  --ui-title-weight: 600;
+  --ui-title-tracking: 0;
+  --ui-page-pad: var(--shop-gutter);
+  --site-header-h: var(--native-site-header-h, var(--shop-nav-h));
+  --site-nav-bg: transparent;
+  --site-nav-line: transparent;
+}
+
+@media (max-width: 991px) {
+  .shop-chrome,
+  [data-site-layout]:has(.shop-chrome),
+  [data-shop-tokens] {
+    --shop-nav-h: var(--native-site-header-h, 64px);
+  }
+}
+@media (max-width: 768px) {
+  .shop-chrome,
+  [data-site-layout]:has(.shop-chrome),
+  [data-shop-tokens] {
+    --shop-gutter: 16px;
+  }
+}
+
+[data-site-layout]:has(.shop-chrome) {
+  position: relative;
+  isolation: isolate;
+  background: var(--shop-field) fixed;
+  background-color: #32134c;
+  color: var(--shop-soft-white);
+  font-family: var(--shop-sans);
+}
+@keyframes shop-symbol-drift {
+  from { background-position: 0 0; }
+  to { background-position: -610px -610px; }
+}
+[data-site-layout]:has(.shop-chrome)::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: url("./assets/DCL_LogoPattern.webp") 0 0 repeat;
+  background-size: 610px 610px;
+  opacity: 0.03;
+  animation: shop-symbol-drift 150s linear infinite;
+  -webkit-mask-image: radial-gradient(75% 70% at 50% 45%, transparent 25%, #000 85%);
+  mask-image: radial-gradient(75% 70% at 50% 45%, transparent 25%, #000 85%);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-site-layout]:has(.shop-chrome)::before { animation: none; }
+}
+
+/* The site nav is a dark wash over the page field that deepens once the page scrolls, painted on ::before as
+   upstream's is, with ui2's outlined SIGN IN. */
+[data-site-layout]:has(.shop-chrome) [data-site-layout-navigation] {
+  --site-nav-bg: rgba(22, 21, 24, 0.4);
+  --site-nav-line: transparent;
+  --site-nav-pad: 54px;
+  font-family: Inter, system-ui, sans-serif;
+}
+body[data-shop-scrolled] [data-site-layout]:has(.shop-chrome) [data-site-layout-navigation] { --site-nav-bg: rgba(22, 21, 24, 0.8); }
+[data-site-layout]:has(.shop-chrome) .dtb {
+  background: transparent;
+  border-bottom: 0;
+}
+[data-site-layout]:has(.shop-chrome) .dtb::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--site-nav-bg);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  transition: background 0.25s ease;
+  pointer-events: none;
+}
+[data-site-layout]:has(.shop-chrome) .dtb__menu.is-open { background: rgb(22, 21, 24); }
+[data-site-layout]:has(.shop-chrome) .dtb__signin {
+  padding: 8px 22px;
+  border-color: #fcfcfc;
+  color: #fcfcfc;
+  line-height: 24px;
+  letter-spacing: 0.46px;
+  text-transform: uppercase;
+}
+[data-site-layout]:has(.shop-chrome) .dtb__signin:hover { background: rgba(255, 255, 255, 0.12); border-color: #fcfcfc; }
+@media (max-width: 991px) {
+  [data-site-layout]:has(.shop-chrome) .dtb { gap: 24px; padding: 12px 16px; }
+  [data-site-layout]:has(.shop-chrome) .dtb__brand img { width: 40px; height: 40px; }
+  [data-site-layout]:has(.shop-chrome) .dtb__burger { background: rgba(255, 255, 255, 0.1); border-radius: 8px; color: #fcfcfc; }
+}
+@media (max-width: 768px) {
+  [data-site-layout]:has(.shop-chrome) [data-site-layout-navigation] { --site-nav-bg: rgba(22, 21, 24, 0.75); }
+}
+
+.shop-chrome *,
+.shop-chrome *::before,
+.shop-chrome *::after { box-sizing: border-box; }
+
+.shop-chrome {
+  color: var(--shop-soft-white);
+  font-family: var(--shop-sans);
+  -webkit-font-smoothing: antialiased;
+  background: transparent;
+}
+.shop-chrome > .cs__tools {
+  display: block;
+  padding: 0;
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 40;
+}
+.shop-chrome > .cs__body {
+  container-type: inline-size;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.shop-chrome > .cs__body > :last-child { margin-top: auto; }
+.shop-chrome :where(h1, h2, h3) { font-family: var(--shop-sans); }
+
+.shop-chrome .shop-overview {
+  max-width: 1760px;
+  padding: 0 var(--shop-gutter) 80px;
+  gap: 0;
+}
+.shop-chrome .shop-overview > * { margin-bottom: 50px; }
+.shop-chrome .shop-overview > .shop-rail:not(.shop-outfits-row, .shop-creators) { margin-bottom: 40px; }
+.shop-chrome .shop-overview > .shop-overview__hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100cqw;
+  min-height: 0;
+  height: min(300px, calc(100vw * 300 / 1920));
+  margin: 0 0 50px calc(50% - 50cqw);
+  padding: 0 calc(50cqw - 50%);
+  border-radius: 0;
+  background-color: #14161b;
+  background-size: cover;
+  background-position: center right;
+  background-repeat: no-repeat;
+}
+.shop-chrome .shop-overview__hero-inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 32px;
+  max-width: none;
+}
+.shop-chrome .shop-overview__hero h1 {
+  margin: 0;
+  color: #fff;
+  font-size: clamp(28px, 4vw, 48px);
+  font-weight: 700;
+  line-height: 1.235;
+}
+.shop-chrome .shop-overview__cta {
+  position: relative;
+  align-self: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 246px;
+  height: 52px;
+  padding: 0 16px;
+  border-radius: 12px;
+  background: var(--shop-buy-btn);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.46px;
+  text-transform: uppercase;
+  text-decoration: none;
+  transition: filter 0.15s ease;
+}
+.shop-chrome .shop-overview__cta[data-testid="hero-credits-cta"]::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  flex: none;
+  background-color: currentColor;
+  -webkit-mask: url("@/features/creators/assets/icons/credits.svg") center / contain no-repeat;
+  mask: url("@/features/creators/assets/icons/credits.svg") center / contain no-repeat;
+}
+.shop-chrome .shop-overview__cta::after,
+.shop-chrome .shop-buy-ring::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border: 2px solid var(--shop-orange);
+  border-radius: 14px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+.shop-chrome .shop-overview__cta:hover,
+.shop-chrome .shop-buy-ring:hover { filter: brightness(1.08); }
+.shop-chrome .shop-overview__cta:hover::after,
+.shop-chrome .shop-buy-ring:hover::after { opacity: 1; }
+.shop-chrome .shop-overview__cta:active,
+.shop-chrome .shop-buy-ring:active { filter: brightness(0.95); }
+
+@media (max-width: 768px) {
+  .shop-chrome .shop-overview > .shop-overview__hero {
+    height: auto;
+    aspect-ratio: 1 / 1;
+    max-height: none;
+    margin-top: -16px;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 43px;
+    background-position: center;
+  }
+  .shop-chrome .shop-overview__hero-inner {
+    align-items: center;
+    text-align: center;
+  }
+  .shop-chrome .shop-overview__hero h1 { font-size: 32px; }
+  .shop-chrome .shop-overview { padding-bottom: 56px; }
+}

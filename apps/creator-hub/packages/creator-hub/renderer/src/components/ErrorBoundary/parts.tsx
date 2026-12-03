@@ -1,5 +1,5 @@
 import type { HTMLAttributes } from 'react';
-import Text, { type TextProps } from '@ui/atoms/Text';
+import Text, { type TextProps } from '/@/atoms/Text';
 
 import styles from './component.module.css';
 

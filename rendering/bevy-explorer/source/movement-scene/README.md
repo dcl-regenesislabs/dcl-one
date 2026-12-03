@@ -63,3 +63,42 @@ on the ground in its reply (`src/vertical.ts`, `src/horizontal.ts`):
 
 It reads the ground with four casts a tick: the avatar's capsule and a ray down from the feet,
 the capsule along the facing (1.3m) and a ray down onto the tread past the face that cast finds.
+
+## Publication
+
+The scene ships with the engine, like the HUD's bridge scene
+([decision](../../../../docs/adr/2026-11-30-movement-scene-publication.md)): each web and desktop
+build exports it as a static realm, `MovementScene`, and runs it as the default portable, so those
+builds run the scene of their own commit.
+
+- **Web.** `apps/bevy-explorer/build-web.py` runs `export-web` into the web app's
+  `movement-scene/static/`. Sites serves it at `/play/movement-scene/`, the CDN package carries it
+  beside the bridge scene (the npm package does not), and the web pages pass it as
+  `bundledPortables`, which the engine runs when the url has no `?portables=`. A pull request's
+  web preview therefore runs that pull request's scene. The HUD's dev server (`pnpm run dev` in
+  `react-web`, which `just wasm` runs) runs the scene's live preview on :8101 instead, beside the
+  bridge scene's on :8100, and the page passes that; there is no switch to the export.
+- **Desktop.** Bevy Explorer / Desktop runs `export-native` into `assets/movement-scene`, which
+  the engine reads beside the executable, as it reads the bridge scene, when `--portables` is
+  absent.
+
+Both scripts run `../scripts/scene-export.mjs`, which exports the bridge scene too: they build the
+scene with `--production`, export it with its content url relative to the realm, and fail if a
+file of the scene is still a Git LFS pointer, as `just native-*` then does:
+
+```sh
+git lfs pull --include "rendering/bevy-explorer/source/movement-scene/**"
+corepack pnpm@12.21.0 run export-native   # assets/movement-scene, for a native run of this checkout
+```
+
+A run without that export, the headless binaries and a host that ships none load the world
+`movecontroller.dcl.eth` (`DEFAULT_PORTABLES` in `crates/system_api_types/src/web_params.rs`).
+That world is deployed by hand, separately from releases, once for each environment
+(`decentraland.zone` here, `decentraland.org` for the other):
+
+```sh
+corepack pnpm@12.21.0 exec sdk-commands deploy --target-content https://worlds-content-server.decentraland.zone
+```
+
+To try a change without exporting, serve the scene (`corepack pnpm@12.21.0 run start`) and pass
+its address with `--portables` or `?portables=`.

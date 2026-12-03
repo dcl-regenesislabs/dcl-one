@@ -1,19 +1,13 @@
-// The Shop's host in sites: ONE wallet session (sites' signed identity), ONE cart and ONE /shop-api
-// client for every /shop page, around ui3's Shop frame. The pages themselves are ui3/src/shop's; this
-// file only says who is signed in, how (a web3 wallet or a managed in-app wallet, a fact of the sign-in,
-// never inferred from an address or a balance), what signs for it (the browser wallet, or the in-app
-// signer for a managed session, so a web2 buyer can confirm the credits purchase that is their main
-// action), how to sign in, and where the node is.
-
+// The website supplies its recorded sign-in kind, account signer and API client to the Shop.
 import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation } from "react-router";
 
-import { identitySigner } from "@ui/shop/api";
-import { ShopServicesProvider, type ShopServices } from "@ui/shop/checkout/services";
-import ShopChrome from "@ui/shop/discovery/frames/ShopChrome";
-import ShopCreditsChip from "@ui/shop/discovery/frames/ShopCreditsChip";
-import { ShopWalletProvider, useShopWallet } from "@ui/shop/wallet/context";
-import type { ShopWalletHost } from "@ui/shop/wallet/session";
+import { identitySigner } from "@web-core/auth/shopRequest";
+import { ShopServicesProvider, useShopServices, type ShopServices } from "@/features/shop/checkout/services";
+import ShopChrome from "./frames/ShopChrome";
+import ShopCreditsChip from "./frames/ShopCreditsChip";
+import { ShopWalletProvider, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
+import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";
 import type { AuthIdentity } from "@web-core/auth/identity";
 
 import { useAuth } from "@/data/lib/auth/index";
@@ -73,9 +67,11 @@ export function ShopProviders({ host, services, children }: { host: ShopWalletHo
 }
 
 function ShopTopBar() {
+  const { reader } = useShopServices();
   const wallet = useShopWallet();
   return (
     <SitesTopBar
+      manaReader={reader}
       variant="sites"
       active="shop"
       signedIn={wallet.session.kind !== "signedOut"}
@@ -86,7 +82,7 @@ function ShopTopBar() {
   );
 }
 
-/** The /shop layout: sites' session around ui3's Shop frame. */
+/** The web Shop frame and its document session. */
 export default function SitesShopFrame({ children }: { children: ReactNode }) {
   useState(installSitesShopClient);
   const host = useSitesShopHost();

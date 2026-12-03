@@ -37,8 +37,8 @@ vi.mock('../../Button', async importOriginal => ({
   ),
 }));
 
-vi.mock('@ui/atoms/AvatarFace', () => ({ default: () => null }));
-vi.mock('@ui/atoms/Address', () => ({
+vi.mock('/@/atoms/AvatarFace', () => ({ default: () => null }));
+vi.mock('/@/atoms/Address', () => ({
   default: ({ value, shorten }: { value: string; shorten?: boolean }) => (
     <span>{shorten ? `short ${value}` : value}</span>
   ),

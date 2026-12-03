@@ -67,7 +67,7 @@ import {
   useDiscountFlags
 } from '../../hooks/useCollectionDiscounts'
 import { useFeatureFlag } from '../../hooks/useFeatureFlag'
-import { useMediaQuery } from '../../hooks/useMediaQuery'
+import { useMediaQuery } from '@dcl/one-ui'
 import { useItemSyncs } from '../../hooks/useItemSync'
 import {
   useCollectionValidation,

@@ -3,7 +3,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 
-import type { ShopWalletHost } from "@ui/shop/wallet/session";
+import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";
 
 import { managedShopProvider } from "@/data/lib/auth/shop-wallet";
 

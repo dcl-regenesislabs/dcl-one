@@ -14,19 +14,27 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use tokio::sync::Semaphore;
+#[cfg(test)]
 use tokio::time::Instant;
 
 use crate::shared::livekit::{AccessToken, LiveKit, VideoGrants};
+use crate::shared::message_router::MAX_SKEW_SECS;
 use crate::shared::message_router::{
-    self as contract, HEADER_NONCE, HEADER_SIGNATURE, HEADER_TIMESTAMP, MAX_BODY, MAX_SKEW_SECS,
-    TOKEN_PATH, TokenRequest, TokenResponse,
+    self as contract, HEADER_NONCE, HEADER_SIGNATURE, HEADER_TIMESTAMP, MAX_BODY, TOKEN_PATH,
+    TokenRequest, TokenResponse,
 };
 use crate::shared::routing::any;
-use crate::shared::signed_request::{self, Replay, ReplayCache, one_header};
+use crate::shared::signed_replay::{self, Authority, Refusal};
+use crate::shared::signed_request::{self, one_header};
+#[cfg(test)]
+use crate::shared::signed_request::{Replay, ReplayCache};
 
 /// A nonce is remembered past both ends of the accepted clock window.
+#[cfg(test)]
 const REPLAY_TTL: Duration = Duration::from_secs(2 * MAX_SKEW_SECS + 1);
 /// The router asks at start and on each reconnect; this bounds the replay table.
+#[cfg(test)]
 const MAX_REPLAYS: usize = 1024;
 
 pub struct MessageRouterAuthority {
@@ -34,6 +42,11 @@ pub struct MessageRouterAuthority {
     identity_prefix: String,
     room: String,
     livekit: LiveKit,
+    pool: Option<sqlx::PgPool>,
+    requests: Semaphore,
+    // Only this module's unit tests construct an authority without a pool.
+    // Integration consumers, including test-support builds, always use SQL.
+    #[cfg(test)]
     replays: ReplayCache,
 }
 
@@ -45,6 +58,17 @@ impl MessageRouterAuthority {
         identity_prefix: &str,
         room: &str,
         livekit: LiveKit,
+        pool: sqlx::PgPool,
+    ) -> anyhow::Result<Self> {
+        Self::new_inner(encoded_key, identity_prefix, room, livekit, Some(pool))
+    }
+
+    fn new_inner(
+        encoded_key: &str,
+        identity_prefix: &str,
+        room: &str,
+        livekit: LiveKit,
+        pool: Option<sqlx::PgPool>,
     ) -> anyhow::Result<Self> {
         let key = contract::parse_key(encoded_key, Some(livekit.api_secret.as_bytes()))?;
         anyhow::ensure!(
@@ -58,11 +82,17 @@ impl MessageRouterAuthority {
             identity_prefix: identity_prefix.to_owned(),
             room: room.to_owned(),
             livekit,
+            pool,
+            requests: Semaphore::new(16),
+            #[cfg(test)]
             replays: ReplayCache::new(REPLAY_TTL, MAX_REPLAYS),
         })
     }
 
     async fn handle(&self, request: Request<Body>) -> Response {
+        let Ok(_permit) = self.requests.try_acquire() else {
+            return refusal(StatusCode::SERVICE_UNAVAILABLE, "busy");
+        };
         if request.method() != Method::POST {
             return refusal(StatusCode::METHOD_NOT_ALLOWED, "POST only");
         }
@@ -70,13 +100,14 @@ impl MessageRouterAuthority {
             return refusal(StatusCode::NOT_FOUND, "not found");
         }
         let (parts, body) = request.into_parts();
-        let Ok(body) = to_bytes(body, MAX_BODY).await else {
-            return refusal(StatusCode::PAYLOAD_TOO_LARGE, "body too large");
+        let body = match tokio::time::timeout(Duration::from_millis(500), to_bytes(body, MAX_BODY))
+            .await
+        {
+            Ok(Ok(body)) => body,
+            Ok(Err(_)) => return refusal(StatusCode::PAYLOAD_TOO_LARGE, "body too large"),
+            Err(_) => return refusal(StatusCode::REQUEST_TIMEOUT, "body timed out"),
         };
-        let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-            return refusal(StatusCode::SERVICE_UNAVAILABLE, "clock unavailable");
-        };
-        if let Err(response) = self.authenticate(&parts.headers, &body, now.as_secs()) {
+        if let Err(response) = self.authenticate(&parts.headers, &body).await {
             return response;
         }
         let Ok(TokenRequest { replica }) = serde_json::from_slice::<TokenRequest>(&body) else {
@@ -118,7 +149,7 @@ impl MessageRouterAuthority {
             .into_response()
     }
 
-    fn authenticate(&self, headers: &HeaderMap, body: &[u8], now: u64) -> Result<(), Response> {
+    async fn authenticate(&self, headers: &HeaderMap, body: &[u8]) -> Result<(), Response> {
         let unauthorized = || refusal(StatusCode::UNAUTHORIZED, "unauthorized");
         let (Some(timestamp), Some(nonce_text), Some(signature)) = (
             one_header(headers, HEADER_TIMESTAMP),
@@ -127,7 +158,8 @@ impl MessageRouterAuthority {
         ) else {
             return Err(unauthorized());
         };
-        if !signed_request::fresh_timestamp(timestamp, now, MAX_SKEW_SECS) {
+        let timestamp_secs = timestamp.parse::<u64>().map_err(|_| unauthorized())?;
+        if timestamp_secs.to_string() != timestamp {
             return Err(unauthorized());
         }
         let Some(nonce) = signed_request::decode_fixed::<16>(nonce_text) else {
@@ -136,10 +168,41 @@ impl MessageRouterAuthority {
         if !contract::verify(&self.key, timestamp, nonce_text, body, signature) {
             return Err(unauthorized());
         }
-        match self.replays.admit(nonce, Instant::now()) {
-            Ok(()) => {}
-            Err(Replay::Seen) => return Err(unauthorized()),
-            Err(Replay::Full) => return Err(refusal(StatusCode::SERVICE_UNAVAILABLE, "busy")),
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| refusal(StatusCode::SERVICE_UNAVAILABLE, "clock unavailable"))?;
+        // Reject ancient captures cheaply; SQL remains the acceptance authority.
+        if !signed_request::fresh_timestamp(timestamp, now.as_secs(), MAX_SKEW_SECS + 60) {
+            return Err(unauthorized());
+        }
+        if let Some(pool) = &self.pool {
+            signed_replay::admit(pool, Authority::MessageRouter, nonce, timestamp_secs)
+                .await
+                .map_err(|reason| match reason {
+                    Refusal::Stale | Refusal::Seen => unauthorized(),
+                    Refusal::Full => refusal(StatusCode::SERVICE_UNAVAILABLE, "busy"),
+                    Refusal::Unavailable => {
+                        refusal(StatusCode::SERVICE_UNAVAILABLE, "authority unavailable")
+                    }
+                })?;
+        } else {
+            #[cfg(test)]
+            {
+                if !signed_request::fresh_timestamp(timestamp, now.as_secs(), MAX_SKEW_SECS) {
+                    return Err(unauthorized());
+                }
+                self.replays
+                    .admit(nonce, Instant::now())
+                    .map_err(|replay| match replay {
+                        Replay::Seen => unauthorized(),
+                        Replay::Full => refusal(StatusCode::SERVICE_UNAVAILABLE, "busy"),
+                    })?;
+            }
+            #[cfg(not(test))]
+            return Err(refusal(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "authority unavailable",
+            ));
         }
         Ok(())
     }
@@ -206,11 +269,12 @@ mod tests {
     }
 
     fn app(configured: bool) -> Router {
-        let authority = MessageRouterAuthority::new(
+        let authority = MessageRouterAuthority::new_inner(
             &URL_SAFE_NO_PAD.encode(KEY),
             "message-router-dev",
             "private-messages",
             livekit(configured),
+            None,
         )
         .unwrap();
         router(Some(Arc::new(authority)))
@@ -397,16 +461,26 @@ mod tests {
     fn the_key_and_prefix_are_checked() {
         let lk = livekit(true);
         assert!(
-            MessageRouterAuthority::new("short", "message-router-dev", "r", lk.clone()).is_err()
+            MessageRouterAuthority::new_inner("short", "message-router-dev", "r", lk.clone(), None)
+                .is_err()
         );
         let reused = URL_SAFE_NO_PAD.encode([b'k'; 32]);
         let mut same = lk.clone();
         same.api_secret = "k".repeat(32);
-        assert!(MessageRouterAuthority::new(&reused, "message-router-dev", "r", same).is_err());
+        assert!(
+            MessageRouterAuthority::new_inner(&reused, "message-router-dev", "r", same, None)
+                .is_err()
+        );
         for prefix in ["", "0x", "Message-Router"] {
             assert!(
-                MessageRouterAuthority::new(&URL_SAFE_NO_PAD.encode(KEY), prefix, "r", lk.clone())
-                    .is_err(),
+                MessageRouterAuthority::new_inner(
+                    &URL_SAFE_NO_PAD.encode(KEY),
+                    prefix,
+                    "r",
+                    lk.clone(),
+                    None
+                )
+                .is_err(),
                 "{prefix}"
             );
         }

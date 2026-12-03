@@ -1,4 +1,5 @@
-import Page from "@ui/shop/pages/TokenBid";
+import Page from "@/features/shop/market/pages/TokenBid";
+import { MarketplaceGate } from "@/features/shop/market/MarketplaceGate";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";
@@ -10,10 +11,12 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("tokenBid");
 export const headers = shopHeaders;
 
-export default function ShopTokenBidRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopTokenBidRoute() {
   return (
-    <ShopPage data={loaderData}>
-      <Page />
+    <ShopPage>
+      <MarketplaceGate>
+        <Page />
+      </MarketplaceGate>
     </ShopPage>
   );
 }

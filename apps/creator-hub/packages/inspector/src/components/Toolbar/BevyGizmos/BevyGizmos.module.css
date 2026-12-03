@@ -1,0 +1,60 @@
+.root {
+  align-items: center;
+  gap: 6px;
+}
+
+.snapControl {
+  position: relative;
+}
+
+/* Snap: a 46px split button, the toggle and a chevron with a White 20 seam. */
+.snap.snap {
+  gap: 0;
+}
+
+.snap .chevron.chevron {
+  width: 20px;
+  color: rgb(255 255 255 / 60%);
+  box-shadow: inset 1px 0 rgb(255 255 255 / 20%);
+}
+
+.snap.enabled button {
+  background-color: var(--palette-system-blueDark2);
+  color: var(--palette-neutral-softWhite);
+}
+
+.snap.enabled button:hover {
+  background-color: var(--palette-system-blueDark3);
+}
+
+.snap.enabled .chevron.chevron {
+  color: rgb(255 255 255 / 60%);
+}
+
+/* The snap increments panel (Gizmos.css) hangs from the Snap toggle's left edge, in the menu look. */
+.root.root :global(.panel) {
+  top: calc(100% + 6px);
+  left: 0;
+  right: auto;
+  z-index: 20;
+  box-sizing: border-box;
+  width: 176px;
+  padding: 8px;
+  border: 1px solid rgb(255 255 255 / 5%);
+  border-radius: 12px;
+  background-color: var(--palette-neutral-onyxDark1);
+  box-shadow: 0 4px 8px rgb(0 0 0 / 50%);
+  font-size: 12px;
+}
+
+.root.root :global(.panel .title) {
+  margin-bottom: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--palette-whiteTransparent-subtle);
+  font-weight: normal;
+  color: var(--palette-neutral-gray4);
+}
+
+.root.root :global(.panel .title .icon) {
+  top: 3px;
+}

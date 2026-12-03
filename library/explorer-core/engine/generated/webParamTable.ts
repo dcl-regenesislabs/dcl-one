@@ -204,7 +204,13 @@ export const WEB_PARAMS: WebParam[] = [
     "name": "portables",
     "kind": "string",
     "delivery": "launch",
-    "doc": "`;`-separated portable/startup scene sources; absent = `movecontroller.dcl.eth` (DEFAULT_PORTABLES)"
+    "doc": "`;`-separated portable/startup scene sources; absent = the movement scene the host ships (`bundledPortables`: the web pages and the desktop client), else `movecontroller.dcl.eth` (DEFAULT_PORTABLES: the headless binaries, the npm engine, a build without the export)"
+  },
+  {
+    "name": "bundledPortables",
+    "kind": "string",
+    "delivery": "host",
+    "doc": "The movement scene the build ships, run when `portables` is absent. The web pages pass it; the desktop client finds the export in `assets/movement-scene` itself, and this flag replaces what it finds. The headless binaries look for none"
   },
   {
     "name": "contentServer",

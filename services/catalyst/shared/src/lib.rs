@@ -20,6 +20,7 @@ pub mod drain;
 pub mod eip1654_budget;
 pub mod errors;
 pub mod feature_flags;
+pub mod fleet_limit;
 pub mod health;
 pub mod http_util;
 pub mod identity;
@@ -40,6 +41,7 @@ pub mod rpc;
 pub mod segment_signature;
 pub mod send_sync;
 pub mod signed_fetch;
+pub mod signed_replay;
 pub mod signed_request;
 pub mod task;
 #[cfg(any(test, feature = "test-support"))]

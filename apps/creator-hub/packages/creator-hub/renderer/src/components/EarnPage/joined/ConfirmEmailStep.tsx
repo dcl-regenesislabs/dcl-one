@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { cx } from '/@/lib/cx';
 
-import Button from '@ui/atoms/Button';
-import TextField from '@ui/atoms/TextField';
+import Button from '/@/atoms/Button';
+import TextField from '/@/atoms/TextField';
 
 import { useDispatch, useSelector } from '#store';
 import { actions } from '/@/modules/store/creatorFund';

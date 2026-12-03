@@ -2,9 +2,6 @@ import type { Cycle } from '/shared/types/creator-fund';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** The smallest payout a place can get in a cycle, in USDC. */
-export const MIN_PAYOUT_USDC = 5;
-
 /**
  * Formats a cycle as `Oct 1 - Oct 15, 2026` in UTC days.
  * @param cycle - its `end_at` is exclusive, so the label ends the day before.

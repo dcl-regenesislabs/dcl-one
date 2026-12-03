@@ -55,8 +55,10 @@ const WORLD_ORDER_BY: &[&str] = &["most_active", "like_score", "created_at"];
 /// The query of `GET /api/places` as the discovery server reads it
 /// (`get-places-handler.ts:12-34`, `query-params.ts:12-41`), plus places'
 /// own `only_excluded_from_ranking` (`getPlaceList.ts:49-51`), which it does
-/// not read. A flag is true only as `true`, except that one, read as gatsby
-/// `bool()` reads it. `limit` and `offset` are JavaScript non-negative
+/// not read, and dcl-one's `only_served_creator`, which narrows
+/// `creator_address` to the rows that serve that wallet as their
+/// `creator_address`. A flag is true only as `true`, except places' own, read
+/// as gatsby `bool()` reads it. `limit` and `offset` are JavaScript non-negative
 /// integers; any other value is the default. `categories` and `names` split
 /// on commas. More than 1000 positions, categories or names is a 400.
 /// `names` turns `positions` off. An empty text parameter is absent.
@@ -97,6 +99,7 @@ fn list_filters(pairs: &[(String, String)]) -> Result<PlaceListFilters, ApiError
         only_excluded_from_ranking: get("only_excluded_from_ranking").is_some_and(gatsby_bool),
         search: text("search"),
         creator_address: text("creator_address").map(|s| s.to_lowercase()),
+        only_served_creator: get("only_served_creator") == Some("true"),
         sdk: text("sdk"),
         order_by: PlaceOrderBy::parse_allowed(
             get("order_by"),
@@ -1897,6 +1900,17 @@ mod tests {
         assert_eq!(f.sdk.as_deref(), Some("7"));
         assert_eq!(f.creator_address.as_deref(), Some("0xabc"));
         assert!(f.only_highlighted && f.only_excluded_from_ranking);
+        assert!(!f.only_served_creator);
+        assert!(
+            list_filters(&pairs(&[("only_served_creator", "true")]))
+                .unwrap()
+                .only_served_creator
+        );
+        assert!(
+            !list_filters(&pairs(&[("only_served_creator", "1")]))
+                .unwrap()
+                .only_served_creator
+        );
         assert!(f.positions.is_empty(), "names turn positions off");
         assert_eq!((f.limit, f.offset), (100, 2));
         // `places-repository/component.ts:65-67`: names and only_highlighted lift `world IS false`.

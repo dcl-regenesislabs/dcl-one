@@ -16,15 +16,16 @@
 
 import type { ReviewToken } from '@shop/model/review'
 import { encodeFunctionData } from 'viem'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
-import { fetchProfile, mapProfile, profileFaceUrl } from '@ui/data/catalyst/profile'
-import { settlementChainId } from '@ui/shop/checkout/chain/config'
-import { readRemoteFlags } from '@ui/shop/discovery/lib/remoteFlags'
-import { fetchToken } from '@ui/shop/market/lib/api'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
+import { fetchProfile, mapProfile, profileFaceUrl } from '@web-core/catalyst/profile'
+import { settlementChainId } from '@dcl/one-ui/apps/shop/checkout/chain/config'
+import { readRemoteFlags } from '@dcl/one-ui/apps/shop/remote-flags'
+import { shopClient } from '../../shop/api/host'
+import { fetchToken } from '@shop/market/lib/api'
 import { collectionV2, ERC721_ABI, type ContractData } from '@shop/market/lib/contracts'
-import { MetaTransactionError, readNonce, sendMetaTransaction } from '@ui/shop/market/lib/metaTx'
-import { readContract } from '@ui/shop/market/lib/rpc'
-import { declined } from '@ui/shop/market/lib/tx'
+import { MetaTransactionError, readNonce, sendMetaTransaction } from '../../../../../sites/src/features/shop/market/lib/metaTx'
+import { readContract } from '../../../../../sites/src/features/shop/market/lib/rpc'
+import { declined } from '../../../../../sites/src/features/shop/market/lib/tx'
 import type { ChainId } from '@shop/model/chain'
 import { loginExpired, rootAddress, type StoredLogin } from '@explorer-core/features/auth/sso'
 import type { PendingGift } from '@explorer-core/hostContract'
@@ -125,7 +126,7 @@ const LIVE: ShellGiftServices = {
   },
   chainId: () => settlementChainId(),
   async token(contract, tokenId) {
-    const t = await fetchToken(contract, tokenId).catch(() => null)
+    const t = await fetchToken(shopClient(), contract, tokenId).catch(() => null)
     return t ? { contractAddress: t.contractAddress, tokenId: t.tokenId, owner: t.owner, name: t.name, image: t.image, rarity: t.rarity, category: t.category, chainId: t.chainId } : null
   },
   async recipient(address) {

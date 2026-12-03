@@ -1,4 +1,4 @@
-import Page from "@ui/shop/pages/ItemDetail";
+import { ItemDetailRoute as Page } from "@/features/shop/detail/ItemDetail";
 
 import type { AgentMarkdownHandle } from "@/data/lib/agent/markdown";
 
@@ -14,9 +14,9 @@ export const headers = shopHeaders;
 // `Accept: text/markdown` (or ?format=md) answers the page as markdown for agents.
 export const handle = { agentMarkdown: "shopPage" } satisfies AgentMarkdownHandle;
 
-export default function ShopTokenRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopTokenRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

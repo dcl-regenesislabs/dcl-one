@@ -1,4 +1,4 @@
-import type { LineChartScales } from '@ui/atoms/LineChart';
+import type { LineChartScales } from '/@/atoms/LineChart';
 
 type Props = {
   id: string;

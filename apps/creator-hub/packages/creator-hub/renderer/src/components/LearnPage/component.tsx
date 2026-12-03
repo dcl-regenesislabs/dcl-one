@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router';
 import { cx } from '/@/lib/cx';
-import Button from '@ui/atoms/Button';
-import Text from '@ui/atoms/Text';
+import Button from '/@/atoms/Button';
+import Text from '/@/atoms/Text';
 import { t } from '/@/modules/store/translation/utils';
 import { tutorials } from '/@/modules/tutorials';
 import { openLearnResource } from '/@/lib/openLearnResource';

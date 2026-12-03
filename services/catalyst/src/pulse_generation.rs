@@ -20,15 +20,25 @@ impl PulseGeneration for HeldPulseGeneration {
     }
 }
 impl HeldPulseGeneration {
+    /// [`HeldPulseGeneration::acquire_with`] on the default lease settings.
     pub async fn acquire(pool: PgPool, audience: String) -> anyhow::Result<Arc<Self>> {
+        Self::acquire_with(pool, audience, crate::jobs::LeaseSettings::default()).await
+    }
+
+    /// `settings` are the deployment's (`JOB_LEASE_NAMESPACE` and its
+    /// timings): two deployments on one database with the same audience hold
+    /// different locks, as their fleet jobs do.
+    pub async fn acquire_with(
+        pool: PgPool,
+        audience: String,
+        settings: crate::jobs::LeaseSettings,
+    ) -> anyhow::Result<Arc<Self>> {
         anyhow::ensure!(
             !audience.is_empty() && audience.len() <= 256,
             "invalid Pulse deployment audience"
         );
-        let leases = Arc::new(crate::jobs::Leases::new(
-            pool,
-            crate::jobs::LeaseSettings::default(),
-        ));
+        // The epoch row below is this lease's fence; it claims no job generation.
+        let leases = Arc::new(crate::jobs::Leases::unfenced(pool, settings));
         let guard = leases
             .try_acquire(&format!("pulse-generation:{audience}"))
             .await?
@@ -91,6 +101,37 @@ impl HeldPulseGeneration {
     }
 }
 
+/// The lease settings `serve` and `index` read from their configuration
+/// (`JOB_LEASE_NAMESPACE`, `JOB_LEASE_KEEPALIVE_MS`, `JOB_LEASE_POLL_MS`),
+/// which `catalyst pulse` reads from its environment: an unset or blank
+/// variable keeps its default.
+pub fn lease_settings(
+    var: impl Fn(&str) -> Option<String>,
+) -> anyhow::Result<crate::jobs::LeaseSettings> {
+    let set = |name: &str| var(name).filter(|value| !value.trim().is_empty());
+    let default = crate::jobs::LeaseSettings::default();
+    let millis = |name: &str, default: u64| -> anyhow::Result<u64> {
+        match set(name) {
+            Some(value) => value
+                .trim()
+                .parse()
+                .with_context(|| format!("{name} must be a number of milliseconds")),
+            None => Ok(default),
+        }
+    };
+    crate::jobs::LeaseSettings::from_millis(
+        set("JOB_LEASE_NAMESPACE")
+            .map(|value| value.trim().to_string())
+            .unwrap_or(default.namespace.clone()),
+        millis(
+            "JOB_LEASE_KEEPALIVE_MS",
+            crate::jobs::DEFAULT_LEASE_KEEPALIVE_MS,
+        )?,
+        millis("JOB_LEASE_POLL_MS", crate::jobs::DEFAULT_LEASE_POLL_MS)?,
+    )
+    .map_err(anyhow::Error::msg)
+}
+
 pub async fn run_from_env() -> anyhow::Result<()> {
     crate::comms::pulse::env::validate_auth_requests(
         std::env::var("PULSE_LEGACY_HANDSHAKE"),
@@ -116,7 +157,9 @@ pub async fn run_from_env() -> anyhow::Result<()> {
         },
     )
     .await?;
-    let authority = HeldPulseGeneration::acquire(pool.clone(), audience.trim().into()).await?;
+    let settings = lease_settings(|name| std::env::var(name).ok())?;
+    let authority =
+        HeldPulseGeneration::acquire_with(pool.clone(), audience.trim().into(), settings).await?;
     let shutdown = crate::serve::shutdown_signal();
     let pulse = crate::comms::pulse::env::run_from_env_with_generation_until(
         Some(authority.clone()),

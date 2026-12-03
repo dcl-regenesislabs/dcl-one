@@ -7,7 +7,12 @@ import { getSceneClient } from '../../../lib/rpc/scene';
 import { selectSceneInfo } from '../../../redux/data-layer';
 import { useInspectorUIState } from '../../../hooks/sdk/useInspectorUIState';
 import { useAppSelector, useAppDispatch } from '../../../redux/hooks';
-import { getSceneRunIntent, setSceneRunIntent, togglePanel } from '../../../redux/ui';
+import {
+  getSceneRunIntent,
+  setSceneRunIntent,
+  stopScenePreview,
+  togglePanel,
+} from '../../../redux/ui';
 import { PanelName } from '../../../redux/ui/types';
 import {
   REDO,
@@ -55,7 +60,7 @@ const UIDesignerToolbar = withSdk(({ sdk }) => {
     sceneRun?.setRunning(false);
   }, [dispatch, sceneRun]);
   const handleStop = useCallback(() => {
-    dispatch(setSceneRunIntent({ running: false }));
+    dispatch(stopScenePreview());
     void sceneRun?.reset();
   }, [dispatch, sceneRun]);
 

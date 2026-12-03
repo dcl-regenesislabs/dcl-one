@@ -9,6 +9,7 @@ import { isHex, recoverMessageAddress, recoverTypedDataAddress, toHex, type Hex 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 
 import { isIdentityExpired } from "@/data/lib/auth/expiry";
+import { requireMagicAccount } from "@/data/lib/auth/magic-session";
 import type { SignInKind } from "@/data/lib/auth/signin-kind";
 import type { Eip712TypedData, InAppSigner } from "@/data/lib/auth/thirdweb";
 import type { AuthIdentity } from "@/data/lib/auth/types";
@@ -347,12 +348,7 @@ export function magicRequestProvider(
             checkTypedDataDomain(typedData);
             checkTypedDataMessage(typedData);
           }
-          const ended = () =>
-            new WalletError("Your sign-in has ended. Sign in again on this site, then reopen this link.", 4100);
-          if (!(await magic.user.isLoggedIn())) throw ended();
-          const accounts = (await magic.rpcProvider.request({ method: "eth_accounts" })) as unknown;
-          const current = Array.isArray(accounts) && typeof accounts[0] === "string" ? accounts[0].toLowerCase() : null;
-          if (current !== self) throw ended();
+          await requireMagicAccount(magic, self);
           beforeSign();
           return magic.rpcProvider.request({ method, params });
         }

@@ -144,7 +144,7 @@ Notes for reviewers:
 - Bevy is wired end to end: the scene renders, inspector edits forward into the
   engine, viewport pick works, the translate / rotate / scale gizmos work, and
   drag-dropped assets place under the cursor, and a free-fly editor camera
-  (toggle in the toolbar / backtick) supports focus-on-entity (F / double-click)
+  (⋮ menu / Shift+C) supports focus-on-entity (F / double-click)
   and reset (Space). Known gaps (expected, not bugs — Bevy feature parity is in
   progress): the scene-metrics panel and minimap, animator clip dropdowns, and
   3D spawn-point handles. Pick may select a model's collider rather than its

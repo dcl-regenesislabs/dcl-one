@@ -60,6 +60,10 @@
     "realm_restarted": "场景意外停止，已重新加载。最近几秒的更改可能未保存。",
     "realm_restart_failed": "重新启动场景失败。正在重试。",
     "header": {
+      "save_status": {
+        "saving": "正在保存...",
+        "saved": "所有更改已保存"
+      },
       "actions": {
         "code": "代码",
         "optimize": "优化",
@@ -2010,7 +2014,7 @@
           "paid": "已支付",
           "processing": "处理中",
           "not_eligible": "不符合条件",
-          "not_eligible_tooltip": "本周期活跃度不足，未达到 {amount} USDC 的最低付款额。",
+          "not_eligible_tooltip": "本周期活跃度不足，无法获得奖励资格。",
           "usdc": "{amount} USDC",
           "view_transaction": "查看交易",
           "cycle_error": "无法加载此周期。"

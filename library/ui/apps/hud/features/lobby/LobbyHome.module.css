@@ -19,6 +19,10 @@
   inset: 0;
   pointer-events: none;
 }
+/* Under the full-screen Shop: nothing of the lobby painted (its stage, an empty measured box, stays). */
+.underShop > :not(.stage) {
+  visibility: hidden;
+}
 
 .standIn {
   position: absolute;

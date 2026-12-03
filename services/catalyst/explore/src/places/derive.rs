@@ -1030,6 +1030,146 @@ mod tests {
         apply_scene_file(&mut place, &json!({}), &metadata);
         assert_eq!(place.creator_address.as_deref(), Some("0xdeployer"));
         assert_eq!(place.raw["sdk"], "6");
+        assert_eq!(place.raw["metadata_creator"], Value::Null);
+        // A scene.json without a creator falls back to the entity metadata's.
+        metadata["v"]["creator"] = json!("0xMETA");
+        apply_scene_file(&mut place, &json!({ "creator": "" }), &metadata);
+        assert_eq!(place.raw["metadata_creator"], "0xMETA");
+        assert_eq!(place.creator_address.as_deref(), Some("0xdeployer"));
+    }
+
+    #[tokio::test]
+    async fn creator_filters_match_the_deployer_or_the_scene_json_creator() {
+        use axum::body::{Body, to_bytes};
+        use tower::ServiceExt;
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            return;
+        };
+        let deployer = "0x00000000000000000000000000000000000d0001";
+        let author = "0x00000000000000000000000000000000000C0001";
+        // A mirrored place whose legacy owner and creator differ: the mirror
+        // stores the owner in the column (mirror.rs `MirrorRow`).
+        let owner = "0x00000000000000000000000000000000000b0001";
+        let legacy_creator = "0x00000000000000000000000000000000000B0002";
+        let stranger = "0x00000000000000000000000000000000000e0001";
+        let mut meta = wrapped();
+        meta["v"]["scene"]["base"] = json!("-149,77");
+        meta["v"]["scene"]["parcels"] = json!(["-149,77"]);
+        let mut derived = derive(deployer, &[], None, &meta, None, "/content", false).unwrap();
+        apply_scene_file(&mut derived, &json!({ "creator": author }), &meta);
+        let derived_id = derived.id.clone();
+        upsert_page(&pool, vec![derived]).await.unwrap();
+        // A mirrored row carries no `metadata_creator`; its column (the owner)
+        // and its document's `creator_address` match.
+        let mirrored_id = uuid::Uuid::new_v4().to_string();
+        sqlx::query(
+            "INSERT INTO explore.place (id, base_position, title, creator_address, raw) \
+             VALUES ($1, '-149,78', 'Mirrored', $2, $3)",
+        )
+        .bind(&mirrored_id)
+        .bind(owner)
+        .bind(json!({
+            "owner": owner,
+            "creator_address": legacy_creator,
+            "positions": ["-149,78"],
+        }))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let state = Arc::new(crate::ExploreState::new(
+            pool.clone(),
+            crate::Settings::for_tests(),
+            None,
+        ));
+        let listed = |path: &'static str, creator: String| {
+            let state = state.clone();
+            async move {
+                let sep = if path.contains('?') { '&' } else { '?' };
+                let uri = format!("{path}{sep}creator_address={creator}");
+                let response = crate::router(state)
+                    .oneshot(axum::http::Request::get(&uri).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), axum::http::StatusCode::OK, "{uri}");
+                let body: Value = serde_json::from_slice(
+                    &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+                )
+                .unwrap();
+                let rows = match &body["data"] {
+                    Value::Array(rows) => rows.clone(),
+                    Value::Object(rows) => rows.values().cloned().collect(),
+                    other => panic!("{uri}: {other}"),
+                };
+                // Each row with the `creator_address` it serves (where a tip
+                // goes), which the filter never widens.
+                let mut ids: Vec<(String, String)> = rows
+                    .iter()
+                    .map(|r| {
+                        (
+                            r["id"].as_str().unwrap_or_default().to_string(),
+                            r["creator_address"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_string(),
+                        )
+                    })
+                    .collect();
+                ids.sort();
+                ids
+            }
+        };
+        for path in ["/api/places", "/api/map/places", "/api/destinations"] {
+            for creator in [
+                deployer.to_uppercase().replace("0X", "0x"),
+                author.to_string(),
+                author.to_lowercase(),
+            ] {
+                assert_eq!(
+                    listed(path, creator.clone()).await,
+                    vec![(derived_id.clone(), deployer.to_string())],
+                    "{path} {creator}"
+                );
+            }
+            for creator in [
+                owner.to_string(),
+                owner.to_uppercase().replace("0X", "0x"),
+                legacy_creator.to_string(),
+                legacy_creator.to_lowercase(),
+            ] {
+                assert_eq!(
+                    listed(path, creator.clone()).await,
+                    vec![(mirrored_id.clone(), owner.to_string())],
+                    "{path} {creator}"
+                );
+            }
+            assert!(
+                listed(path, stranger.to_string()).await.is_empty(),
+                "{path}"
+            );
+        }
+        // `only_served_creator` answers a wallet only the rows that serve it
+        // as `creator_address`: not the creator a scene.json names, nor a
+        // mirrored document's own creator.
+        let served = "/api/places?only_served_creator=true";
+        assert_eq!(
+            listed(served, deployer.to_uppercase().replace("0X", "0x")).await,
+            vec![(derived_id.clone(), deployer.to_string())]
+        );
+        assert_eq!(
+            listed(served, owner.to_string()).await,
+            vec![(mirrored_id.clone(), owner.to_string())]
+        );
+        for creator in [author, legacy_creator, stranger] {
+            assert!(
+                listed(served, creator.to_string()).await.is_empty(),
+                "{creator}"
+            );
+        }
+        // Any other value of the flag leaves the filter as it is.
+        assert_eq!(
+            listed("/api/places?only_served_creator=1", author.to_string()).await,
+            vec![(derived_id, deployer.to_string())]
+        );
     }
 
     #[tokio::test]
@@ -1078,6 +1218,66 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(unchanged, categories);
+    }
+
+    #[tokio::test]
+    async fn an_operators_highlight_image_survives_rederivation() {
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            return;
+        };
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let mut meta = wrapped();
+        let base = format!(
+            "{},{}",
+            u16::from_str_radix(&token[..4], 16).unwrap(),
+            u16::from_str_radix(&token[4..8], 16).unwrap()
+        );
+        meta["v"]["scene"]["base"] = json!(base);
+        meta["v"]["scene"]["parcels"] = json!([base]);
+        let derived = || derive("0xauthor", &[], None, &meta, None, "/content", true).unwrap();
+        let id = derived().id.clone();
+        upsert_page(&pool, vec![derived()]).await.unwrap();
+        let image = |pool: PgPool, id: String| async move {
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT raw->>'highlighted_image' FROM explore.place WHERE id = $1",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        let decide = |value: Option<&'static str>| {
+            let (pool, id) = (pool.clone(), id.clone());
+            async move {
+                super::super::moderation::apply_with(
+                    &pool,
+                    super::super::moderation::Target::Place(&id),
+                    &super::super::moderation::Decision::Highlighted(true),
+                    "0xoperator",
+                    super::super::moderation::Context {
+                        highlighted_image: Some(value),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap()
+            }
+        };
+        assert!(decide(Some("/images/places/banner.jpg")).await.written);
+        upsert_page(&pool, vec![derived()]).await.unwrap();
+        assert_eq!(
+            image(pool.clone(), id.clone()).await.as_deref(),
+            Some("/images/places/banner.jpg"),
+            "a pass rebuilds raw and keeps the operator's image"
+        );
+        decide(None).await;
+        upsert_page(&pool, vec![derived()]).await.unwrap();
+        assert_eq!(
+            image(pool.clone(), id.clone()).await,
+            None,
+            "a clear holds too"
+        );
     }
 
     #[test]

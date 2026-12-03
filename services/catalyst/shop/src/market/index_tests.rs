@@ -6704,7 +6704,69 @@ async fn a_coupon_is_stored_once_for_its_collections_creator_and_its_state_refre
         (one.state.map(|s| s.uses), one.status),
         (Some(10), crate::coupons::CouponStatus::Exhausted)
     );
+
+    // A refresh whose chain read began before another write of the state
+    // (an overlapping pass that read the chain later) keeps that write.
+    let overtaken = Arc::new(OvertakenManager {
+        pool: db.pool.clone(),
+    });
+    let refreshed = crate::coupons::CouponsComponent::new(db.pool.clone(), overtaken)
+        .refresh_state()
+        .await
+        .unwrap();
+    assert_eq!(refreshed, 0, "the older read is not stored");
+    let kept: (i64, bool) = sqlx::query_as("SELECT uses::bigint, cancelled FROM shop.coupon_state")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, (11, false), "the newer state is kept");
     db.drop().await;
+}
+
+/// A manager whose state read is overtaken: while it is in flight, another
+/// refresh stores a newer state of every coupon.
+struct OvertakenManager {
+    pool: PgPool,
+}
+
+#[async_trait::async_trait]
+impl crate::coupons::CouponChainReader for OvertakenManager {
+    async fn read_coupon_allowed(
+        &self,
+        _chain: i64,
+        _manager: &str,
+        _coupon: &str,
+    ) -> Result<bool, crate::coupons::ChainReadError> {
+        Ok(true)
+    }
+    async fn read_indexes(
+        &self,
+        _chain: i64,
+        _manager: &str,
+        _signer: &str,
+    ) -> Result<crate::coupons::types::CouponChainIndexes, crate::coupons::ChainReadError> {
+        Ok(crate::coupons::types::CouponChainIndexes {
+            contract_signature_index: 0,
+            signer_signature_index: 0,
+        })
+    }
+    async fn read_state(
+        &self,
+        _chain: i64,
+        _manager: &str,
+        _keys: &[String],
+    ) -> Result<crate::coupons::types::CouponChainState, crate::coupons::ChainReadError> {
+        sqlx::query(
+            "UPDATE shop.coupon_state SET uses = 11, checked_at = checked_at + interval '1 second'",
+        )
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        Ok(crate::coupons::types::CouponChainState {
+            uses: 3,
+            cancelled: false,
+        })
+    }
 }
 
 /// One bid row per bidder and token after the walk: `(token, bidder, bid_id, seller, price, status)`.

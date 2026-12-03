@@ -1,4 +1,5 @@
-import Page from "@ui/shop/pages/TokenSell";
+import Page from "@/features/shop/seller/pages/TokenSell";
+import { MarketplaceGate } from "@/features/shop/market/MarketplaceGate";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";
@@ -10,10 +11,12 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("tokenSell");
 export const headers = shopHeaders;
 
-export default function ShopTokenSellRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopTokenSellRoute() {
   return (
-    <ShopPage data={loaderData}>
-      <Page />
+    <ShopPage>
+      <MarketplaceGate>
+        <Page />
+      </MarketplaceGate>
     </ShopPage>
   );
 }

@@ -5,19 +5,19 @@
 // venue, run one after another as the Credits' checkout runs its groups. It works on ./purchase's operations, through
 // the host that purchase gives it: the dialog, the operation's record and state, the watch, and the shop-wide hold.
 
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import type { ShopClient } from '@shop/api/shop'
 import { partitionCart, type CartGroup } from '@shop/cart/partition'
-import type { CartStore } from '@ui/shop/cart/store'
-import type { ChainReader } from '@ui/shop/checkout/chain/rpc'
-import { reviewCart, type ResolvedLine } from '@ui/shop/checkout/purchase/cart'
-import type { ApprovalRequest, GroupResult } from '@ui/shop/checkout/purchase/executor'
-import type { RailContext } from '@ui/shop/checkout/purchase/rail'
+import type { CartStore } from '@shop/cart/store'
+import type { ChainReader } from '@dcl/one-ui/apps/shop/checkout/chain/rpc'
+import { reviewCart, type ResolvedLine } from '@dcl/one-ui/apps/shop/checkout/purchase/cart'
+import type { ApprovalRequest, GroupResult } from '@dcl/one-ui/apps/shop/checkout/purchase/executor'
+import type { RailContext } from '@dcl/one-ui/apps/shop/checkout/purchase/rail'
 import { createSpendGuard } from '@shop/checkout/purchase/spend-guard'
-import { gaslessEnabled, settlementChainId } from '@ui/shop/checkout/chain/config'
+import { gaslessEnabled, settlementChainId } from '@dcl/one-ui/apps/shop/checkout/chain/config'
 import { chainLabel } from '@shop/model/chain'
-import { friendlyError, isRejection } from '@ui/shop/checkout/lib/errors'
-import { setAuthorization } from '@ui/shop/checkout/lib/authorizations'
+import { friendlyError, isRejection } from '@shop/checkout/lib/errors'
+import { setAuthorization } from '@dcl/one-ui/apps/shop/checkout/lib/authorizations'
 import type { ManaWei, UsdCents } from '@shop/model/money'
 import type { CartLine, PurchaseOffer } from '@shop/model/purchase'
 import type { Session } from '@shop/model/settlement'
@@ -37,7 +37,7 @@ import {
   type ManaAttemptRecord
 } from './manaPurchase'
 import { boundedReader, deadline, manaIncluded, resolveMana, verifiedVenue } from './manaEvidence'
-import { readMetaTxNonce, relaySignedMetaTransaction } from '@ui/shop/checkout/chain/metatx'
+import { readMetaTxNonce, relaySignedMetaTransaction } from '@dcl/one-ui/apps/shop/checkout/chain/metatx'
 import { STORAGE_REFUSED, type Ledger } from './ledger'
 import { assertWalletAccount, WalletRefusal } from './walletGuard'
 import type { Checkout, DialogSlot, ManaQuote, ManaQuotePart, Operation, Quote, QuotePart, ShellPurchaseHandlers, ShellPurchaseView, ShellShopServices, ShellShopWallet } from './purchase'
@@ -620,7 +620,8 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
       void check(op as Operation & { buyer: string }, store).catch(() => false)
       return { kind: 'went', confirmed: result.status === 'confirmed' }
     }
-    const message = result.status === 'skipped' ? "This purchase couldn't run. No MANA was spent." : result.failure.message
+    // A MANA group asks for no credit, so it never ends `authUnknown`: whatever isn't a failure here didn't run.
+    const message = result.status === 'failed' ? result.failure.message : "This purchase couldn't run. No MANA was spent."
     // Shown as pending at its dispatch, then the relay's late answer proved nothing went (a marked refusal): it ends
     // unbought, on the dialog still up for it, or quietly when that was closed (its item is free again).
     if (op.state === 'pending' && !slot.holds(op)) {

@@ -16,6 +16,7 @@ import {
   MenusShare,
   PlaceCard,
   ShopCard,
+  ShopCardFavorite,
   ShopCardPrice,
   ShopCardSkeleton,
   WearableCard,
@@ -90,6 +91,7 @@ const dayActions = (
 
 function SelectableShopCard() {
   const [selected, setSelected] = useState(false)
+  const [saved, setSaved] = useState(false)
   return (
     <ShopCard
       name="Selectable gloves"
@@ -97,6 +99,13 @@ function SelectableShopCard() {
       rarity="rare"
       selected={selected}
       onSelect={() => setSelected((value) => !value)}
+      favorite={
+        <ShopCardFavorite
+          saved={saved}
+          label={saved ? 'Remove from favorites' : 'Save to favorites'}
+          onClick={() => setSaved((value) => !value)}
+        />
+      }
       price={<ShopCardPrice kind="credits" amount="120" />}
     />
   )
@@ -396,7 +405,7 @@ export const cardEntries: GalleryEntry[] = [
     name: 'ShopCard',
     group: 'Cards',
     summary: 'An item in the Shop or a catalogue grid, with its price and loading skeleton.',
-    components: ['ShopCard', 'ShopCardPrice', 'ShopCardSkeleton'],
+    components: ['ShopCard', 'ShopCardFavorite', 'ShopCardPrice', 'ShopCardSkeleton'],
     examples: [
       {
         id: 'rarities',

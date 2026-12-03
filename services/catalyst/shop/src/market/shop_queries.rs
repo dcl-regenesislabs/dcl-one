@@ -9,7 +9,7 @@ use crate::market::trending_sales::ItemKey;
 fn branch_base(
     source: UnifiedSource,
     acquisition: UnifiedAcquisition,
-    primary_only: bool,
+    filters: &UnifiedCatalogFilters,
 ) -> String {
     match acquisition {
         UnifiedAcquisition::Trade => {
@@ -17,10 +17,21 @@ fn branch_base(
                 UnifiedSource::Native => ASSET_TYPE_USD_PEGGED_MANA,
                 UnifiedSource::Legacy => ASSET_TYPE_ERC20,
             };
-            let primary = if primary_only {
+            let primary = if source == UnifiedSource::Legacy && legacy_primaries_only(filters) {
                 " AND u.type = 'public_item_order'"
             } else {
                 ""
+            };
+            const ITEM_KEY: &str = "i.contract_address = u.contract_address_sent AND i.item_id = u.item_id AND i.network = lower(u.network)";
+            // A creator filter can discard the item within its index scan.
+            // Otherwise keep the decoded ID inside the per-trade lookup:
+            // OFFSET 0 prevents flattening it into a collection-wide join.
+            let item_join = if filters.base.creator.is_empty() {
+                format!(
+                    "JOIN LATERAL (SELECT i.* FROM shop.items i WHERE {ITEM_KEY} OFFSET 0) i ON TRUE"
+                )
+            } else {
+                format!("JOIN shop.items i ON {ITEM_KEY}")
             };
             format!(
                 "SELECT '{source}'::text AS source, 'trade'::text AS acquisition, u.id::text AS trade_id, u.type AS trade_type, u.signer, \
@@ -32,7 +43,7 @@ fn branch_base(
                         CASE WHEN u.type = 'public_nft_order' THEN u.signer END AS seller, \
                         CASE WHEN u.token_id IS NOT NULL THEN mod(u.token_id::numeric, {shift}::numeric)::text END AS issued_id \
                  FROM unified_trades u \
-                 JOIN shop.items i ON i.contract_address = u.contract_address_sent AND i.item_id = u.item_id AND i.network = lower(u.network) \
+                 {item_join} \
                  WHERE u.received_asset_type = {asset_type} AND (u.type <> 'public_item_order' OR i.available > 0){primary}",
                 source = source.as_str(),
                 shift = ITEM_ID_SHIFT,
@@ -311,10 +322,7 @@ pub(super) fn unified_branch(
     filters: &UnifiedCatalogFilters,
     now_p: &str,
 ) -> String {
-    let primary_only = source == UnifiedSource::Legacy
-        && acquisition == UnifiedAcquisition::Trade
-        && !filters.include_legacy_secondary;
-    let base = branch_base(source, acquisition, primary_only);
+    let base = branch_base(source, acquisition, filters);
     // Creator coupons discount native primaries only: the coupon contract
     // mints collection items and settles in USD-pegged MANA.
     let with_coupons = source == UnifiedSource::Native && acquisition == UnifiedAcquisition::Trade;
@@ -357,6 +365,33 @@ pub(super) fn unified_branch(
          FROM ({base}) mv{join} {where_clause}",
         where_clause = where_from(&wheres),
     )
+}
+
+/// Whether the legacy trade branch of `filters` takes primaries only ([`unified_branch`]).
+fn legacy_primaries_only(filters: &UnifiedCatalogFilters) -> bool {
+    !filters.include_legacy_secondary
+}
+
+/// The rows of `unified_trades` some trade branch of `filters` takes ([`branch_base`]), as a
+/// predicate over the CTE's trade `t` and received asset `recv`: a USD-pegged trade for the
+/// native branch, and a MANA one for the legacy branch, a primary only unless the read
+/// includes legacy resales. The CTE verifies no other row: none of them could reach the read.
+pub(super) fn trades_read_by(filters: &UnifiedCatalogFilters) -> String {
+    let mut reads = Vec::new();
+    if filters.source.is_none_or(|s| s == UnifiedSource::Native) {
+        reads.push(format!("recv.asset_type = {ASSET_TYPE_USD_PEGGED_MANA}"));
+    }
+    if filters.source.is_none_or(|s| s == UnifiedSource::Legacy) {
+        reads.push(if legacy_primaries_only(filters) {
+            format!("(recv.asset_type = {ASSET_TYPE_ERC20} AND t.type = 'public_item_order')")
+        } else {
+            format!("recv.asset_type = {ASSET_TYPE_ERC20}")
+        });
+    }
+    match reads.as_slice() {
+        [] => "FALSE".to_string(),
+        _ => format!("({})", reads.join(" OR ")),
+    }
 }
 
 /// The branches the request's `source` keeps, joined by UNION ALL.
@@ -442,6 +477,7 @@ fn with_trades(
     clock: FeedClock,
     contracts: Option<Vec<String>>,
     listing_type: Option<ShopListingType>,
+    reads: &UnifiedCatalogFilters,
 ) -> String {
     let now_p = b.bind_time(clock.now);
     let since_p = b.bind_opt_time(clock.since);
@@ -452,6 +488,7 @@ fn with_trades(
         &since_p,
         contracts_p.as_deref(),
         listing_type,
+        Some(&trades_read_by(reads)),
     ));
     b.push(" ");
     now_p
@@ -502,7 +539,7 @@ pub fn build_shop_listings_sql(f: &ShopCatalogFilters, clock: FeedClock) -> Buil
         item_ids: None,
         include_legacy_secondary: false,
     };
-    let now_p = with_trades(&mut b, clock, named_contracts(&unified), None);
+    let now_p = with_trades(&mut b, clock, named_contracts(&unified), None, &unified);
     let inner = unified_branch(
         &mut b,
         UnifiedSource::Native,
@@ -533,7 +570,6 @@ pub fn build_shop_listings_sql(f: &ShopCatalogFilters, clock: FeedClock) -> Buil
 
 pub fn build_legacy_listings_sql(f: &LegacyCatalogFilters, clock: FeedClock) -> Builder {
     let mut b = Builder::new();
-    let now_p = with_trades(&mut b, clock, None, None);
     let unified = UnifiedCatalogFilters {
         base: ShopCatalogFilters {
             category: f.category.clone(),
@@ -548,6 +584,7 @@ pub fn build_legacy_listings_sql(f: &LegacyCatalogFilters, clock: FeedClock) -> 
         item_ids: None,
         include_legacy_secondary: false,
     };
+    let now_p = with_trades(&mut b, clock, None, None, &unified);
     let inner = unified_branch(
         &mut b,
         UnifiedSource::Legacy,
@@ -570,12 +607,12 @@ pub fn build_legacy_listings_sql(f: &LegacyCatalogFilters, clock: FeedClock) -> 
 
 pub fn build_importable_listings_sql(seller: &str, clock: FeedClock) -> Builder {
     let mut b = Builder::new();
-    let now_p = with_trades(&mut b, clock, None, None);
     let unified = UnifiedCatalogFilters {
         source: Some(UnifiedSource::Legacy),
         include_legacy_secondary: true,
         ..Default::default()
     };
+    let now_p = with_trades(&mut b, clock, None, None, &unified);
     let inner = unified_branch(
         &mut b,
         UnifiedSource::Legacy,
@@ -586,7 +623,7 @@ pub fn build_importable_listings_sql(seller: &str, clock: FeedClock) -> Builder 
     );
     let seller_p = b.bind_string(seller.to_lowercase());
     let limit_p = b.bind_i64(SHOP_MAX_PAGE_SIZE);
-    b.push(&format!("SELECT sub.* FROM ({inner}) sub WHERE lower(sub.signer) = {seller_p} ORDER BY sub.created_at DESC, sub.trade_id LIMIT {limit_p}"));
+    b.push(&format!("SELECT sub.* FROM ({inner}) sub WHERE sub.signer = {seller_p} ORDER BY sub.created_at DESC, sub.trade_id LIMIT {limit_p}"));
     b
 }
 
@@ -596,7 +633,7 @@ pub fn build_unified_listings_sql(
     clock: FeedClock,
 ) -> Builder {
     let mut b = Builder::new();
-    let now_p = with_trades(&mut b, clock, named_contracts(f), f.base.listing_type);
+    let now_p = with_trades(&mut b, clock, named_contracts(f), f.base.listing_type, f);
     let inner = unified_inner(&mut b, f, rate, &now_p);
     let (where_clause, order, limit_p, offset_p) = outer_page_clauses(
         &mut b,
@@ -646,7 +683,7 @@ pub fn build_unified_items_sql(
     clock: FeedClock,
 ) -> Builder {
     let mut b = Builder::new();
-    let now_p = with_trades(&mut b, clock, named_contracts(f), f.base.listing_type);
+    let now_p = with_trades(&mut b, clock, named_contracts(f), f.base.listing_type, f);
     let core = item_unified_core(&mut b, f, rate, &now_p);
     let (where_clause, order, limit_p, offset_p) =
         outer_page_clauses(&mut b, "d", &f.base, vec!["d.usd_wei > 0".to_string()]);
@@ -665,7 +702,7 @@ pub fn build_items_by_keys_sql(
 ) -> Builder {
     let ids: Vec<String> = keys.iter().map(|(_, c, i)| format!("{c}-{i}")).collect();
     let mut b = Builder::new();
-    let now_p = with_trades(&mut b, clock, Some(id_contracts(&ids)), None);
+    let now_p = with_trades(&mut b, clock, Some(id_contracts(&ids)), None, f);
     let core = item_unified_core(&mut b, f, rate, &now_p);
     let keyed: Vec<String> = keys
         .iter()
@@ -732,7 +769,6 @@ pub fn build_related_items_sql(
     clock: FeedClock,
 ) -> Builder {
     let mut b = Builder::new();
-    let now_p = with_trades(&mut b, clock, None, rail.listing_type);
     let f = UnifiedCatalogFilters {
         base: ShopCatalogFilters {
             category: Some(reference_category.to_string()),
@@ -747,6 +783,7 @@ pub fn build_related_items_sql(
         item_ids: None,
         include_legacy_secondary: rail.include_legacy_secondary,
     };
+    let now_p = with_trades(&mut b, clock, None, rail.listing_type, &f);
     let core = item_unified_core(&mut b, &f, rate, &now_p);
     let net_p = b.bind_string(network.wire().to_string());
     let addr_p = b.bind_string(contract_address.to_lowercase());
@@ -820,7 +857,13 @@ mod tests {
             .unwrap()
             .naive_utc();
         let mut b = Builder::new();
-        let now_p = with_trades(&mut b, FeedClock { now, since: None }, None, None);
+        let now_p = with_trades(
+            &mut b,
+            FeedClock { now, since: None },
+            None,
+            None,
+            &UnifiedCatalogFilters::default(),
+        );
         assert_eq!(now_p, "$1");
         assert!(coupon_join(&now_p).contains("c.expires_at > $1"));
         assert!(!coupon_join(&now_p).contains("now()"));

@@ -280,6 +280,7 @@ async fn populated_voice_notification_upgrade_preserves_facts_and_replays_its_le
             "0101_shop_escrow_name_recorded_sends",
             "0104_display_cache_revisions",
             "0105_display_revision_changes",
+            "0106_explore_place_ranking_highlighted_image",
         ])
         .collect();
     let done = schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)

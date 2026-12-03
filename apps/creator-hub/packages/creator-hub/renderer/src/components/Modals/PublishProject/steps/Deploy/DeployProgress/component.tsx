@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import ProgressBar from '@ui/atoms/ProgressBar';
+import ProgressBar from '/@/atoms/ProgressBar';
 
 import type { DeployUpload } from '/@/lib/deploy';
 import type { CancelRejection } from '/@/modules/store/deployment/deploy-api';
@@ -7,7 +7,7 @@ import type { TranslationPath } from '/@/modules/store/translation/types';
 import { t } from '/@/modules/store/translation/utils';
 import { formatSize } from '/@/modules/file';
 
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 
 import './styles.css';
 

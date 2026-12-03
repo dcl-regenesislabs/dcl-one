@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import userEvent from '@testing-library/user-event'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { GeneralReminderOff, GeneralReminderOn } from '../../../foundations/icons'
 import { EventDetailModal } from './DetailModal'
 
 afterEach(cleanup)
@@ -57,6 +58,27 @@ describe('when an upcoming event offers a reminder', () => {
     expect(onToggle).toHaveBeenCalledTimes(2)
   })
 
+  it('should use the event card bells and confirm only a saved reminder', () => {
+    const off = render(<GeneralReminderOff aria-hidden="true" />).container.innerHTML
+    const on = render(<GeneralReminderOn aria-hidden="true" />).container.innerHTML
+    const { rerender } = render(showReminder(false))
+    const button = screen.getByRole('button', { name: 'Remind me' })
+    expect(button).toContainHTML(off)
+    expect(screen.queryByText('Reminder set')).toBeNull()
+
+    rerender(showReminder(true, true))
+    expect(button).toContainHTML(off)
+    expect(screen.queryByText('Reminder set')).toBeNull()
+
+    rerender(showReminder(true))
+    expect(button).toContainHTML(on)
+    expect(screen.getByText('Reminder set')).toHaveAttribute('role', 'status')
+
+    rerender(showReminder(false))
+    expect(button).toContainHTML(off)
+    expect(screen.queryByText('Reminder set')).toBeNull()
+  })
+
   it('should align Calendar and Copy with the responsive reminder action', () => {
     render(showReminder(false))
 
@@ -73,9 +95,10 @@ describe('when an upcoming event offers a reminder', () => {
     const { rerender } = render(showReminder(false))
     const button = screen.getByRole('button', { name: 'Remind me', pressed: false })
     await user.click(button)
-    rerender(showReminder(false, true))
+    rerender(showReminder(true, true))
     rerender(showReminder(false))
 
+    expect(screen.queryByText('Reminder set')).toBeNull()
     expect(button).toHaveFocus()
     expect(button).not.toHaveAttribute('aria-disabled', 'true')
     await user.keyboard(' ')

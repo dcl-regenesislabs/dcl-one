@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
-import Button from '@ui/atoms/Button';
-import { Menu, MenuItem } from '@ui/atoms/Menu';
+import Button from '/@/atoms/Button';
+import { Menu, MenuItem } from '/@/atoms/Menu';
 import { Tooltip } from '@dcl/one-ui';
-import { AddIcon, FileDownloadOutlinedIcon } from '@ui/atoms/icons-material';
+import { AddIcon, FileDownloadOutlinedIcon } from '/@/atoms/icons-material';
 
 import arrowDown from '/assets/images/arrow-down.svg';
 import { useMatchMedia } from '/@/hooks/useMatchMedia';

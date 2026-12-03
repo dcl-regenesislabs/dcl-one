@@ -37,3 +37,9 @@ mod pulse_generation;
 mod pulse_loopback;
 #[path = "pulse_quantize_differential.rs"]
 mod pulse_quantize_differential;
+
+#[path = "internal_request_replay.rs"]
+mod internal_request_replay;
+
+#[path = "internal_request_replay_pulse.rs"]
+mod internal_request_replay_pulse;

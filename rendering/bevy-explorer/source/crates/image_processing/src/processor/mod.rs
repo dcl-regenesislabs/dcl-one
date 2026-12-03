@@ -21,11 +21,11 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 #[cfg(target_arch = "wasm32")]
 use wasm_fs::{read_file, write_file};
 
-use crate::{AssetForProcessing, ProcessingAssetType, ProcessorRequest};
+use crate::{AssetForProcessing, ProcessingAssetType, ProcessorRequest, ProcessorResponse};
 
 pub(crate) async fn process_events(
     mut req_rx: UnboundedReceiver<ProcessorRequest>,
-    resp_sx: UnboundedSender<Result<AssetForProcessing, ()>>,
+    resp_sx: UnboundedSender<ProcessorResponse>,
 ) {
     // requests taken from the channel, not yet processed
     let mut pending: VecDeque<AssetForProcessing> = VecDeque::new();
@@ -66,7 +66,7 @@ pub(crate) async fn process_events(
             if cache_write {
                 take_ktx2_result(&req);
             }
-            let _ = resp_sx.send(Err(()));
+            let _ = resp_sx.send(Err(req));
             continue;
         };
 
@@ -75,7 +75,7 @@ pub(crate) async fn process_events(
                 Some(dds) => dds,
                 None => {
                     error!("no ktx2 transcode stashed for {:?}", req.base_path);
-                    let _ = resp_sx.send(Err(()));
+                    let _ = resp_sx.send(Err(req));
                     continue;
                 }
             },
@@ -85,7 +85,7 @@ pub(crate) async fn process_events(
                     Ok(gltf) => gltf,
                     Err(e) => {
                         error!("failed to process gltf {:?}: {e}", req.base_path);
-                        let _ = resp_sx.send(Err(()));
+                        let _ = resp_sx.send(Err(req));
                         continue;
                     }
                 }
@@ -94,7 +94,7 @@ pub(crate) async fn process_events(
                 Ok(dds) => dds,
                 Err(e) => {
                     error!("failed to process image {:?}: {:?}", req.base_path, e);
-                    let _ = resp_sx.send(Err(()));
+                    let _ = resp_sx.send(Err(req));
                     continue;
                 }
             },
@@ -102,7 +102,7 @@ pub(crate) async fn process_events(
 
         let Ok(()) = write_file(&key, &data).await else {
             error!("can't write {:?}", req.base_path);
-            let _ = resp_sx.send(Err(()));
+            let _ = resp_sx.send(Err(req));
             continue;
         };
 

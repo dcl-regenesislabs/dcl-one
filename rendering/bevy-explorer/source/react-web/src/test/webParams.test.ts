@@ -1,7 +1,7 @@
 // DOMAIN: the engine's web param table as the HUD consumes it (lib/webParams.ts) — the boot config
 // is filled from it — and this front-end's launch gate over those params (lib/launchGate.ts).
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SERVICES, WEB_PARAMS } from '@explorer-core/engine/generated'
 import { launchOptionsFromUrl, webParam } from '@explorer-core/lib/webParams'
 import { untrustedLaunchParams } from '../lib/launchGate'
@@ -210,6 +210,45 @@ describe('untrustedLaunchParams', () => {
       expect(p.name).toBe('systemScene')
       expect(p.value).toBe('https://example.com/evil')
       expect(p.warning).toMatch(/Replaces the Explorer/)
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+})
+
+describe('the default portables', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('is the movement scene the package ships, beside its bridge scene, unless the link names its own', async () => {
+    vi.stubEnv('PROD', true)
+    vi.resetModules()
+    const { engineLaunch, MOVEMENT_SCENE } = await import('../lib/engineLaunch')
+    const { SYSTEM_SCENE } = await import('../lib/systemScene')
+    expect(MOVEMENT_SCENE).toBe(SYSTEM_SCENE.replace(/bridge-scene\/static\/BevyExplorerUI$/, 'movement-scene/static/MovementScene'))
+    // the host's own set goes apart from a link's; no link names the host's set
+    expect(engineLaunch(new URLSearchParams('')).options).toMatchObject({ portables: undefined, bundledPortables: MOVEMENT_SCENE })
+    expect(engineLaunch(new URLSearchParams('?portables=a;b')).options.portables).toBe('a;b')
+    expect(engineLaunch(new URLSearchParams('?bundledPortables=a')).options.bundledPortables).toBe(MOVEMENT_SCENE)
+  })
+
+  it("is the movement scene's live preview on the dev server, beside the bridge scene's, with no switch to either export", async () => {
+    try {
+      for (const search of ['', '?bundled=1']) {
+        window.history.replaceState(null, '', `/${search}`)
+        vi.resetModules()
+        const { engineLaunch, MOVEMENT_SCENE } = await import('../lib/engineLaunch')
+        const { SYSTEM_SCENE } = await import('../lib/systemScene')
+        expect(MOVEMENT_SCENE).toBe('http://localhost:8101')
+        expect(SYSTEM_SCENE).toBe('http://localhost:8100')
+        expect(engineLaunch(new URLSearchParams(search)).options).toMatchObject({ portables: undefined, bundledPortables: MOVEMENT_SCENE })
+      }
+      // a gate run moves both previews to loopback ports of its own
+      window.history.replaceState(null, '', '/?bridgePort=8110&movementPort=8111')
+      vi.resetModules()
+      expect((await import('../lib/engineLaunch')).MOVEMENT_SCENE).toBe('http://localhost:8111')
+      expect((await import('../lib/systemScene')).SYSTEM_SCENE).toBe('http://localhost:8110')
     } finally {
       window.history.replaceState(null, '', '/')
     }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import Toggle from '@ui/atoms/Toggle';
+import Toggle from '/@/atoms/Toggle';
 
 import { useSelector } from '#store';
 import { toMB } from '/@/modules/file';
@@ -8,7 +8,7 @@ import { getCurrentLocale, t } from '/@/modules/store/translation/utils';
 import { getWorldDimensions } from '/@/modules/world';
 import { WorldAtlas } from '/@/components/WorldAtlas';
 
-import Button from '@ui/atoms/Button';
+import Button from '/@/atoms/Button';
 import { LayersIcon, LayoutOutlineIcon } from '../../Icons';
 import type { RowMode } from '../../LandDetailPage/ScenesTab/SceneRow';
 import { ScenesView } from '../../LandDetailPage/ScenesTab/ScenesView';

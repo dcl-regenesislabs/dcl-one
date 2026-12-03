@@ -23,6 +23,10 @@ import { openCommunityModal } from '../../features/communities/CommunityModal'
 import { ConnectedFriends, FriendCard } from '../../features/lobby/LobbyCards'
 import cardStyles from '../../features/lobby/LobbyCards.module.css'
 import menuStyles from '../../features/lobby/LobbyProfileMenu.module.css'
+import { openWebShop, shopInWorld } from '../../features/shop/whereShopOpens'
+
+// Where the Shop pill goes is whereShopOpens' to decide (its own test covers the host and `?mock=1`): here it answers as told.
+vi.mock('../../features/shop/whereShopOpens', () => ({ shopInWorld: vi.fn(() => false), openWebShop: vi.fn() }))
 
 vi.mock('../../features/communities/CommunityModal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../features/communities/CommunityModal')>()),
@@ -80,6 +84,36 @@ function lobbyRead(session: ReturnType<typeof fakeSession>, events: EventData[],
 }
 
 describe('lobby controls', () => {
+  it('opens the whole Shop from its pill where this HUD runs it, else the web Shop, as whereShopOpens decides', () => {
+    const session = fakeSession()
+    vi.mocked(shopInWorld).mockReturnValue(false)
+    const web = render(lobby(session))
+    fireEvent.click(screen.getByRole('button', { name: 'Shop' }))
+    expect(openWebShop).toHaveBeenCalledOnce()
+    expect(session.shop.toggle).not.toHaveBeenCalled()
+    web.unmount()
+    vi.mocked(shopInWorld).mockReturnValue(true)
+    render(lobby(session))
+    fireEvent.click(screen.getByRole('button', { name: 'Shop' }))
+    expect(session.shop.toggle).toHaveBeenCalledOnce()
+    expect(openWebShop).toHaveBeenCalledOnce()
+  })
+
+  it('paints nothing of itself under the full-screen Shop, keeping its stage, and comes back as it was once it closes', () => {
+    const session = fakeSession()
+    const view = render(lobby(session))
+    const root = (): HTMLElement => document.querySelector(`.${lobbyStyles.root}`) as HTMLElement
+    expect(root().classList.contains(lobbyStyles.underShop)).toBe(false)
+    session.shop.open = true
+    view.rerender(lobby({ ...session }))
+    expect(root().classList.contains(lobbyStyles.underShop)).toBe(true)
+    // the stage, measured for the engine, is still there under it
+    expect(root().querySelector(`.${lobbyStyles.stage}`)).not.toBeNull()
+    session.shop.open = false
+    view.rerender(lobby({ ...session }))
+    expect(root().classList.contains(lobbyStyles.underShop)).toBe(false)
+  })
+
   it('disables Customize until the player is ready', async () => {
     const session = { ...fakeSession(), playerReady: false }
     const { rerender } = render(lobby(session))

@@ -1,18 +1,18 @@
 # Removing decentraland-ui from the Inspector
 
-The Inspector no longer depends on `decentraland-ui` v6 (the Semantic UI library) and imports nothing from `decentraland-ui2`. This document started as a plan to move the Inspector onto `decentraland-ui2`. That plan was dropped: the Creator Hub UI is moving to the plain-CSS components of `apps/ui3`, so the Inspector uses those components directly. The record below says what replaced each use and what to check when you touch the same area.
+The Inspector no longer depends on `decentraland-ui` v6 (the Semantic UI library) and imports nothing from `decentraland-ui2`. This document started as a plan to move the Inspector onto `decentraland-ui2`. That plan was dropped: the Creator Hub UI uses plain-CSS atoms (`packages/creator-hub/renderer/src/atoms`), and the Inspector uses those atoms directly. The record below says what replaced each use and what to check when you touch the same area.
 
 ## What replaced what
 
 | Before (`decentraland-ui`) | Now |
 | --- | --- |
-| `Loader`, `Dimmer` | The ui3 `Spinner` (`@ui/atoms/Spinner`), wrapped by `components/Loading`. |
+| `Loader`, `Dimmer` | The `Spinner` atom (`@atoms/Spinner`), wrapped by `components/Loading`. |
 | `Popup`, `PopupContent` | The shared `Tooltip` (`@dcl/one-ui`). |
 | `WearablePreview` | `components/WearablePreview`, a local component. |
 | `lib/styles.css`, `lib/dark-theme.css` | `theme/base.css` and seven custom properties in `theme/vars.css`. |
 | `AlertColor` (type, from `decentraland-ui2`) | A local union in `hooks/useSnackbar.ts`. |
 
-The `@ui` alias points at `apps/ui3/src`. `build.js` bundles those files from source, and `tsconfig.ui3.json` type-checks them.
+The `@atoms` alias points at `packages/creator-hub/renderer/src/atoms`. `build.js` bundles those files from source, and `tsconfig.shared.json` type-checks them.
 
 ## WearablePreview
 

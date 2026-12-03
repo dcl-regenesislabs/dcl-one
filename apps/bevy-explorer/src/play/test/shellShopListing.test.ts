@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { catalogTransport, COLLECTION, ITEM_ID, PRIMARY_WEARABLE, RESALE_WEARABLE } from '@ui/shop/discovery/fixtures'
+import { catalogTransport, COLLECTION, ITEM_ID, PRIMARY_WEARABLE, RESALE_WEARABLE } from '../../../../sites/src/features/shop/discovery/fixtures'
 import { createShopClient } from '@shop/api/shop'
 import { fetchBuyListing } from '../shell/shop/purchase'
 

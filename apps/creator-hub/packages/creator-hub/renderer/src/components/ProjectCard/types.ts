@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { TextProps } from '@ui/atoms/Text';
+import type { TextProps } from '/@/atoms/Text';
 
 import type { Status } from '/shared/types/async';
 

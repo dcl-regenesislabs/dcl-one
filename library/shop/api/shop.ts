@@ -1,5 +1,5 @@
 // Typed functions per endpoint family over the one client. Area modules (lib/api.ts and the pages)
-// adapt upstream's `app/src/lib/api.ts` mappers on top of these; nothing else in ui3/src/shop builds a
+// adapt upstream's `app/src/lib/api.ts` mappers on top of these; nothing else in the Shop builds a
 // Shop URL. Response types are the frozen generated v2 types where v2 serves the route today, the
 // pinned fixture shapes in ./types for the credits routes, and `unknown` where neither pins one yet.
 
@@ -44,8 +44,8 @@ import type {
   CancelCreditsResult,
   CreditAuthorization,
   CreditBatchAuthorization,
+  CreditAuthorizeRequest,
   CreditBatchRequest,
-  CreditLineRequest,
   CreditSubmissionRequest,
   CreditSubmissionResult,
   PackOrderCreated,
@@ -54,7 +54,7 @@ import type {
 } from "./types";
 
 type Opts = Pick<RequestInput, "signal" | "headers">;
-type SignedOpts = Opts & Pick<RequestInput, "metadata">;
+type SignedOpts = Opts & Pick<RequestInput, "metadata" | "beforeSend">;
 type Q = QueryParams;
 
 export function createShopClient(options: ShopApiOptions | ShopApi) {
@@ -178,7 +178,7 @@ export function createShopClient(options: ShopApiOptions | ShopApi) {
     },
     authorizations: {
       /** `metadata` is signed with the request: a Credits part is judged on the session it states (`walletKind`). */
-      authorize: (line: CreditLineRequest, o?: SignedOpts) => get<CreditAuthorization>(E.authorizeCredit, { body: line, ...o }),
+      authorize: (line: CreditAuthorizeRequest, o?: SignedOpts) => get<CreditAuthorization>(E.authorizeCredit, { body: line, ...o }),
       authorizeGroup: (body: CreditBatchRequest, o?: SignedOpts) => get<CreditBatchAuthorization>(E.authorizeCreditBatch, { body, ...o }),
       cancel: (body: CancelCreditsRequest, o?: Opts) => get<CancelCreditsResult>(E.cancelCreditAuthorizations, { body, ...o }),
       submitted: (body: CreditSubmissionRequest, o?: Opts) => get<CreditSubmissionResult>(E.reportCreditSubmission, { body, ...o }),

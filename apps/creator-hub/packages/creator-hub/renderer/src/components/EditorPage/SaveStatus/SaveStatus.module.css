@@ -1,0 +1,41 @@
+.root {
+  display: flex;
+  align-items: center;
+  min-width: 24px;
+  height: 24px;
+  margin-left: 8px;
+}
+
+.tag {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 24px;
+  height: 24px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dcl-silver);
+  white-space: nowrap;
+  border-radius: 4px;
+}
+
+.tag:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.spinner {
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}

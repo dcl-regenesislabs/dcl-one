@@ -14,8 +14,7 @@ export const links = () => [
   { rel: "preload", as: "font", type: "font/woff2", crossOrigin: "anonymous" as const, href: "/fonts/Inter-v20-latin.woff2" },
 ];
 
-// The /shop layout (ui3/src/shop/routes.tsx `SHOP_PAGES`): every child route renders a ui3 Shop
-// page (ui3/src/shop/pages) inside the Shop frame, with sites' one wallet session, cart and client.
+// The web frame owns the session and consumes the flags that its active page loaded.
 export default function ShopLayout() {
   const data = useMatches().at(-1)?.loaderData as ShopPageData | null | undefined;
   const { featureFlags, featureFlagVariants } = data ?? {};

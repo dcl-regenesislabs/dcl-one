@@ -1,13 +1,14 @@
 // Reward popup, as unity-explorer's RewardPanel: a reward_in_progress notification from the poll
 // opens it on its own (RewardPanelPlugin.cs), next to the usual new-notification toast. It shows
 // the item on its rarity tile with rays in the rarity colour, and COLLECT closes it. Rewards that
-// arrive together open one after another. Imperative like the toasts: queueRewardPopups() from
-// the session; the popup renders through the shared popup layer.
+// arrive together open one after another, in turn with the gifts (../notifications/arrivalPopups). Imperative like
+// the toasts: queueRewardPopups() from the session; the popup renders through the shared popup layer.
 
 import type { AppNotification } from '@explorer-core/engine/protocol'
-import { openPopup, rarityOf, rarityTile, type Rarity } from '../../design'
+import { rarityOf, rarityTile, type Rarity } from '../../design'
 import { nativeProfileImage } from '@hud-host'
 import { CategoryIcon } from '../backpack/categoryIcons'
+import { clearArrivalPopups, queueArrivalPopup } from '../notifications/arrivalPopups'
 import styles from './RewardPopup.module.css'
 import { Button } from '@dcl/one-ui'
 
@@ -40,34 +41,23 @@ export function rewardOf(n: AppNotification): Reward | null {
   }
 }
 
-let queue: Reward[] = []
-let closeCurrent: (() => void) | null = null
-
-function showNext(): void {
-  closeCurrent = null
-  const next = queue.shift()
-  if (next == null) return
-  closeCurrent = openPopup((close) => <RewardPopup reward={next} onCollect={close} />, {
-    // Like unity, only COLLECT (or the central Cancel) dismisses it, not a stray click.
-    backdropClickCloses: false,
-    onClose: showNext
-  })
-}
-
 /** Open a popup for each reward in the list, in the order given (oldest first). */
 export function queueRewardPopups(list: AppNotification[]): void {
-  const rewards = list.map(rewardOf).filter((r): r is Reward => r != null)
-  if (rewards.length === 0) return
-  queue = [...queue, ...rewards]
-  if (closeCurrent == null) showNext()
+  for (const n of list) {
+    const reward = rewardOf(n)
+    if (reward == null) continue
+    queueArrivalPopup({
+      kind: 'reward',
+      render: (close) => <RewardPopup reward={reward} onCollect={close} />,
+      // Only COLLECT (or the central Cancel) dismisses it, not a stray click.
+      backdropClickCloses: false
+    })
+  }
 }
 
 /** Close the reward on screen and drop the ones waiting (logout). */
 export function clearRewardPopups(): void {
-  queue = []
-  const close = closeCurrent
-  closeCurrent = null
-  close?.()
+  clearArrivalPopups('reward')
 }
 
 /** The rays-behind-a-column layout reward and gift popups share: rays

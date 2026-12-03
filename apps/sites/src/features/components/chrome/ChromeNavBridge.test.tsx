@@ -5,7 +5,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 
 import SitesLayout from "./SitesLayout";
-import DclTopBar from "@ui/web/frames/DclTopBar";
 import { SiteLayout, ChromeLink, useChromeNav } from "@dcl/one-ui";
 import ChromeNavBridge, { chromeHrefTarget, upstreamShopPath } from "./ChromeNavBridge";
 import SitesTopBar from "./SitesTopBar";
@@ -84,7 +83,7 @@ describe("ChromeNavBridge", () => {
       <MemoryRouter initialEntries={["/blog"]}>
         <QueryClientProvider client={new QueryClient()}><ChromeNavBridge>
           <Probe />
-          <DclTopBar variant="sites" active="learn" signedIn={false} />
+          <SitesTopBar active="learn" signedIn={false} />
         </ChromeNavBridge></QueryClientProvider>
       </MemoryRouter>,
     );

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import Button from '@ui/atoms/Button';
-import Checkbox from '@ui/atoms/Checkbox';
-import Dialog from '@ui/atoms/Dialog';
-import IconButton from '@ui/atoms/IconButton';
+import Button from '/@/atoms/Button';
+import Checkbox from '/@/atoms/Checkbox';
+import Dialog from '/@/atoms/Dialog';
+import IconButton from '/@/atoms/IconButton';
 
 import { analytics } from '#preload';
 import { useDispatch, useSelector } from '#store';

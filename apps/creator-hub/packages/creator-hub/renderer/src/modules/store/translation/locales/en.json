@@ -60,6 +60,10 @@
     "realm_restarted": "The scene stopped unexpectedly and was reloaded. Changes from the last few seconds may not have been saved.",
     "realm_restart_failed": "Restarting the scene failed. Trying again.",
     "header": {
+      "save_status": {
+        "saving": "Saving...",
+        "saved": "All changes saved"
+      },
       "actions": {
         "code": "Code",
         "optimize": "Optimize",
@@ -2010,7 +2014,7 @@
           "paid": "Paid",
           "processing": "Processing",
           "not_eligible": "Not Eligible",
-          "not_eligible_tooltip": "Not enough activity in the cycle to reach the {amount} USDC minimum payout.",
+          "not_eligible_tooltip": "Not enough activity in the cycle to be eligible for rewards.",
           "usdc": "{amount} USDC",
           "view_transaction": "View transaction",
           "cycle_error": "Couldn't load this cycle."

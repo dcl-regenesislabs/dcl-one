@@ -388,6 +388,13 @@ const ROWS: &[Row] = &[
         "SHOP_FEATURE_FLAGS_ORIGIN",
         "https://decentraland.org",
     ),
+    // The voting power a place or world like weighs with; without it every
+    // vote scores 0 and no local vote moves `like_rate` or `like_score`.
+    upstream(
+        "place likes",
+        "SNAPSHOT_SCORE_URL",
+        "https://score.snapshot.org/",
+    ),
     upstream("social analytics", "ANALYTICS_API_URL", ""),
     upstream(
         "community compliance",
@@ -1066,6 +1073,20 @@ pub fn worlds_names_reader(config: &Config) -> anyhow::Result<Option<&'static st
     Ok(Some(
         "neither the nft index nor MARKETPLACE_SUBGRAPH_URL reads DCL NAMEs here: DCL NAME worlds have no owner, only personal worlds take owner writes",
     ))
+}
+
+const UNSCORED_VOTES: &str = "DATA_WRITES_ENABLED=true but SNAPSHOT_SCORE_URL is empty: every \
+     local favorite and like is stored with 0 voting power and none weighs in like_rate or \
+     like_score; set SNAPSHOT_SCORE_URL (the mirror posture's default is \
+     https://score.snapshot.org/)";
+
+/// A node that takes user writes records favorites and likes with the
+/// voter's Snapshot voting power. With `SNAPSHOT_SCORE_URL` empty every
+/// local vote carries 0 and none moves `like_rate` or `like_score`, so
+/// that combination is warned about at startup.
+pub fn unscored_votes(config: &Config) -> Option<&'static str> {
+    (config.writes.data_writes_enabled && config.explore.snapshot_score_url.trim().is_empty())
+        .then_some(UNSCORED_VOTES)
 }
 
 /// Wearable and emote ownership is read from the nft index alone, which a

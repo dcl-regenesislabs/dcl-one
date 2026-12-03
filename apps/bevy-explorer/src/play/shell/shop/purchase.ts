@@ -14,42 +14,41 @@
 // reloads. Buying an item again while one of it is unresolved shows that one instead.
 
 import { NO_REVIEW } from '@shop/model/review'
-import { fetchProfile, profileFaceUrl } from '@ui/data/catalyst/profile'
-import type { Eip1193Provider } from '@ui/data/auth/wallet'
+import { fetchProfile, profileFaceUrl } from '@web-core/catalyst/profile'
+import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import { createShopClient, type ShopClient } from '@shop/api/shop'
-import { purchaseOfferSource } from '@ui/shop/api/offers'
+import { purchaseOfferSource, type OfferSource } from '@shop/checkout/offer-source'
 import { type ShopSigner } from '@shop/api/signer'
 import { partitionCart, type CartGroup } from '@shop/cart/partition'
-import type { CartAddInput, CartStore } from '@ui/shop/cart/store'
-import { shopChainReader, type ChainReader } from '@ui/shop/checkout/chain/rpc'
-import { liveResolvers, reviewCart, type SettlementResolvers } from '@ui/shop/checkout/purchase/cart'
+import type { CartAddInput, CartStore } from '@shop/cart/store'
+import { shopChainReader, type ChainReader } from '@dcl/one-ui/apps/shop/checkout/chain/rpc'
+import { liveResolvers, reviewCart, type SettlementResolvers } from '@dcl/one-ui/apps/shop/checkout/purchase/cart'
 import type { Hex } from 'viem'
-import { releaseAuthorizing, runGroup, splitPriceOf, watchGroup, type CheckoutDeps, type GroupResult, type SplitPlan } from '@ui/shop/checkout/purchase/executor'
-import type { BuiltUseCredits } from '@ui/shop/checkout/purchase/credits'
-import { buildAcceptCalldata, buildAcceptWithCouponCalldata, buildStoreBuyCalldata } from '@ui/shop/checkout/purchase/encoding'
-import { purchaseTargetFor } from '@ui/shop/checkout/purchase/cart'
-import { claimSplitHold, clearSettledSplitHold, clearSplitHold, creditExpiredOnChain, findCreditRecord, findCreditRecords, readAccountSplitHolds, readSplitHoldRecord, splitCreditOverOnChain, splitHoldLine, splitInFlightMessage, splitsInFlight, splitToName, writeSplitHold, type SplitHold, type SplitHoldClearing } from '@ui/shop/checkout/purchase/splitHold'
-import { AuthorizationPendingError, ensureAuthorization, exactAllowanceReady, exactGrantLock, ExactGrantUnavailableError, getManaSpendingAuthorization, GrantCancelledError, GrantNotInEffectError, GrantNotRecordedError, GrantUncheckedError } from '@ui/shop/checkout/lib/authorizations'
-import { pageLocks, webLock as lockIfFree } from '@ui/shop/checkout/lib/web-lock'
-import type { RailContext } from '@ui/shop/checkout/purchase/rail'
+import { releaseAuthorizing, runGroup, splitPriceOf, watchGroup, type CheckoutDeps, type GroupResult, type SplitPlan } from '@dcl/one-ui/apps/shop/checkout/purchase/executor'
+import type { BuiltUseCredits } from '@dcl/one-ui/apps/shop/checkout/purchase/credits'
+import { buildAcceptCalldata, buildAcceptWithCouponCalldata, buildStoreBuyCalldata } from '@dcl/one-ui/apps/shop/checkout/purchase/encoding'
+import { purchaseTargetFor } from '@dcl/one-ui/apps/shop/checkout/purchase/cart'
+import { claimSplitHold, clearSettledSplitHold, clearSplitHold, creditExpiredOnChain, findCreditRecord, findCreditRecords, readAccountSplitHolds, readSplitHoldRecord, splitCreditOverOnChain, splitHoldLine, splitInFlightMessage, splitsInFlight, splitToName, writeSplitHold, type SplitHold, type SplitHoldClearing } from '@dcl/one-ui/apps/shop/checkout/purchase/splitHold'
+import { AuthorizationPendingError, ensureAuthorization, exactAllowanceReady, exactGrantLock, ExactGrantUnavailableError, getManaSpendingAuthorization, GrantCancelledError, GrantNotInEffectError, GrantNotRecordedError, GrantUncheckedError } from '@dcl/one-ui/apps/shop/checkout/lib/authorizations'
+import { pageLocks, webLock as lockIfFree } from '@web-core/web-lock'
+import type { RailContext } from '@dcl/one-ui/apps/shop/checkout/purchase/rail'
 import { createSpendGuard } from '@shop/checkout/purchase/spend-guard'
 import { getUsdBalance, type PurchaseRecord, type UsdBalance } from '@shop/credits/credits'
-import type { OfferSource } from '@ui/shop/detail/offers'
 import { fetchShopItems } from '@shop/discovery/api'
 import { isResale } from '@shop/market/access-rule'
-import { ethereumChainId, settlementChainId } from '@ui/shop/checkout/chain/config'
-import { rpcReader } from '@ui/shop/land/evm'
-import { readBannedNames } from '@ui/shop/names/reads'
+import { ethereumChainId, settlementChainId } from '@dcl/one-ui/apps/shop/checkout/chain/config'
+import { rpcReader } from '@dcl/one-ui/apps/shop/land/evm'
+import { readBannedNames } from '../../../../../sites/src/features/shop/names/reads'
 import { checkNameAvailability } from '@shop/names/name'
 import { quoteNameCredits } from '@shop/names/api'
 import type { CatalogItem } from '@shop/discovery/lib/catalogItem'
-import { primeRemoteFlags, readRemoteFlags, remoteFlag } from '@ui/shop/discovery/lib/remoteFlags'
+import { primeRemoteFlags, readRemoteFlags, remoteFlag } from '@dcl/one-ui/apps/shop/remote-flags'
 import { parseEvmAddress } from '@shop/model/address'
 import { chainLabel, type ChainId } from '@shop/model/chain'
-import { friendlyError, isRejection } from '@ui/shop/checkout/lib/errors'
-import { readManaBalanceWei } from '@ui/shop/checkout/lib/mana'
+import { friendlyError, isRejection } from '@shop/checkout/lib/errors'
+import { readManaBalanceWei } from '@dcl/one-ui/apps/shop/checkout/lib/mana'
 import { REMOTE_FLAG } from '@shop/discovery/lib/rolloutFlags'
-import { requestChainSwitch } from '@ui/shop/wallet/chain'
+import { requestChainSwitch } from '@shop/checkout/chain/wallet-network'
 import { itemAsset } from '@shop/model/asset'
 import { creditsCeil, creditsFloor, manaForRemainder, subCents, wholeCreditsFloor, type ManaWei, type UsdCents } from '@shop/model/money'
 import type { CartLine, GroupProgress, GroupStatus, PurchaseOffer, PurchaseState } from '@shop/model/purchase'
@@ -89,13 +88,13 @@ import { createLedger, STORAGE_REFUSED, type OperationRecord } from './ledger'
 import { readShellBalance, signedInBuyer } from './balance'
 import { createManaFlow, MANA_BALANCE_TIMEOUT_MS } from './manaFlow'
 import { seesMana, seesSplit } from './manaGate'
-import { splitEnvelope, splitExecution, type SplitSale } from '@ui/shop/checkout/purchase/splitEvidence'
+import { splitEnvelope, splitExecution, type SplitSale } from '@dcl/one-ui/apps/shop/checkout/purchase/splitEvidence'
 import { createNamePurchase, nameBuild, namesModeFor, type NameStanding } from './namePurchase'
 import { assertWalletAccount, guardedProvider, WalletRefusal, type PurchaseIntent } from './walletGuard'
-import { hostApiOptions } from '@ui/shop/api/host'
+import { hostApiOptions } from '../../shop/api/host'
 import { loginSigner } from '../loginSigner'
 import { webLock } from '../webLock'
-import { hostOr, shopFlags } from '@ui/shop/discovery/flags'
+import { hostOr, shopFlags } from '@dcl/one-ui/apps/shop/flags'
 
 /** The buyer's wallet, as the page hosting the shell resolves it (Sites: its sign-in session). */
 export interface ShellShopWallet {
@@ -627,6 +626,8 @@ type PartOutcome =
   | { kind: 'failed'; message: string; part: string; retry: 'cancelled' | 'failed' | null; topUp?: number; switchTo?: number }
 
 const NOT_BOUGHT = "This purchase didn't go through. Nothing was bought."
+/** A credit asked for whose answer was never read (GroupResult `authUnknown`): nothing went, and the Credits may be held a while. */
+const AUTH_UNKNOWN = "We couldn't confirm whether Credits were reserved for this purchase. Nothing was sent or bought; if Credits were reserved, they come back on their own."
 /** How a checkout says one of its transactions ended. */
 const NEVER_WENT = 'one of its transactions never went out.'
 const PART_FAILED = 'one of its transactions didn’t go through.'
@@ -2402,6 +2403,10 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       }
       case 'skipped':
         return refused("This purchase couldn't run. Nothing was charged.", 'the rest of it couldn’t run.', 'cancelled')
+      case 'authUnknown':
+        // Only a group run with an operationId ends so, and none of these is yet. Nothing was signed or sent for it, and a
+        // credit may have been reserved: the rest doesn't start, and nothing claims the Credits were or weren't held.
+        return refused(AUTH_UNKNOWN, 'whether Credits were reserved for one of its transactions couldn’t be confirmed, so the rest wasn’t sent.', null)
     }
   }
 

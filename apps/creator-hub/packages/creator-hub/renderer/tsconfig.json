@@ -14,8 +14,8 @@
       "#store": ["./src/modules/store"],
       "/@/*": ["./src/*"],
       "/shared/*": ["../shared/*"],
-      "@ui/*": ["../../../../ui3/src/*"],
-      "@dcl/one-ui": ["../../../../../library/ui/components/Tooltip/Tooltip.tsx"]
+      "@shop/land/tiles": ["../../../../../library/shop/land/tiles"],
+      "@dcl/one-ui": ["../../../../../library/ui/apps/creatorHub.ts"]
     },
     "lib": ["ESNext", "dom", "dom.iterable"],
     "jsx": "react-jsx",
@@ -23,6 +23,6 @@
     "esModuleInterop": true
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "types/**/*.d.ts", "../types/**/*.d.ts"],
-  "exclude": ["**/*.spec.ts", "**/*.test.ts"],
-  "references": [{ "path": "./tsconfig.ui3.json" }]
+  "exclude": ["**/*.spec.ts", "**/*.test.ts", "src/atoms/**/*.test.tsx"],
+  "references": [{ "path": "./tsconfig.library.json" }]
 }

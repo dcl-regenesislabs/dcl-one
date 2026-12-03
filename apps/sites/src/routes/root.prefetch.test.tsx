@@ -8,9 +8,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { evmAddress } from "@shop/model/address";
 import { itemAsset } from "@shop/model/asset";
 import { CHAIN } from "@shop/model/chain";
-import { createCartDrawer } from "@ui/shop/cart/drawer";
-import { createCartStore } from "@ui/shop/cart/store";
-import CartDrawer from "@ui/shop/checkout/components/CartDrawer";
+import { createCartDrawer } from "@shop/cart/drawer";
+import { createCartStore } from "@dcl/one-ui/apps/shop/wallet-account";
+import CartDrawer from "@/features/shop/checkout/components/CartDrawer";
 
 import { shouldRevalidate } from "./root";
 

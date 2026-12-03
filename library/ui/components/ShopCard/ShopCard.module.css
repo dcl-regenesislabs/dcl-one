@@ -86,6 +86,10 @@
     opacity: 1;
   }
 
+  .card[data-disabled] {
+    opacity: 0.5;
+  }
+
   /* The whole card opens or selects for the pointer; the name (the keyboard's and assistive
      technology's control), the badges and the actions sit above it. */
   .hit {
@@ -335,6 +339,11 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .unavailablePrice {
+    color: var(--dcl-neutrals-gray);
+    font-weight: 400;
+  }
+
   .price > span {
     display: inline-flex;
     align-items: center;
@@ -428,6 +437,51 @@
   .catalogue .creator,
   .catalogue .meta {
     transition: opacity 200ms ease-in-out;
+  }
+
+  .compactAction {
+    display: none;
+  }
+
+  @media (max-width: 720px) {
+    .catalogue[data-compact] .info {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: var(--dcl-space-8);
+      align-content: start;
+    }
+
+    .catalogue[data-compact] .info > * {
+      grid-column: 1 / -1;
+    }
+
+    .catalogue[data-compact] .creator {
+      opacity: 1;
+    }
+
+    .catalogue[data-compact] .meta {
+      grid-column: 1;
+      opacity: 1;
+    }
+
+    .catalogue[data-compact] .price {
+      margin: 0;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .catalogue[data-compact] .tags,
+    .catalogue[data-compact] .actions {
+      display: none;
+    }
+
+    .catalogue[data-compact] .compactAction {
+      position: relative;
+      z-index: 2;
+      display: inline-flex;
+      grid-column: 2;
+      align-self: end;
+    }
   }
 
   @media (hover: none) {
@@ -593,5 +647,74 @@
     .catalogue .actions {
       transform: none;
     }
+  }
+
+  .favoriteSlot {
+    position: absolute;
+    top: 4.75px;
+    right: 4.75px;
+    z-index: 4;
+  }
+  .favorite {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--dcl-neutrals-white) 85%, transparent);
+    color: var(--dcl-neutrals-onix);
+    font-family: inherit;
+    cursor: pointer;
+    transition:
+      opacity 140ms ease,
+      transform 140ms ease,
+      background 140ms ease;
+  }
+  .favorite[data-count] {
+    padding: 0 7px 0 5px;
+  }
+  .favorite[data-on] svg {
+    color: var(--dcl-brand-ruby);
+  }
+  .favorite svg {
+    margin-top: 2px;
+  }
+  .favorite::after {
+    content: '';
+    position: absolute;
+    inset: -4.75px -4.75px -10px -10px;
+    border-radius: 50%;
+  }
+  .favoriteCount {
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--dcl-neutrals-onix);
+    font-variant-numeric: tabular-nums;
+  }
+  @media (hover: hover) {
+    .favorite:not([data-on]) {
+      opacity: 0;
+    }
+    .card:hover .favorite,
+    .card:has(:focus-visible) .favorite,
+    .favorite:focus-visible {
+      opacity: 1;
+    }
+    .favorite:hover {
+      background: var(--dcl-neutrals-white);
+      transform: scale(1.12);
+    }
+    .favorite:hover svg {
+      color: var(--dcl-brand-ruby);
+    }
+  }
+  .favorite:active {
+    transform: scale(0.94);
   }
 }

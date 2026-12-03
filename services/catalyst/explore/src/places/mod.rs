@@ -15,6 +15,7 @@ pub mod interactions;
 pub mod live;
 pub mod mirror;
 pub mod moderation;
+pub mod poi;
 pub mod query;
 pub mod ranking;
 pub mod reports;
@@ -58,6 +59,23 @@ const PARCEL_ALIAS_SQL: &str = "SELECT id, base_position FROM explore.place \
 /// the same id back to the parcel.
 pub fn parcel_place_id(base_position: &str) -> String {
     uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, base_position.as_bytes()).to_string()
+}
+
+/// The id of a Genesis place created by scene deployment `entity_id`: UUIDv5
+/// (URL namespace) of the entity id, verbatim. Places computes the same value
+/// for the same deployment (`decentraland/places`, `placeId.ts`), so the two
+/// catalogues agree on a new place without talking to each other. A place
+/// keeps the id through the redeployments that leave it the same place.
+pub fn deployment_place_id(entity_id: &str) -> uuid::Uuid {
+    uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, entity_id.as_bytes())
+}
+
+/// The id of a world scene place created by `entity_id` in `world`: UUIDv5 of
+/// `<lowercase world name>:<entity id>`. The world name is part of the seed
+/// because one entity can be published to several worlds.
+pub fn world_deployment_place_id(world: &str, entity_id: &str) -> uuid::Uuid {
+    let seed = format!("{}:{entity_id}", world.to_lowercase());
+    uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, seed.as_bytes())
 }
 
 struct ListSource {
@@ -915,6 +933,45 @@ fn parcel_aliases(rows: Vec<(String, String)>) -> HashMap<String, String> {
         }
     }
     aliases
+}
+
+#[cfg(test)]
+mod place_id_tests {
+    use super::*;
+
+    /// The vectors `decentraland/places` asserts too: both services must
+    /// derive the same id from the same deployment.
+    #[test]
+    fn deployment_ids_match_the_vectors_shared_with_places() {
+        const V1: &str = "bafkreigaea5hghqlq2462z5ltdaeualenzjtm44xl3hhog4lxzoh7ooliy";
+        const V0: &str = "QmWbYwyUd1ykLz6VXfFA8mQgoAuP1oyvx4ZUpHDTzhFmUS";
+        assert_eq!(
+            deployment_place_id(V1).to_string(),
+            "57e94cd3-cc34-5d6e-aba8-05da75a8ff81"
+        );
+        assert_eq!(
+            deployment_place_id(V0).to_string(),
+            "9460b48d-f81c-5cbd-9f72-fc7b13aad6ca"
+        );
+        assert_eq!(
+            world_deployment_place_id("Harbour.DCL.eth", V1).to_string(),
+            "72da545e-167b-5188-8fe6-69ee1eaf141a"
+        );
+        assert_eq!(
+            world_deployment_place_id("harbour.dcl.eth", V0).to_string(),
+            "71ba31a9-b64f-5692-b85b-f3279f0f2db5"
+        );
+        // A world name outside ASCII is lowercased by Unicode case mapping.
+        assert_eq!(
+            world_deployment_place_id("Ñandú.DCL.eth", V1).to_string(),
+            "fb9e3830-77d5-5ff8-bd74-c6588dded4a7"
+        );
+        // A v0 entity id is case-sensitive and is never folded.
+        assert_ne!(
+            deployment_place_id(V0),
+            deployment_place_id(&V0.to_lowercase())
+        );
+    }
 }
 
 #[cfg(test)]

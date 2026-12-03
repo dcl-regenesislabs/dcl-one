@@ -1016,7 +1016,7 @@ pub const DEFAULT_SCENE_LISTENER_MAX_PARCELS: usize = 4096;
 
 pub const SCENE_LISTENER_REALM_BUDGET_COST: usize = 4;
 
-/// Largest encoded AoI a whitelisted source IP announces unpriced: upstream's 4096-byte
+/// Largest encoded AoI a trusted source IP or authoritative host announces unpriced: the 4096-byte
 /// `Transport:BufferSize`, the one ceiling left once the budget is waived (an 8-byte rect names
 /// the whole world). ENet here admits far larger frames, so the ceiling is applied to the AoI
 /// itself, and a larger announcement is priced like anyone else's.

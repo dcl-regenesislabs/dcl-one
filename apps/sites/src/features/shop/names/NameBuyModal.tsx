@@ -3,6 +3,7 @@
 // catalyrst-v2 ui3/src/marketplace/workflows/MkClaimNameWizardView.tsx and pages/MkClaimNamePage.tsx (superseded)
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace sources). Licensed under the Apache License, Version 2.0.
 import { useReviewAttempts } from "@dcl/one-ui/apps/shop/checkout/useReviewAttempts";
+import { assertReviewLive, ReviewEndedError } from "@shop/model/review";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -36,7 +37,7 @@ import {
   type NameRegistrationStage,
   type UseCreditsSubmitter,
 } from "./names";
-import { stashNameResume, clearNameResume } from "./resume";
+import { clearNameResume, stashNameResume } from "./resume";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import styles from "@dcl/one-ui/apps/shop/ShopNameBuyModal.module.css";
 import "./names.css";
@@ -502,27 +503,43 @@ function TopUp({ shortBy, iapMode, name, client, navigate, account }: { shortBy:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const active = (packs.data ?? []).find((p) => p.id === picked) ?? recommended;
+  // The order is for the pack and buyer it was pressed on: another pack or account, a dismissal or an unmount ends it,
+  // and a request signed or answered after that opens no checkout.
+  const orderKey = active && account ? `${active.id}|${account.toLowerCase()}` : null;
+  const [orderedFor, setOrderedFor] = useState<string | null>(null);
+  const attempts = useReviewAttempts(orderedFor !== null && orderedFor !== orderKey);
   useEffect(() => {
     const onShow = (e: PageTransitionEvent) => e.persisted && setBusy(false);
     window.addEventListener("pageshow", onShow);
     return () => window.removeEventListener("pageshow", onShow);
   }, []);
   const buyCredits = async () => {
-    if (!active || busy || !account) return;
+    if (!active || busy || !account || !orderKey) return;
+    const review = attempts.begin();
+    setOrderedFor(orderKey);
     setBusy(true);
     setError(null);
-    stashNameResume(name);
     try {
-      const order = await client.packs.order({ packId: active.id, source: "website" });
-      if (order.url) {
-        window.location.assign(order.url);
-        return;
+      // The Shop client reads the review before the order is signed and right before it is sent.
+      const order = await client.packs.order({ packId: active.id, source: "website" }, { review });
+      // A late answer for an order the buyer left opens nothing, and leaves the NAME to resume alone: it may be a
+      // newer dialog's. The NAME is saved only for the checkout this answer opens.
+      assertReviewLive(review);
+      const { url, orderId } = order;
+      const open = url ? () => window.location.assign(url) : orderId ? () => navigate(`/shop/credits?order=${encodeURIComponent(orderId)}`) : null;
+      if (!open) throw new Error("The checkout returned neither a redirect nor an order.");
+      const saved = stashNameResume(name);
+      try {
+        open();
+      } catch (e) {
+        // A navigation that throws opens no checkout: the NAME this attempt just saved would reopen on a later visit.
+        // A write that failed saved nothing, and the NAME still there is another checkout's.
+        if (saved) clearNameResume();
+        throw e;
       }
-      if (!order.orderId) throw new Error("The checkout returned neither a redirect nor an order.");
-      navigate(`/shop/credits?order=${encodeURIComponent(order.orderId)}`);
-    } catch {
-      clearNameResume();
-      setError("We couldn't start the Credits checkout. Nothing was charged; please try again.");
+    } catch (e) {
+      setOrderedFor(null);
+      if (!(e instanceof ReviewEndedError)) setError("We couldn't start the Credits checkout. Nothing was charged; please try again.");
       setBusy(false);
     }
   };

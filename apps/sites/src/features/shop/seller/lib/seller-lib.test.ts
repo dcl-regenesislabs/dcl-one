@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "../../test-setup";
 import { readFileSync } from "node:fs";
-import { reviewAttempt } from "@shop/model/review";
+import { ReviewEndedError, reviewAttempt } from "@shop/model/review";
 import { join } from "node:path";
 
 import { QueryClient, type InfiniteData } from "@tanstack/react-query";
@@ -28,6 +28,7 @@ import {
   findCouponContracts,
   getCouponContracts,
   liveSaleStatus,
+  postCoupon,
   SaleInputError,
   UNCAPPED_USES,
   validateSaleTerms,
@@ -37,6 +38,8 @@ import { buildEntity, hashV1, signEntityId } from "./entity";
 import { DEFAULT_CAPABILITIES, myStoreAccess, myStoreAccessWith, parseAddressList, setShopCapabilities, shopCapabilities } from "@dcl/one-ui/apps/shop/capabilities";
 import { countConfirmations, fetchImportable, ImportRestrictedError, importListing, postListingWithRetry, RelistFailedError, type ImportItem } from "./import";
 import { patchManageCaches } from "./manage-cache";
+import { stubClient } from "../../land/testkit";
+import type { ShopSigner } from "@shop/api/signer";
 import { standardLeafHash, standardMerkleRoot } from "./merkle";
 import { fetchSellerSales } from "@shop/market/sales";
 import { buildStoreMetadata, draftFromStore, isValidLink, storeUrn } from "@shop/market/creatorStore";
@@ -271,13 +274,70 @@ describe("listing import is restricted to eligible primary inventory", () => {
   it("postListingWithRetry retries only the conflict and stops when aborted", async () => {
     const conflict = Object.assign(new Error("already an open order"), {});
     const post = vi.fn().mockRejectedValueOnce(conflict).mockResolvedValue({ id: "t" });
-    expect(await postListingWithRetry({} as never, { post, sleep: async () => {} })).toEqual({ id: "t" });
+    expect(await postListingWithRetry({} as never, { review: reviewAttempt(), post, sleep: async () => {} })).toEqual({ id: "t" });
     const other = vi.fn().mockRejectedValue(new Error("bad signature"));
-    await expect(postListingWithRetry({} as never, { post: other, sleep: async () => {} })).rejects.toThrow(/bad signature/);
+    await expect(postListingWithRetry({} as never, { review: reviewAttempt(), post: other, sleep: async () => {} })).rejects.toThrow(/bad signature/);
     expect(other).toHaveBeenCalledTimes(1);
     const controller = new AbortController();
     controller.abort();
-    await expect(postListingWithRetry({} as never, { post, signal: controller.signal })).rejects.toBeDefined();
+    await expect(postListingWithRetry({} as never, { review: reviewAttempt(), post, signal: controller.signal })).rejects.toBeDefined();
+  });
+
+  it("postListingWithRetry returns a listing the Shop accepted, even when its signal aborts meanwhile", async () => {
+    const controller = new AbortController();
+    const post = vi.fn(async () => {
+      controller.abort();
+      return { id: "accepted" };
+    });
+    expect(await postListingWithRetry({} as never, { review: reviewAttempt(), post: post as never, signal: controller.signal })).toEqual({ id: "accepted" });
+  });
+
+  it("postCoupon publishes the sale only while its review is live: one that ends while the request is signed sends nothing", async () => {
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let signing = () => {};
+    const started = new Promise<void>((r) => (signing = r));
+    const sign: ShopSigner["sign"] = async () => {
+      signing();
+      await held;
+      return { "x-identity-auth-chain-0": "stub" };
+    };
+    const routes = { "POST /shop-api/v1/coupons": { body: { ok: true, data: { id: "c1" } } } };
+    const client = stubClient(routes, { sign });
+    const review = reviewAttempt();
+    const posted = postCoupon({} as never, review, client);
+    await started;
+    review.revoke();
+    release();
+    await expect(posted).rejects.toBeInstanceOf(ReviewEndedError);
+    expect(client.requests).toHaveLength(0);
+    // Live: published.
+    const live = stubClient(routes);
+    expect(await postCoupon({} as never, reviewAttempt(), live)).toEqual({ id: "c1" });
+    expect(live.requests).toHaveLength(1);
+  });
+
+  it("postListingWithRetry reads the review before every POST: one that ends during the wait publishes nothing more", async () => {
+    // Refused with a 409, then the review ends during the backoff: the retry never posts.
+    const during = reviewAttempt();
+    const post = vi.fn().mockRejectedValueOnce(new Error("already an open order")).mockResolvedValue({ id: "late" });
+    const waits = vi.fn(async () => during.revoke());
+    await expect(postListingWithRetry({} as never, { review: during, post, sleep: waits })).rejects.toBeInstanceOf(ReviewEndedError);
+    expect(waits).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(1);
+    // Ended before the first POST: nothing is posted.
+    const before = reviewAttempt();
+    before.revoke();
+    const never = vi.fn();
+    await expect(postListingWithRetry({} as never, { review: before, post: never })).rejects.toBeInstanceOf(ReviewEndedError);
+    expect(never).not.toHaveBeenCalled();
+    // Accepted, then the review ends: the listing exists, and is returned to be tracked.
+    const after = reviewAttempt();
+    const accepted = vi.fn(async () => {
+      after.revoke();
+      return { id: "kept" };
+    });
+    expect(await postListingWithRetry({} as never, { review: after, post: accepted as never })).toEqual({ id: "kept" });
   });
 
   it("counts two prompts per item plus one per collection without the needed right; null when a read fails", async () => {

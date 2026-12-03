@@ -17305,7 +17305,7 @@
     },
     {
       "path": "library/ui/apps/shop/ui/ShopNameCard.tsx",
-      "sha256": "8f3ec8a7c557cb023a0afbff79bb92b60816a8f10039e4ba2685f9a1185f3326"
+      "sha256": "0065cbb0329df61b8a85685a76cf2ca0cda28387ed23f7925cb409147f6d8bdf"
     },
     {
       "path": "library/ui/apps/shop/useShopQuery.ts",

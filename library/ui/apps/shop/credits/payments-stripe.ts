@@ -9,6 +9,7 @@
 import { isShopApiError } from "@shop/api/client";
 import type { ShopClient } from "@shop/api/shop";
 import type { CheckoutSession, OrderStatus, PackOrderSource } from "./payments";
+import type { ReviewToken } from "@shop/model/review";
 
 function buyerTimezone(): string | undefined {
   try {
@@ -18,9 +19,10 @@ function buyerTimezone(): string | undefined {
   }
 }
 
-export async function createPackCheckoutReal(packId: string, client: ShopClient, source: PackOrderSource = "website"): Promise<CheckoutSession> {
+/** `review`, when given, is read after the order request is signed and right before it is sent (the Shop client). */
+export async function createPackCheckoutReal(packId: string, client: ShopClient, source: PackOrderSource = "website", review?: ReviewToken): Promise<CheckoutSession> {
   const timezone = buyerTimezone();
-  const { orderId, url } = await client.packs.order({ packId, ...(timezone ? { timezone } : {}), source });
+  const { orderId, url } = await client.packs.order({ packId, ...(timezone ? { timezone } : {}), source }, review ? { review } : undefined);
   if (!orderId) throw new Error("Checkout did not return an order");
   return { orderId, ...(url ? { url } : {}), mock: false };
 }

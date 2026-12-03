@@ -151,7 +151,7 @@ export async function authorizeUsdCreditGroup(
   const beforeSend = named ? lastCheck(named, review) : undefined;
   return client.authorizations.authorizeGroup(
     { items: lines, source, ...(named ? { operationId: named.operationId } : {}) },
-    session || beforeSend ? { ...(session ? { metadata: session } : {}), ...(beforeSend ? { beforeSend } : {}) } : undefined,
+    { ...(session ? { metadata: session } : {}), ...(beforeSend ? { beforeSend } : {}), review },
   );
 }
 
@@ -201,7 +201,7 @@ export async function authorizeUsdCredit(
   assertReviewLive(review);
   if (opts.named) assertOperationId(opts.named.operationId);
   const beforeSend = opts.named ? lastCheck(opts.named, review) : undefined;
-  const signed = opts.session || beforeSend ? { ...(opts.session ? { metadata: opts.session } : {}), ...(beforeSend ? { beforeSend } : {}) } : undefined;
+  const signed = { ...(opts.session ? { metadata: opts.session } : {}), ...(beforeSend ? { beforeSend } : {}), review };
   return client.authorizations.authorize({
     usdPriceCents,
     ...(opts.tradeId ? { tradeId: opts.tradeId } : {}),

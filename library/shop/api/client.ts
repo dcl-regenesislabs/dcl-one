@@ -4,6 +4,7 @@
 
 import { SHOP_API_PREFIX, templateParams, type Endpoint } from "./endpoints";
 import type { ShopSigner, ShopTransport, TransportRequest } from "./signer";
+import { assertReviewLive, type ReviewToken } from "../model/review";
 
 export type ShopApiMode = "canonical" | "legacy";
 
@@ -33,6 +34,11 @@ export type RequestInput = {
   signal?: AbortSignal;
   metadata?: Record<string, unknown>;
   headers?: Record<string, string>;
+  /**
+   * The confirmation a write is for (`../model/review`): read before it is signed and again after, right before the
+   * transport, so a review that ended while the request was signed sends nothing (`ReviewEndedError`).
+   */
+  review?: ReviewToken;
   /**
    * Run once the request is signed, right before it is handed to the transport: a throw stops it there, and nothing is sent.
    * For a caller whose request may have stopped being wanted while it was signed.
@@ -136,9 +142,15 @@ export function createShopApi(opts: ShopApiOptions): ShopApi {
       }
       const signPath = new URL(url, "http://shop.invalid").pathname;
       try {
+        if (input.review) assertReviewLive(input.review);
         if (signer) Object.assign(headers, await signer.sign(endpoint.method, signPath, input.metadata ?? {}));
+        if (input.review) assertReviewLive(input.review);
         // The caller's last word, signed and not yet sent: a throw keeps it from going.
-        input.beforeSend?.();
+        if (input.beforeSend) {
+          input.beforeSend();
+          // The callback can end the review itself, and then the write must not go either.
+          if (input.review) assertReviewLive(input.review);
+        }
       } catch (e) {
         throw raisedLocally(e);
       }

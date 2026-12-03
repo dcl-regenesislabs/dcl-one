@@ -2,7 +2,7 @@ import { decodeFunctionData, encodeFunctionResult, toFunctionSelector, type Abi,
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { createShopClient, type ShopClient } from "@shop/api/shop";
-import type { TransportRequest } from "@shop/api/signer";
+import type { ShopSigner, TransportRequest } from "@shop/api/signer";
 
 export type CallAnswer = (args: readonly unknown[], to: string) => unknown;
 
@@ -123,21 +123,27 @@ export function fakeWallet(opts: {
   return wallet;
 }
 
-export type Answer = "pending" | { status?: number; body: unknown } | ((req: TransportRequest, url: URL) => { status?: number; body: unknown });
+type Answered = { status?: number; body: unknown };
+/** A route's answer: never ("pending"), a fixed one, or one computed (and possibly awaited) from the request. */
+export type Answer = "pending" | Answered | ((req: TransportRequest, url: URL) => Answered | Promise<Answered>);
 
-export function stubClient(routes: Record<string, Answer>, opts: { signed?: boolean } = {}): ShopClient & { requests: TransportRequest[] } {
+export function stubClient(
+  routes: Record<string, Answer>,
+  /** `sign` replaces the stub signer's (one that waits, to hold a request while it is signed). */
+  opts: { signed?: boolean; sign?: ShopSigner["sign"] } = {},
+): ShopClient & { requests: TransportRequest[] } {
   const requests: TransportRequest[] = [];
   const client = createShopClient({
     base: "https://node.test",
     mode: "canonical",
-    signer: opts.signed === false ? null : { address: "0x00000000000000000000000000000000000000b0", sign: async () => ({ "x-identity-auth-chain-0": "stub" }) },
+    signer: opts.signed === false ? null : { address: "0x00000000000000000000000000000000000000b0", sign: opts.sign ?? (async () => ({ "x-identity-auth-chain-0": "stub" })) },
     transport: async (req) => {
       requests.push(req);
       const url = new URL(req.url);
       const answer = routes[`${req.method} ${url.pathname}`];
       if (!answer) return { status: 501, body: JSON.stringify({ error: "unscripted" }) };
       if (answer === "pending") return new Promise(() => {});
-      const out = typeof answer === "function" ? answer(req, url) : answer;
+      const out = typeof answer === "function" ? await answer(req, url) : answer;
       return { status: out.status ?? 200, body: JSON.stringify(out.body) };
     },
   });

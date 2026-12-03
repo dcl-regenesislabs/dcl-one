@@ -53,7 +53,7 @@ import type {
   PackOrderStatus,
 } from "./types";
 
-type Opts = Pick<RequestInput, "signal" | "headers">;
+type Opts = Pick<RequestInput, "signal" | "headers" | "review">;
 type SignedOpts = Opts & Pick<RequestInput, "metadata" | "beforeSend">;
 type Q = QueryParams;
 

@@ -108,7 +108,8 @@ fn str_array(v: Option<&Value>) -> Vec<String> {
 }
 
 /// Creator categories follow the upstream active catalogue: at most three,
-/// deduplicated in tag order. Editorial categories are operator authority.
+/// deduplicated in tag order. Editorial categories are operator authority, and
+/// `poi` comes from the points-of-interest list ([`super::poi`]).
 fn creator_categories(tags: &[String]) -> Vec<String> {
     let mut categories = Vec::new();
     for tag in tags {
@@ -245,7 +246,8 @@ pub const SELECT_SCENES: &str = r#"
 /// preservation object: the pass rebuilds `raw` wholesale from the deployment,
 /// so a key it does not carry forward is erased by the next pass. The
 /// moderation overlay (`place_moderation`) decides `disabled`, `highlighted`
-/// and `content_rating` of a new row; an existing row keeps its own. A row the
+/// and `content_rating` of a new row; an existing row keeps its own, and its
+/// `poi` and `featured` categories ([`super::poi`] keeps `poi`). A row the
 /// places mirror wrote is left to the mirror.
 const UPSERT: &str = r#"
     INSERT INTO explore.place
@@ -607,6 +609,20 @@ fn apply_scene_file(place: &mut DerivedPlace, scene: &Value, metadata: &Value) {
     );
 }
 
+/// One full pass as the job runs it: the derive pass, then the
+/// points-of-interest list applied ([`super::poi::sync`]), since a newly
+/// derived row carries no `poi` until then. The sync's outcome is returned
+/// beside the pass: its failure leaves the pass's result standing.
+async fn run_full_pass(
+    pool: &PgPool,
+    scope: DeriveScope,
+    content_public_url: &str,
+    storage: Option<&crate::storage::Storage>,
+) -> Result<(PassSummary, Result<super::poi::SyncSummary>)> {
+    let pass = run_once_with_storage(pool, scope, content_public_url, storage).await?;
+    Ok((pass, super::poi::sync(pool).await))
+}
+
 async fn run_once_with_storage(
     pool: &PgPool,
     scope: DeriveScope,
@@ -752,7 +768,7 @@ fn positions_of(p: &DerivedPlace) -> Vec<String> {
 
 /// One transaction per page: a multi-row upsert, one overlap query for the fresh rows,
 /// and one batched curation update. Later duplicates of an id win, as they did row by row.
-async fn upsert_page(pool: &PgPool, page: Vec<DerivedPlace>) -> Result<()> {
+pub(super) async fn upsert_page(pool: &PgPool, page: Vec<DerivedPlace>) -> Result<()> {
     let mut slot_of: HashMap<&str, usize> = HashMap::new();
     let mut order: Vec<usize> = Vec::with_capacity(page.len());
     for (i, p) in page.iter().enumerate() {
@@ -925,10 +941,18 @@ pub fn spawn_job(
                     biased;
                     _ = ctx.cancel.cancelled() => return Ok(()),
                     _ = &mut next_full => {
-                        let wait = match run_once_with_storage(&pool, scope, &url, storage.as_deref()).await {
-                            Ok(out) => {
+                        let wait = match run_full_pass(&pool, scope, &url, storage.as_deref()).await {
+                            Ok((out, poi)) => {
                                 failures = 0;
-                                ctx.progress(format!("{} places derived, {} pruned", out.derived, out.pruned));
+                                let poi = match poi {
+                                    Ok(poi) => format!(", poi category {} added, {} removed", poi.added, poi.removed),
+                                    Err(error) => {
+                                        tracing::warn!(%error, "poi category sync after the place derive failed");
+                                        ctx.error(format!("poi category sync: {error}"));
+                                        String::new()
+                                    }
+                                };
+                                ctx.progress(format!("{} places derived, {} pruned{poi}", out.derived, out.pruned));
                                 full_pass.interval
                             }
                             Err(error) => {
@@ -1547,6 +1571,80 @@ mod tests {
             2
         );
         tokio::fs::remove_dir_all(root).await.unwrap();
+        db.drop().await;
+    }
+
+    /// A full pass gives a newly derived scene on a listed parcel `poi`, and
+    /// a failing sync still reports the pass and keeps its rows.
+    #[tokio::test]
+    async fn a_full_pass_applies_the_poi_list_and_survives_its_failure() {
+        // Its own database (`catalyst_test_lib_<pid>_derive_poi_*`): a test that
+        // panics or is killed before the drop below leaves it to the next
+        // test process's sweep.
+        let Some(db) = crate::db::scratch::OwnedDatabase::new(
+            "derive_poi",
+            crate::db::scratch::Schema::Full,
+            2,
+        )
+        .await
+        else {
+            return;
+        };
+        let pool = db.pool.clone();
+        let categories = |base: &str| {
+            let (pool, id) = (pool.clone(), super::super::parcel_place_id(base));
+            async move {
+                sqlx::query_scalar::<_, Vec<String>>(
+                    "SELECT categories FROM explore.place WHERE id = $1",
+                )
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        scene(&pool, "bafypoilisted", "70,70", &["70,70", "70,71"], None).await;
+        scene(&pool, "bafypoiother", "72,72", &["72,72"], None).await;
+        crate::api::lists::replace(&pool, crate::api::lists::POIS, &["70,71".to_string()])
+            .await
+            .unwrap();
+
+        let (pass, poi) = run_full_pass(&pool, DeriveScope::All, "/content", None)
+            .await
+            .unwrap();
+        assert_eq!(pass.derived, 2);
+        assert_eq!(
+            poi.unwrap(),
+            super::super::poi::SyncSummary {
+                added: 1,
+                removed: 0
+            }
+        );
+        assert_eq!(categories("70,70").await, ["poi"]);
+        assert!(categories("72,72").await.is_empty());
+
+        // The sync cannot read the list: the pass still succeeds and derives
+        // the new scene, whose listed parcel gets no `poi`; the failure comes
+        // back beside it.
+        scene(&pool, "bafypoilate", "74,74", &["74,74"], None).await;
+        crate::api::lists::replace(
+            &pool,
+            crate::api::lists::POIS,
+            &["70,71".to_string(), "74,74".to_string()],
+        )
+        .await
+        .unwrap();
+        sqlx::query("DROP TABLE explore_api.lists_local")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (pass, poi) = run_full_pass(&pool, DeriveScope::All, "/content", None)
+            .await
+            .unwrap();
+        assert_eq!(pass.derived, 3);
+        assert!(poi.is_err());
+        assert!(categories("74,74").await.is_empty());
+        assert_eq!(categories("70,70").await, ["poi"]);
         db.drop().await;
     }
 

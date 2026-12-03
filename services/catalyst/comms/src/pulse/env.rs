@@ -63,7 +63,7 @@ pub const ENV_DOCS: &[(&str, &str)] = &[
     ),
     (
         "AUTHORITATIVE_SERVER_ADDRESS",
-        "the authoritative scene host's wallet, admitted as a scene listener (written by catalyst secrets init); a malformed value fails startup",
+        "authoritative scene host wallet (catalyst secrets init writes one); Pulse alone accepts a comma-separated list here. Each listed wallet can exceed the parcel budget on authenticated listener handshakes and updates for encoded AoIs up to 4096 bytes; a malformed value fails startup",
     ),
     (
         "PULSE_BANS_URL",
@@ -543,41 +543,22 @@ fn limiter_options_from_lookup(
     })
 }
 
-/// The scene-listener wallets: `PULSE_SCENE_LISTENER_WALLETS` plus the
-/// authoritative server's address; empty refuses every listener.
-fn scene_listener_wallets_from(
+fn listener_wallets_from(
     env: &dyn Fn(&str) -> Option<String>,
+    key: &str,
 ) -> anyhow::Result<std::collections::HashSet<String>> {
     let mut wallets = std::collections::HashSet::new();
-    for key in [
-        "PULSE_SCENE_LISTENER_WALLETS",
-        "AUTHORITATIVE_SERVER_ADDRESS",
-    ] {
-        for wallet in env(key)
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|wallet| !wallet.is_empty())
-        {
-            let address = crate::Address::parse(wallet)
-                .map_err(|e| anyhow::anyhow!("{key} must list wallet addresses: {e}"))?;
-            wallets.insert(address.as_str().to_owned());
-        }
+    for wallet in env(key)
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let address = crate::Address::parse(wallet)
+            .map_err(|e| anyhow::anyhow!("{key} must list wallet addresses: {e}"))?;
+        wallets.insert(address.as_str().to_owned());
     }
     Ok(wallets)
-}
-
-/// The listener allow-list Pulse starts with; warns when it refuses every listener.
-fn scene_listener_allow_list(
-    env: &dyn Fn(&str) -> Option<String>,
-) -> anyhow::Result<std::collections::HashSet<String>> {
-    let listeners = scene_listener_wallets_from(env)?;
-    if listeners.is_empty() {
-        tracing::warn!(
-            "PULSE_SCENE_LISTENER_WALLETS and AUTHORITATIVE_SERVER_ADDRESS are unset; scene listeners are refused"
-        );
-    }
-    Ok(listeners)
 }
 
 /// The scene-listener allow-list `run_from_env` gives the server.
@@ -585,7 +566,16 @@ pub(crate) fn apply_scene_listener_env(
     server: &mut PulseServer,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> anyhow::Result<()> {
-    server.scene_listener_wallets = Some(scene_listener_allow_list(env)?);
+    let hosts = listener_wallets_from(env, "AUTHORITATIVE_SERVER_ADDRESS")?;
+    let mut listeners = listener_wallets_from(env, "PULSE_SCENE_LISTENER_WALLETS")?;
+    listeners.extend(hosts.iter().cloned());
+    if listeners.is_empty() {
+        tracing::warn!(
+            "PULSE_SCENE_LISTENER_WALLETS and AUTHORITATIVE_SERVER_ADDRESS are unset; scene listeners are refused"
+        );
+    }
+    server.scene_listener_wallets = Some(listeners);
+    server.authoritative_listener_wallets = hosts;
     Ok(())
 }
 
@@ -1271,27 +1261,29 @@ mod tests {
                     .map(|(_, v)| v.to_string())
             }
         };
-        let none = scene_listener_allow_list(&lookup(vec![])).unwrap();
+        let allowed = |pairs| -> anyhow::Result<_> {
+            let mut srv = PulseServer::new();
+            apply_scene_listener_env(&mut srv, &lookup(pairs))?;
+            Ok(srv.scene_listener_wallets.unwrap())
+        };
+        let none = allowed(vec![]).unwrap();
         assert!(
             none.is_empty(),
             "no configured wallet refuses every listener"
         );
-        let host_only =
-            scene_listener_wallets_from(&lookup(vec![("AUTHORITATIVE_SERVER_ADDRESS", host)]))
-                .unwrap();
+        let host_only = allowed(vec![("AUTHORITATIVE_SERVER_ADDRESS", host)]).unwrap();
         assert_eq!(host_only.len(), 1);
         assert!(host_only.contains(&host.to_ascii_lowercase()));
-        let both = scene_listener_wallets_from(&lookup(vec![
+        let both = allowed(vec![
             ("PULSE_SCENE_LISTENER_WALLETS", extra),
             ("AUTHORITATIVE_SERVER_ADDRESS", host),
-        ]))
+        ])
         .unwrap();
         assert_eq!(both.len(), 2, "an extra listener never drops the host");
         assert!(both.contains(extra) && both.contains(&host.to_ascii_lowercase()));
         for bad in ["nope", "0x123"] {
             assert!(
-                scene_listener_wallets_from(&lookup(vec![("PULSE_SCENE_LISTENER_WALLETS", bad)]))
-                    .is_err(),
+                allowed(vec![("PULSE_SCENE_LISTENER_WALLETS", bad)]).is_err(),
                 "{bad}"
             );
         }

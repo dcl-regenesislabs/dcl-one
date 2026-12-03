@@ -18,15 +18,21 @@ function store(): Storage | null {
   }
 }
 
-/** Claims the hand-off for this NAME outright: an older item, Buy now or cart hand-off would otherwise win. */
-export function stashNameResume(name: string): void {
+/**
+ * Claims the hand-off for this NAME outright: an older item, Buy now or cart hand-off would otherwise win.
+ * True when this NAME was written; on false, any NAME already saved is still there, and is not the caller's.
+ */
+export function stashNameResume(name: string): boolean {
   clearTopUpHandoffs();
   try {
     const s = store();
-    s?.removeItem(RESUME_BUY_KEY);
-    s?.setItem(RESUME_NAME_KEY, name);
+    if (!s) return false;
+    s.removeItem(RESUME_BUY_KEY);
+    s.setItem(RESUME_NAME_KEY, name);
+    return true;
   } catch {
-    // Private mode: the resume will not auto-trigger; the credits still land.
+    // Private mode or a full storage: the resume will not auto-trigger; the credits still land.
+    return false;
   }
 }
 

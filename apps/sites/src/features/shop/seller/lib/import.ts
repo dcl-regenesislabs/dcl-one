@@ -6,7 +6,7 @@
 // USD-pegged resale order keeps settling in MANA at a current quote. The refusal comes BEFORE the old
 // listing is cancelled, so a refused import never leaves an item unlisted.
 
-import type { ReviewToken } from "@shop/model/review";
+import { assertReviewLive, type ReviewToken } from "@shop/model/review";
 import { isShopApiError } from "@shop/api/client";
 import { type ShopClient } from "@shop/api/shop";
 import type { ImportableListing } from "@catalyst-api/market/ImportableListing";
@@ -89,11 +89,13 @@ function stillOnSale(e: unknown): boolean {
 /**
  * Upstream `postListingWithRetry`: after the old listing is cancelled the indexer clears the item's "on sale"
  * flag a few seconds later, so the first POST can 409. Retry ONLY the POST (never re-sign) on that conflict.
- * `signal` ends the wait: an unmounted modal must not publish later.
+ * `review` is the seller's confirmation: read right before every POST, retries included, so a review that ended
+ * during a wait publishes nothing more (`ReviewEndedError`). A listing the Shop accepted is returned, to be
+ * tracked, whatever the review does after. `signal` ends the wait: an unmounted modal must not publish later.
  */
 export async function postListingWithRetry(
   trade: TradeCreation,
-  opts: { onPhase?: (phase: ImportPhase) => void; signal?: AbortSignal; post?: typeof postTrade; sleep?: (ms: number) => Promise<void> } = {},
+  opts: { review: ReviewToken; onPhase?: (phase: ImportPhase) => void; signal?: AbortSignal; post?: typeof postTrade; sleep?: (ms: number) => Promise<void> },
 ): Promise<Trade> {
   const post = opts.post ?? postTrade;
   const sleep =
@@ -112,11 +114,11 @@ export async function postListingWithRetry(
       }));
   for (let attempt = 0; ; attempt++) {
     opts.signal?.throwIfAborted();
+    assertReviewLive(opts.review);
     try {
       opts.onPhase?.(attempt === 0 ? { step: "publishing" } : { step: "indexing", attempt, of: CLEAR_RETRY_DELAYS_MS.length });
-      const created = await post(trade);
-      opts.signal?.throwIfAborted();
-      return created;
+      // Accepted: returned to be tracked, whatever the signal or the review does after.
+      return await post(trade, { review: opts.review });
     } catch (e) {
       if (!stillOnSale(e) || attempt >= CLEAR_RETRY_DELAYS_MS.length) throw e;
       await sleep(CLEAR_RETRY_DELAYS_MS[attempt]!);
@@ -214,7 +216,7 @@ export async function importListing(
       },
       { now: () => now },
     );
-    return await postListingWithRetry(trade, { onPhase: opts.onPhase, sleep: opts.sleep });
+    return await postListingWithRetry(trade, { review: opts.review, onPhase: opts.onPhase, sleep: opts.sleep });
   } catch (e) {
     if (removedOld) throw new RelistFailedError(e);
     throw e;

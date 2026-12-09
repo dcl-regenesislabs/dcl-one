@@ -39,6 +39,6 @@ export function registerCatalog(ctx: Ctx): void {
   ctx.on('catalogQuery', answer)
   // the page keeps the newest request's answer, so the last query answered again replaces its items
   onRenewed(() => {
-    if (lastWearables != null) void answer(lastWearables)
+    if (lastWearables != null) answer(lastWearables).catch((err: unknown) => console.error('[catalog] resend after a grant renewal failed', err))
   })
 }

@@ -8,7 +8,7 @@ use collectibles::{emotes::Emote, wearables::Wearable, CollectibleType, Collecti
 use common::{
     base_domain::{self, Service},
     rpc::RpcStreamSender,
-    self_preview::SelfPreview,
+    self_preview::{lowercase_uuid, SelfPreview},
 };
 use ipfs::{ContentMap, IpfsModifier, IpfsResource};
 use serde_json::{json, Value};
@@ -17,9 +17,9 @@ use system_bridge::{
     SystemApi,
 };
 
-pub const MAX_ITEMS: usize = 500;
-pub const MAX_FILES: usize = 300;
-pub const MAX_METADATA_BYTES: usize = 256 * 1024;
+const MAX_ITEMS: usize = 500;
+const MAX_FILES: usize = 300;
+const MAX_ITEM_METADATA_BYTES: usize = 64 * 1024;
 const MAX_GRANT: usize = 1024;
 const MAX_HASH: usize = 128;
 const MAX_FILE_NAME: usize = 512;
@@ -54,7 +54,7 @@ pub(super) fn builder_api() -> String {
 }
 
 /// The urn a builder item is equipped and listed by.
-pub fn item_urn(item_id: &str) -> String {
+fn item_urn(item_id: &str) -> String {
     format!("urn:decentraland:off-chain:builder-preview:{item_id}")
 }
 
@@ -67,12 +67,6 @@ fn single_segment(value: &str, max: usize) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
-fn lowercase_uuid(value: &str) -> Option<String> {
-    uuid::Uuid::try_parse(value)
-        .ok()
-        .map(|id| id.hyphenated().to_string())
 }
 
 /// Whether `base_url` is one of the builder's own file routes: the unsigned contents route, or
@@ -112,14 +106,15 @@ pub(super) fn validate(
     if items.len() > MAX_ITEMS {
         return Err(format!("more than {MAX_ITEMS} items"));
     }
-    let mut metadata = 0;
     for item in items {
         if lowercase_uuid(&item.id).as_deref() != Some(item.id.as_str()) {
             return Err(format!("item id `{}` is not a lowercase UUID", item.id));
         }
-        metadata += item.metadata.len();
-        if metadata > MAX_METADATA_BYTES {
-            return Err(format!("more than {MAX_METADATA_BYTES} bytes of metadata"));
+        if item.metadata.len() > MAX_ITEM_METADATA_BYTES {
+            return Err(format!(
+                "item {} has more than {MAX_ITEM_METADATA_BYTES} bytes of metadata",
+                item.id
+            ));
         }
         if item.contents.len() > MAX_FILES {
             return Err(format!("item {} has more than {MAX_FILES} files", item.id));
@@ -178,7 +173,7 @@ fn register_item<T: CollectibleType>(
             format!("collectible.{}", T::data_extension()),
             document.clone(),
         );
-    ipfs.add_inline_document(document, bytes);
+    ipfs.add_inline_document(hash.clone(), document, bytes);
     ipfs.add_collection(
         hash.clone(),
         collection,
@@ -508,9 +503,24 @@ mod tests {
                 .map(|n| (format!("f{n}"), "h".into()))
                 .collect()
         }));
-        assert!(refused(&|i| i.metadata = "x".repeat(MAX_METADATA_BYTES + 1)));
+        assert!(refused(
+            &|i| i.metadata = "x".repeat(MAX_ITEM_METADATA_BYTES + 1)
+        ));
+        assert!(refused(
+            &|i| i.contents = vec![("é".repeat(257), "bafk".into())]
+        ));
         let many = (0..=MAX_ITEMS).map(|_| item()).collect();
         assert!(check(&collection(&granted(), Some(many))).is_err());
+    }
+
+    #[test]
+    fn a_full_collection_of_ordinary_items_is_accepted() {
+        let ordinary = |_| PreviewItem {
+            metadata: format!("{{\"name\":\"{}\"}}", "x".repeat(2 * 1024)),
+            ..item()
+        };
+        let items = (0..MAX_ITEMS).map(ordinary).collect();
+        assert_eq!(check(&collection(&granted(), Some(items))), Ok(()));
     }
 
     #[test]

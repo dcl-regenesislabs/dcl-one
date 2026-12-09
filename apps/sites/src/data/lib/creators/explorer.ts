@@ -93,9 +93,8 @@ export function launchCollectionPreview(
 }
 
 /**
- * Jumps into the collection preview. On the web it opens `/play` in a new tab, before any await so the browser
- * counts the click; a `noopener` tab can't be observed, so it resolves `true`. On the desktop it falls back to the
- * download page when no client is installed, and resolves whether the client took over.
+ * Opens the collection preview on `target` and resolves whether it opened. The web tab opens before any await so
+ * the browser counts the click; the desktop falls back to the download page when no client takes over.
  */
 export async function previewCollection(collectionId: string, target: PreviewTarget): Promise<boolean> {
   if (target === 'web') {

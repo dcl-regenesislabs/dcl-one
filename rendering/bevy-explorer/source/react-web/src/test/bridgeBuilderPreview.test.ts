@@ -19,12 +19,13 @@ const http = vi.hoisted(() => {
     signedBody: vi.fn<(url: string) => Promise<unknown>>()
   }
 })
+const host = vi.hoisted(() => ({ builder: 'https://builder.example' }))
 vi.mock('../../bridge-scene/src/http', () => ({
   HttpError: http.HttpError,
   catalystBase: async () => 'https://catalyst.example',
   serviceBase: async (name: string) => {
     if (name !== 'builderApi') throw new Error(name)
-    return 'https://builder.example'
+    return host.builder
   },
   getJson: (url: string) => http.getJson(url),
   signedBody: (url: string) => http.signedBody(url)
@@ -45,7 +46,14 @@ vi.mock('../../bridge-scene/src/relay', () => ({
 }))
 vi.mock('../../bridge-scene/src/domains/marketplace', () => ({ resolveShopUrls: async () => new Map() }))
 vi.mock('../../bridge-scene/src/domains/avatarDraft', () => ({ currentLook: () => null, editLook: () => {} }))
-vi.mock('../../bridge-scene/src/identity', () => ({ identity: { onChange: () => {} } }))
+const account = vi.hoisted(() => ({ listeners: [] as Array<() => void> }))
+vi.mock('../../bridge-scene/src/identity', () => ({
+  identity: {
+    onChange: (listener: () => void) => {
+      account.listeners.push(listener)
+    }
+  }
+}))
 vi.mock('../../bridge-scene/node_modules/@dcl/sdk/players/index.js', () => ({ getPlayer: () => ({ userId: '0xme', emotes: [] }) }))
 vi.mock('~system/RestrictedActions', () => ({ triggerEmote: async () => {} }))
 
@@ -80,7 +88,7 @@ const emote = (id: string) => ({
 type Reply = unknown | InstanceType<typeof http.HttpError>
 function builderAnswers(answers: Record<string, Reply | Reply[]>): void {
   http.signedBody.mockImplementation(async (url: string) => {
-    const path = url.replace(BUILDER, '')
+    const path = url.replace(host.builder, '')
     const entry = answers[path]
     const answer = Array.isArray(entry) ? entry.shift() : entry
     if (answer instanceof http.HttpError) throw answer
@@ -102,6 +110,7 @@ await Promise.all([
 
 async function load(options: SelfPreviewOptions) {
   vi.resetModules()
+  account.listeners.length = 0
   // as the engine answers: any launch list makes the session active
   const active = options.builderCollections.length + options.wearables.length + options.emotes.length > 0
   api.BevyApi.getSelfPreview = async () => ({ ...options, active })
@@ -145,6 +154,7 @@ beforeEach(() => {
   http.getJson.mockReset()
   http.signedBody.mockReset()
   registered.length = 0
+  host.builder = BUILDER
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
@@ -191,7 +201,20 @@ describe('mapping builder items', () => {
   it('maps statuses to failures', async () => {
     const { builder } = await load(NONE)
     expect([401, 403, 404, 500, 0].map(builder.listingFailure)).toEqual(['no-access', 'no-access', 'not-found', 'unavailable', 'unavailable'])
-    expect([404, 405, 403, 401, 429, 503].map(builder.mintFailure)).toEqual(['no-grants', 'no-grants', 'no-access', 'unavailable', 'unavailable', 'unavailable'])
+    const upstream = [404, 405, 403, 401, 429, 503].map((status) => builder.mintFailure(status, 'https://builder-api.decentraland.org/'))
+    expect(upstream).toEqual(['no-grants', 'no-grants', 'no-access', 'unavailable', 'unavailable', 'unavailable'])
+    expect([404, 405].map((status) => builder.mintFailure(status, BUILDER))).toEqual(['unavailable', 'unavailable'])
+  })
+
+  it('keeps every ordinary item of a 400-item collection, and leaves out one over the engine bounds', async () => {
+    const { builder } = await load(NONE)
+    const id = (n: number) => `${n.toString(16).padStart(8, '0')}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`
+    const items = Array.from({ length: 400 }, (_, n) => ({ ...wearable(id(n), 'Hat'), description: 'é'.repeat(600) }))
+    builderAnswers({ [`/v1/collections/${C1}/items`]: listing(...items), [`/v1/collections/${C1}/preview-grant`]: grant('g1') })
+    await builder.loadBuilderCollections([C1])
+    expect(registered[0].items).toHaveLength(400)
+    expect(builder.mapItem({ ...wearable(ITEM_A, 'x'), description: 'é'.repeat(33 * 1024) }, 'p/')).toBeNull()
+    expect(builder.mapItem(wearable(ITEM_A, 'x', 'hat', { [`${'é'.repeat(257)}.png`]: 'bafy' }), 'p/')).toBeNull()
   })
 })
 
@@ -210,8 +233,9 @@ describe('loading builder collections', () => {
     expect(http.signedBody).toHaveBeenCalledTimes(3)
   })
 
-  it('reports an unknown collection, and reads files unsigned from a builder without grants', async () => {
+  it("reports an unknown collection, and reads files unsigned from Decentraland's builder without grants", async () => {
     const { builder } = await load(NONE)
+    host.builder = 'https://builder-api.decentraland.org'
     builderAnswers({
       [`/v1/collections/${C1}/items`]: err(404),
       [`/v1/collections/${C2}/items`]: listing(wearable(ITEM_A, 'Hat')),
@@ -219,12 +243,45 @@ describe('loading builder collections', () => {
     })
     await builder.loadBuilderCollections([C1, C2])
     expect(builder.builderFailures()).toEqual([{ collectionId: C1, reason: 'not-found' }])
-    expect(registered[0]).toMatchObject({ collectionId: C2, baseUrl: `${BUILDER}/v1/storage/contents/`, expiresAt: null })
+    expect(registered[0]).toMatchObject({ collectionId: C2, baseUrl: 'https://builder-api.decentraland.org/v1/storage/contents/', expiresAt: null })
 
     http.signedBody.mockClear()
     await builder.keepReadable('tick', undefined, Date.now() + 60 * 60 * 1000)
     await builder.keepReadable('denied', C2)
     expect(http.signedBody).not.toHaveBeenCalled()
+  })
+
+  it('reports a collection on a builder without a grant route as unavailable', async () => {
+    const { builder } = await load(NONE)
+    builderAnswers({ [`/v1/collections/${C1}/items`]: listing(wearable(ITEM_A, 'Hat')), [`/v1/collections/${C1}/preview-grant`]: err(404) })
+    await builder.loadBuilderCollections([C1])
+    expect(builder.builderFailures()).toEqual([{ collectionId: C1, reason: 'unavailable' }])
+    expect(registered).toEqual([])
+  })
+
+  it('reloads for a new account and drops a load the old account started', async () => {
+    const { builder } = await load(NONE)
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    http.signedBody.mockImplementation(async (url: string) => {
+      const path = url.replace(host.builder, '')
+      if (path === `/v1/collections/${C1}/items`) {
+        await held
+        return listing(wearable(ITEM_A, 'Old'))
+      }
+      if (path === `/v1/collections/${C2}/items`) return listing(wearable(ITEM_B, 'New'))
+      if (path.endsWith('/preview-grant')) return grant('g1')
+      throw new http.HttpError(500, '')
+    })
+    const stale = builder.loadBuilderCollections([C1])
+    for (const listener of account.listeners) listener()
+    await builder.loadBuilderCollections([C2])
+    release()
+    await stale
+    expect((await builder.builderDrafts([C2], 'wearable')).map((d) => d.name)).toEqual(['New'])
+    expect(registered.map((c) => c.collectionId)).toEqual([C2])
   })
 
   it('reports a collection whose grant is refused', async () => {

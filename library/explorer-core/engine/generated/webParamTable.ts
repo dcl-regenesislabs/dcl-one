@@ -168,7 +168,7 @@ export const WEB_PARAMS: WebParam[] = [
     "name": "builderApi",
     "kind": "string",
     "delivery": "resolved",
-    "doc": "Builder api (the newsletter sign-up), used by the HUD; absent = `https://builder-api.<base>`"
+    "doc": "Builder api (newsletter sign-up, self-preview drafts); absent = `https://builder-api.<base>`"
   },
   {
     "name": "featureFlags",

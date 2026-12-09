@@ -66,7 +66,7 @@ import {
   useCollectionDiscounts,
   useDiscountFlags
 } from '../../hooks/useCollectionDiscounts'
-import { useFeatureFlag } from '../../hooks/useFeatureFlag'
+import { useFeatureFlag, usePreviewTarget } from '../../hooks/useFeatureFlag'
 import { useMediaQuery } from '@dcl/one-ui'
 import { useItemSyncs } from '../../hooks/useItemSync'
 import {
@@ -248,7 +248,7 @@ const CollectionDetailPage = () => {
   const showForumPost = !!standardCollection && isForumPostRelevant(standardCollection, status)
   // Sales here are off-chain public orders only: with the flag off there is no other way to list an item.
   const canListItems = useFeatureFlag(FeatureFlag.OFFCHAIN_PUBLIC_ITEM_ORDERS).enabled
-  const previewTarget = useFeatureFlag(FeatureFlag.PREVIEW_IN_WORLD_WEB).enabled ? 'web' : 'desktop'
+  const previewTarget = usePreviewTarget()
   const isApprovedForSale = canListItems && !!collection && hasBeenApproved(collection)
   const isSeller = canListItems && !!collection && canSellCollectionItems(collection, address)
   const canSend = useMemo(

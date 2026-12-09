@@ -12,7 +12,7 @@ const HAT: StubItem = {
   mainFile: 'model.glb'
 }
 
-test('the builder stub lists, grants and serves files as the builder service does', async () => {
+test('the builder stub lists, grants and serves files as a builder serving preview grants does', async () => {
   const stub = await serveBuilderStub(0)
   try {
     stub.collection(COLLECTION, [HAT])
@@ -30,15 +30,22 @@ test('the builder stub lists, grants and serves files as the builder service doe
 
     const file = `${stub.url}/v1/storage/preview/${grant.data.grant}/contents/${hash}`
     stub.denyNextFileReads(1)
-    assert.equal((await fetch(file)).status, 401)
+    const denied = await fetch(file)
+    await denied.body?.cancel()
+    assert.equal(denied.status, 401)
     const served = await fetch(file)
     assert.equal(served.status, 200)
     assert.equal(Buffer.from(await served.arrayBuffer()).toString(), 'glb')
     assert.ok(stub.servedHashes.has(hash ?? ''))
 
     stub.collection(COLLECTION, 403)
-    assert.equal((await fetch(`${stub.url}/v1/collections/${COLLECTION}/items`)).status, 403)
-    assert.equal((await fetch(`${stub.url}/v1/collections/${HAT.id}/items`)).status, 404)
+    const status = async (url: string): Promise<number> => {
+      const res = await fetch(url)
+      await res.body?.cancel()
+      return res.status
+    }
+    assert.equal(await status(`${stub.url}/v1/collections/${COLLECTION}/items`), 403)
+    assert.equal(await status(`${stub.url}/v1/collections/${HAT.id}/items`), 404)
     assert.ok(stub.requests.every((r) => !r.signed))
   } finally {
     await stub.close()

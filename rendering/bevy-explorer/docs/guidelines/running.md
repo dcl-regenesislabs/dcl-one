@@ -381,6 +381,9 @@ State, in every build:
   "Self preview" section shows the same.
 - `/self_preview renew`: asks the HUD to mint every granted builder collection's read grant again
   now (the debug panel's "Renew grants now"); fails when no registered collection has a grant.
+  Grants come from the builder's `GET /v1/collections/{id}/preview-grant`; on a builder that
+  does not serve it, other than Decentraland's own, each builder collection stays `waiting` and
+  the HUD reports it unavailable.
   Builder collection files are read under a private prefix, the builder service's
   `/v1/storage/`, on web and native alike: never cached on disk or in the web cache, never shared
   with another read, and redacted to the prefix and last segment in logs and errors.

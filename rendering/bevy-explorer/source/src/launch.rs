@@ -323,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn a_self_preview_launch_starts_the_session_even_with_only_invalid_values() {
+    fn a_self_preview_launch_starts_the_session_with_invalid_values_or_collections_alone() {
         let mut app = App::new();
         start_self_preview(&mut app, None, Some("not-an-urn"), None, true);
         let preview = app.world().resource::<SelfPreview>();
@@ -341,9 +341,6 @@ mod tests {
             false,
         );
         let preview = app.world().resource::<SelfPreview>();
-        assert!(!preview.active, "builder collections alone save as usual");
-        assert!(!app
-            .world()
-            .contains_resource::<restricted_actions::self_preview::ForceOpenBackpack>());
+        assert!(preview.active, "builder collections alone start a session");
     }
 }

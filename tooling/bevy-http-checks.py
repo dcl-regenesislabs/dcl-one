@@ -13,6 +13,7 @@ REQUIRED = {
         "a_private_401_is_reported_once_and_not_remembered_for_the_session",
         "a_private_read_is_answered_and_counted",
         "an_inline_document_is_answered_without_a_request",
+        "a_scene_naming_an_inline_documents_hash_gets_nothing_from_memory",
         "rebase_moves_every_collection_on_the_old_base",
         "retry_uses_live_priorities_after_another_download_completes_in_backoff",
         "immediate_timeout_retry_yields_to_an_older_unowned_request",

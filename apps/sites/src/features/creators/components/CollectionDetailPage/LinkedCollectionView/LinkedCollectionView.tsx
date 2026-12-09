@@ -4,7 +4,6 @@ import type { ContractNetwork } from '@dcl/schemas'
 import { useTranslation } from '@/data/lib/creators/intl'
 import { track } from '@/data/lib/creators/analytics'
 import { previewCollectionFromDetail } from '@/data/lib/creators/explorer'
-import { FeatureFlag } from '@/data/lib/creators/featureFlags'
 import { boundRefusal, isRefusedRequest } from '@/data/lib/creators/builder'
 import { captureError } from '@/data/lib/creators/monitoring'
 import { isSocialLogin, sendContractTransaction, settleTransaction, type Session } from '@/data/lib/creators/auth'
@@ -50,7 +49,7 @@ import {
 } from '@/data/lib/creators/thirdParty'
 import { useQueryClient } from '@tanstack/react-query'
 import { useSaveCollection } from '../../../hooks/useCollection'
-import { useFeatureFlag } from '../../../hooks/useFeatureFlag'
+import { usePreviewTarget } from '../../../hooks/useFeatureFlag'
 import { invalidateCollectionItems } from '../../../hooks/usePublishCollection'
 import {
   LINKED_ITEMS_PAGE_SIZE,
@@ -194,7 +193,7 @@ export function LinkedCollectionView({ collection, thirdParty, session, page, on
   const canEdit = !compact && !isCollectionLocked(collection)
   const canEditCollection = canEdit && !collection.isPublished
   const total = itemsPage.data?.total ?? 0
-  const previewTarget = useFeatureFlag(FeatureFlag.PREVIEW_IN_WORLD_WEB).enabled ? 'web' : 'desktop'
+  const previewTarget = usePreviewTarget()
   const pages = itemsPage.data?.pages ?? 0
   const decodedUrn = decodeLinkedUrn(collection.urn)
 

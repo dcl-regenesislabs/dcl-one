@@ -90,7 +90,8 @@ function ownedUrl(baseUrl: string, address: string, p: CatalogPageParams, pageNu
   for (const c of p.categories ?? []) url += `&category=${c}`
   if (p.search != null && p.search !== '') url += `&name=${encodeURIComponent(p.search)}`
   if (p.orderBy != null) url += `&orderBy=${p.orderBy}&direction=${p.direction === 'asc' ? 'ASC' : 'DESC'}`
-  // Explicit collection types (matches unity/bevy-ui-scene): collectibles-only drops base wearables.
+  // Collection types are always sent, so the filter doesn't depend on the catalyst's default:
+  // collectibles-only drops base wearables.
   const collectionTypes = p.collectionTypes ?? (p.collectiblesOnly ? ['on-chain', 'third-party'] : ['base-wearable', 'on-chain', 'third-party'])
   for (const t of collectionTypes) url += `&collectionType=${t}`
   if (p.smartOnly === true) url += '&isSmartWearable=true'
@@ -389,6 +390,6 @@ export function registerWearables(ctx: Ctx): void {
   })
   // an equipped draft's thumbnail carries the read grant
   onRenewed(() => {
-    if (asked) void sendEquipped(ctx)
+    if (asked) sendEquipped(ctx).catch((err: unknown) => console.error('[wearables] resend after a grant renewal failed', err))
   })
 }

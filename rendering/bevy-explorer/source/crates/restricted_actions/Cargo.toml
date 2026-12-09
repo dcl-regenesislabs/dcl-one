@@ -35,7 +35,6 @@ serde_json = { workspace = true }
 alloy-core = { workspace = true }
 urlencoding = { workspace = true }
 url = { workspace = true }
-uuid = { workspace = true }
 opener = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }

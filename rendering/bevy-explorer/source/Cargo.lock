@@ -11784,7 +11784,6 @@ dependencies = [
  "url",
  "urlencoding",
  "user_input",
- "uuid",
  "wallet",
  "wasm-bindgen",
  "web-time",

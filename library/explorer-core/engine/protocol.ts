@@ -1307,8 +1307,9 @@ export interface SelfPreviewFailure {
   reason: 'no-access' | 'not-found' | 'unavailable'
 }
 
-/** The self-preview session (scene → page), on `hello` and on `getSelfPreview`. While `active`,
- *  nothing the player changes in their profile, look or outfits is saved. */
+/** The self-preview session (scene → page), on `hello` and on `getSelfPreview`, and again once its
+ *  builder collections load or their failures change. While `active`, nothing the player changes in
+ *  their profile, look or outfits is saved. */
 export interface SelfPreviewMessage {
   kind: 'selfPreview'
   active: boolean

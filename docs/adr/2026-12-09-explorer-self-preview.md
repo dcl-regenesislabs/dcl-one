@@ -31,15 +31,18 @@ The Explorer takes four launch options, read once at start and fixed for the ses
   holds characters outside `[A-Za-z0-9._-]` in a segment, is skipped with a warning and counted
   (`skipped`). The lists are checked once, at launch.
 - **Builder collections list their unpublished items.** The HUD's bridge reads each collection's
-  items from the builder service (`GET /v1/collections/{id}/items`, signed by the account) and a
-  short-lived read grant for its files (`GET /v1/collections/{id}/preview-grant`), then hands the
-  items to the engine (`BevyExplorerApi.setPreviewCollection`). The engine checks each collection
+  items from the builder service (`GET /v1/collections/{id}/items`, signed by the account) and,
+  where the builder serves it, a short-lived read grant for its files
+  (`GET /v1/collections/{id}/preview-grant`, which grants file reads under
+  `/v1/storage/preview/<grant>/contents/`), then hands the items to the engine (`BevyExplorerApi.setPreviewCollection`). The engine checks each collection
   again, failing closed: the session launched with its id, its file prefix is exactly the
   resolved builder service's `/v1/storage/contents/` or `/v1/storage/preview/<grant>/contents/`
-  with a single-segment grant, and at most 500 items, 300 files per item and 256 KiB of
-  metadata. Each item becomes an off-chain collectible,
+  with a single-segment grant, and at most 500 items, and per item 300 files, 64 KiB of
+  metadata and 512-byte file names. Each item becomes an off-chain collectible,
   `urn:decentraland:off-chain:builder-preview:<item id>`, whose entity document the engine
-  composes and serves from memory. A published item's URN is never overridden.
+  composes and serves from memory, only to reads of that item's own collection: a scene whose
+  content map names the document's hash gets nothing. A published item's URN is never
+  overridden.
 - **Draft files stay out of every cache.** Files under the builder's `/v1/storage/` are a private
   prefix: never written to the disk or web cache, never joined to another read's download, never
   remembered as failed, and shown in logs and errors as the prefix and last segment only, so no
@@ -47,8 +50,12 @@ The Explorer takes four launch options, read once at start and fixed for the ses
 - **Grants are renewed.** The bridge mints a new grant three minutes before the old one expires
   and moves the registered files to it; after an expiry it missed, or when a file read answers
   401 (the engine reports it once per registration on `getSelfPreviewEventStream`), it registers
-  the items again. Lists already shown are sent again with the new thumbnail URLs. A builder
-  without a grant route (404 or 405) is read through its unsigned file route, never renewed.
+  the items again. Lists already shown are sent again with the new thumbnail URLs.
+- **Only Decentraland's own builder is read unsigned.** `builder-api.decentraland.org`, `.zone`
+  and `.today` have no grant route (404 or 405) and serve draft files unsigned, so their
+  collections are read through `/v1/storage/contents/` and never renewed. On any other builder a
+  missing grant route means the node can't serve the drafts: the collection fails as unavailable
+  instead of reading files that would answer 404.
 - A collection that cannot be listed or granted is left out and the Backpack's notice adds a line
   saying so: no access, not found, or the Builder could not be reached. The others still load.
 - In builder mode the wearables grid lists the drafts first, then the launch wearable list or, when
@@ -103,8 +110,10 @@ code path on every platform.
 
 A session that fails to resolve an item shows fewer items; it never saves.
 
-Builder collections use the builder service's read-grant route. A builder without it (404 or 405)
-is read through its unsigned contents route, with no renewal.
+Builder collections need the builder service's read-grant route
+(`GET /v1/collections/{id}/preview-grant`). On a node whose builder does not serve it, every
+builder collection fails as unavailable; Decentraland's own builder is read through its unsigned
+contents route, with no renewal.
 
 | Environment | Builder collections covered by |
 | --- | --- |

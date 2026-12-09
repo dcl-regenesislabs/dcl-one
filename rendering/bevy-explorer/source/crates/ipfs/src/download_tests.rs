@@ -1317,7 +1317,10 @@ async fn an_inline_document_is_answered_without_a_request() {
             );
             context.inline.insert(
                 "inline-doc-builder-preview-item".to_owned(),
-                b"{\"id\":\"doc\"}".to_vec().into(),
+                (
+                    "builder-preview-item".to_owned(),
+                    b"{\"id\":\"doc\"}".to_vec().into(),
+                ),
             );
         }
         let path = PathBuf::from(&IpfsPath::new(IpfsType::new_content_file(
@@ -1330,6 +1333,26 @@ async fn an_inline_document_is_answered_without_a_request() {
     })
     .await
     .expect("the inline read waited for a realm");
+}
+
+#[tokio::test]
+async fn a_scene_naming_an_inline_documents_hash_gets_nothing_from_memory() {
+    timeout(LIMIT, async {
+        let io = ipfs();
+        let server = Server::start().await;
+        let path = loopback_realm(&io, &server).await;
+        io.context.write().await.inline.insert(
+            MISSING.to_owned(),
+            (
+                "builder-preview-item".to_owned(),
+                b"{\"id\":\"doc\"}".to_vec().into(),
+            ),
+        );
+        assert!(read_missing(&io, &server, &path).await.is_err());
+        assert_eq!(io.request_metrics.attempts.load(Ordering::Relaxed), 1);
+    })
+    .await
+    .expect("a scene read was answered from another collection's document");
 }
 
 #[test]

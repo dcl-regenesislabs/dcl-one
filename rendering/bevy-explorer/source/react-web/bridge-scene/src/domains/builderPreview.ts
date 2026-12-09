@@ -7,26 +7,33 @@
 import { BevyApi } from '../bevy-api'
 import { HttpError, serviceBase, signedBody } from '../http'
 import { identity } from '../identity'
-import { relayStream } from '../relay'
+import { relay } from '../system-helpers'
 import { primeDefs, type ItemDef } from './collections'
 import type { Ctx } from '../bridge'
 import type { PreviewItem, PreviewItemKind } from '@explorer-core/engine/generated'
 import type { SelfPreviewFailure } from '@explorer-core/engine/protocol'
 
-export const PREVIEW_URN_PREFIX = 'urn:decentraland:off-chain:builder-preview:'
+const PREVIEW_URN_PREFIX = 'urn:decentraland:off-chain:builder-preview:'
 
-// The engine's bounds: a collection over them is refused whole, so items past them are left out here.
+// The engine's bounds, in UTF-8 bytes: a collection over them is refused whole, so items past them
+// are left out here.
 const MAX_ITEMS = 500
 const MAX_FILES = 300
-const MAX_METADATA = 256 * 1024
+const MAX_ITEM_METADATA_BYTES = 64 * 1024
+const MAX_FILE_NAME_BYTES = 512
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const HASH = /^[A-Za-z0-9]{1,128}$/
 const AUDIO = /\.(mp3|ogg)$/i
 
 const RENEW_BEFORE_MS = 3 * 60 * 1000
 const TICK_SECONDS = 30
-const MAX_LISTING_PAGES = 20
-const LISTING_PAGE_SIZE = 100
+// Decentraland's own builder has no grant route and serves draft files unsigned; any other builder
+// without one can't serve the drafts.
+const UPSTREAM_BUILDER = /^https:\/\/builder-api\.decentraland\.(org|zone|today)$/
+
+// Both scene runtimes provide TextEncoder, but the scene SDK's lib types don't declare it.
+declare const TextEncoder: { new (): { encode(input: string): Uint8Array } }
+const utf8Bytes = (value: string): number => new TextEncoder().encode(value).length
 
 /** A builder item as `/v1/collections/:id/items` lists it; unchecked JSON. */
 export type BuilderItem = {
@@ -63,7 +70,7 @@ type Loaded = {
   mapped: Mapped[]
 }
 
-export function previewUrn(itemId: string): string {
+function previewUrn(itemId: string): string {
   return `${PREVIEW_URN_PREFIX}${itemId.toLowerCase()}`
 }
 
@@ -79,9 +86,10 @@ export function listingFailure(status: number): SelfPreviewFailure['reason'] {
   return 'unavailable'
 }
 
-/** What a failed mint means: a builder without grants (read files unsigned), or a failure. */
-export function mintFailure(status: number): 'no-grants' | SelfPreviewFailure['reason'] {
-  if (status === 404 || status === 405) return 'no-grants'
+/** What a failed mint on `builder` means: Decentraland's builder without grants (read files
+ *  unsigned), or a failure. */
+export function mintFailure(status: number, builder: string): 'no-grants' | SelfPreviewFailure['reason'] {
+  if ((status === 404 || status === 405) && UPSTREAM_BUILDER.test(builder.replace(/\/+$/, ''))) return 'no-grants'
   if (status === 403) return 'no-access'
   return 'unavailable'
 }
@@ -98,7 +106,8 @@ export function mapItem(raw: BuilderItem, prefix: string): Mapped | null {
     Object.entries(record(raw.contents)).filter((entry): entry is [string, string] => entry[0] !== '' && typeof entry[1] === 'string')
   )
   const files = Object.entries(contents)
-  if (files.length === 0 || files.length > MAX_FILES || files.some(([, hash]) => !HASH.test(hash))) return null
+  if (files.length === 0 || files.length > MAX_FILES) return null
+  if (files.some(([file, hash]) => !HASH.test(hash) || utf8Bytes(file) > MAX_FILE_NAME_BYTES)) return null
   const data = record(raw.data)
   const reps = Array.isArray(data.representations) ? data.representations.map(record) : []
   if (reps.length === 0) return null
@@ -141,7 +150,7 @@ export function mapItem(raw: BuilderItem, prefix: string): Mapped | null {
     defData = { representations }
   }
   const json = JSON.stringify(metadata)
-  if (json.length > MAX_METADATA) return null
+  if (utf8Bytes(json) > MAX_ITEM_METADATA_BYTES) return null
   const isSmart = files.some(([file]) => file.toLowerCase() === 'scene.json' || file.toLowerCase().endsWith('/scene.json'))
   return {
     item: { kind, id: id.toLowerCase(), metadata: json, contents: files },
@@ -166,19 +175,8 @@ function thumbnailUrlOf(prefix: string, contents: Record<string, string>, file: 
 }
 
 async function listItems(builder: string, id: string): Promise<BuilderItem[]> {
-  const url = `${builder}/v1/collections/${id}/items`
-  type Paged = { results?: BuilderItem[]; pages?: number }
-  const first = await signedBody<{ data?: BuilderItem[] | Paged }>(url)
-  const data = first?.data
-  if (Array.isArray(data)) return data
-  if (data == null) return []
-  const items = [...(data.results ?? [])]
-  const pages = Math.min(data.pages ?? 1, MAX_LISTING_PAGES)
-  for (let page = 2; page <= pages; page++) {
-    const next = await signedBody<{ data?: Paged }>(`${url}?page=${page}&limit=${LISTING_PAGE_SIZE}`)
-    items.push(...(next?.data?.results ?? []))
-  }
-  return items
+  const answer = await signedBody<{ data?: unknown }>(`${builder}/v1/collections/${id}/items`)
+  return Array.isArray(answer?.data) ? (answer.data as BuilderItem[]) : []
 }
 
 type Grant = { prefix: string; expiresAt: number | null }
@@ -216,7 +214,8 @@ function prime(collection: Loaded): void {
   primeDefs('emotes', collection.mapped.filter((m) => m.draft.kind === 'emote').map((m) => m.draft.def))
 }
 
-async function loadOne(builder: string, id: string): Promise<Loaded | SelfPreviewFailure> {
+/** Null when the account changed meanwhile, so nothing of the old account's reaches the engine. */
+async function loadOne(builder: string, id: string, started: number): Promise<Loaded | SelfPreviewFailure | null> {
   let listed: BuilderItem[]
   try {
     listed = await listItems(builder, id)
@@ -227,7 +226,7 @@ async function loadOne(builder: string, id: string): Promise<Loaded | SelfPrevie
   try {
     grant = await mint(builder, id)
   } catch (e) {
-    const outcome = mintFailure(statusOf(e))
+    const outcome = mintFailure(statusOf(e), builder)
     if (outcome !== 'no-grants') return { collectionId: id, reason: outcome }
     grant = { prefix: `${builder}/v1/storage/contents/`, expiresAt: null }
   }
@@ -235,6 +234,7 @@ async function loadOne(builder: string, id: string): Promise<Loaded | SelfPrevie
   const left = listed.length - mapped.length
   if (left > 0) console.log(`[builderPreview] ${left} item(s) of a collection can't be previewed`)
   const items = mapped.map((m) => m.item)
+  if (started !== generation) return null
   try {
     await BevyApi.setPreviewCollection?.({ collectionId: id, baseUrl: grant.prefix, expiresAt: grant.expiresAt, items })
   } catch (e) {
@@ -257,8 +257,8 @@ export async function loadBuilderCollections(ids: string[]): Promise<void> {
     const next: Loaded[] = []
     const failed: SelfPreviewFailure[] = []
     for (const id of ids) {
-      const result = builder == null ? { collectionId: id, reason: 'unavailable' as const } : await loadOne(builder, id)
-      if (started !== generation) return
+      const result = builder == null ? { collectionId: id, reason: 'unavailable' as const } : await loadOne(builder, id, started)
+      if (result == null || started !== generation) return
       if ('reason' in result) failed.push(result)
       else {
         prime(result)
@@ -282,18 +282,11 @@ export async function builderDrafts(ids: string[], kind: PreviewItemKind): Promi
   return loaded.flatMap((c) => c.mapped.filter((m) => m.draft.kind === kind).map((m) => m.draft))
 }
 
-async function rebase(collection: Loaded): Promise<void> {
+/** Moves a collection to a new grant; `items` registers them again, null keeps the registered ones. */
+async function renew(collection: Loaded, items: PreviewItem[] | null): Promise<void> {
   const builder = await serviceBase('builderApi')
   const grant = await mint(builder, collection.id)
-  await BevyApi.setPreviewCollection?.({ collectionId: collection.id, baseUrl: grant.prefix, expiresAt: grant.expiresAt, items: null })
-  Object.assign(collection, grant)
-  prime(collection)
-}
-
-async function reregister(collection: Loaded): Promise<void> {
-  const builder = await serviceBase('builderApi')
-  const grant = await mint(builder, collection.id)
-  await BevyApi.setPreviewCollection?.({ collectionId: collection.id, baseUrl: grant.prefix, expiresAt: grant.expiresAt, items: collection.items })
+  await BevyApi.setPreviewCollection?.({ collectionId: collection.id, baseUrl: grant.prefix, expiresAt: grant.expiresAt, items })
   Object.assign(collection, grant)
   prime(collection)
 }
@@ -311,8 +304,7 @@ export async function keepReadable(how: 'tick' | 'denied' | 'renew', collectionI
     const due = how === 'renew' || now > collection.expiresAt - RENEW_BEFORE_MS
     if (!expired && !due) continue
     try {
-      if (expired) await reregister(collection)
-      else await rebase(collection)
+      await renew(collection, expired ? collection.items : null)
       renewed = true
     } catch (e) {
       if (started !== generation) return
@@ -336,13 +328,7 @@ export function registerBuilderPreview(ctx: Ctx, onChange: () => void): void {
   changed = onChange
   let busy = false
   let elapsed = 0
-  // The scene has no timers: the stream's reopen backoff counts frames here too.
-  const waiters: Array<{ left: number; resolve: () => void }> = []
   ctx.push((dt) => {
-    for (let i = waiters.length - 1; i >= 0; i--) {
-      waiters[i].left -= dt
-      if (waiters[i].left <= 0) waiters.splice(i, 1)[0].resolve()
-    }
     elapsed += dt
     if (elapsed < TICK_SECONDS || busy || loaded.length === 0) return
     elapsed = 0
@@ -353,13 +339,12 @@ export function registerBuilderPreview(ctx: Ctx, onChange: () => void): void {
   })
   if (BevyApi.getSelfPreviewEventStream != null) {
     const open = BevyApi.getSelfPreviewEventStream
-    relayStream(
+    relay(
       'selfPreviewEvents',
       async () => await open(),
       async (event) => {
         await keepReadable(event.kind, event.collectionId)
-      },
-      async (ms) => await new Promise<void>((resolve) => waiters.push({ left: ms / 1000, resolve }))
+      }
     )
   }
 }

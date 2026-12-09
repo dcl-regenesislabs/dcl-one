@@ -7,7 +7,7 @@ mod builder;
 
 use bevy::prelude::*;
 use bevy_console::ConsoleCommand;
-pub use builder::{item_urn, PreviewCollections};
+use builder::PreviewCollections;
 use collectibles::{emotes::EmoteUrn, wearables::WearableUrn};
 use common::{inputs::SystemAction, self_preview::SelfPreview};
 use comms::profile::{outfits::OutfitsState, CurrentUserProfile};

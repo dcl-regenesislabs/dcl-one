@@ -41,10 +41,7 @@ export enum FeatureFlag {
    * server runs in the background for the curators' channel have their own flag, which the app never reads.
    */
   AUTO_CURATION_REVIEW_FLOW = 'auto-curation-review-flow',
-  /**
-   * Preview in World opens the web Explorer at `/play` in a new tab; off, it deep-links the desktop client. Goes
-   * away, with the deep link, once the web preview is proven in production.
-   */
+  /** Preview in World opens the web Explorer at `/play` in a new tab; off, it deep-links the desktop client. */
   PREVIEW_IN_WORLD_WEB = 'preview-in-world-web'
 }
 

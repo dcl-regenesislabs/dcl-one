@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { type FeatureFlag, getIsFeatureEnabled } from '@/data/lib/creators/featureFlags'
+import { FeatureFlag, getIsFeatureEnabled } from '@/data/lib/creators/featureFlags'
+import type { PreviewTarget } from '@/data/lib/creators/explorer'
 
 const STALE_TIME_MS = 60_000
 
@@ -27,4 +28,9 @@ export function useFeatureFlag(flag: FeatureFlag, { enabled = true }: Options = 
     staleTime: STALE_TIME_MS
   })
   return { enabled: query.data === true, isLoading: query.isLoading }
+}
+
+/** Where Preview in World opens: the web Explorer while its flag is on, else the desktop client. */
+export function usePreviewTarget(): PreviewTarget {
+  return useFeatureFlag(FeatureFlag.PREVIEW_IN_WORLD_WEB).enabled ? 'web' : 'desktop'
 }

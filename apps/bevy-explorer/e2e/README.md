@@ -353,9 +353,9 @@ a service override stops the boot at the launch gate, so those scenarios are tod
 same file checks realm entry: entered when not banned or when the check fails, and, against the
 stub, a `/changerealm` refused while banned, including for a new sign-in before it asks to enter.
 `specs/builder-preview.test.ts` starts its own standalones with `--builder-api` pointed at
-`driver/builder-stub.ts` (a loopback builder service answering a collection's item listing, its read
-grant and the files under the grant, `DCL_E2E_BUILDER_PORT`, 18746 by default, closed with the
-file) and `selfPreviewBuilderCollections`: the drafts lead the wearables grid and the emotes list,
+`driver/builder-stub.ts` (a loopback builder that serves preview grants: a collection's item
+listing, its read grant (`GET /v1/collections/{id}/preview-grant`) and the files under the grant,
+`DCL_E2E_BUILDER_PORT`, 18746 by default, closed with the file) and `selfPreviewBuilderCollections`: the drafts lead the wearables grid and the emotes list,
 the listing and grant requests are signed, a collection answering 403 adds a line to the
 `Preview session` notice, and an equipped draft renders after a file read refused as expired led to
 a new grant; `/self_preview_state` holds no grant. On the web those scenarios are todos, as above.

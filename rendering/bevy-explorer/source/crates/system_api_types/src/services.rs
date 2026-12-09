@@ -67,7 +67,7 @@ pub enum Service {
     DclLists,
     /// Archipelago stats: where the connected players are, for the map — HUD only
     ArchipelagoStats,
-    /// Builder api: the newsletter sign-up a new account opts into — HUD only
+    /// Builder api: the newsletter sign-up and a self-preview session's draft items
     BuilderApi,
     /// Feature flags: Unleash's `explorer.json`, the rollout switches the engine reads
     FeatureFlags,
@@ -326,7 +326,7 @@ pub struct ServiceOverrides {
     #[arg(long, value_name = "url", help_heading = HELP_HEADING)]
     pub archipelago_stats: Option<String>,
 
-    /// Builder api (the newsletter sign-up), used by the HUD; absent = `https://builder-api.<base>`
+    /// Builder api (newsletter sign-up, self-preview drafts); absent = `https://builder-api.<base>`
     #[arg(long, value_name = "url", help_heading = HELP_HEADING)]
     pub builder_api: Option<String>,
 

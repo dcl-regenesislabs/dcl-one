@@ -742,6 +742,14 @@ impl IpfsPath {
         self.ipfs_type.hash(context).map(|h| h.into_owned())
     }
 
+    /// The collection a content file is read from; `None` for any other path.
+    pub fn content_file_container(&self) -> Option<&str> {
+        match &self.ipfs_type {
+            IpfsType::ContentFile { content_hash, .. } => Some(content_hash),
+            _ => None,
+        }
+    }
+
     pub fn cache_key(&self, context: &IpfsContext) -> Option<CacheKey> {
         let hash = self.hash(context)?;
         if !self.should_cache(&hash) {

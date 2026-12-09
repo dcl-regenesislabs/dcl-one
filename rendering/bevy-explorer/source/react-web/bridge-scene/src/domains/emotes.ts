@@ -227,6 +227,6 @@ export function registerEmotes(ctx: Ctx): void {
   ctx.on('getEmotes', sendEmotes)
   // draft thumbnails carry the read grant: a list already sent is sent again with the new one
   onRenewed(() => {
-    if (asked) void sendEmotes()
+    if (asked) sendEmotes().catch((err: unknown) => console.error('[emotes] resend after a grant renewal failed', err))
   })
 }

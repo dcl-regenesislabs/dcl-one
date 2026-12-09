@@ -1137,8 +1137,9 @@ pub struct IpfsContext {
     entities: HashMap<String, IpfsEntity>,
     about: Option<ServerAbout>,
     modifiers: HashMap<String, IpfsModifier>,
-    /// Documents served from memory under a pseudo-hash (`add_inline_document`).
-    inline: HashMap<String, Arc<[u8]>>,
+    /// Documents served from memory under a pseudo-hash, with the collection they belong to
+    /// (`add_inline_document`).
+    inline: HashMap<String, (String, Arc<[u8]>)>,
     num_slots: usize,
 }
 
@@ -1659,12 +1660,14 @@ impl IpfsIo {
         self.private.reads()
     }
 
-    /// Serves `bytes` for any content file whose hash is `key`, from memory on every platform.
-    pub fn add_inline_document(&self, key: String, bytes: Vec<u8>) {
+    /// Serves `bytes` for a file of collection `container` whose hash is `key`, from memory on
+    /// every platform. A read from any other collection, such as a scene whose content map names
+    /// `key`, gets nothing from memory.
+    pub fn add_inline_document(&self, container: String, key: String, bytes: Vec<u8>) {
         self.context
             .blocking_write()
             .inline
-            .insert(key, bytes.into());
+            .insert(key, (container, bytes.into()));
     }
 
     /// Points every collection read under `old_base` at `new_base`, including collections derived
@@ -2347,9 +2350,11 @@ impl IpfsIo {
 
             {
                 let context = self.context.read().await;
-                let inline = ipfs_path
-                    .hash(&context)
-                    .and_then(|hash| context.inline.get(&hash).cloned());
+                let inline = ipfs_path.hash(&context).and_then(|hash| {
+                    let (container, bytes) = context.inline.get(&hash)?;
+                    (ipfs_path.content_file_container() == Some(container.as_str()))
+                        .then(|| bytes.clone())
+                });
                 if let Some(bytes) = inline {
                     ipfs_io_read_state.send_cached(bytes.len());
                     return Ok(Box::new(VecReader::new(bytes.to_vec())));

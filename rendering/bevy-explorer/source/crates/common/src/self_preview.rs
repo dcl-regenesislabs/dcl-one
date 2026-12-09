@@ -22,6 +22,13 @@ pub struct SelfPreview {
     pub skipped: Vec<String>,
 }
 
+/// `value` as a lowercase hyphenated UUID, or `None` if it is not one.
+pub fn lowercase_uuid(value: &str) -> Option<String> {
+    uuid::Uuid::try_parse(value)
+        .ok()
+        .map(|id| id.hyphenated().to_string())
+}
+
 /// Checks one launch value, returning its normal form, or `None` to skip it.
 type Check<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -64,12 +71,11 @@ pub fn parse(
         }
         kept
     };
-    let uuid = |value: &str| {
-        uuid::Uuid::try_parse(value)
-            .ok()
-            .map(|id| id.hyphenated().to_string())
-    };
-    let builder_collections = split("--self-preview-builder-collections", collections, &uuid);
+    let builder_collections = split(
+        "--self-preview-builder-collections",
+        collections,
+        &lowercase_uuid,
+    );
     let wearables = split("--self-preview-wearables", wearables, wearable);
     let emotes = split("--self-preview-emotes", emotes, emote);
     (

@@ -227,7 +227,7 @@ describe('CollectionActionsMenu', () => {
       expect(screen.queryByTestId('collection-actions')).not.toBeInTheDocument()
     })
 
-    it('never offers Preview in World, since the explorer is desktop-only', () => {
+    it('never offers Preview in World, since neither Explorer runs on a small screen', () => {
       renderMenu(draft, OWNER, { onPreviewInWorld: vi.fn() })
       expect(screen.queryByTestId('collection-actions')).not.toBeInTheDocument()
     })

@@ -2013,6 +2013,14 @@
           "kind": "boolean",
           "optional": false
         },
+        "target": {
+          "kind": "enum-string",
+          "values": [
+            "desktop",
+            "web"
+          ],
+          "optional": false
+        },
         "trigger": {
           "kind": "string",
           "optional": false
@@ -2347,6 +2355,14 @@
         },
         "launched": {
           "kind": "boolean",
+          "optional": false
+        },
+        "target": {
+          "kind": "enum-string",
+          "values": [
+            "desktop",
+            "web"
+          ],
           "optional": false
         }
       }

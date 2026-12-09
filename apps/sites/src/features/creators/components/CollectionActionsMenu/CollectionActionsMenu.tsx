@@ -94,7 +94,7 @@ export function CollectionActionsMenu({
     hasBeenApproved(collection) && collection.contractAddress ? shopCollectionUrl(collection.contractAddress) : null
   // A locked draft has a publish transaction in flight: nothing can be done to it yet.
   const canDelete = !compact && !isOnChain && !isCollectionLocked(collection)
-  // The explorer is desktop-only; phones would only reach the download page.
+  // Both the desktop client and the web Explorer need a desktop-class device.
   const showPreviewInWorld = !compact && !!onPreviewInWorld
   // The header's Send Items button is desktop-only, so the menu carries the action on small screens.
   const showSend = compact && !!onSendItems

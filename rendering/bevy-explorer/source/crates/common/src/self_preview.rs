@@ -10,8 +10,7 @@ const MAX_ENTRIES: usize = 50;
 /// The session's self-preview lists, checked once at launch.
 #[derive(Resource, Default, Clone, Debug, PartialEq)]
 pub struct SelfPreview {
-    /// The wearable or emote list named a value, valid or not: the session saves nothing.
-    /// Builder collections alone do not, since their items are not listed yet.
+    /// A launch list named a value, valid or not: the session saves nothing.
     pub active: bool,
     /// Builder collection ids, lowercase hyphenated UUIDs, in launch order.
     pub builder_collections: Vec<String>,
@@ -27,7 +26,7 @@ pub struct SelfPreview {
 type Check<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 /// The lists from the three launch options, each capped at [`MAX_ENTRIES`], with a warning for each
-/// value left out. A wearable or emote list of only invalid values still makes the session active.
+/// value left out. A list of only invalid values still makes the session active.
 pub fn parse(
     collections: Option<&str>,
     wearables: Option<&str>,
@@ -35,7 +34,7 @@ pub fn parse(
     wearable: Check,
     emote: Check,
 ) -> (SelfPreview, Vec<String>) {
-    let active = [wearables, emotes]
+    let active = [collections, wearables, emotes]
         .into_iter()
         .flatten()
         .any(|raw| raw.split(',').any(|value| !value.trim().is_empty()));
@@ -116,9 +115,9 @@ mod tests {
     }
 
     #[test]
-    fn builder_collections_alone_do_not_make_a_session() {
+    fn builder_collections_alone_make_a_session() {
         let (preview, warnings) = lists(Some("0f5e3c8a-1b2c-4d5e-8f90-a1b2c3d4e5f6"), None, None);
-        assert!(!preview.active);
+        assert!(preview.active);
         assert_eq!(preview.builder_collections.len(), 1);
         assert!(warnings.is_empty());
     }

@@ -108,7 +108,10 @@ impl<T: CollectibleType> CollectibleUrn<T> {
         };
 
         let collection_segments = match *collection {
-            "base-avatars" | "base-emotes" | "base-scene-emotes" | "unknown-source" => 4,
+            // `builder-preview`: an unpublished builder item by its item id, which only a
+            // self-preview session registers (`restricted_actions::self_preview`)
+            "base-avatars" | "base-emotes" | "base-scene-emotes" | "unknown-source"
+            | "builder-preview" => 4,
             "collections-v1" | "collections-v2" | "scene-emote" => 5,
             "collections-thirdparty" => 6,
             _ => {
@@ -266,5 +269,24 @@ impl<T: CollectibleType> CollectibleInstance<T> {
             Some(t) => format!("{}:{}", self.base, t),
             None => self.base.to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{emotes::EmoteInstance, wearables::WearableUrn};
+
+    const ITEM: &str =
+        "urn:decentraland:off-chain:builder-preview:0f5e3c8a-1b2c-4d5e-8f90-a1b2c3d4e5f6";
+
+    #[test]
+    fn a_builder_preview_urn_names_an_off_chain_item_by_its_id() {
+        let urn = WearableUrn::new(&ITEM.replace("0f5e3c8a", "0F5E3C8A")).unwrap();
+        assert_eq!(urn.as_str(), ITEM);
+        assert!(urn.is_offchain());
+        assert_eq!(urn.collection_type(), Some("builder-preview"));
+
+        let instance = EmoteInstance::new(&format!("{ITEM}:7")).unwrap();
+        assert_eq!(instance.base().as_str(), ITEM);
     }
 }

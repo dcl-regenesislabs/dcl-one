@@ -48,6 +48,8 @@ import type {
   SatelliteView,
   SceneBanNotice,
   SceneLoadingUi,
+  PreviewCollection,
+  SelfPreviewEvent,
   SelfPreviewOptions,
   SetAvatarData,
   SetSinglePermission,
@@ -164,6 +166,11 @@ export type BevyApiInterface = {
   getHomeScene: () => Promise<HomeScene>
   /** The self-preview launch lists, all empty outside a self-preview session. Older engines lack it. */
   getSelfPreview?: () => Promise<SelfPreviewOptions>
+  /** Registers a builder collection's draft items, or with `items: null` moves them to a new file
+   *  prefix. Rejects with the engine's refusal. Older engines lack it. */
+  setPreviewCollection?: (collection: PreviewCollection) => Promise<void>
+  /** A collection whose files answered 401 (`denied`), or a debug request to renew (`renew`). */
+  getSelfPreviewEventStream?: () => Promise<AsyncIterable<SelfPreviewEvent>>
   /** null takes the lobby stage down. */
   setLobbyStage?: (stage: LobbyStage | null) => Promise<void>
   quit?: () => void

@@ -40,7 +40,12 @@ export enum FeatureFlag {
    * appeals. Mirrors the server's flag so the app never calls what the server doesn't serve. The reviews the
    * server runs in the background for the curators' channel have their own flag, which the app never reads.
    */
-  AUTO_CURATION_REVIEW_FLOW = 'auto-curation-review-flow'
+  AUTO_CURATION_REVIEW_FLOW = 'auto-curation-review-flow',
+  /**
+   * Preview in World opens the web Explorer at `/play` in a new tab; off, it deep-links the desktop client. Goes
+   * away, with the deep link, once the web preview is proven in production.
+   */
+  PREVIEW_IN_WORLD_WEB = 'preview-in-world-web'
 }
 
 /** Each flag lives under the application that owns it, and is fetched from that application's file. */
@@ -58,7 +63,8 @@ const APPLICATION: Record<FeatureFlag, string> = {
   [FeatureFlag.COLLECTION_DISCOUNTS]: 'builder',
   [FeatureFlag.SHOP_CREATOR_SALES]: 'dapps',
   [FeatureFlag.SHOP_LEGACY_COUPONS]: 'dapps',
-  [FeatureFlag.AUTO_CURATION_REVIEW_FLOW]: 'builder'
+  [FeatureFlag.AUTO_CURATION_REVIEW_FLOW]: 'builder',
+  [FeatureFlag.PREVIEW_IN_WORLD_WEB]: 'builder'
 }
 
 const TTL_MS = 60_000

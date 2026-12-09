@@ -2550,7 +2550,10 @@ pub fn handle_live_scene_info(
         .iter()
         .map(|(ctx, maybe_super)| LiveSceneInfo {
             hash: ctx.hash.to_string(),
-            base_url: base_urls.get(&*ctx.hash).map(ToOwned::to_owned),
+            // a draft smart wearable's base names its grant
+            base_url: base_urls
+                .get(&*ctx.hash)
+                .map(|url| ipfas.ipfs().display_url(url).into_owned()),
             title: ctx.title.clone(),
             parcels: ctx
                 .parcels

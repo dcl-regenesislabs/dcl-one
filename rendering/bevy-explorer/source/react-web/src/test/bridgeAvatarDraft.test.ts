@@ -424,6 +424,28 @@ describe('Passport and Backpack deployments', () => {
     expect(draft.hasDraft()).toBe(false)
   })
 
+  it('drops a builder draft that does not fit the body shape on commit and keeps one that does', async () => {
+    const fits = 'urn:decentraland:off-chain:builder-preview:11111111-2222-4333-8444-555555555555'
+    const other = 'urn:decentraland:off-chain:builder-preview:22222222-3333-4444-8555-666666666666'
+    const female = 'urn:decentraland:off-chain:base-avatars:BaseFemale'
+    const sendEquipped = vi.fn().mockResolvedValue(undefined)
+    const { request, draft } = await bridge(sendEquipped)
+    resolveDefs.mockResolvedValueOnce(
+      new Map([
+        [fits, { data: { category: 'hat', representations: [{ bodyShapes: [BODY], mainFile: 'model.glb', contents: ['model.glb'] }] } }],
+        [other, { data: { category: 'upper_body', representations: [{ bodyShapes: [female], mainFile: 'model.glb', contents: ['model.glb'] }] } }]
+      ])
+    )
+    setAvatar.mockResolvedValue(7)
+    draft.editLook({ wearables: [fits, other] })
+    await request({ kind: 'commitAvatar' })
+    expect(setAvatar).toHaveBeenCalledTimes(1)
+    const deployed = JSON.stringify(setAvatar.mock.calls[0]?.[0])
+    expect(deployed).toContain(fits)
+    expect(deployed).not.toContain(other)
+    expect(sendEquipped).toHaveBeenCalledOnce()
+  })
+
   it('retries from the last successful look after both overlapping changes fail', async () => {
     const { request, draft } = await bridge()
     const hat = deferred()

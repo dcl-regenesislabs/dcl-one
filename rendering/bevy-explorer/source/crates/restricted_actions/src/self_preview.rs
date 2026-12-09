@@ -1,16 +1,21 @@
 //! The self-preview session for the HUD: the launch lists are checked once at launch
 //! ([`from_launch`]), `GetSelfPreview` answers them, and `--force-open-backpack` opens the Backpack
-//! once the player first stands in the world with nothing over it.
+//! once the player first stands in the world with nothing over it. Builder collections register
+//! through [`builder`].
+
+mod builder;
 
 use bevy::prelude::*;
 use bevy_console::ConsoleCommand;
+pub use builder::{item_urn, PreviewCollections};
 use collectibles::{emotes::EmoteUrn, wearables::WearableUrn};
 use common::{inputs::SystemAction, self_preview::SelfPreview};
 use comms::profile::{outfits::OutfitsState, CurrentUserProfile};
 use console::{AddDebugSection, DebugSection, DoAddConsoleCommand};
 use input_manager::SystemActionStreams;
+use ipfs::IpfsResource;
 use serde_json::json;
-use system_bridge::{SelfPreviewOptions, SystemApi};
+use system_bridge::{SelfPreviewEventKind, SelfPreviewOptions, SystemApi};
 
 pub(crate) struct SelfPreviewPlugin;
 
@@ -18,14 +23,30 @@ impl Plugin for SelfPreviewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SystemActionStreams>()
             .init_resource::<SelfPreview>()
-            .add_systems(Update, (answer_self_preview, force_open_backpack))
+            .init_resource::<PreviewCollections>()
+            .init_resource::<builder::EventSenders>()
+            .add_systems(
+                Update,
+                (
+                    answer_self_preview,
+                    force_open_backpack,
+                    builder::set_preview_collection,
+                    builder::report_denied,
+                ),
+            )
             .add_console_command::<SelfPreviewStateCommand, _>(self_preview_state)
+            .add_console_command::<SelfPreviewCommand, _>(self_preview_command)
             .add_debug_section(DebugSection {
                 title: "Self preview",
                 query: "/self_preview_state",
                 fields: &[
                     ("Session active", "active"),
                     ("Builder collections", "builderCollections"),
+                    ("Registered collections (id / state / items)", "collections"),
+                    ("Grant seconds left (per collection)", "grantSecondsLeft"),
+                    ("File host", "fileHost"),
+                    ("Registered items (wearables / emotes)", "registeredItems"),
+                    ("Private reads (ok / denied)", "privateReads"),
                     ("Preview wearable URNs", "wearables"),
                     ("Preview emote URNs", "emotes"),
                     ("Skipped launch values", "skipped"),
@@ -36,7 +57,7 @@ impl Plugin for SelfPreviewPlugin {
                     ("Profile edits kept local", "localEdits"),
                     ("Outfit saves refused", "refusedOutfits"),
                 ],
-                actions: &[],
+                actions: &[("Renew grants now", "/self_preview renew")],
                 inputs: &[],
             });
     }
@@ -151,6 +172,8 @@ struct SelfPreviewStateCommand;
 fn self_preview_state(
     mut input: ConsoleCommand<SelfPreviewStateCommand>,
     preview: Res<SelfPreview>,
+    collections: Res<PreviewCollections>,
+    ipfs: Res<IpfsResource>,
     force: Option<Res<ForceOpenBackpack>>,
     profile: Option<Res<CurrentUserProfile>>,
     outfits: Option<Res<OutfitsState>>,
@@ -159,19 +182,65 @@ fn self_preview_state(
         return;
     };
     let options = options(&preview);
-    input.reply_ok(
-        json!({
-            "active": options.active,
-            "builderCollections": options.builder_collections.len(),
-            "wearables": options.wearables.len(),
-            "emotes": options.emotes.len(),
-            "skipped": options.skipped.len(),
-            "forceOpenBackpack": [force.is_some(), force.as_deref().is_some_and(|f| f.sent)],
-            "localEdits": profile.as_deref().map_or(0, |p| p.local_edits),
-            "refusedOutfits": outfits.as_deref().map_or(0, |o| o.refused),
-        })
-        .to_string(),
+    let reads = ipfs.private_reads();
+    let mut reply = json!({
+        "active": options.active,
+        "builderCollections": options.builder_collections.len(),
+        "wearables": options.wearables.len(),
+        "emotes": options.emotes.len(),
+        "skipped": options.skipped.len(),
+        "registeredItems": builder::registered_items(&collections),
+        "privateReads": [reads.ok, reads.denied],
+        "forceOpenBackpack": [force.is_some(), force.as_deref().is_some_and(|f| f.sent)],
+        "localEdits": profile.as_deref().map_or(0, |p| p.local_edits),
+        "refusedOutfits": outfits.as_deref().map_or(0, |o| o.refused),
+    });
+    builder::diagnostics(
+        &collections,
+        &preview,
+        web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_millis() as f64),
+        reply.as_object_mut().expect("an object"),
     );
+    input.reply_ok(reply.to_string());
+}
+
+/// Self-preview actions for testers: `renew` asks the HUD to mint every granted collection's
+/// read grant again now.
+#[derive(clap::Parser, ConsoleCommand)]
+#[command(name = "/self_preview")]
+struct SelfPreviewCommand {
+    #[command(subcommand)]
+    action: SelfPreviewAction,
+}
+
+#[derive(clap::Subcommand)]
+enum SelfPreviewAction {
+    Renew,
+}
+
+fn self_preview_command(
+    mut input: ConsoleCommand<SelfPreviewCommand>,
+    collections: Res<PreviewCollections>,
+    mut senders: ResMut<builder::EventSenders>,
+) {
+    let Some(Ok(command)) = input.take() else {
+        return;
+    };
+    match command.action {
+        SelfPreviewAction::Renew => {
+            let ids = builder::renewable(&collections);
+            if ids.is_empty() {
+                input.reply_failed("no registered collection has a read grant");
+                return;
+            }
+            for id in &ids {
+                senders.send(SelfPreviewEventKind::Renew, id);
+            }
+            input.reply_ok(json!({ "renewing": ids.len() }).to_string());
+        }
+    }
 }
 
 #[cfg(test)]

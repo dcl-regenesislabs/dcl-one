@@ -26,12 +26,34 @@ The Explorer takes four launch options, read once at start and fixed for the ses
 | `--self-preview-emotes` | `selfPreviewEmotes` | `self-preview-emotes` | emote URNs, comma separated |
 | `--force-open-backpack` | `forceOpenBackpack` | `force-open-backpack=true` | flag |
 
-- A session whose wearable or emote list names any value is a **self-preview session**, even when
-  every value is invalid. Each list keeps at most 50 entries; a malformed UUID, or a URN that does
-  not parse or holds characters outside `[A-Za-z0-9._-]` in a segment, is skipped with a warning
-  and counted (`skipped`). The lists are checked once, at launch.
-- Builder collections are checked and reported but do not make a session: their items are not
-  listed yet, so a `/create` link that names only collections saves as usual.
+- A session whose launch lists name any value is a **self-preview session**, even when every value
+  is invalid. Each list keeps at most 50 entries; a malformed UUID, or a URN that does not parse or
+  holds characters outside `[A-Za-z0-9._-]` in a segment, is skipped with a warning and counted
+  (`skipped`). The lists are checked once, at launch.
+- **Builder collections list their unpublished items.** The HUD's bridge reads each collection's
+  items from the builder service (`GET /v1/collections/{id}/items`, signed by the account) and a
+  short-lived read grant for its files (`GET /v1/collections/{id}/preview-grant`), then hands the
+  items to the engine (`BevyExplorerApi.setPreviewCollection`). The engine checks each collection
+  again, failing closed: the session launched with its id, its file prefix is exactly the
+  resolved builder service's `/v1/storage/contents/` or `/v1/storage/preview/<grant>/contents/`
+  with a single-segment grant, and at most 500 items, 300 files per item and 256 KiB of
+  metadata. Each item becomes an off-chain collectible,
+  `urn:decentraland:off-chain:builder-preview:<item id>`, whose entity document the engine
+  composes and serves from memory. A published item's URN is never overridden.
+- **Draft files stay out of every cache.** Files under the builder's `/v1/storage/` are a private
+  prefix: never written to the disk or web cache, never joined to another read's download, never
+  remembered as failed, and shown in logs and errors as the prefix and last segment only, so no
+  grant reaches a log.
+- **Grants are renewed.** The bridge mints a new grant three minutes before the old one expires
+  and moves the registered files to it; after an expiry it missed, or when a file read answers
+  401 (the engine reports it once per registration on `getSelfPreviewEventStream`), it registers
+  the items again. Lists already shown are sent again with the new thumbnail URLs. A builder
+  without a grant route (404 or 405) is read through its unsigned file route, never renewed.
+- A collection that cannot be listed or granted is left out and the Backpack's notice adds a line
+  saying so: no access, not found, or the Builder could not be reached. The others still load.
+- In builder mode the wearables grid lists the drafts first, then the launch wearable list or, when
+  there is none, the owned items; one entry per URN. The Emotes tab lists the base emotes, the
+  drafts and the launch emote list.
 - In URN mode the Backpack's wearables grid and emotes list show the named items, resolved from
   the catalyst, instead of the account's owned items. The grid's category and search filter them;
   smart-only shows none. Base emotes stay listed.
@@ -59,11 +81,11 @@ The Explorer takes four launch options, read once at start and fixed for the ses
   other lists than the running ones ("fixed when the client starts"), routes one naming the same
   lists, and ignores `force-open-backpack`.
 - The engine answers the session to scenes with SystemApi rights through
-  `BevyExplorerApi.getSelfPreview()` (`SelfPreviewOptions`); `/self_preview_state` and the debug
-  panel's "Self preview" section report it.
-
-Listing the builder collections' items (draft URNs, the builder server's files and their caching,
-access renewal) is next work, and makes collections start a session.
+  `BevyExplorerApi.getSelfPreview()` (`SelfPreviewOptions`); `setPreviewCollection` and
+  `getSelfPreviewEventStream` are answered to the system scene only. `/self_preview_state` and the
+  debug panel's "Self preview" section report the session, each collection's state and grant time
+  left, and private read counts, with no grant or full URL; `/self_preview renew` asks for new
+  grants.
 
 ## Feasibility and platform coverage
 
@@ -81,12 +103,24 @@ code path on every platform.
 
 A session that fails to resolve an item shows fewer items; it never saves.
 
+Builder collections use the builder service's read-grant route. A builder without it (404 or 405)
+is read through its unsigned contents route, with no renewal.
+
+| Environment | Builder collections covered by |
+| --- | --- |
+| Web and native | `cargo test -p ipfs -p restricted_actions -p collectibles -p common`; the bridge tests (`bridgeBuilderPreview.test.ts`); the HUD tests (`hosted/selfPreview.test.tsx`); e2e `builder-preview` scenarios on native |
+
 ## Alternatives
 
 - **Block only the Backpack's commit.** Scenes, the emote wheel and outfits save through other
   callers; refusing in the profile queue and the outfits save covers them all.
 - **Let peers see the previewed look.** It would publish an unowned or unpublished item's look to
   every client, which is the deploy this session exists to avoid.
+- **Give each draft a per-collection cache rule.** A smart wearable's scene copies its item's base
+  URL into a derived collection, which a flag on the item's collection would not reach; a private
+  URL prefix covers every read under it.
+- **Take the draft's URN from the builder.** A draft keyed by its published URN would replace that
+  item for every other avatar wearing it in the session.
 - **Accept the lists from a runtime link.** The session's guarantees are set at start; other
   lists mid-session would mix owned and preview state in one Backpack.
 

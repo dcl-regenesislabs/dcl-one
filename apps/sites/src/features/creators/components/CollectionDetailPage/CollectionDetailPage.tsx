@@ -248,6 +248,7 @@ const CollectionDetailPage = () => {
   const showForumPost = !!standardCollection && isForumPostRelevant(standardCollection, status)
   // Sales here are off-chain public orders only: with the flag off there is no other way to list an item.
   const canListItems = useFeatureFlag(FeatureFlag.OFFCHAIN_PUBLIC_ITEM_ORDERS).enabled
+  const previewTarget = useFeatureFlag(FeatureFlag.PREVIEW_IN_WORLD_WEB).enabled ? 'web' : 'desktop'
   const isApprovedForSale = canListItems && !!collection && hasBeenApproved(collection)
   const isSeller = canListItems && !!collection && canSellCollectionItems(collection, address)
   const canSend = useMemo(
@@ -812,7 +813,7 @@ const CollectionDetailPage = () => {
                 <CollectionActionsMenu
                   collection={collection}
                   address={address}
-                  onPreviewInWorld={hasItems ? () => previewCollectionFromDetail(collection.id, total) : undefined}
+                  onPreviewInWorld={hasItems ? () => previewCollectionFromDetail(collection.id, total, previewTarget) : undefined}
                   items={allItems}
                   showActivity={autoCuration && !!curationAddress && !!standardCollection?.isPublished}
                   commentAs={commentAs}

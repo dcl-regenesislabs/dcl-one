@@ -200,6 +200,33 @@ pub async fn op_get_self_preview(state: &WorkerContext) -> Result<JsValue, WasmE
 }
 
 #[wasm_bindgen]
+pub async fn op_set_preview_collection(
+    state: &WorkerContext,
+    collection: JsValue,
+) -> Result<(), WasmError> {
+    // map_err rather than serde_parse!'s unwrap: a malformed collection must surface as a
+    // catchable JS error, not a worker panic.
+    let collection = serde_wasm_bindgen::from_value(collection)
+        .map_err(|e| WasmError::from(anyhow::anyhow!("setPreviewCollection: {e}")))?;
+    dcl_js::system_api::op_set_preview_collection(state.rc(), collection)
+        .await
+        .map_err(WasmError::from)
+}
+
+#[wasm_bindgen]
+pub async fn op_get_self_preview_event_stream(state: &WorkerContext) -> u32 {
+    dcl_js::system_api::op_get_self_preview_event_stream(state.rc()).await
+}
+
+#[wasm_bindgen]
+pub async fn op_read_self_preview_event_stream(
+    state: &WorkerContext,
+    rid: u32,
+) -> Result<JsValue, WasmError> {
+    serde_result!(dcl_js::system_api::op_read_self_preview_event_stream(state.rc(), rid).await)
+}
+
+#[wasm_bindgen]
 pub async fn op_get_service_urls(state: &WorkerContext) -> Result<JsValue, WasmError> {
     serde_result!(dcl_js::system_api::op_get_service_urls(state.rc()).await)
 }

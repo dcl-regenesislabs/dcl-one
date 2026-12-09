@@ -202,8 +202,7 @@ pub enum SmartWearableSource {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SelfPreviewOptions {
-    /// The session saves nothing: the wearable or emote list named a value, even one left out
-    /// as invalid. Builder collections alone do not.
+    /// The session saves nothing: a launch list named a value, even one left out as invalid.
     pub active: bool,
     /// Builder collection ids, lowercase UUIDs, in launch order.
     pub builder_collections: Vec<String>,
@@ -213,6 +212,63 @@ pub struct SelfPreviewOptions {
     pub emotes: Vec<String>,
     /// Launch values left out as invalid or over the cap.
     pub skipped: Vec<String>,
+}
+
+/// A builder collection's unpublished items for the self-preview session, or a new file prefix
+/// for the items already registered.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PreviewCollection {
+    /// One of the session's launch collection ids.
+    pub collection_id: String,
+    /// The prefix item files are read under: `<builderApi>/v1/storage/preview/<grant>/contents/`,
+    /// or `<builderApi>/v1/storage/contents/` on a builder without grants.
+    pub base_url: String,
+    /// When the prefix's grant expires, in Unix milliseconds; for diagnostics only.
+    pub expires_at: Option<f64>,
+    /// The items to register, replacing any earlier ones; null only moves them to `baseUrl`.
+    pub items: Option<Vec<PreviewItem>>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum PreviewItemKind {
+    Wearable,
+    Emote,
+}
+
+/// One unpublished builder item, keyed by its builder item id.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PreviewItem {
+    pub kind: PreviewItemKind,
+    /// The builder item id, a UUID.
+    pub id: String,
+    /// The entity metadata as JSON, in the catalyst's wearable or emote shape.
+    pub metadata: String,
+    /// (file, hash) of each file under the collection's prefix.
+    pub contents: Vec<(String, String)>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum SelfPreviewEventKind {
+    /// A file read under the collection's prefix answered 401: its grant needs minting again.
+    Denied,
+    /// Renew the collection's grant now (`/self_preview renew`).
+    Renew,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SelfPreviewEvent {
+    pub kind: SelfPreviewEventKind,
+    pub collection_id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, ts_rs::TS)]

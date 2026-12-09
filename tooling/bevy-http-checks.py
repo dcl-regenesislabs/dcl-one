@@ -9,6 +9,11 @@ WORKSPACE = Path(__file__).resolve().parents[1] / "rendering/bevy-explorer/sourc
 REQUIRED = {
     "ipfs": {
         "a_content_fetch_uses_exactly_one_ticket_on_its_own_gate",
+        "a_private_remote_is_never_cached_and_a_public_one_on_the_same_server_is",
+        "a_private_401_is_reported_once_and_not_remembered_for_the_session",
+        "a_private_read_is_answered_and_counted",
+        "an_inline_document_is_answered_without_a_request",
+        "rebase_moves_every_collection_on_the_old_base",
         "retry_uses_live_priorities_after_another_download_completes_in_backoff",
         "immediate_timeout_retry_yields_to_an_older_unowned_request",
         "shared_downloads_keep_arrival_order_when_workers_poll_in_reverse",

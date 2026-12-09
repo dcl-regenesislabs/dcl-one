@@ -6,8 +6,7 @@
  */
 export type SelfPreviewOptions = { 
 /**
- * The session saves nothing: the wearable or emote list named a value, even one left out
- * as invalid. Builder collections alone do not.
+ * The session saves nothing: a launch list named a value, even one left out as invalid.
  */
 active: boolean, 
 /**

@@ -276,7 +276,7 @@ module.exports.getHomeScene = async function() {
 }
 
 // {
-//   active: bool, // the session saves nothing: the wearable or emote list named a value
+//   active: bool, // the session saves nothing: a launch list named a value
 //   builderCollections: string[], // builder collection ids, lowercase UUIDs
 //   wearables: string[], // wearable item urns
 //   emotes: string[], // emote item urns
@@ -285,6 +285,33 @@ module.exports.getHomeScene = async function() {
 // Inactive and empty when no self-preview option was given.
 module.exports.getSelfPreview = async function() {
     return await Deno.core.ops.op_get_self_preview()
+}
+
+// PreviewCollection {
+//   collectionId: string, // a launch builder collection id
+//   baseUrl: string, // the builder's file route, with or without a read grant
+//   expiresAt: number | null, // the grant's expiry, unix ms
+//   items: PreviewItem[] | null, // null moves the registered items to baseUrl
+// }
+// Rejects when the engine refuses the collection.
+module.exports.setPreviewCollection = async function(collection) {
+    return await Deno.core.ops.op_set_preview_collection(collection)
+}
+
+// stream of { kind: 'denied' | 'renew', collectionId: string }: a file read under the
+// collection's prefix answered 401, or a tester asked for new grants
+module.exports.getSelfPreviewEventStream = async function() {
+  const rid = await Deno.core.ops.op_get_self_preview_event_stream();
+
+  async function* streamGenerator() {
+    while (true) {
+      const next = await Deno.core.ops.op_read_self_preview_event_stream(rid);
+      if (next === null) break;
+      yield next;
+    }
+  }
+
+  return streamGenerator();
 }
 
 // { 

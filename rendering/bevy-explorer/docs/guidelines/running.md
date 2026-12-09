@@ -368,14 +368,22 @@ State, in every build:
   It shows the completed model while a replacement loads and explains missing readings.
 - `/self_preview_state`: the self-preview session as JSON: `active`, the counts of
   `builderCollections`, `wearables`, `emotes` and `skipped` (malformed values left out),
-  `forceOpenBackpack` as `[asked, sent]`, `localEdits` (look changes applied locally) and
-  `refusedOutfits`. The session is set at launch by `--self-preview-wearables <urn,urn>`,
-  `--self-preview-emotes <urn,urn>`, `--self-preview-builder-collections <uuid,uuid>` and
-  `--force-open-backpack` (on the web `?selfPreviewWearables=`, `?selfPreviewEmotes=`,
-  `?selfPreviewBuilderCollections=`, `?forceOpenBackpack`); a wearable or emote list makes it
-  `active`, and it then saves no profile or outfit
+  `collections` (each launch collection as `[id, state, items]`, state `registered`, `waiting` or
+  `denied`), `grantSecondsLeft` per collection, `fileHost` (scheme and host only),
+  `registeredItems` as `[wearables, emotes]`, `privateReads` as `[ok, denied]`, `unavailable` (why a
+  reading is null), `forceOpenBackpack` as `[asked, sent]`, `localEdits` (look changes applied
+  locally) and `refusedOutfits`. No grant or full URL is in it. The session is set at launch by
+  `--self-preview-wearables <urn,urn>`, `--self-preview-emotes <urn,urn>`,
+  `--self-preview-builder-collections <uuid,uuid>` and `--force-open-backpack` (on the web
+  `?selfPreviewWearables=`, `?selfPreviewEmotes=`, `?selfPreviewBuilderCollections=`,
+  `?forceOpenBackpack`); any list makes it `active`, and it then saves no profile or outfit
   ([ADR](../../../../docs/adr/2026-12-09-explorer-self-preview.md)). The debug panel's
   "Self preview" section shows the same.
+- `/self_preview renew`: asks the HUD to mint every granted builder collection's read grant again
+  now (the debug panel's "Renew grants now"); fails when no registered collection has a grant.
+  Builder collection files are read under a private prefix, the builder service's
+  `/v1/storage/`, on web and native alike: never cached on disk or in the web cache, never shared
+  with another read, and redacted to the prefix and last segment in logs and errors.
 - `/avatar_demo [spawn <n>|clear|cap [n|all]|layout <grid|around>|seed [n]|catalog [urns]|emote <name>|...]` (scene preview
   only): local demo avatars with random base wearables, up to 1024. `catalog <urn,urn,...>`
   adds wearable URNs to a catalog the random looks (`spawn`, `randomize`) draw from instead;

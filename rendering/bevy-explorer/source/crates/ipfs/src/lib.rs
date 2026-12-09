@@ -7,12 +7,14 @@ pub mod content_hash;
 mod debug_panel;
 mod download;
 mod failed_remotes;
+mod private_remotes;
 use common::sync::MutexExt;
 #[cfg(not(target_arch = "wasm32"))]
 use common::sync::RwLockExt;
 use download::{InFlightDownloads, RequestMetrics};
 pub use failed_remotes::{may_pass_on_retry, DownloadFailed};
 use failed_remotes::{FailedRemotes, Repeat};
+pub use private_remotes::PrivateReads;
 mod priority_gate;
 pub use priority_gate::{PriorityGate, Ticket};
 #[cfg(feature = "ipfs_debug")]
@@ -1135,6 +1137,8 @@ pub struct IpfsContext {
     entities: HashMap<String, IpfsEntity>,
     about: Option<ServerAbout>,
     modifiers: HashMap<String, IpfsModifier>,
+    /// Documents served from memory under a pseudo-hash (`add_inline_document`).
+    inline: HashMap<String, Arc<[u8]>>,
     num_slots: usize,
 }
 
@@ -1233,6 +1237,8 @@ pub struct IpfsIo {
     in_flight: InFlightDownloads,
     // urls that failed, answered from memory on a repeat request (`failed_remotes`)
     failed_remotes: std::sync::Mutex<FailedRemotes>,
+    // prefixes whose files belong to one account (`private_remotes`)
+    private: private_remotes::PrivateRemotes,
     pub(crate) bevy_variants: bevy_variants::BevyVariants,
     // cached entries checked after a failed load (`cache_heal`)
     pub(crate) cache_heals: cache_heal::CacheHeals,
@@ -1279,6 +1285,7 @@ impl IpfsIo {
                 .unwrap(),
             in_flight: Default::default(),
             failed_remotes: Default::default(),
+            private: Default::default(),
             bevy_variants: Default::default(),
             cache_heals: Default::default(),
             #[cfg(feature = "ipfs_debug")]
@@ -1629,6 +1636,59 @@ impl IpfsIo {
                 );
             }
         }
+    }
+
+    /// Marks every URL under `prefix` private: never cached, shared or remembered as failed, and
+    /// redacted in logs.
+    pub fn add_private_prefix(&self, prefix: &str) {
+        self.private.add_prefix(prefix);
+    }
+
+    /// `remote` as logs and error strings may show it: a private URL keeps only its prefix and
+    /// last segment.
+    pub fn display_url<'a>(&self, remote: &'a str) -> Cow<'a, str> {
+        self.private.display(remote)
+    }
+
+    /// The bases of private files that answered 401 since the last call.
+    pub fn take_private_denied(&self) -> Vec<String> {
+        self.private.take_denied()
+    }
+
+    pub fn private_reads(&self) -> PrivateReads {
+        self.private.reads()
+    }
+
+    /// Serves `bytes` for any content file whose hash is `key`, from memory on every platform.
+    pub fn add_inline_document(&self, key: String, bytes: Vec<u8>) {
+        self.context
+            .blocking_write()
+            .inline
+            .insert(key, bytes.into());
+    }
+
+    /// Points every collection read under `old_base` at `new_base`, including collections derived
+    /// from them (a smart wearable's scene). Returns how many moved.
+    pub fn rebase(&self, old_base: &str, new_base: &str) -> usize {
+        let mut context = self.context.blocking_write();
+        let mut moved = 0;
+        for modifier in context.modifiers.values_mut() {
+            if modifier.base_url.as_deref() == Some(old_base) {
+                modifier.base_url = Some(new_base.to_owned());
+                moved += 1;
+            }
+        }
+        moved
+    }
+
+    /// The key a read of `remote` is cached and shared under. Loopback content is local already,
+    /// and a preview server's is mutable; a private file is one account's, so it stays out of
+    /// every cache and out of any download another read could join.
+    fn cache_key_for(&self, key: Option<CacheKey>, remote: &str) -> Option<CacheKey> {
+        key.filter(|_| {
+            !self.private.is_private(remote)
+                && !url::Url::parse(remote).is_ok_and(|url| url.is_loopback())
+        })
     }
 
     /// True if bytes for `hash` are already in the on-disk content cache.
@@ -2285,6 +2345,17 @@ impl IpfsIo {
                 )));
             }
 
+            {
+                let context = self.context.read().await;
+                let inline = ipfs_path
+                    .hash(&context)
+                    .and_then(|hash| context.inline.get(&hash).cloned());
+                if let Some(bytes) = inline {
+                    ipfs_io_read_state.send_cached(bytes.len());
+                    return Ok(Box::new(VecReader::new(bytes.to_vec())));
+                }
+            }
+
             #[cfg(target_arch = "wasm32")]
             if let Some(indexdb_path) = ipfs_path.to_indexdb() {
                 use futures_lite::io::AsyncReadExt;
@@ -2395,9 +2466,8 @@ impl IpfsIo {
 
             drop(context);
 
-            // loopback content is local already, and a preview server's is mutable: never cached
-            let cache_key =
-                cache_key.filter(|_| !url::Url::parse(&remote).is_ok_and(|url| url.is_loopback()));
+            let private = self.private.is_private(&remote);
+            let cache_key = self.cache_key_for(cache_key, &remote);
 
             #[cfg(target_arch = "wasm32")]
             let sw_caches = cache_key.is_some();
@@ -2441,7 +2511,7 @@ impl IpfsIo {
                 let mut failed = self
                     .failed_remotes
                     .lock_ignore_poison();
-                if self.is_preview {
+                if self.is_preview || private {
                     failed.forget(&remote);
                     None
                 } else {

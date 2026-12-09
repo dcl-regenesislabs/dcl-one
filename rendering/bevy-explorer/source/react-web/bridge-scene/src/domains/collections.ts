@@ -13,6 +13,8 @@ export type ItemDef = {
   data?: HideData & { category?: string }
   /** Unchecked JSON: the item's names by language. */
   i18n?: unknown
+  /** A full thumbnail url, for an item no catalyst serves (a self-preview draft). */
+  thumbnailUrl?: string
 }
 
 export type ItemKind = 'wearables' | 'emotes'
@@ -29,9 +31,17 @@ const defByItemUrn: Record<ItemKind, Map<string, ItemDef>> = { wearables: new Ma
 
 const CHUNK = 50 // bounds URL length
 
-/** The catalyst's rendered thumbnail for an item urn (base or collectible, wearable or emote). */
+/** The catalyst's rendered thumbnail for an item urn (base or collectible, wearable or emote), or
+ *  the url a primed definition names. */
 export function thumbnailUrl(baseUrl: string, itemUrn: string): string {
-  return `${baseUrl}/lambdas/collections/contents/${itemUrn}/thumbnail`
+  const own = defByItemUrn.wearables.get(itemUrn)?.thumbnailUrl ?? defByItemUrn.emotes.get(itemUrn)?.thumbnailUrl
+  return own ?? `${baseUrl}/lambdas/collections/contents/${itemUrn}/thumbnail`
+}
+
+/** Definitions of items the lambdas don't know (self-preview drafts), answered from memory by every
+ *  resolve below; a later prime of the same urn replaces it. */
+export function primeDefs(kind: ItemKind, defs: ItemDef[]): void {
+  for (const def of defs) defByItemUrn[kind].set(def.id, def)
 }
 
 /** Resolve item definitions by item urn. Cached hits skip the network; only misses are fetched,

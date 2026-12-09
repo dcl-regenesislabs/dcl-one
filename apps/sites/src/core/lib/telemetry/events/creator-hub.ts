@@ -496,6 +496,7 @@ export type CreatorHubEvents = {
     collection_id: string;
     item_count: number;
     launched: boolean;
+    target: "desktop" | "web";
     trigger: string;
   };
   bd_preview_renderer_picked: {
@@ -578,6 +579,7 @@ export type CreatorHubEvents = {
     collection_id: string;
     item_count: number;
     launched: boolean;
+    target: "desktop" | "web";
   };
   bd_review_validation_opened: {
     collection_id: string;

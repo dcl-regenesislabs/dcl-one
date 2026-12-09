@@ -219,8 +219,9 @@ pub struct ClientOptions {
     #[arg(long, value_name = "list", help_heading = DEBUG)]
     pub ff: Option<String>,
 
-    /// Self preview: comma-separated builder collection ids (UUIDs), checked and reported; their
-    /// items are not listed yet, and they alone change nothing else in the session
+    /// Self preview: comma-separated builder collection ids (UUIDs); the Backpack lists their
+    /// unpublished items, read with the signed-in account, before the owned catalog. Saves
+    /// nothing, as `selfPreviewWearables`
     #[arg(long, value_name = "uuid,uuid", help_heading = DEBUG)]
     pub self_preview_builder_collections: Option<String>,
 

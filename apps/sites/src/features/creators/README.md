@@ -73,8 +73,11 @@ suite drives these pages with every service faked; see its README.
   address can open a published collection read-only in the item editor; the back arrow leads to the detail page for
   a role, to Curation for a curator, and is hidden for anyone else.
 - **Rename only while unpublished**: renaming regenerates the `initialize` calldata over every item.
-- **Preview in World** opens the desktop explorer through a `decentraland://` link into the per-environment preview
-  world; if the tab keeps focus for about 750ms, the download page opens.
+- **Preview in World** opens the collection's self-preview in the per-environment preview world with the Backpack
+  open. With the `builder-preview-in-world-web` flag on it opens the web Explorer at `/play` in a new tab, which
+  reads the builder from its own base domain and saves nothing to the profile. With the flag off, unreadable or
+  still loading, it opens the desktop explorer through a `decentraland://` link; if the tab keeps focus for about
+  750ms, the download page opens. Both are hidden at 900px and below.
 - **Items are filtered and paged in the browser**: builder-api cannot filter items by type.
 - **Item status column** shows only on collections approved on chain and only while a row says more than Published.
   Tags and a wearable's metrics are ignored when comparing an item with its Catalyst entity (the Shop reads tags from

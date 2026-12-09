@@ -21,12 +21,12 @@ use system_bridge::{
     FriendRequestData, FriendStatusData, FriendshipEventUpdate, HomeScene, HoverEvent,
     ItemPurchaseRequest, ItemPurchaseState, ListenedCommunity, LiveSceneInfo, LobbyStage,
     MapPinInfo, OutfitsData, PermanentPermissionItem, PermissionRequestEvent, PhotoModeState,
-    PlatformBanNotice, PortableInfo, ProfileChangedEvent, ProximityEvent, ReactionData,
-    SatelliteView, SceneBanNotice, SceneLoadingUi, SelfPreviewOptions, SetAvatarData,
-    SetAvatarResult, SetItemPurchaseState, SetPermanentPermission, SetShopRequestRefused,
-    SetSinglePermission, ShopRefusal, ShopRequest, SystemApi, TextureOptimizationStatus,
-    VoiceChatAction, VoiceChatState, VoiceMessage, WelcomeState, WorldAccessEvent,
-    WorldAccessVerdict,
+    PlatformBanNotice, PortableInfo, PreviewCollection, ProfileChangedEvent, ProximityEvent,
+    ReactionData, SatelliteView, SceneBanNotice, SceneLoadingUi, SelfPreviewEvent,
+    SelfPreviewOptions, SetAvatarData, SetAvatarResult, SetItemPurchaseState,
+    SetPermanentPermission, SetShopRequestRefused, SetSinglePermission, ShopRefusal, ShopRequest,
+    SystemApi, TextureOptimizationStatus, VoiceChatAction, VoiceChatState, VoiceMessage,
+    WelcomeState, WorldAccessEvent, WorldAccessVerdict,
 };
 use tokio::sync::Notify;
 
@@ -420,6 +420,47 @@ pub async fn op_get_self_preview(
         .unwrap();
 
     rx.await.map_err(|e| anyhow::anyhow!(e))
+}
+
+/// Registers a builder collection's unpublished items, or moves them to a new file prefix
+/// (`items: None`). The engine checks it against the session's launch list.
+pub async fn op_set_preview_collection(
+    state: Rc<RefCell<impl State>>,
+    collection: PreviewCollection,
+) -> Result<(), anyhow::Error> {
+    if !state.borrow().has::<SuperUserScene>() {
+        anyhow::bail!("setPreviewCollection is only available to the system scene");
+    }
+    let (sx, rx) = RpcResultSender::channel();
+
+    state
+        .borrow_mut()
+        .borrow_mut::<SuperUserScene>()
+        .send(SystemApi::SetPreviewCollection(collection, sx))?;
+
+    rx.await
+        .map_err(|e| anyhow::anyhow!(e))?
+        .map_err(|e| anyhow::anyhow!(e))
+}
+
+pub async fn op_get_self_preview_event_stream(state: Rc<RefCell<impl State>>) -> u32 {
+    let (sx, rx) = RpcStreamSender::channel();
+    let rid = open_stream(&mut *state.borrow_mut(), rx);
+
+    state
+        .borrow_mut()
+        .borrow_mut::<SuperUserScene>()
+        .send(SystemApi::GetSelfPreviewEventStream(sx))
+        .unwrap();
+
+    rid
+}
+
+pub async fn op_read_self_preview_event_stream(
+    state: Rc<RefCell<impl State>>,
+    rid: u32,
+) -> Result<Option<SelfPreviewEvent>, anyhow::Error> {
+    Ok(read_stream(state, rid).await)
 }
 
 pub async fn op_get_service_urls(

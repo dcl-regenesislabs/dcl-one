@@ -1197,3 +1197,170 @@ fn a_prefix_load_keeps_its_length_in_its_asset_path() {
         None
     );
 }
+
+const GRANT: &str = "v1.payload.mac";
+
+/// A realm on `server` with a draft collection whose files are read under a granted private
+/// prefix; returns the path of its `model.glb`.
+async fn private_collection(io: &Arc<IpfsIo>, server: &Server) -> PathBuf {
+    loopback_realm(io, server).await;
+    io.add_private_prefix(&server.url("v1/storage/"));
+    {
+        let mut context = io.context.write().await;
+        context.entities.insert(
+            "builder-preview-item".to_owned(),
+            IpfsEntity {
+                collection: ContentMap::new_single("model.glb".to_owned(), MISSING.to_owned()),
+                metadata: None,
+            },
+        );
+        context.modifiers.insert(
+            "builder-preview-item".to_owned(),
+            IpfsModifier {
+                base_url: Some(server.url(&format!("v1/storage/preview/{GRANT}/contents/"))),
+            },
+        );
+    }
+    PathBuf::from(&IpfsPath::new(IpfsType::new_content_file(
+        "builder-preview-item".to_owned(),
+        "model.glb".to_owned(),
+    )))
+}
+
+#[test]
+fn a_private_remote_is_never_cached_and_a_public_one_on_the_same_server_is() {
+    let io = ipfs();
+    io.add_private_prefix("https://builder-api.example.test/v1/storage/");
+    let key = || Some(CacheKey::Content("bafkreifile".to_owned()));
+    assert!(io
+        .cache_key_for(
+            key(),
+            "https://builder-api.example.test/v1/storage/preview/g/contents/bafkreifile"
+        )
+        .is_none());
+    assert!(io
+        .cache_key_for(
+            key(),
+            "https://builder-api.example.test/v1/assets/bafkreifile"
+        )
+        .is_some());
+}
+
+#[tokio::test]
+async fn a_private_401_is_reported_once_and_not_remembered_for_the_session() {
+    timeout(LIMIT, async {
+        let io = ipfs();
+        let server = Server::start().await;
+        let path = private_collection(&io, &server).await;
+        let request = format!("v1/storage/preview/{GRANT}/contents/{MISSING}");
+        let unauthorized = status_only("401 Unauthorized");
+        for _ in 0..2 {
+            let (read, ()) = tokio::join!(
+                async { io.read(&path).await.map(|_| ()) },
+                server.reply(&request, &unauthorized)
+            );
+            let error = read.expect_err("a refused read fails");
+            assert!(!error.to_string().contains(GRANT), "{error}");
+        }
+        // asked again at once: a re-minted grant may already have replaced the prefix
+        assert_eq!(io.request_metrics.attempts.load(Ordering::Relaxed), 2);
+        assert_eq!(io.failed_remotes.lock_ignore_poison().session_len(), 0);
+        assert_eq!(
+            io.take_private_denied(),
+            [server.url(&format!("v1/storage/preview/{GRANT}/contents/"))]
+        );
+        assert!(io.take_private_denied().is_empty());
+        assert_eq!(io.private_reads().denied, 2);
+    })
+    .await
+    .expect("the private read did not finish");
+}
+
+async fn read_all(io: &Arc<IpfsIo>, path: &Path) -> Result<Vec<u8>, AssetReaderError> {
+    let mut reader = io.read(path).await?;
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).await.unwrap();
+    Ok(bytes)
+}
+
+#[tokio::test]
+async fn a_private_read_is_answered_and_counted() {
+    timeout(LIMIT, async {
+        let io = ipfs();
+        let server = Server::start().await;
+        let path = private_collection(&io, &server).await;
+        let request = format!("v1/storage/preview/{GRANT}/contents/{MISSING}");
+        let (read, ()) = tokio::join!(read_all(&io, &path), server.reply(&request, OK));
+        assert_eq!(read.unwrap(), b"x");
+        assert_eq!(io.private_reads(), crate::PrivateReads { ok: 1, denied: 0 });
+        assert!(io.take_private_denied().is_empty());
+    })
+    .await
+    .expect("the private read did not finish");
+}
+
+#[tokio::test]
+async fn an_inline_document_is_answered_without_a_request() {
+    timeout(LIMIT, async {
+        let io = ipfs();
+        {
+            let mut context = io.context.write().await;
+            context.entities.insert(
+                "builder-preview-item".to_owned(),
+                IpfsEntity {
+                    collection: ContentMap::new_single(
+                        "collectible.wearable".to_owned(),
+                        "inline-doc-builder-preview-item".to_owned(),
+                    ),
+                    metadata: None,
+                },
+            );
+            context.inline.insert(
+                "inline-doc-builder-preview-item".to_owned(),
+                b"{\"id\":\"doc\"}".to_vec().into(),
+            );
+        }
+        let path = PathBuf::from(&IpfsPath::new(IpfsType::new_content_file(
+            "builder-preview-item".to_owned(),
+            "collectible.wearable".to_owned(),
+        )));
+        // no realm is connected and no server listens: only memory can answer
+        assert_eq!(read_all(&io, &path).await.unwrap(), b"{\"id\":\"doc\"}");
+        assert_eq!(io.request_metrics.attempts.load(Ordering::Relaxed), 0);
+    })
+    .await
+    .expect("the inline read waited for a realm");
+}
+
+#[test]
+fn rebase_moves_every_collection_on_the_old_base() {
+    let io = ipfs();
+    let old = "https://builder-api.example.test/v1/storage/preview/a/contents/";
+    let new = "https://builder-api.example.test/v1/storage/preview/b/contents/";
+    for (hash, base) in [
+        ("builder-preview-item", old),
+        ("builder-preview-item-sw-male", old),
+        ("other", "https://peer.example.test/contents/"),
+    ] {
+        io.add_collection(
+            hash.to_owned(),
+            ContentMap::default(),
+            Some(IpfsModifier {
+                base_url: Some(base.to_owned()),
+            }),
+            None,
+        );
+    }
+    assert_eq!(io.rebase(old, new), 2);
+    let context = io.context.blocking_read();
+    assert_eq!(
+        context
+            .contents_base_url("builder-preview-item-sw-male")
+            .as_deref(),
+        Some(new)
+    );
+    assert_eq!(
+        context.contents_base_url("other").as_deref(),
+        Some("https://peer.example.test/contents/")
+    );
+}

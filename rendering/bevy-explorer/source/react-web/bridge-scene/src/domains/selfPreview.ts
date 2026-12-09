@@ -1,8 +1,10 @@
 // The self-preview session: launch lists of items the Backpack shows in place of the owned
 // catalogue, in a session that saves nothing.
 //   from: SystemApi.getSelfPreview (the launch options, checked by the engine at launch)
-//   to:   the page, as `selfPreview`; ./wearables and ./emotes read the URN lists
+//   to:   the page, as `selfPreview`; ./wearables and ./emotes read the URN lists and the builder
+//         collections (./builderPreview)
 import { BevyApi } from '../bevy-api'
+import { builderFailures, loadBuilderCollections, registerBuilderPreview } from './builderPreview'
 import type { Ctx } from '../bridge'
 import type { SelfPreviewOptions } from '@explorer-core/engine/generated'
 
@@ -44,6 +46,12 @@ export async function previewEmoteUrns(): Promise<string[] | null> {
   return emotes.length > 0 ? emotes : null
 }
 
+/** The builder collection ids the grids list, or null outside that mode. */
+export async function previewBuilderCollections(): Promise<string[] | null> {
+  const { builderCollections } = await lists()
+  return builderCollections.length > 0 ? builderCollections : null
+}
+
 export function registerSelfPreview(ctx: Ctx): void {
   const send = async (): Promise<void> => {
     // an unanswered read sends nothing: the page keeps what it knows and asks again later
@@ -51,8 +59,16 @@ export function registerSelfPreview(ctx: Ctx): void {
       console.error('[selfPreview] read failed', e)
       return null
     })
-    if (options != null) ctx.send({ kind: 'selfPreview', active: options.active, failures: [] })
+    if (options == null) return
+    // the notice shows at once; the builder's answers can take a while
+    ctx.send({ kind: 'selfPreview', active: options.active, failures: builderFailures() })
+    if (options.builderCollections.length === 0) return
+    await loadBuilderCollections(options.builderCollections)
+    ctx.send({ kind: 'selfPreview', active: options.active, failures: builderFailures() })
   }
+  registerBuilderPreview(ctx, () => {
+    send().catch((e: unknown) => console.error('[selfPreview] send failed', e))
+  })
   ctx.on('hello', send)
   ctx.on('getSelfPreview', send)
 }

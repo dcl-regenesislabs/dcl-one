@@ -170,6 +170,10 @@ pub enum SystemApi {
     GetHomeScene(RpcResultSender<HomeScene>),
     /// The self-preview launch lists; the session saves no profile or outfits while any is set.
     GetSelfPreview(RpcResultSender<SelfPreviewOptions>),
+    /// Registers or rebases a builder collection's unpublished items; refused outside a session
+    /// that launched with the collection.
+    SetPreviewCollection(PreviewCollection, RpcResultSender<Result<(), String>>),
+    GetSelfPreviewEventStream(RpcStreamSender<SelfPreviewEvent>),
     SetHomeScene(HomeScene),
     ClearHomeScene,
     /// None takes the lobby stage down.

@@ -37,7 +37,7 @@ import { isEditableTarget } from '../../lib/bindingLabels'
 import { catalystThumbUrl } from '@explorer-core/lib/identity'
 import { CatalystImg } from '../../components/CatalystImg'
 import { CategoryIcon } from './categoryIcons'
-import { SELF_PREVIEW_NOTICE } from './selfPreview'
+import { SELF_PREVIEW_NOTICE, failureNotice } from './selfPreview'
 import { AvatarDragSurface } from '../engine/AvatarDragSurface'
 import { EngineViewport } from '../engine/EngineViewport'
 import { MainMenuShell } from '../menu/MainMenuShell'
@@ -590,6 +590,7 @@ export function BackpackPage({
   const outfitWorkSlot = backpack.outfitOperation?.slot ?? backpack.outfitEquipping
 
   const inOutfits = tab === 'wearables' && section === 'outfits'
+  const previewFailure = failureNotice(backpack.selfPreview.failures)
   // The COLOR button for categories that edit a colour, once the bridge has reported that colour.
   const colorTarget: AvatarColorTarget | undefined = COLOR_TARGET[cat]
   const color = colorTarget != null ? backpack.colors?.[colorTarget] : undefined
@@ -877,6 +878,12 @@ export function BackpackPage({
           {backpack.selfPreview.active && (
             <Toast className={styles.previewNotice} appearance="hud" placement="inline" duration={0} aria-label="Preview session">
               {SELF_PREVIEW_NOTICE}
+              {previewFailure != null && (
+                <>
+                  <br />
+                  {previewFailure}
+                </>
+              )}
             </Toast>
           )}
           </section>

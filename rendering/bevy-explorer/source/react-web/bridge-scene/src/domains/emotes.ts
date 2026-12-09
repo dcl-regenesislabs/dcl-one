@@ -3,7 +3,8 @@
 //   from: the Backpack's look (equipped, by slot index; ./avatarDraft, which deploys it on close),
 //         catalyst GET /explorer/:address/emotes (owned catalog), /lambdas/collections/emotes
 //         (equipped-by-urn resolve, via ./collections), RestrictedActions.triggerEmote (play),
-//         the self-preview session's emote URNs (./selfPreview), listed in place of the owned catalog.
+//         the self-preview session's emote URNs (./selfPreview) or its builder collections' drafts
+//         (./builderPreview), listed in place of the owned catalog.
 import { getPlayer } from '@dcl/sdk/players'
 import { triggerEmote } from '~system/RestrictedActions'
 import { catalystBase, getJson } from '../http'
@@ -16,7 +17,8 @@ import { readAllPages, type Page } from '@explorer-core/engine/paging'
 import { currentLook, editLook } from './avatarDraft'
 import { identity } from '../identity'
 import { BASE_EMOTE_PREFIX, BASE_EMOTES, lookSlots } from './emoteSlots'
-import { previewEmoteUrns } from './selfPreview'
+import { previewBuilderCollections, previewEmoteUrns } from './selfPreview'
+import { builderDrafts, onRenewed } from './builderPreview'
 
 // getPlayer().emotes stores base emotes by SHORT name ("handsair"), not the full off-chain urn:
 // the engine strips base emotes to their short form when it writes the profile (see the explorer's
@@ -142,7 +144,7 @@ export function registerEmotes(ctx: Ctx): void {
   ctx.on('equipEmote', async (msg) => {
     const me = getPlayer()
     if (me == null) return
-    const previewing = (await previewEmoteUrns()) != null
+    const previewing = (await previewEmoteUrns()) != null || (await previewBuilderCollections()) != null
     if (!previewing && !isBase(msg.urn) && tokenUrnByItem.size === 0) await getOwned(await catalystBase(), me.userId).catch(() => [])
     const look = currentLook()
     if (look == null) return
@@ -154,7 +156,9 @@ export function registerEmotes(ctx: Ctx): void {
     editLook({ emotes: slots })
   })
 
-  ctx.on('getEmotes', async () => {
+  let asked = false
+  const sendEmotes = async (): Promise<void> => {
+    asked = true
     const player = getPlayer()
     const base = await catalystBase()
 
@@ -175,8 +179,12 @@ export function registerEmotes(ctx: Ctx): void {
     }))
 
     const previewUrns = await previewEmoteUrns()
-    if (previewUrns != null) {
-      const items = [...new Set(previewUrns.map(itemUrn))]
+    const builderCollections = await previewBuilderCollections()
+    if (previewUrns != null || builderCollections != null) {
+      const drafts = (builderCollections != null ? await builderDrafts(builderCollections, 'emote') : []).map(
+        (d): Emote => ({ urn: d.urn, name: d.name, description: d.description, rarity: d.rarity, thumbnail: d.def.thumbnailUrl, slot: slotByItem.get(d.urn) })
+      )
+      const items = [...new Set((previewUrns ?? []).map(itemUrn))]
       const defs = await resolveDefsByUrn('emotes', base, items)
       const previewed = items.flatMap((urn): Emote[] => {
         const def = defs.get(urn)
@@ -184,7 +192,12 @@ export function registerEmotes(ctx: Ctx): void {
         return [{ urn, name: def.name ?? baseEmoteName(urn), rarity: def.rarity ?? 'base', thumbnail: thumbnailUrl(base, urn), slot: slotByItem.get(urn) }]
       })
       const seen = new Set(baseEmotes.map((e) => itemUrn(e.urn)))
-      ctx.send({ kind: 'emotes', emotes: [...baseEmotes, ...previewed.filter((e) => !seen.has(e.urn))] })
+      const listed = [...drafts, ...previewed].filter((e) => {
+        if (seen.has(e.urn)) return false
+        seen.add(e.urn)
+        return true
+      })
+      ctx.send({ kind: 'emotes', emotes: [...baseEmotes, ...listed] })
       return
     }
 
@@ -210,5 +223,10 @@ export function registerEmotes(ctx: Ctx): void {
       return true
     })
     ctx.send({ kind: 'emotes', emotes })
+  }
+  ctx.on('getEmotes', sendEmotes)
+  // draft thumbnails carry the read grant: a list already sent is sent again with the new one
+  onRenewed(() => {
+    if (asked) void sendEmotes()
   })
 }

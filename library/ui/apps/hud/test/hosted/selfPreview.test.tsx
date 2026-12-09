@@ -2,7 +2,8 @@ import { expectConsoleOutput } from '@explorer-core/test/console'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import { BackpackPage } from '../../features/backpack/BackpackPage'
-import { SELF_PREVIEW_NOTICE, SELF_PREVIEW_OUTFIT_REFUSAL, SELF_PREVIEW_TOAST } from '../../features/backpack/selfPreview'
+import { SELF_PREVIEW_NOTICE, SELF_PREVIEW_OUTFIT_REFUSAL, SELF_PREVIEW_TOAST, failureNotice } from '../../features/backpack/selfPreview'
+import type { SelfPreviewFailure } from '@explorer-core/engine/protocol'
 import { OUTFIT_FAILED_MESSAGE } from '../../features/session/useEngineSession'
 import { ToastHost, dismissToast } from '../../design'
 import { enterAsGuest, fakeProfileState, fakeSession, renderSession, type Harness } from '../harness'
@@ -70,19 +71,39 @@ describe('self preview domain', () => {
 })
 
 describe('the Backpack in a self-preview session', () => {
-  function renderBackpack(active: boolean): void {
+  function renderBackpack(active: boolean, failures: SelfPreviewFailure[] = []): void {
     const s = fakeSession()
-    const backpack = { ...s.backpack, open: true, selfPreview: { active, failures: [] } }
+    const backpack = { ...s.backpack, open: true, selfPreview: { active, failures } }
     render(<BackpackPage backpack={backpack} emotes={s.emotes} profile={fakeProfileState()} onNavigate={vi.fn()} setEngineViewport={vi.fn()} />)
   }
 
   it('keeps a status notice that nothing is saved', () => {
     renderBackpack(true)
-    expect(screen.getByRole('status', { name: 'Preview session' })).toHaveTextContent(SELF_PREVIEW_NOTICE)
+    const notice = screen.getByRole('status', { name: 'Preview session' })
+    expect(notice).toHaveTextContent(SELF_PREVIEW_NOTICE)
+    expect(notice).not.toHaveTextContent('could not be loaded')
+  })
+
+  it('adds a line for a builder collection it could not load', () => {
+    renderBackpack(true, [{ collectionId: '00000000-0000-4000-8000-000000000001', reason: 'no-access' }])
+    const notice = screen.getByRole('status', { name: 'Preview session' })
+    expect(notice).toHaveTextContent(SELF_PREVIEW_NOTICE)
+    expect(notice).toHaveTextContent('A collection could not be loaded: your account has no access to it.')
   })
 
   it('has no notice outside one', () => {
     renderBackpack(false)
     expect(screen.queryByRole('status', { name: 'Preview session' })).toBeNull()
+  })
+})
+
+describe('failureNotice', () => {
+  const failure = (reason: SelfPreviewFailure['reason']): SelfPreviewFailure => ({ collectionId: 'c', reason })
+
+  it('names the reason of a single failure and counts several', () => {
+    expect(failureNotice([])).toBeNull()
+    expect(failureNotice([failure('not-found')])).toBe('A collection could not be loaded: it was not found.')
+    expect(failureNotice([failure('unavailable')])).toBe('A collection could not be loaded: the Builder could not be reached.')
+    expect(failureNotice([failure('no-access'), failure('not-found')])).toBe('2 collections could not be loaded.')
   })
 })

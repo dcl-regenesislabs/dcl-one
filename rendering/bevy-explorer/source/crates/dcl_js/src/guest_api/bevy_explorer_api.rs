@@ -75,6 +75,9 @@ const ANSWERED_LATER: &[&str] = &[
     "op_live_scene_info",
     "op_get_home_scene",
     "op_get_self_preview",
+    "op_set_preview_collection",
+    "op_get_self_preview_event_stream",
+    "op_read_self_preview_event_stream",
     "op_get_service_urls",
     "op_get_welcome",
     "op_accept_terms",
@@ -277,6 +280,17 @@ async fn op(state: Rc<RefCell<impl State>>, name: &str, args: Vec<Value>) -> Rep
         "op_live_scene_info" => answered(system_api::op_live_scene_info(state).await),
         "op_get_home_scene" => answered(system_api::op_get_home_scene(state).await),
         "op_get_self_preview" => answered(system_api::op_get_self_preview(state).await),
+        "op_set_preview_collection" => {
+            let (collection,) = given(args, 1)?;
+            answered(system_api::op_set_preview_collection(state, collection).await)
+        }
+        "op_get_self_preview_event_stream" => {
+            answer(system_api::op_get_self_preview_event_stream(state).await)
+        }
+        "op_read_self_preview_event_stream" => {
+            let (rid,) = given(args, 1)?;
+            answered(system_api::op_read_self_preview_event_stream(state, rid).await)
+        }
         "op_get_service_urls" => answered(system_api::op_get_service_urls(state).await),
         "op_get_welcome" => answered(system_api::op_get_welcome(state).await),
         "op_accept_terms" => answered(system_api::op_accept_terms(state).await),

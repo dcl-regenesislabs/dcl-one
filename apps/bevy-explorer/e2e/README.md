@@ -82,6 +82,7 @@ second one on its own realm.
 | `DCL_PROFILE_DIR` | Absolute directory for a spawned native client's config, logs and content cache; use a directory in the test workspace | OS profile when unset |
 | `DCL_E2E_SMART_WEARABLE_URN` | A smart wearable on the configured backend for `specs/smart-wearables.test.ts` to run with no prompt | unset: that scenario is skipped |
 | `DCL_E2E_SELF_PREVIEW_L1_URN`, `DCL_E2E_SELF_PREVIEW_L2_URN` | Published wearables on the configured backend that the account does not own, on Ethereum and on Polygon, for the L1 and L2 scenarios of `specs/self-preview.test.ts` | unset: those two scenarios are skipped |
+| `DCL_E2E_BUILDER_PORT` | The loopback port of `driver/builder-stub.ts`, the builder service `specs/builder-preview.test.ts` starts natively | `18746` |
 | `DCL_E2E_GENESIS_REALM` | The catalyst `sdk-scenes` and `scene-media` boot their own client into: the checklist's Genesis City scenes exist on mainnet only (zone has Genesis Plaza alone) | `https://peer.decentraland.org` |
 
 A development binary started by `DCL_E2E_NATIVE_BIN` reads its assets next to the executable: set `BEVY_ASSET_ROOT` to `rendering/bevy-explorer/source` so the bundled HUD loads, and pass `DCL_E2E_NATIVE_ARGS=--guest` on a machine whose install never accepted the terms, or the welcome page holds the world and no scenario arrives.
@@ -351,6 +352,13 @@ every spec and closed with the sessions) to see a banned answer and a failed che
 a service override stops the boot at the launch gate, so those scenarios are todos there. The
 same file checks realm entry: entered when not banned or when the check fails, and, against the
 stub, a `/changerealm` refused while banned, including for a new sign-in before it asks to enter.
+`specs/builder-preview.test.ts` starts its own standalones with `--builder-api` pointed at
+`driver/builder-stub.ts` (a loopback builder service answering a collection's item listing, its read
+grant and the files under the grant, `DCL_E2E_BUILDER_PORT`, 18746 by default, closed with the
+file) and `selfPreviewBuilderCollections`: the drafts lead the wearables grid and the emotes list,
+the listing and grant requests are signed, a collection answering 403 adds a line to the
+`Preview session` notice, and an equipped draft renders after a file read refused as expired led to
+a new grant; `/self_preview_state` holds no grant. On the web those scenarios are todos, as above.
 `specs/scene-ban.test.ts` reads the scene room's admission and moderation lists at Genesis Plaza and
 their absence on an empty parcel, and, on the standalone against the same stub, a refused scene
 adapter unloading its scene, a visit to a neighbouring parcel and return while still refused,
@@ -671,6 +679,7 @@ change on the left updates what is on the right in the same change, then runs th
 | A file under `apps/bevy-explorer/src/play` (the Sites `/play` web host, which Sites compiles) | Nothing here: the suite drives `react-web`'s web artifact and reads none of that folder, and this workflow's `paths` filter excludes it. A change to the shared HUD it hosts (`library/ui/apps/hud`, `library/explorer-core`) follows the rows above | none |
 | The CI workflow's file, its job names, the `bevy-explorer-web-<sha>` artifact or the status comment's sections | `tooling/bevy-e2e-inputs.py`, `tooling/bevy-e2e-report.py` and their tests | the tooling tests |
 | The self-preview launch options (`selfPreviewBuilderCollections`, `selfPreviewWearables`, `selfPreviewEmotes`, `forceOpenBackpack`: `crates/system_api_types/src/launch_options.rs`, `web_params.rs`), the Backpack's `Preview session` notice, `/self_preview_state`, or `/profile_requests`' `ownVersion` and `peerVersion` | `launchArgs`, `withLaunchParams` and `BACKPACK_HUD` in `driver/session.ts` and `test/session.test.ts`; `PREVIEW_NOTICE` in `specs/backpack.ts`; `specs/self-preview.test.ts`; the Explorer readme's "Agents and tests" and `docs/guidelines/running.md` "Test commands" | `pnpm test`; `cargo test -p restricted_actions self_preview`; the scenarios in CI |
+| The builder preview: `bridge-scene/src/domains/builderPreview.ts` (the builder routes it reads, its signed requests, renewal), `setPreviewCollection` and its checks (`crates/restricted_actions/src/self_preview/builder.rs`), the draft URN type, the notice's failure line (`failureNotice`), or `/self_preview_state`'s `collections` and `privateReads` | `driver/builder-stub.ts` (the routes and their shapes); `specs/builder-preview.test.ts` | `pnpm test`; `cargo test -p restricted_actions self_preview`; the scenarios natively |
 | A scenario the HUD can no longer run, or a Gap whose feature landed | A `todo` with the reason, or the todo back into a scenario; its header row and the scenario map | the scenarios in CI |
 
 ```sh

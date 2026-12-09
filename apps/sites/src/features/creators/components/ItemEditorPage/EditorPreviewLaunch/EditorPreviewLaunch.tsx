@@ -3,6 +3,8 @@ import { JumpInIcon } from '../../Icons'
 import { useTranslation } from '@/data/lib/creators/intl'
 import { track } from '@/data/lib/creators/analytics'
 import { previewCollection } from '@/data/lib/creators/explorer'
+import { FeatureFlag } from '@/data/lib/creators/featureFlags'
+import { useFeatureFlag } from '../../../hooks/useFeatureFlag'
 import styles from './EditorPreviewLaunch.module.css'
 import { Button } from '../../Button'
 
@@ -17,6 +19,8 @@ type Props = {
 export function EditorPreviewLaunch({ collectionId, itemCount, reviewing }: Props) {
   const { t } = useTranslation()
   const [isLaunching, setLaunching] = useState(false)
+  // Until the flag answers, the deep link: the flag reader fails closed.
+  const target = useFeatureFlag(FeatureFlag.PREVIEW_IN_WORLD_WEB).enabled ? 'web' : 'desktop'
 
   return (
     <Button
@@ -27,19 +31,22 @@ export function EditorPreviewLaunch({ collectionId, itemCount, reviewing }: Prop
       loading={isLaunching}
       data-testid="editor-preview"
       onClick={() => {
-        setLaunching(true)
-        void previewCollection(collectionId)
+        // Only the deep link waits to see whether a client took over; a new tab opens at once.
+        if (target === 'desktop') setLaunching(true)
+        void previewCollection(collectionId, target)
           .then(launched =>
             reviewing
               ? track('bd_review_preview_in_world_opened', {
                   collection_id: collectionId,
                   item_count: itemCount,
-                  launched
+                  launched,
+                  target
                 })
               : track('bd_preview_in_world_opened', {
                   collection_id: collectionId,
                   item_count: itemCount,
                   launched,
+                  target,
                   trigger: 'editor'
                 })
           )

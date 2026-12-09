@@ -374,7 +374,8 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   CEF and the window's own input, always real. On the web the page needs a DevTools client to make
   them real (below); without one they fall back to DOM events and say `"input": "synthetic"`.
 - Self preview: `/self_preview_state`, for a session launched with `--self-preview-wearables`,
-  `--self-preview-emotes`, `--self-preview-builder-collections` or `--force-open-backpack`
+  `--self-preview-emotes`, `--self-preview-builder-collections` or `--force-open-backpack`, and
+  `/self_preview renew`, which asks for new builder read grants
   ([Test commands](../docs/guidelines/running.md#test-commands)).
 - Portables and smart wearables: `/portables`, `/stop_portable <hash>`, `/smart_wearables`,
   `/smart_wearable run|kill|restart <urn>` and the `, smart wearable` mark in `/live_scenes`

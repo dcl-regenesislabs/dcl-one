@@ -481,20 +481,29 @@ shows them and stops or restarts them (`bridge-scene/src/domains/portables.ts`).
 
 ## Self preview
 
-A session launched with `selfPreviewWearables` or `selfPreviewEmotes` shows items the account
-does not own and saves nothing; `selfPreviewBuilderCollections` alone starts no session
+A session launched with `selfPreviewBuilderCollections`, `selfPreviewWearables` or
+`selfPreviewEmotes` shows items the account does not own and saves nothing
 ([ADR](../../../../docs/adr/2026-12-09-explorer-self-preview.md)). The engine answers the session
-(`getSelfPreview`); the bridge sends it as `selfPreview` on hello and on `getSelfPreview`
-(`bridge-scene/src/domains/selfPreview.ts`). Expectations:
+(`getSelfPreview`); the bridge sends it as `selfPreview` on hello and on `getSelfPreview`, and again
+with the failures once the builder collections have loaded (`bridge-scene/src/domains/selfPreview.ts`,
+`builderPreview.ts`). Expectations:
 
 - **Grid**: with a wearables list the grid lists those URNs, resolved from the catalyst, filtered by
-  the category and search and paged locally; smart-only shows none. With an emotes list the Emotes
-  tab lists the base emotes and those URNs; no owned fetch runs in either.
+  the category and search and paged locally; smart-only shows none. With builder collections the
+  drafts come first, then the wearables list or, with none, the owned items, one entry per URN;
+  collectibles-only drops base items. With an emotes list or builder collections the Emotes tab
+  lists the base emotes, the drafts and those URNs; no owned emote fetch runs. The randomizer keeps
+  the owned and base catalogs.
+- **Builder reads**: the listing and grant requests are signed and never logged with their grant;
+  a grant is renewed before it expires, and the shown grid page, emotes and equipped set are sent
+  again with the new thumbnail URLs.
 - **Notices**: a sticky, dismissible toast on landing (once per session), and a `status` notice
-  named `Preview session` under the Backpack card while it is open.
+  named `Preview session` under the Backpack card while it is open. A builder collection that could
+  not be loaded adds a second line (`failureNotice`).
 - **Outfits**: a failed save while previewing shows the session's refusal, not the generic error.
 - Mock: `?mock=1&mockSelfPreview=on` (`failed` adds a failure). Tests:
-  `src/test/bridgeSelfPreview.test.ts`, `library/ui/apps/hud/test/hosted/selfPreview.test.tsx`.
+  `src/test/bridgeSelfPreview.test.ts`, `src/test/bridgeBuilderPreview.test.ts`,
+  `library/ui/apps/hud/test/hosted/selfPreview.test.tsx`.
 
 ## Reactions
 

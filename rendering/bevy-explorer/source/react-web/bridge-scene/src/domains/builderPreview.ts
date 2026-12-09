@@ -64,7 +64,7 @@ type Mapped = { item: PreviewItem; draft: Draft; thumbnailFile?: string; content
 type Loaded = {
   id: string
   prefix: string
-  /** Unix ms; null on a builder without grants, which is never renewed. */
+  /** Unix ms; null on Decentraland's own builder without grants, which is never renewed. */
   expiresAt: number | null
   items: PreviewItem[]
   mapped: Mapped[]

@@ -38,8 +38,8 @@ type Api = {
 const api = vi.hoisted(() => ({ BevyApi: {} as Api }))
 vi.mock('../../bridge-scene/src/bevy-api', () => api)
 const streams = vi.hoisted(() => ({ open: null as null | (() => Promise<AsyncIterable<unknown>>), onItem: null as null | ((item: unknown) => Promise<void>) }))
-vi.mock('../../bridge-scene/src/relay', () => ({
-  relayStream: (_name: string, open: () => Promise<AsyncIterable<unknown>>, onItem: (item: unknown) => Promise<void>) => {
+vi.mock('../../bridge-scene/src/system-helpers', () => ({
+  relay: (_name: string, open: () => Promise<AsyncIterable<unknown>>, onItem: (item: unknown) => Promise<void>) => {
     streams.open = open
     streams.onItem = onItem
   }

@@ -12,7 +12,7 @@ export type PreviewCollection = {
 collectionId: string, 
 /**
  * The prefix item files are read under: `<builderApi>/v1/storage/preview/<grant>/contents/`,
- * or `<builderApi>/v1/storage/contents/` on a builder without grants.
+ * or `<builderApi>/v1/storage/contents/` on Decentraland's own builder without grants.
  */
 baseUrl: string, 
 /**

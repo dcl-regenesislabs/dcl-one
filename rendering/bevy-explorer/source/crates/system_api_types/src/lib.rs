@@ -223,7 +223,7 @@ pub struct PreviewCollection {
     /// One of the session's launch collection ids.
     pub collection_id: String,
     /// The prefix item files are read under: `<builderApi>/v1/storage/preview/<grant>/contents/`,
-    /// or `<builderApi>/v1/storage/contents/` on a builder without grants.
+    /// or `<builderApi>/v1/storage/contents/` on Decentraland's own builder without grants.
     pub base_url: String,
     /// When the prefix's grant expires, in Unix milliseconds; for diagnostics only.
     pub expires_at: Option<f64>,

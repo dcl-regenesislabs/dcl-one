@@ -24,7 +24,7 @@ import { REMOTE_FLAG } from '@shop/discovery/lib/rolloutFlags'
 import { NAME_MAX_LENGTH, NAME_MIN_LENGTH, sanitizeNameInput, validateName } from '@shop/names/name'
 import { Chip, ChevronDown, ChevronLeft, OptionMenu, openPopup, Pager, SearchField, showToast, Tabs, type TabItem } from '@hud/design'
 import { addressSuffix } from '@explorer-core/engine/profileEdit'
-import type { EngineViewportRegion, PreviewFocus, PreviewNametag, PreviewStageFraming, Wearable } from '@explorer-core/engine/protocol'
+import type { EngineViewportRegion, PreviewFocus, PreviewNametag, PreviewStageFraming, PreviewStageTheme, Wearable } from '@explorer-core/engine/protocol'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { splitName } from '@explorer-core/lib/identity'
 import { subscribeHudScale } from '@explorer-core/lib/hudScale'
@@ -58,6 +58,8 @@ import { suggestedItemWithSale } from './searchSuggestions'
 import { ClosedWidth, useCardColumns, useClosedWidth, type CardColumns } from './cardColumns'
 import { Button, CampaignBanner, EmptyState, GeneralFavorites, GeneralMapPin, MaskIcon, ScrollThumb, ShopCardSkeleton, Spinner } from '@dcl/one-ui'
 import { CreditsPill, EmoteControls, LandFilterMenu, ManaPill, NameFilterMenu, PriceTag, ShopCart, ShopCartBadge, ShopCartToast, ShopConfirm, ShopFilters, ShopHome, ShopItemPanel, ShopNameCard, ShopNames, ShopNameTile, pressedWith, type PressedWith, type ShopConfirmChoice, type ShopHomeOutfitOffer, type ShopNamesTab } from './ui'
+import { HolidayLights } from './holiday/HolidayLights'
+import { Snowfall } from './holiday/Snowfall'
 import styles from './InWorldShop.module.css'
 import { inShell } from '@explorer-core/lib/shell'
 import { trackCreditsFallback, trackShop } from '@explorer-core/features/shop/commerceAnalytics'
@@ -106,7 +108,7 @@ export interface InWorldShopProps {
   focus: (focus: PreviewFocus) => void
   /** Where the page draws its stage image, for the engine to draw the same behind the avatar, and how the page
    *  draws the avatar; null restores the Backpack's backdrop. */
-  stage: (rect: Rect | null, framing?: PreviewStageFraming) => void
+  stage: (rect: Rect | null, framing?: PreviewStageFraming, theme?: PreviewStageTheme) => void
   /** The nametag the engine draws over the preview avatar; null takes it away. */
   nametag: (nametag: PreviewNametag | null) => void
   /** Plays an emote on the preview avatar (again on every call); null stops it. */
@@ -251,6 +253,9 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
   const campaignRead = useActiveCampaign(shop.open)
   const campaign = campaignRead.data ?? null
   const campaignId = campaign?.id ?? null
+  // The holiday campaign's decorations (lights under the bar, snow and a night stage), only while the catalogue shows
+  // the campaign's collections: the rest of the Shop stays as it is.
+  const holidays = campaign?.theme === 'holidays' && filters.contracts.length > 0
   const campaignScope = campaign != null ? [...campaignContracts(campaign)].sort() : []
   // A scope is the running campaign's collections as they were when it was opened: once the Shop reads others (another
   // campaign, an operator's edit, or none after it ended) the catalogue leaves it. Kept until the campaign is read, so a
@@ -646,6 +651,13 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
     framingRef.current = framing
     pushStage.current?.()
   }, [framing])
+  // The holiday theme's night stage goes behind the avatar too, so its window shows the page's own stage.
+  const stageTheme: PreviewStageTheme | undefined = holidays ? 'holidays' : undefined
+  const stageThemeRef = useRef(stageTheme)
+  useLayoutEffect(() => {
+    stageThemeRef.current = stageTheme
+    pushStage.current?.()
+  }, [stageTheme])
   // LAND has no avatar to dress (the design's Lands frame): there the engine draws none, the backdrop has no hole for it and
   // the grid takes the page's width.
   const avatarShown = section !== 'lands'
@@ -663,7 +675,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
     const push = (): void => {
       const r = el.getBoundingClientRect()
       const scale = el.offsetHeight > 0 ? r.height / el.offsetHeight : 1
-      stage({ x: r.left, y: r.top - STAGE.top * scale, width: STAGE.width * scale, height: STAGE.height * scale }, framingRef.current)
+      stage({ x: r.left, y: r.top - STAGE.top * scale, width: STAGE.width * scale, height: STAGE.height * scale }, framingRef.current, stageThemeRef.current)
     }
     push()
     pushStage.current = push
@@ -1213,8 +1225,13 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
       </MainMenuShell>
     )
   return shell(
-      <div className={modal ? `${styles.page} ${styles.inModal}` : styles.page}>
+      <div className={modal ? `${styles.page} ${styles.inModal}` : styles.page} data-theme={holidays ? 'holidays' : undefined}>
         <div ref={backdrop} className={`${styles.backdrop} ${avatarShown ? '' : styles.landBackdrop} ${noEngine || !avatarShown || (modal && !previewReady) ? '' : styles.cutout}`.trim()} aria-hidden="true" />
+        {holidays && (
+          <div className={styles.snow}>
+            <Snowfall depth="back" area="parent" />
+          </div>
+        )}
         {modal && <div ref={engineClip} className={styles.engineClip} aria-hidden="true" />}
         <header className={styles.head}>
           <h1 className={styles.title}>Shop</h1>
@@ -1351,6 +1368,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
               )}
             </div>
           </div>
+          {holidays && <HolidayLights />}
         </header>
         {/* Mounted while the page is, so a screen reader announces the toast as it lands in it. */}
         <div className={styles.toast} role="status" aria-live="polite">
@@ -1586,6 +1604,8 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
                   variant="dark"
                   selected
                   clearOnly
+                  accent={holidays ? 'holidays' : 'campaign'}
+                  accentColors={campaign?.accent ? [campaign.accent.from, campaign.accent.to] : undefined}
                   label={campaignName || 'Campaign'}
                   clearLabel={`Show the whole Shop, not only ${campaignName || 'the campaign'}`}
                   onClear={() => patch({ contracts: [] })}
@@ -1657,6 +1677,11 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
             )}
           </section>
         </div>
+        {holidays && (
+          <div className={`${styles.snow} ${styles.snowFront}`}>
+            <Snowfall depth="front" area="parent" />
+          </div>
+        )}
       </div>
   )
 }

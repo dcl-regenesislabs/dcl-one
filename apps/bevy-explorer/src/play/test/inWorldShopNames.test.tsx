@@ -184,13 +184,13 @@ describe('the in-world Shop’s Names', () => {
     const stage = vi.mocked(props.stage)
     // jsdom lays nothing out: the stage image's 1920×1080 at scale 1, its top 70px above the page.
     const rect = { x: 0, y: -70, width: 1920, height: 1080 }
-    expect(stage).toHaveBeenLastCalledWith(rect, 'catalog')
+    expect(stage).toHaveBeenLastCalledWith(rect, 'catalog', undefined)
     stage.mockClear()
     await openNames()
-    expect(stage.mock.calls).toEqual([[rect, 'names']])
+    expect(stage.mock.calls).toEqual([[rect, 'names', undefined]])
     stage.mockClear()
     await userEvent.click(screen.getByRole('tab', { name: 'Wearables' }))
-    expect(stage.mock.calls).toEqual([[rect, 'catalog']])
+    expect(stage.mock.calls).toEqual([[rect, 'catalog', undefined]])
   })
 
   it('opens on UNIQUE NAME, the engine’s nametag over the avatar reading the placeholder until a NAME is typed', async () => {

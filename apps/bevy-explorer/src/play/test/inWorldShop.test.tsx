@@ -255,6 +255,43 @@ describe('in-world shop campaign', () => {
     await waitFor(() => expect(calls(f, '/v3/catalog/unified').at(-1)?.searchParams.has('contractAddress')).toBe(false))
   })
 
+  it("hangs the holiday decorations only on the campaign's catalogue, with the night stage behind the avatar", async () => {
+    serve({ campaign: CAMPAIGN, byIds: [catalogueRow()], listings: [[listingRow()]], trending: [] })
+    const { props } = renderShop()
+    await openTab('All')
+    await screen.findByRole('button', { name: 'Explore collection' }, { timeout: 5000 })
+    expect(screen.queryByTestId('holiday-lights')).toBeNull()
+    expect(screen.queryByTestId('snowfall-back')).toBeNull()
+    expect(props.stage).toHaveBeenLastCalledWith(expect.anything(), 'catalog', undefined)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Explore collection' }))
+    expect(await screen.findByTestId('holiday-lights')).toBeInTheDocument()
+    expect(screen.getByTestId('snowfall-back')).toHaveAttribute('data-area', 'parent')
+    expect(screen.getByTestId('snowfall-front')).toHaveAttribute('data-area', 'parent')
+    expect(screen.getByRole('button', { name: 'Show the whole Shop, not only JollyDays' })).toHaveAttribute('data-accent', 'holidays')
+    expect(props.stage).toHaveBeenLastCalledWith(expect.anything(), 'catalog', 'holidays')
+
+    await openTab('Emotes')
+    expect(await screen.findByTestId('holiday-lights')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Show the whole Shop, not only JollyDays' }))
+    expect(screen.queryByTestId('holiday-lights')).toBeNull()
+    expect(screen.queryByTestId('snowfall-front')).toBeNull()
+    expect(props.stage).toHaveBeenLastCalledWith(expect.anything(), 'catalog', undefined)
+  })
+
+  it('draws the chip of a campaign without the holiday theme in its own colours, and hangs nothing', async () => {
+    serve({ campaign: { ...CAMPAIGN, theme: null, accent: { from: '#ff3355', to: '#ffd166' } }, byIds: [catalogueRow()], listings: [[listingRow()]], trending: [] })
+    const { props } = renderShop()
+    await openTab('All')
+    await userEvent.click(await screen.findByRole('button', { name: 'Explore collection' }, { timeout: 5000 }))
+    const chip = await screen.findByRole('button', { name: 'Show the whole Shop, not only JollyDays' })
+    expect(chip).toHaveAttribute('data-accent', 'campaign')
+    expect(chip.style.getPropertyValue('--chip-campaign-gradient')).toBe('linear-gradient(90deg, #ff3355, #ffd166, #ff3355)')
+    expect(screen.queryByTestId('holiday-lights')).toBeNull()
+    expect(props.stage).toHaveBeenLastCalledWith(expect.anything(), 'catalog', undefined)
+  })
+
   it('offers no call to action for a target that is not the campaign, nor a scope a campaign without collections lacks', async () => {
     const external = { ...CAMPAIGN, banner: { ...CAMPAIGN.banner, cta: { label: { en: 'Read more' }, target: 'https://decentraland.org/blog' } } }
     serve({ campaign: external, byIds: [catalogueRow()], listings: [[listingRow()]], trending: [] })
@@ -2135,8 +2172,8 @@ describe('in-world shop', () => {
     serve({})
     const { props, rerender } = renderShop()
     // jsdom lays nothing out: the image's 1920×1080 at scale 1, its top 70px above the page (under the top bar). The
-    // avatar framed as the catalogue draws it.
-    expect(props.stage).toHaveBeenLastCalledWith({ x: 0, y: -70, width: 1920, height: 1080 }, 'catalog')
+    // avatar framed as the catalogue draws it, on the Shop's own stage.
+    expect(props.stage).toHaveBeenLastCalledWith({ x: 0, y: -70, width: 1920, height: 1080 }, 'catalog', undefined)
     rerender({ shop: { open: false, toggle: vi.fn() } })
     expect(props.stage).toHaveBeenLastCalledWith(null)
   })

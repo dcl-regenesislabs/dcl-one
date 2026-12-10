@@ -2483,7 +2483,12 @@ export interface PreviewStageRequest {
   kind: 'previewStage'
   rect: { x: number; y: number; width: number; height: number } | null
   framing?: PreviewStageFraming
+  theme?: PreviewStageTheme
 }
+
+/** The stage image a campaign's theme puts behind the avatar: `holidays` is the night stage (the scene's
+ *  images/shop-stage-holidays.jpg, the in-world Shop's assets/stage-holidays.jpg). Absent, the Shop's own stage. */
+export type PreviewStageTheme = 'holidays'
 
 /** How the Shop's page draws its avatar: the catalogue's whole body, or Names' (smaller and lower, with room
  *  over the head for the nametag). */

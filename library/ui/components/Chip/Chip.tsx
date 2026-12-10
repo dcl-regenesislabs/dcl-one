@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import styles from './Chip.module.css'
 
 export type ChipProps = {
@@ -22,6 +22,21 @@ export type ChipProps = {
   clearIcon?: ReactNode
   /** The whole chip is one removal action, without a separate category toggle. */
   clearOnly?: boolean
+  /**
+   * `campaign` draws the label in a campaign's gradient, as TabsBar's campaign tab does: `accentColors`, or the rainbow.
+   * `holidays` rings a selected chip in a candy cane's moving stripes.
+   */
+  accent?: 'campaign' | 'holidays'
+  /** The campaign's two colours (`#rrggbb`); anything else gives the rainbow. */
+  accentColors?: readonly [string, string]
+}
+
+const HEX = /^#[0-9a-f]{6}$/i
+
+function campaignGradient(accent: ChipProps['accent'], colors: ChipProps['accentColors']): CSSProperties | undefined {
+  const [from, to] = colors ?? []
+  if (accent !== 'campaign' || !from || !to || !HEX.test(from) || !HEX.test(to)) return undefined
+  return { '--chip-campaign-gradient': `linear-gradient(90deg, ${from}, ${to}, ${from})` } as CSSProperties
 }
 
 const cross = (
@@ -43,14 +58,17 @@ export function Chip({
   onClear,
   clearLabel = 'Clear',
   clearOnly = false,
-  clearIcon = cross
+  clearIcon = cross,
+  accent,
+  accentColors
 }: ChipProps) {
-  const classes = [styles.root, variant === 'dark' && styles.dark, variant === 'filter' && styles.filter, selected && styles.selected]
+  const classes = [styles.root, variant === 'dark' && styles.dark, variant === 'filter' && styles.filter, selected && styles.selected, accent === 'campaign' && styles.campaign, accent === 'holidays' && styles.holidays]
     .filter(Boolean)
     .join(' ')
+  const style = campaignGradient(accent, accentColors)
   if (clearOnly) {
     return (
-      <button type="button" className={`${classes} ${styles.clearOnly}`} onClick={onClear} aria-label={clearLabel}>
+      <button type="button" className={`${classes} ${styles.clearOnly}`} style={style} onClick={onClear} aria-label={clearLabel} data-accent={accent}>
         {icon}
         <span className={styles.label}>{label}</span>
         {clearIcon}
@@ -58,7 +76,7 @@ export function Chip({
     )
   }
   return (
-    <span className={classes}>
+    <span className={classes} style={style} data-accent={accent}>
       <button type="button" className={styles.main} aria-pressed={selected} onClick={onClick}>
         {icon}
         <span className={styles.label}>{label}</span>

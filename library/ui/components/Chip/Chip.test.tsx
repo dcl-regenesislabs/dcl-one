@@ -84,4 +84,32 @@ describe('Chip', () => {
       expect(clear.querySelector('svg')).toBeNull()
     })
   })
+
+  describe('when it carries a campaign accent', () => {
+    it("gives a campaign's chip the campaign's two colours as its gradient", () => {
+      render(<Chip label="JollyDays" variant="dark" selected clearOnly accent="campaign" accentColors={['#ff3355', '#ffd166']} clearLabel="Show the whole Shop" onClear={() => {}} />)
+      const chip = screen.getByRole('button', { name: 'Show the whole Shop' })
+      expect(chip).toHaveAttribute('data-accent', 'campaign')
+      expect(chip.style.getPropertyValue('--chip-campaign-gradient')).toBe('linear-gradient(90deg, #ff3355, #ffd166, #ff3355)')
+    })
+
+    it('leaves the gradient to the rainbow for colours that are not two hex colours', () => {
+      render(<Chip label="JollyDays" accent="campaign" accentColors={['red', '#ffd166']} onClick={() => {}} />)
+      const chip = screen.getByRole('button', { name: 'JollyDays' }).parentElement!
+      expect(chip).toHaveAttribute('data-accent', 'campaign')
+      expect(chip.style.getPropertyValue('--chip-campaign-gradient')).toBe('')
+    })
+
+    it('marks the holiday look, which draws no campaign gradient of its own', () => {
+      render(<Chip label="JollyDays" variant="dark" selected clearOnly accent="holidays" accentColors={['#ff3355', '#ffd166']} clearLabel="Show the whole Shop" onClear={() => {}} />)
+      const chip = screen.getByRole('button', { name: 'Show the whole Shop' })
+      expect(chip).toHaveAttribute('data-accent', 'holidays')
+      expect(chip.style.getPropertyValue('--chip-campaign-gradient')).toBe('')
+    })
+
+    it('carries no accent unless asked', () => {
+      render(<Chip label="All" onClick={() => {}} />)
+      expect(screen.getByRole('button', { name: 'All' }).parentElement).not.toHaveAttribute('data-accent')
+    })
+  })
 })

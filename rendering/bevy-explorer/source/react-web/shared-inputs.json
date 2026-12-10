@@ -6698,6 +6698,10 @@
           "kind": "regular"
         },
         {
+          "name": "InWorldShop.styles.test.ts",
+          "kind": "regular"
+        },
+        {
           "name": "InWorldShop.tsx",
           "kind": "regular"
         },
@@ -7364,6 +7368,10 @@
         },
         {
           "name": "sound-on.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "stage-holidays.jpg",
           "kind": "regular"
         },
         {
@@ -13057,7 +13065,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/avatarPreview.tsx",
-      "sha256": "4afd1072d723d6a6a03d843e666ac4f34a0f9607ffcfac783e555eb0c16a7158"
+      "sha256": "fca313beffcc48ba04128a668be28b54502ca82bdf624eb2f1bb482660fa5aed"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/bindings.ts",
@@ -13401,7 +13409,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bridgeAvatarPreviewShop.test.ts",
-      "sha256": "81f3d7e8c32162dec79984d32beb79ce3506d9d56e862748f52833323e1f3f69"
+      "sha256": "d2a999b9831cbc6955a1803d0afd9bf481e61c6e0266886ca1b4da296829e469"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bridgeCatalog.test.ts",
@@ -13953,7 +13961,7 @@
     },
     {
       "path": "library/explorer-core/engine/protocol.ts",
-      "sha256": "60c9becd855f29aaa312035a4ac4fe2f76cc3ca59e471bd719abe58347e0c5d7"
+      "sha256": "ddff8b1198ae1ed46de239451b4eebdf661282651f193882c7981ae3b2f76a03"
     },
     {
       "path": "library/explorer-core/engine/requestIds.ts",
@@ -17597,7 +17605,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/session/useEngineSession.ts",
-      "sha256": "ecdafe2f330c7156c1546c40b66c7da23afdaa3388c68b24ce2be3df385e597f"
+      "sha256": "7458c88dcc5dda2384a28cb38ad5dc2d0508b651b0a16980a1c44aa39e4f9ead"
     },
     {
       "path": "library/ui/apps/hud/features/session/walletLoginError.ts",
@@ -19301,15 +19309,15 @@
     },
     {
       "path": "library/ui/apps/shop/holiday/Snowfall.module.css",
-      "sha256": "c9c29e914a4777a6d879a884d2571991df2e58d1373a49af9fe5ffa7003140cc"
+      "sha256": "d8026666c4efa31362be0222503513ed8ca55ff8030978ac7e5952342e4576cf"
     },
     {
       "path": "library/ui/apps/shop/holiday/Snowfall.tsx",
-      "sha256": "8b662c76da5573e74b3457572ca2600d55c7e09f6dfe2b23a750c7cc59019f83"
+      "sha256": "6bfebfa2429335b8f49c207b055dd7bf187541208b53d2b0b7ccf93ea8ee14c8"
     },
     {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "341cc39bd4a57d452bdf571b2033f49ae28e85c1c56a52de11e0f3307ceba7b3"
+      "sha256": "0b33f771705e22c252352bd5c3bb42fed6a6966fcf577ab8be651b3658d22d4d"
     },
     {
       "path": "library/ui/apps/shop/names/ShopNameCardArt.module.css",
@@ -21161,11 +21169,11 @@
     },
     {
       "path": "library/ui/components/Chip/Chip.module.css",
-      "sha256": "d45aa57f9fd0c437484d9b159dcdae28ab17d9971e19febec4b37a061b1f5be2"
+      "sha256": "7449bac095a356e2e114731633312a4ffba0389f45d80b1454c3d7ffaed4e7e4"
     },
     {
       "path": "library/ui/components/Chip/Chip.tsx",
-      "sha256": "00b5cd81b091b0d4a4cf072c38ff50cbd7cec8b4d04feabab4690dadb4e5181d"
+      "sha256": "033fdaa5b47941b2761b081082bfd60fe80e64b3b465ce133275ed42d1d4250e"
     },
     {
       "path": "library/ui/components/CloseButton/CloseButton.module.css",

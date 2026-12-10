@@ -19,7 +19,7 @@ import { Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { getPlayer } from '@dcl/sdk/players'
 import type { Entity } from '@dcl/ecs'
 import type { Ctx } from '../bridge'
-import { PREVIEW_MAX_ZOOM, PREVIEW_MIN_ZOOM, type EngineViewportRequest, type FeatureFlag, type PreviewFocus, type PreviewNametag } from '@explorer-core/engine/protocol'
+import { PREVIEW_MAX_ZOOM, PREVIEW_MIN_ZOOM, type EngineViewportRequest, type FeatureFlag, type PreviewFocus, type PreviewNametag, type PreviewStageTheme } from '@explorer-core/engine/protocol'
 import { currentLook } from './avatarDraft'
 import type { AvatarLook } from '@explorer-core/engine/avatarEquip'
 import { LOBBY_BACKGROUNDS_FLAG, LOBBY_STAGE_PRESETS, chosenStagePreset, offeredStagePresets } from '@explorer-core/engine/lobbyStage'
@@ -110,6 +110,10 @@ const LOBBY_FEET = { x: 8, y: 0, z: 8 }
 // The Shop's stage (library/ui/apps/shop/assets/stage.jpg, the same file): drawn behind the avatar where the page
 // says it draws it, so the avatar's window in the page shows no seam.
 const SHOP_STAGE = 'images/shop-stage.jpg'
+// The holiday theme's night stage (library/ui/apps/shop/assets/stage-holidays.jpg, the same file), in its place.
+const SHOP_STAGE_HOLIDAYS = 'images/shop-stage-holidays.jpg'
+/** The stage image for the page's theme (previewStage's `theme`): the night stage for `holidays`, else the Shop's own. */
+export const shopStageImageFor = (theme: PreviewStageTheme | undefined): string => (theme === 'holidays' ? SHOP_STAGE_HOLIDAYS : SHOP_STAGE)
 // Frames to let the stage and the avatar's first look settle before the page drops its stand-in,
 // and how long to wait for an avatar to load at all.
 const LOBBY_SETTLE_FRAMES = 45
@@ -164,6 +168,8 @@ let cameraEntity: Entity | null = null
 let podiumEntities: Entity[] = []
 // The Shop's stage image on screen (previewStage), in place of the backdrop bands and the podium.
 let shopStage: Rect | null = null
+// The stage image the page draws there: its own, or a campaign theme's (previewStage's `theme`).
+let shopStageImage = SHOP_STAGE
 // The nametag the Shop's page wants over its avatar (previewNametag) and its key (the tag as JSON, '' for none),
 // and what the engine was last told for which avatar.
 let shopNametag: PreviewNametag | null = null
@@ -970,6 +976,7 @@ export function registerAvatarPreview(ctx: Ctx): void {
   // the floor the image has, so the Backpack's podium steps aside. The avatar is framed as the page draws it.
   ctx.on('previewStage', (msg) => {
     const page = msg.framing === 'names' ? SHOP_NAMES_FRAMING : SHOP_FRAMING
+    shopStageImage = shopStageImageFor(msg.theme)
     // The stage staying up (resized, or another page): its place moves, and the camera eases to the page's framing,
     // from wherever it is, only when that framing changes. A resize midway leaves the ease running.
     if (shopStage != null && msg.rect != null) {
@@ -1352,7 +1359,7 @@ function renderPreviewWindow(r: Rect, origin: { x: number; y: number }, camera: 
         // The Shop's stage, placed as the page places it: its window into it shows the same pixels.
         <UiEntity
           uiTransform={{ positionType: 'absolute', position: { left: shopStage.x - r.x, top: shopStage.y - r.y }, width: shopStage.width, height: shopStage.height }}
-          uiBackground={{ texture: { src: SHOP_STAGE }, textureMode: 'stretch' }}
+          uiBackground={{ texture: { src: shopStageImage }, textureMode: 'stretch' }}
         />
       ) : (
         // The page's left-column purple, as thin bands so it reads as a smooth gradient.

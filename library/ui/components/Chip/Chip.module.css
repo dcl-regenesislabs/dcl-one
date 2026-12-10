@@ -59,6 +59,91 @@
     padding-left: 12px;
   }
 
+  /* A campaign's chip, as TabsBar's campaign tab: the label in the campaign's gradient, drifting, on the dark pill, with
+     a ring of the same gradient where a selected chip is orange. `holidays` rings it in a candy cane's stripes instead,
+     marching round it, with the label in snow and a soft red glow. */
+  .campaign,
+  .holidays {
+    position: relative;
+  }
+
+  .campaign.selected,
+  .holidays.selected {
+    background: var(--dcl-transparencies-white-10);
+  }
+
+  .holidays.selected {
+    box-shadow: 0 0 12px color-mix(in srgb, var(--dcl-brand-ruby) 40%, transparent);
+  }
+
+  @media (forced-colors: none) {
+    /* Where text cannot be clipped to, a transparent label would vanish: it keeps its colour there. */
+    @supports (background-clip: text) {
+      .campaign .label {
+        color: transparent;
+        background-image: var(--chip-campaign-gradient, var(--dcl-gradient-rainbow));
+        background-size: 200% 100%;
+        background-clip: text;
+      }
+    }
+
+    .campaign.selected::before,
+    .holidays.selected::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      padding: 2px;
+      border-radius: inherit;
+      background: var(--chip-campaign-gradient, var(--dcl-gradient-rainbow));
+      background-size: 200% 100%;
+      mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+      mask-composite: exclude;
+      -webkit-mask-composite: xor;
+      pointer-events: none;
+    }
+
+    /* A 16px tile of 45° stripes meets its neighbours without a seam, so moving it one tile over loops. */
+    .holidays.selected::before {
+      background: linear-gradient(
+          45deg,
+          var(--dcl-brand-ruby) 25%,
+          var(--dcl-neutrals-snow) 25% 50%,
+          var(--dcl-brand-ruby) 50% 75%,
+          var(--dcl-neutrals-snow) 75%
+        )
+        0 0 / 16px 16px;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .campaign .label,
+    .campaign.selected::before {
+      animation: campaignGradient 6s ease-in-out infinite alternate;
+    }
+
+    .holidays.selected::before {
+      animation: candyCane 1.2s linear infinite;
+    }
+  }
+
+  @keyframes campaignGradient {
+    from {
+      background-position-x: 0%;
+    }
+
+    to {
+      background-position-x: 100%;
+    }
+  }
+
+  @keyframes candyCane {
+    to {
+      background-position: 16px 0;
+    }
+  }
+
   .main {
     display: inline-flex;
     align-items: center;

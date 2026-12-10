@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createMemoryRouter, RouterProvider } from "react-router";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createMemoryRouter, redirect, RouterProvider } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { placesKeys } from "@/data/lib/catalyst/places/discover";
 import { profileKeys } from "@/data/lib/profile/queries";
@@ -42,11 +42,11 @@ const IDENTITY: AuthIdentity = {
 const PLACE_ID = "66ef7bd9-3060-4e1a-a6d7-edc8d251e0cb";
 const PLACE = { id: PLACE_ID, title: "New Scene 12", base_position: "34,17", positions: ["34,17"], world: false, world_name: null, contact_name: "Studio", owner: null, like_rate: 0.874, favorites: 135 };
 
-function mount(livePlayers = 0, client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } })) {
+function mount(livePlayers = 0, client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } }), liveEvent?: { placeId: string; name: string }) {
   const loaderData = { place: PLACE, scenes: [], sid: "sid-1", unavailable: false, travel: { playBase: "/play/", jumpHref: "/play/?position=34%2C17" }, livePlayers, mobile: false };
   const router = createMemoryRouter(
     [{ id: "place", path: "/places/:id", Component: PlaceDetailRoute as never }],
-    { initialEntries: [`/places/${PLACE_ID}`], hydrationData: { loaderData: { place: loaderData } } },
+    { initialEntries: [{ pathname: `/places/${PLACE_ID}`, state: { liveEvent } }], hydrationData: { loaderData: { place: loaderData } } },
   );
   return render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
 }
@@ -64,10 +64,60 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it("shows the selected destination's live event with no visitors", () => {
+  mount(0, undefined, { placeId: PLACE_ID, name: "Encore" });
+  expect(screen.getByLabelText("Live: Encore").textContent).toBe("LIVE");
+  expect(screen.queryByLabelText(/online$/)).toBeNull();
+});
+
+it("keeps another place's event off a populated detail", () => {
+  mount(7, undefined, { placeId: "another-place", name: "Encore" });
+  expect(screen.queryByText("LIVE")).toBeNull();
+  expect(screen.getByLabelText("7 online").textContent).toBe("7");
+});
+
+describe("when a place opens from a filtered listing and travel needs a retry", () => {
+  let router: ReturnType<typeof createMemoryRouter>;
+  let user: ReturnType<typeof userEvent.setup>;
+
+  beforeEach(() => {
+    user = userEvent.setup();
+    const path = `/places/${PLACE_ID}`;
+    const original = { place: PLACE, scenes: [], sid: "sid-1", unavailable: false, livePlayers: 0, mobile: false };
+    const travel = { playBase: "/play/", jumpHref: "/play/?position=34%2C17" };
+    const loadingFailed = { playBase: "/play/", launchError: "Travel is temporarily unavailable. Please retry." };
+    const history = { fromPlaces: true, liveEvent: { placeId: PLACE_ID, name: "Encore" } };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
+    router = createMemoryRouter([
+      { path: "/places", element: <h1>Places</h1> },
+      {
+        id: "place",
+        path,
+        Component: PlaceDetailRoute as never,
+        loader: ({ request }) => new URL(request.url).searchParams.get("retry_travel") === "1"
+          ? redirect(path, 303)
+          : { ...original, travel },
+      },
+    ], {
+      initialEntries: ["/places?search=scene", { pathname: path, state: history }],
+      hydrationData: { loaderData: { place: { ...original, travel: loadingFailed } } },
+    });
+    render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+  });
+
+  it("should return to the same filtered listing after retry succeeds", async () => {
+    await user.click(button("Retry travel"));
+    await screen.findByRole("link", { name: "Jump in" });
+    await user.click(button("Close"));
+    await waitFor(() => expect(router.state.location.search).toBe("?search=scene"));
+  });
+});
+
 it("signed out, the page shows the counts, reads nothing, and a press opens sign-in and goes back", async () => {
   const user = userEvent.setup();
   mount();
-  expect(screen.getByRole("group", { name: "Rate and save this place" }).textContent).toBe("87% likes135 favorites");
+  expect(screen.getByLabelText("Like rate").textContent).toBe("87%");
+  expect(screen.getByRole("heading", { name: "FAVORITES" }).parentElement?.textContent).toBe("FAVORITES135");
   for (const name of ["Like", "Dislike", "Favorite"]) {
     await user.click(button(name));
     await waitFor(() => expect(pressed()).toEqual(["false", "false", "false"]));

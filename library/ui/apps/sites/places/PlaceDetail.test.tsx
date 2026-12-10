@@ -48,7 +48,7 @@ describe('PlaceDetail', () => {
     })
 
     it('should render the viewer with the place title and creator', () => {
-      const viewer = screen.getByRole('region', { name: 'Meta GamiMall' })
+      const viewer = screen.getByRole('dialog', { name: 'Meta GamiMall' })
       expect(
         within(viewer).getByRole('heading', { level: 1, name: 'Meta GamiMall' })
       ).toBeInTheDocument()
@@ -76,11 +76,16 @@ describe('PlaceDetail', () => {
     })
 
     it('should say what to expect', () => {
-      expect(screen.getByText('What to expect')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'DESCRIPTION' })).toBeInTheDocument()
+      expect(screen.getByText(place.description)).toBeInTheDocument()
     })
 
-    it('should not open the jump-in dialog', () => {
-      expect(screen.queryByRole('dialog')).toBeNull()
+    it('should keep the live watcher and chat inside the place dialog', () => {
+      const dialog = within(screen.getByRole('dialog', { name: place.title }))
+      expect(dialog.getByRole('region', { name: place.title })).toContainElement(
+        dialog.getByRole('button', { name: 'Explore the scene' })
+      )
+      expect(dialog.getByRole('heading', { name: 'In-World Chat' })).toBeInTheDocument()
     })
 
     describe('and the visitor explores the scene', () => {
@@ -324,30 +329,27 @@ describe('PlaceDetail', () => {
 
     it("should draw the jump-in card as the page's own shared dialog, its title the page heading", () => {
       expect(dialog.tagName).toBe('DIALOG')
-      expect(dialog).toHaveAttribute('data-layout', 'scene')
+      expect(dialog).toHaveAttribute('data-layout', 'detail')
       expect(dialog).toHaveAttribute('data-page')
       expect(screen.getByRole('heading', { level: 1, name: 'Meta GamiMall' })).toBeInTheDocument()
     })
 
     it('should show the jump-in card actions', () => {
       expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument()
-      expect(within(dialog).getByRole('button', { name: 'Copy link' })).toBeInTheDocument()
+      expect(
+        within(dialog).getByRole('button', { name: 'Share Meta GamiMall' })
+      ).toBeInTheDocument()
       expect(within(dialog).getByRole('link', { name: 'Jump in' })).toHaveAttribute('href', JUMP)
     })
 
-    it('should draw the close button and the copy button as shared controls', () => {
-      expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveAttribute(
-        'data-variant',
-        'filled'
-      )
-      const copy = within(dialog).getByRole('button', { name: 'Copy link' })
-      expect(copy).toHaveAttribute('data-variant', 'outline')
-      expect(copy).toHaveAttribute('data-icon-only', 'true')
-      expect(copy).toHaveAttribute('data-size', 'lg')
+    it('should offer Share on X and Copy link inside the dialog', () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Share Meta GamiMall' }))
+      expect(within(dialog).getByRole('menuitem', { name: 'Share on X' })).toBeInTheDocument()
+      expect(within(dialog).getByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
     })
 
     it('should not show the live badges', () => {
-      expect(screen.queryByTestId('SensorsRoundedIcon')).toBeNull()
+      expect(screen.queryByLabelText('Live')).toBeNull()
       expect(screen.queryByText('In-World Chat')).toBeNull()
     })
   })
@@ -386,17 +388,21 @@ describe('PlaceDetail', () => {
     })
 
     it('should stay silent when the clipboard refuses and confirm once it accepts', async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Copy link' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Share Meta GamiMall' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Copy link' }))
       await waitFor(() => expect(writeText).toHaveBeenCalledOnce())
       expect(screen.queryByText('Copied!')).toBeNull()
-      fireEvent.click(screen.getByRole('button', { name: 'Copy link' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Share Meta GamiMall' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Copy link' }))
       await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Copied!'))
     })
 
     it('should keep the empty live region outside the copy button before the first copy', () => {
       const status = screen.getByRole('status')
       expect(status).toHaveTextContent('')
-      expect(screen.getByRole('button', { name: 'Copy link' })).not.toContainElement(status)
+      expect(screen.getByRole('button', { name: 'Share Meta GamiMall' })).not.toContainElement(
+        status
+      )
     })
   })
 
@@ -409,10 +415,16 @@ describe('PlaceDetail', () => {
       expect(screen.getByRole('dialog')).toBeInTheDocument()
     })
 
-    it('should show the live player count', () => {
-      expect(screen.getByText('Live')).toBeInTheDocument()
-      expect(screen.getByTestId('PermIdentityRoundedIcon').parentElement).toHaveTextContent('6')
+    it('should show people online without marking a non-event live', () => {
+      expect(screen.queryByText('LIVE')).toBeNull()
+      expect(screen.getByLabelText('6 online')).toHaveTextContent('6')
     })
+  })
+
+  it('shows a running event with nobody online', () => {
+    mount({ place: { ...place, live: true, liveName: 'Encore' }, livePlayers: 0 })
+    expect(screen.getByLabelText('Live: Encore')).toHaveTextContent('LIVE')
+    expect(screen.queryByLabelText(/online$/)).toBeNull()
   })
 
   describe('when the place is missing', () => {

@@ -310,78 +310,25 @@ impl InputManager<'_, '_> {
     }
 
     pub fn just_down<T: Into<Action>>(&self, action: T, priority: InputPriority) -> bool {
-        self.inputs(action.into()).any(|item| match item {
-            InputIdentifier::Key(k) => {
-                self.key_input.just_pressed(*k) && self.check_priority(item, priority)
-            }
-            InputIdentifier::Mouse(mb) => {
-                self.mouse_input.just_pressed(*mb) && self.check_priority(item, priority)
-            }
-            InputIdentifier::Gamepad(b) => {
-                self.gamepads
-                    .iter()
-                    .flat_map(|gp| gp.get_just_pressed())
-                    .any(|p| p == b)
-                    && self.check_priority(item, priority)
-            }
-            InputIdentifier::Analog(axis, input_direction) => {
-                self.axis_data.just_down(*axis, *input_direction)
-                    && self.check_priority(item, priority)
-            }
-        })
+        self.inputs(action.into())
+            .any(|item| self.input_just_down(item) && self.check_priority(item, priority))
     }
 
     // true if any binding for the action was just pressed, ignoring priority reservations.
     // `just_down` can only return true (for any priority) if this returns true.
     pub fn just_down_any_priority<T: Into<Action>>(&self, action: T) -> bool {
-        self.inputs(action.into()).any(|item| match item {
-            InputIdentifier::Key(k) => self.key_input.just_pressed(*k),
-            InputIdentifier::Mouse(mb) => self.mouse_input.just_pressed(*mb),
-            InputIdentifier::Gamepad(b) => self
-                .gamepads
-                .iter()
-                .flat_map(|gp| gp.get_just_pressed())
-                .any(|p| p == b),
-            InputIdentifier::Analog(axis, input_direction) => {
-                self.axis_data.just_down(*axis, *input_direction)
-            }
-        })
+        self.inputs(action.into())
+            .any(|item| self.input_just_down(item))
     }
 
     pub fn just_up<T: Into<Action>>(&self, action: T) -> bool {
-        self.inputs(action.into()).any(|item| match item {
-            InputIdentifier::Key(k) => self.key_input.just_released(*k),
-            InputIdentifier::Mouse(mb) => self.mouse_input.just_released(*mb),
-            InputIdentifier::Gamepad(b) => self
-                .gamepads
-                .iter()
-                .flat_map(|gp| gp.get_just_released())
-                .any(|p| p == b),
-            InputIdentifier::Analog(axis, input_direction) => {
-                self.axis_data.just_up(*axis, *input_direction)
-            }
-        })
+        self.inputs(action.into())
+            .any(|item| self.input_just_up(item))
     }
 
     pub fn is_down<T: Into<Action>>(&self, action: T, priority: InputPriority) -> bool {
-        self.inputs(action.into()).any(|item| match item {
-            InputIdentifier::Key(k) => {
-                self.key_input.pressed(*k) && self.check_priority(item, priority)
-            }
-            InputIdentifier::Mouse(mb) => {
-                self.mouse_input.pressed(*mb) && self.check_priority(item, priority)
-            }
-            InputIdentifier::Gamepad(b) => {
-                self.gamepads
-                    .iter()
-                    .flat_map(|gp| gp.get_pressed())
-                    .any(|p| p == b)
-                    && self.check_priority(item, priority)
-            }
-            InputIdentifier::Analog(axis, input_direction) => {
-                self.axis_data.down(*axis, *input_direction) && self.check_priority(item, priority)
-            }
-        })
+        self.inputs(action.into())
+            .any(|item| self.input_down(item) && self.check_priority(item, priority))
     }
 
     /// `is_down` for the action's keys, mouse buttons and pad buttons only: a wheel or stick

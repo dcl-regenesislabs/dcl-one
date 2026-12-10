@@ -150,7 +150,7 @@ const UPSTREAM_SLOT_WAIT: Duration = Duration::from_secs(10);
 /// Reads of the conversion results (`ABGEN_RESULT_CDN`) in flight at once:
 /// slots of their own, so a results CDN that does not answer never holds
 /// the upstream's.
-const RESULT_IN_FLIGHT: usize = 8;
+pub(super) const RESULT_IN_FLIGHT: usize = 8;
 /// How long a results read waits for its answer's headers, by default
 /// ([`super::Settings::ab_cdn_results_wait`]); its body keeps
 /// [`UPSTREAM_TIMEOUT`].

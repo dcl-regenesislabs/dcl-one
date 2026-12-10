@@ -2840,10 +2840,12 @@ export interface SystemActionMessage {
   pressed: boolean
 }
 
-/** The engine's full binding table (sent on request and after every set/reset). */
+/** The engine's full binding table (sent on request and after every set/reset), and its default
+ *  table (`InputMap::default()`), which Settings reads for the inputs two actions share on purpose. */
 export interface BindingsMessage {
   kind: 'bindings'
   bindings: BindingEntry[]
+  defaults: BindingEntry[]
 }
 
 /** Result of a CaptureInputRequest: the input that was pressed, tagged with the request id. */

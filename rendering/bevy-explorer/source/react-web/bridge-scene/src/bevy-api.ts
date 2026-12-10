@@ -178,9 +178,10 @@ export type BevyApiInterface = {
   /** The settings list now, then again whenever a value or choice changes (a microphone plugged in
    *  or out). Optional: absent on runtimes whose SystemApi predates it. */
   getSettingsStream?: () => Promise<AsyncIterable<Setting[]>>
-  /** Full binding table: [Action, InputIdentifier[]] pairs, e.g. [{System:'Map'}, ['KeyM','Tab']].
+  /** Full binding table: [Action, InputIdentifier[]] pairs, e.g. [{System:'Map'}, ['KeyM','Tab']],
+   *  and the engine's default table in the same shape.
    *  Shapes pinned to crates/common/src/inputs.rs (see protocol.ts wire types). */
-  getInputBindings: () => Promise<{ bindings: Array<[ActionWire, string[]]> }>
+  getInputBindings: () => Promise<{ bindings: Array<[ActionWire, string[]]>; defaults: Array<[ActionWire, string[]]> }>
   /** Whole-table replace; persists engine-side. */
   setInputBindings: (data: { bindings: Array<[ActionWire, string[]]> }) => Promise<void>
   /** Resolves with the next physical input pressed (press-a-key capture). No cancel: a stale

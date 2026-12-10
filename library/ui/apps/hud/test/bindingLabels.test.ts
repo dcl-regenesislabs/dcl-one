@@ -20,6 +20,7 @@ describe('bindingsForAction and keyHintFor', () => {
         [{ System: 'SharedName' }, ['KeyA']],
         [{ Scene: 'SharedName' }, ['KeyB']]
       ],
+      defaults: [],
       layout: null
     }
 
@@ -44,6 +45,7 @@ describe('bindingsForAction and keyHintFor', () => {
         [{ System: 'Map' }, ['KeyM']],
         [{ System: 'Map' }, ['KeyN']]
       ],
+      defaults: [],
       layout: null
     }
 
@@ -52,8 +54,8 @@ describe('bindingsForAction and keyHintFor', () => {
   })
 
   it('reflects updated snapshots independently across distinct array instances', () => {
-    const snapA: BindingsSnapshot = { bindings: [[{ Scene: 'IaForward' }, ['KeyW']]], layout: null }
-    const snapB: BindingsSnapshot = { bindings: [[{ Scene: 'IaForward' }, ['ArrowUp']]], layout: null }
+    const snapA: BindingsSnapshot = { bindings: [[{ Scene: 'IaForward' }, ['KeyW']]], defaults: [], layout: null }
+    const snapB: BindingsSnapshot = { bindings: [[{ Scene: 'IaForward' }, ['ArrowUp']]], defaults: [], layout: null }
 
     expect(bindingsForAction(snapA, { Scene: 'IaForward' })).toEqual(['KeyW'])
     expect(bindingsForAction(snapB, { Scene: 'IaForward' })).toEqual(['ArrowUp'])
@@ -62,6 +64,12 @@ describe('bindingsForAction and keyHintFor', () => {
 })
 
 describe('conflictsFor', () => {
+  // The engine's default pairs of quick emotes and scene actions (`InputMap::default()`)
+  const DEFAULTS: BindingEntry[] = [
+    ...[1, 2, 3, 4].map((n): BindingEntry => [{ Scene: `IaAction${n + 2}` }, [`Digit${n}`]]),
+    ...[1, 2, 3, 4].map((n): BindingEntry => [{ System: `QuickEmote${n}` }, [`Numpad${n}`, `Digit${n}`]])
+  ]
+
   it('detects conflicts across both Scene and System actions in listed order and excludes self', () => {
     const table: BindingEntry[] = [
       [{ Scene: 'IaForward' }, ['KeyW']],
@@ -70,11 +78,11 @@ describe('conflictsFor', () => {
       [{ System: 'Places' }, ['KeyP']]
     ]
 
-    expect(conflictsFor(table, { Scene: 'IaForward' }, 'KeyW')).toEqual(['Jump', 'Map'])
-    expect(conflictsFor(table, { Scene: 'IaJump' }, 'KeyW')).toEqual(['Move Forward', 'Map'])
-    expect(conflictsFor(table, { System: 'Map' }, 'KeyW')).toEqual(['Move Forward', 'Jump'])
-    expect(conflictsFor(table, { Scene: 'IaJump' }, 'Space')).toEqual([])
-    expect(conflictsFor(table, { System: 'Places' }, 'KeyP')).toEqual([])
+    expect(conflictsFor(table, DEFAULTS, { Scene: 'IaForward' }, 'KeyW')).toEqual(['Jump', 'Map'])
+    expect(conflictsFor(table, DEFAULTS, { Scene: 'IaJump' }, 'KeyW')).toEqual(['Move Forward', 'Map'])
+    expect(conflictsFor(table, DEFAULTS, { System: 'Map' }, 'KeyW')).toEqual(['Move Forward', 'Jump'])
+    expect(conflictsFor(table, DEFAULTS, { Scene: 'IaJump' }, 'Space')).toEqual([])
+    expect(conflictsFor(table, DEFAULTS, { System: 'Places' }, 'KeyP')).toEqual([])
   })
 
   it('exempts Scroll context actions from both reporting and being reported as conflicts', () => {
@@ -85,11 +93,11 @@ describe('conflictsFor', () => {
       [{ System: 'Map' }, ['KeyU']]
     ]
 
-    expect(conflictsFor(table, { System: 'ScrollUp' }, 'MouseWheel Up')).toEqual([])
-    expect(conflictsFor(table, { System: 'ScrollUp' }, 'KeyU')).toEqual([])
-    expect(conflictsFor(table, { System: 'CameraZoomIn' }, 'MouseWheel Up')).toEqual([])
-    expect(conflictsFor(table, { System: 'CameraZoomIn' }, 'KeyU')).toEqual(['Map'])
-    expect(conflictsFor(table, { System: 'Map' }, 'KeyU')).toEqual(['Camera Zoom In'])
+    expect(conflictsFor(table, DEFAULTS, { System: 'ScrollUp' }, 'MouseWheel Up')).toEqual([])
+    expect(conflictsFor(table, DEFAULTS, { System: 'ScrollUp' }, 'KeyU')).toEqual([])
+    expect(conflictsFor(table, DEFAULTS, { System: 'CameraZoomIn' }, 'MouseWheel Up')).toEqual([])
+    expect(conflictsFor(table, DEFAULTS, { System: 'CameraZoomIn' }, 'KeyU')).toEqual(['Map'])
+    expect(conflictsFor(table, DEFAULTS, { System: 'Map' }, 'KeyU')).toEqual(['Camera Zoom In'])
   })
 
   it('a quick emote shares its default digit with the scene action that holds it, without a warning', () => {
@@ -100,10 +108,24 @@ describe('conflictsFor', () => {
       [{ System: 'QuickEmote4' }, ['Numpad4', 'Digit4']]
     ]
 
-    expect(conflictsFor(table, { System: 'QuickEmote1' }, 'Digit1')).toEqual([])
-    expect(conflictsFor(table, { Scene: 'IaAction3' }, 'Digit1')).toEqual([])
-    expect(conflictsFor(table, { System: 'QuickEmote4' }, 'Digit4')).toEqual([])
-    expect(conflictsFor(table, { Scene: 'IaAction6' }, 'Digit4')).toEqual([])
+    expect(conflictsFor(table, DEFAULTS, { System: 'QuickEmote1' }, 'Digit1')).toEqual([])
+    expect(conflictsFor(table, DEFAULTS, { Scene: 'IaAction3' }, 'Digit1')).toEqual([])
+    expect(conflictsFor(table, DEFAULTS, { System: 'QuickEmote4' }, 'Digit4')).toEqual([])
+    expect(conflictsFor(table, DEFAULTS, { Scene: 'IaAction6' }, 'Digit4')).toEqual([])
+  })
+
+  it("lets through only the pairs the engine's default table makes", () => {
+    const table: BindingEntry[] = [
+      [{ Scene: 'IaAction3' }, ['Digit1']],
+      [{ System: 'QuickEmote1' }, ['Numpad1', 'Digit1']]
+    ]
+    const otherDefaults: BindingEntry[] = [
+      [{ Scene: 'IaAction3' }, ['Digit9']],
+      [{ System: 'QuickEmote1' }, ['Numpad1', 'Digit9']]
+    ]
+
+    expect(conflictsFor(table, otherDefaults, { System: 'QuickEmote1' }, 'Digit1')).toEqual(['Action 3'])
+    expect(conflictsFor(table, otherDefaults, { Scene: 'IaAction3' }, 'Digit1')).toEqual(['Quick Emote 1'])
   })
 
   it('a quick emote on any other shared input is a conflict', () => {
@@ -120,13 +142,13 @@ describe('conflictsFor', () => {
       [{ System: 'Map' }, ['Digit5']]
     ]
 
-    expect(conflictsFor(table, { System: 'QuickEmote2' }, 'Digit2')).toEqual(['Primary Action'])
-    expect(conflictsFor(table, { Scene: 'IaPrimary' }, 'Digit2')).toEqual(['Quick Emote 2'])
-    expect(conflictsFor(table, { System: 'QuickEmote7' }, 'Digit3')).toEqual(['Action 5'])
-    expect(conflictsFor(table, { Scene: 'IaAction5' }, 'Digit3')).toEqual(['Quick Emote 7'])
-    expect(conflictsFor(table, { System: 'QuickEmote7' }, 'KeyF')).toEqual(['Secondary Action'])
-    expect(conflictsFor(table, { System: 'QuickEmote5' }, 'Digit5')).toEqual(['Map'])
-    expect(conflictsFor(table, { System: 'Map' }, 'Digit5')).toEqual(['Quick Emote 5'])
+    expect(conflictsFor(table, DEFAULTS, { System: 'QuickEmote2' }, 'Digit2')).toEqual(['Primary Action'])
+    expect(conflictsFor(table, DEFAULTS, { Scene: 'IaPrimary' }, 'Digit2')).toEqual(['Quick Emote 2'])
+    expect(conflictsFor(table, DEFAULTS, { System: 'QuickEmote7' }, 'Digit3')).toEqual(['Action 5'])
+    expect(conflictsFor(table, DEFAULTS, { Scene: 'IaAction5' }, 'Digit3')).toEqual(['Quick Emote 7'])
+    expect(conflictsFor(table, DEFAULTS, { System: 'QuickEmote7' }, 'KeyF')).toEqual(['Secondary Action'])
+    expect(conflictsFor(table, DEFAULTS, { System: 'QuickEmote5' }, 'Digit5')).toEqual(['Map'])
+    expect(conflictsFor(table, DEFAULTS, { System: 'Map' }, 'Digit5')).toEqual(['Quick Emote 5'])
   })
 
   it('ignores unlisted actions and deduplicates repeated inputs on the same action', () => {
@@ -137,8 +159,8 @@ describe('conflictsFor', () => {
       [{ System: 'Events' }, ['KeyE']]
     ]
 
-    expect(conflictsFor(table, { Scene: 'IaPrimary' }, 'KeyE')).toEqual(['Events'])
-    expect(conflictsFor(table, { System: 'Events' }, 'KeyE')).toEqual(['Primary Action'])
+    expect(conflictsFor(table, DEFAULTS, { Scene: 'IaPrimary' }, 'KeyE')).toEqual(['Events'])
+    expect(conflictsFor(table, DEFAULTS, { System: 'Events' }, 'KeyE')).toEqual(['Primary Action'])
   })
 
   it('uses the first matching table row for an action when duplicates exist', () => {
@@ -150,7 +172,7 @@ describe('conflictsFor', () => {
       [{ System: 'Places' }, ['KeyX']]
     ]
 
-    expect(conflictsFor(table, { System: 'Places' }, 'KeyX')).toEqual([])
+    expect(conflictsFor(table, DEFAULTS, { System: 'Places' }, 'KeyX')).toEqual([])
   })
 
   it('reads the table of the call after a rebind makes a new table', () => {
@@ -159,16 +181,16 @@ describe('conflictsFor', () => {
       [{ System: 'Places' }, ['KeyM']],
       [{ System: 'Events' }, ['KeyE']]
     ]
-    expect(conflictsFor(table, { System: 'Map' }, 'KeyM')).toEqual(['Places'])
+    expect(conflictsFor(table, DEFAULTS, { System: 'Map' }, 'KeyM')).toEqual(['Places'])
 
     // The player gives Places the key of Events.
     const rebound = applyCapture(table, { System: 'Places' }, 0, 'KeyE')
     expect(rebound).not.toBe(table)
-    expect(conflictsFor(rebound, { System: 'Map' }, 'KeyM')).toEqual([])
-    expect(conflictsFor(rebound, { System: 'Events' }, 'KeyE')).toEqual(['Places'])
+    expect(conflictsFor(rebound, DEFAULTS, { System: 'Map' }, 'KeyM')).toEqual([])
+    expect(conflictsFor(rebound, DEFAULTS, { System: 'Events' }, 'KeyE')).toEqual(['Places'])
     // The table from before the rebind keeps its answers.
-    expect(conflictsFor(table, { System: 'Map' }, 'KeyM')).toEqual(['Places'])
-    expect(conflictsFor(table, { System: 'Events' }, 'KeyE')).toEqual([])
+    expect(conflictsFor(table, DEFAULTS, { System: 'Map' }, 'KeyM')).toEqual(['Places'])
+    expect(conflictsFor(table, DEFAULTS, { System: 'Events' }, 'KeyE')).toEqual([])
   })
 
   it('keeps System and Scene action namespaces distinct during conflict indexing', () => {
@@ -180,9 +202,9 @@ describe('conflictsFor', () => {
       [{ System: 'Places' }, ['KeyK']]
     ]
 
-    expect(conflictsFor(table, { System: 'Map' }, 'KeyK')).toEqual(['Places'])
-    expect(conflictsFor(table, { System: 'Places' }, 'KeyK')).toEqual(['Map'])
-    expect(conflictsFor(table, { Scene: 'IaForward' }, 'KeyW')).toEqual([])
-    expect(conflictsFor(table, { System: 'Map' }, 'KeyM')).toEqual([])
+    expect(conflictsFor(table, DEFAULTS, { System: 'Map' }, 'KeyK')).toEqual(['Places'])
+    expect(conflictsFor(table, DEFAULTS, { System: 'Places' }, 'KeyK')).toEqual(['Map'])
+    expect(conflictsFor(table, DEFAULTS, { Scene: 'IaForward' }, 'KeyW')).toEqual([])
+    expect(conflictsFor(table, DEFAULTS, { System: 'Map' }, 'KeyM')).toEqual([])
   })
 })

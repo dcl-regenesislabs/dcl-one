@@ -17,6 +17,7 @@ use sqlx::PgPool;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower::ServiceExt;
 
+use super::ab_cdn::RESULT_IN_FLIGHT;
 use super::tests::{ScratchDb, scratch_database};
 use super::{Settings, Shared, Sources, State, router};
 use crate::content::ContentState;
@@ -91,13 +92,30 @@ impl Cdn {
     }
 
     async fn wait_hits(&self, key: &str, at_least: usize) {
+        self.wait_asked(&[key], at_least).await;
+    }
+
+    /// Waits until `keys` have been asked `at_least` times between them.
+    async fn wait_asked(&self, keys: &[impl AsRef<str>], at_least: usize) {
+        let asked = || {
+            keys.iter()
+                .map(|key| self.hits(key.as_ref()))
+                .sum::<usize>()
+        };
         tokio::time::timeout(Duration::from_secs(10), async {
-            while self.hits(key) < at_least {
+            while asked() < at_least {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("{key} never asked {at_least} times"));
+        .unwrap_or_else(|_| {
+            let shown = keys.first().map_or("", AsRef::as_ref);
+            let others = match keys.len().saturating_sub(1) {
+                0 => String::new(),
+                n => format!(" (and {n} more)"),
+            };
+            panic!("{shown}{others} asked {} times, never {at_least}", asked())
+        });
     }
 
     async fn answer(self: Arc<Self>, mut socket: tokio::net::TcpStream) {
@@ -452,18 +470,23 @@ async fn a_results_outage_answers_gone_keys_404_and_holds_no_upstream_slot() {
         )
         .await,
     );
-    let stuck: Vec<_> = (0..24)
-        .map(|n| {
-            let key = format!("v49/assets/stuck{n}_mac");
+    let keys: Vec<_> = (0..24)
+        .map(|n| format!("v49/assets/stuck{n}_mac"))
+        .collect();
+    let stuck: Vec<_> = keys
+        .iter()
+        .map(|key| {
             f.results.set(
-                &key,
+                key,
                 Answer::Gated(never.clone(), Box::new(Answer::Status(200))),
             );
-            let pod = slow.clone();
+            let (pod, key) = (slow.clone(), key.clone());
             tokio::spawn(async move { pod.get(&key).await.0 })
         })
         .collect();
-    f.results.wait_hits("v49/assets/stuck0_mac", 1).await;
+    // Which keys get the results slots is not ordered: wait for them all to be taken.
+    f.upstream.wait_asked(&keys, keys.len()).await;
+    f.results.wait_asked(&keys, RESULT_IN_FLIGHT).await;
     f.upstream.body("v49/assets/found_mac", b"found");
     let started = tokio::time::Instant::now();
     let (status, _, body) = slow.get("v49/assets/found_mac").await;

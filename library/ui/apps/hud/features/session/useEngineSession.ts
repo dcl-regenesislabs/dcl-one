@@ -2380,7 +2380,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           break
         }
         case 'bindings':
-          setBindingsSnapshot(msg.bindings)
+          setBindingsSnapshot(msg.bindings, msg.defaults)
           break
         case 'inputCaptured':
           if (captureRef.current?.id === msg.id) {

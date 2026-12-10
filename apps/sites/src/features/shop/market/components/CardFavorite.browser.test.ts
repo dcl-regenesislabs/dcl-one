@@ -73,8 +73,8 @@ it("opens the item from the card itself, so the path above is what a press on th
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
   })()`);
   await click(name.x, name.y);
-  // The router's navigation, or the page itself leaving for the item.
-  await page.until('!window.cardFavorite || window.cardFavorite.path.startsWith("/shop/item")');
+  // The link leaves the document, which ends an evaluate still running in the old one: the poll asks again.
+  await expect.poll(() => page.evaluate<boolean>('location.pathname.startsWith("/shop/item/")'), { timeout: 10_000 }).toBe(true);
 }, 30_000);
 
 it("keeps a saved heart shown without the card's hover, all in ruby", async () => {

@@ -389,7 +389,7 @@ describe('bindings slice', () => {
     const h = renderSession({ userId: null })
     await enterAsGuest(h, { keepSent: true }) // keep the world-entry auto-fetches visible
     expect(h.driver.sentOf('getBindings').length).toBeGreaterThan(0)
-    h.driver.emit({ kind: 'bindings', bindings: [[{ System: 'Places' }, ['KeyZ']]] })
+    h.driver.emit({ kind: 'bindings', bindings: [[{ System: 'Places' }, ['KeyZ']]], defaults: [] })
     expect(h.session().bindings.list).toEqual([[{ System: 'Places' }, ['KeyZ']]])
   })
 

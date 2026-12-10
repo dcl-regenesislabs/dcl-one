@@ -1348,17 +1348,17 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       return
     }
     if (msg.kind === 'getBindings') {
-      reply({ kind: 'bindings', bindings: mockBindings })
+      reply({ kind: 'bindings', bindings: mockBindings, defaults: defaultBindings() })
       return
     }
     if (msg.kind === 'setBindings') {
       mockBindings = msg.bindings
-      reply({ kind: 'bindings', bindings: mockBindings })
+      reply({ kind: 'bindings', bindings: mockBindings, defaults: defaultBindings() })
       return
     }
     if (msg.kind === 'resetBindings') {
       mockBindings = defaultBindings()
-      reply({ kind: 'bindings', bindings: mockBindings })
+      reply({ kind: 'bindings', bindings: mockBindings, defaults: defaultBindings() })
       return
     }
     if (msg.kind === 'captureInput') {

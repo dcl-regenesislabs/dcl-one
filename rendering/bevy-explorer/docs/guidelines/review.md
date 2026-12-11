@@ -19,7 +19,10 @@ not from the PR branch: a branch cut before a rule landed is still reviewed agai
    holds.
 4. **The rules on this page.** Work through every rule against the diff; do not sample. A rule
    with no hit is not reported.
-5. **Consolidation.** Check every new path against what already exists. See R3.
+5. **Consolidation.** Check every new path against what already exists, by the search R3
+   describes. Always include an **Existing paths checked** section: one row per new item, the
+   searches run at the merge base, and the existing path found or "none found". A review without
+   that section does not approve.
 6. **Structural changes.** Always include a section listing each top-level structural change and
    whether the PR justifies it. See R17.
 7. **Earlier review rounds.** On a re-review, check that each earlier finding, the bot's included,
@@ -72,6 +75,18 @@ finding whatever the PR's size; ask for it to be folded into the existing path. 
 merge or sort over entities composes with the system that already does it
 (`ActivePlayerComponent`). A small helper repeated where no shared one exists yet is P2.
 [The diff](contributing.md#the-diff), [explicit updates](code-style.md#explicit-updates-over-clever-ordering)
+
+Reading the diff does not settle R3; search the workspace at the merge base:
+
+- List every new item: types, fields, systems, console commands, launch options, page params,
+  HUD bridge messages, constants, predicates and HTTP routes or clients.
+- For each, `git grep` its name, the words of its job ("parcel", "retry", "hold", "budget",
+  "token bucket", "denied") and the data it reads or writes, across `source/` and
+  `source/react-web/`.
+- Read the existing readers and writers of that data. A rule decided in Rust and again in the
+  HUD, or twice in Rust, is a duplicate even when the two copies agree today.
+- Check the kinds of piece in [reuse examples](reuse-examples.md), the duplicates this engine
+  has already had.
 
 ### Security and untrusted input
 

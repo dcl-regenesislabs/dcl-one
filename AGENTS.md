@@ -18,6 +18,10 @@ For formal verification of LiveKit or networking decisions, or maintenance of
 their proof evidence, use
 [verify-dcl-networking](.claude/skills/verify-dcl-networking/SKILL.md).
 
+Before writing a new Explorer engine feature or mechanism, use
+[engine-design-note](.claude/skills/engine-design-note/SKILL.md); before requesting the engine
+code owner's review, use [engine-pr-ready](.claude/skills/engine-pr-ready/SKILL.md).
+
 For an issue-based review of service availability or recovery across replicas, use
 [service-reliability-reviewer](.claude/skills/service-reliability-reviewer/SKILL.md).
 

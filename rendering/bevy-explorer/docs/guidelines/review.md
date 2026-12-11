@@ -22,7 +22,8 @@ not from the PR branch: a branch cut before a rule landed is still reviewed agai
 5. **Consolidation.** Check every new path against what already exists, by the search R3
    describes. Always include an **Existing paths checked** section: one row per new item, the
    searches run at the merge base, and the existing path found or "none found". A review without
-   that section does not approve.
+   that section does not approve. A row where an existing path fits is a P1 finding, not a
+   suggestion; only a small helper repeated where no shared one exists is P2.
 6. **Structural changes.** Always include a section listing each top-level structural change and
    whether the PR justifies it. See R17.
 7. **Earlier review rounds.** On a re-review, check that each earlier finding, the bot's included,

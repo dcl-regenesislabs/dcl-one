@@ -30,6 +30,11 @@ An automated reviewer runs these rules as [the review procedure](review-procedur
 7. **Earlier review rounds.** On a re-review, check that each earlier finding, the bot's included,
    was fixed or answered. One left without either is a finding at its original severity. Then
    review the whole PR again, not only the commits since the last round.
+8. **Design note.** When the description or its linked issue holds an accepted
+   [design note](../../../../.claude/skills/engine-design-note/SKILL.md), check the change
+   against it: an existing path it names that the code does not use, a new item it does not
+   list, or a behaviour or out-of-scope item it contradicts is a P1 finding unless the note
+   was updated first. A PR without a note is reviewed as usual; its absence is not a finding.
 
 The description's account of where the risk lies is a claim to check, not the bounds of the
 review. State what was built or run and what was only read. Leave mergeability checks and merge-conflict

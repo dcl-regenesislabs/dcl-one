@@ -18,6 +18,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CHAIN } from "@shop/model/chain";
 import { COLLECTION_STORE_ABI, CREDITS_MANAGER_ABI, MARKETPLACE_ABI, NATIVE_META_TX_ABI, OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
+import { createShopContracts } from "@shop/checkout/chain/contracts";
+import { evmAddress } from "@shop/model/address";
 import { chainContracts, contractAt, replacedCreditsManager, requireContracts } from "./contracts";
 import {
   chainIdSalt,
@@ -139,6 +141,34 @@ describe("the address book", () => {
     expect(chainContracts(CHAIN.ETHEREUM)!.creditsManager).toBeNull();
     expect(chainContracts(5)).toBeNull();
     expect(() => requireContracts(5)).toThrow();
+  });
+
+  it("lists a NAME executor only as the registry pairs it with the deployment's CreditsManager, and never as a contract to sign for", () => {
+    // The node signs NAME routes for the same pair (services/catalyst/shop/src/credits/name_route): none while the registry
+    // lists no executor.
+    const registry = JSON.parse(readFileSync(join(__dirname, "../../../../../../services/catalyst/shop/src/evm/addresses.json"), "utf8")) as Record<
+      string,
+      Record<string, string>
+    >;
+    const networks = [
+      ["matic", CHAIN.POLYGON],
+      ["amoy", CHAIN.AMOY],
+      ["mainnet", CHAIN.ETHEREUM],
+      ["sepolia", CHAIN.SEPOLIA],
+    ] as const;
+    for (const [network, chainId] of networks) {
+      const executor = registry[network]?.RegisterNameCrossChainExecutor_DCL_ONE?.toLowerCase();
+      const manager = registry[network]?.CreditsManager_DCL_ONE?.toLowerCase();
+      expect(chainContracts(chainId)!.nameRoute, network).toEqual(executor && manager ? { executor, creditsManager: manager } : null);
+    }
+    // Listed, it runs only as the custom external call the CreditsManager checks the node's signature for: no contract the
+    // account signs for or approves.
+    const route = { executor: evmAddress("0x00000000000000000000000000000000000e1e1e"), creditsManager: evmAddress("0xe21289022b9324f9b9145a91ee59297ceb040c06") };
+    const book = createShopContracts(() => null, (chainId) => (chainId === CHAIN.POLYGON ? route : null));
+    expect(book.chainContracts(CHAIN.POLYGON)!.nameRoute).toEqual(route);
+    expect(book.chainContracts(CHAIN.AMOY)!.nameRoute).toBeNull();
+    expect(book.contractAt(CHAIN.POLYGON, route.executor)).toBeNull();
+    expect(book.allContracts().map((c) => c.address)).not.toContain(route.executor);
   });
 
   describe("with the deployment's own CreditsManager configured", () => {

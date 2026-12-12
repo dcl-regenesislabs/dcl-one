@@ -13,8 +13,25 @@ import { OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
 import { createFakeChain, createFakeRelay, createFakeWallet } from "@dcl/one-ui/apps/shop/checkout/fakes";
 import { CHAIN } from "@shop/model/chain";
 import { confirmIntent, intentProvider, registerBoundSigner } from "@shop/market/lib/intentProvider";
+import { NAME_ROUTE_SELECTOR, nameRouteBinding } from "@shop/market/lib/purchaseIntent";
 import { NAME_PRICE_WEI } from "@shop/names/name";
 import { buildNameUseCreditsArgs, relayedUseCreditsSubmitter, type NameUseCreditsArgs } from "./names";
+
+// The book lists no NAME executor until the registry does: here one is paired with the Shop's Polygon CreditsManager.
+vi.mock("@shop/checkout/chain/contracts", async (original) => {
+  const real = await original<typeof import("@shop/checkout/chain/contracts")>();
+  const { evmAddress } = await import("@shop/model/address");
+  return {
+    ...real,
+    createShopContracts: (configured: Parameters<typeof real.createShopContracts>[0]) => {
+      const book = real.createShopContracts(configured);
+      return real.createShopContracts(configured, (chainId) => {
+        const manager = chainId === 137 ? book.chainContracts(chainId)?.creditsManager : null;
+        return manager ? { executor: evmAddress("0x000000000000000000000000000000000000e0e0"), creditsManager: manager.address } : null;
+      });
+    },
+  };
+});
 
 const ARGS: NameUseCreditsArgs = {
   credits: [{ value: "1000", expiresAt: 2_000_000_000, salt: `0x${"01".repeat(32)}` }],
@@ -70,8 +87,9 @@ describe("an email account's NAME, signed only against what the buyer confirmed"
   const manager = requireContracts(CHAIN.POLYGON).creditsManager!;
   const BUYER = "0x0000000000000000000000000000000000000b0b";
   const MANA = 10n ** 18n;
+  const NAME = "DclOne1";
   const ROUTE = {
-    externalCall: { target: "0x000000000000000000000000000000000000e0e0", selector: "0x11223344", data: "0x", expiresAt: 2_000_000_000, salt: `0x${"02".repeat(32)}` },
+    externalCall: { target: "0x000000000000000000000000000000000000e0e0", selector: NAME_ROUTE_SELECTOR, data: "0x", expiresAt: 2_000_000_000, salt: `${nameRouteBinding(NAME, BUYER)}${"02".repeat(16)}` },
     customExternalCallSignature: `0x${"66".repeat(65)}`,
   } as Parameters<typeof buildNameUseCreditsArgs>[1];
   const credit = (available: bigint) => ({ id: `0x${"ab".repeat(32)}`, amount: available.toString(), availableAmount: available.toString(), expiresAt: 2_000_000_000, signature: "0x5151", contract: manager.address });
@@ -83,7 +101,7 @@ describe("an email account's NAME, signed only against what the buyer confirmed"
     const wallet = createFakeWallet();
     const signBound = vi.fn(async () => `0x${"11".repeat(64)}1b`);
     registerBoundSigner(wallet, signBound);
-    const confirmed = confirmIntent({ kind: "name", account: BUYER, chainId: CHAIN.POLYGON, manager: manager.address.toLowerCase(), priceWei: NAME_PRICE_WEI, manaWei });
+    const confirmed = confirmIntent({ kind: "name", account: BUYER, chainId: CHAIN.POLYGON, manager: manager.address.toLowerCase(), priceWei: NAME_PRICE_WEI, manaWei, name: NAME });
     const submit = relayedUseCreditsSubmitter(intentProvider(wallet, confirmed, () => true), { reader: chain, relayerUrl: "https://node.test/transactions-api/v1", fetchImpl: relay.fetchImpl });
     const sent = submit({ review: reviewAttempt(), chainId: CHAIN.POLYGON, manager: manager.address, buyer: BUYER, args: buildNameUseCreditsArgs(credit(available), ROUTE) });
     return { sent, signBound, relay };

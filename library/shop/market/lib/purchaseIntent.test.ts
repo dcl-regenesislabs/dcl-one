@@ -1,13 +1,49 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { encodeAbiParameters, encodeFunctionData, parseAbi, type Hex } from "viem";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { COLLECTION_STORE_ABI, CREDITS_MANAGER_ABI, MARKETPLACE_ABI } from "../../checkout/chain/abi";
 import { createShopContracts, type ContractInfo } from "../../checkout/chain/contracts";
 import { CHAIN } from "../../model/chain";
 import type { ManaWei, UsdCents } from "../../model/money";
 import type { Quote } from "../../model/settlement";
-import { PUBLICATION, PURCHASE_SELECTORS, USE_CREDITS_SELECTOR, type NameIntent, type PurchaseIntent, type PurchaseUnit } from "./purchaseIntent";
+import {
+  NAME_ROUTE_SELECTOR,
+  nameRouteBinding,
+  PUBLICATION,
+  PURCHASE_SELECTORS,
+  USE_CREDITS_SELECTOR,
+  type NameIntent,
+  type PurchaseIntent,
+  type PurchaseUnit,
+} from "./purchaseIntent";
 import { boundKind, checkSigningIntent, IntentMismatchError, type MismatchReason } from "./signingIntent";
+
+// A NAME route as the node builds and signs it (services/catalyst/shop/src/credits/name_route), for the NAME pin.
+const ROUTE_FIXTURE = "../../../../services/catalyst/tests/fixtures/shop/across-name-route/signed-route.json";
+type SignedRoute = {
+  name: string;
+  beneficiary: string;
+  binding: string;
+  chainId: number;
+  creditsManager: string;
+  executor: string;
+  externalCall: { target: string; selector: Hex; data: Hex; expiresAt: number; salt: Hex };
+};
+const SIGNED_ROUTE = JSON.parse(readFileSync(join(__dirname, ROUTE_FIXTURE), "utf8")) as SignedRoute;
+
+// The book lists no NAME executor while the registry lists none: here the route's executor is paired with its manager.
+vi.mock("../../checkout/chain/contracts", async (original) => {
+  const real = await original<typeof import("../../checkout/chain/contracts")>();
+  const { readFileSync } = await import("node:fs");
+  const route = JSON.parse(readFileSync(new URL("../../../../services/catalyst/tests/fixtures/shop/across-name-route/signed-route.json", import.meta.url), "utf8"));
+  return {
+    ...real,
+    createShopContracts: (configured: Parameters<typeof real.createShopContracts>[0]) =>
+      real.createShopContracts(configured, (chainId) => (chainId === route.chainId ? { executor: route.executor, creditsManager: route.creditsManager } : null)),
+  };
+});
 
 const ACCOUNT = "0x00000000000000000000000000000000000000a1";
 const ATTACKER = "0x00000000000000000000000000000000000000ee";
@@ -122,7 +158,17 @@ const acceptWithCoupon = (trades: ReturnType<typeof listing>[], coupons: ReturnT
 function useCredits(
   call: Hex,
   target: string,
-  opts: { maxUncreditedValue?: bigint; maxCreditedValue?: bigint; credits?: number; signatures?: number; custom?: Hex; selector?: Hex; trailing?: string } = {},
+  opts: {
+    maxUncreditedValue?: bigint;
+    maxCreditedValue?: bigint;
+    credits?: number;
+    signatures?: number;
+    custom?: Hex;
+    selector?: Hex;
+    trailing?: string;
+    expiresAt?: bigint;
+    salt?: Hex;
+  } = {},
 ): Hex {
   const count = opts.credits ?? 1;
   const signatures = opts.signatures ?? count;
@@ -137,8 +183,8 @@ function useCredits(
           target: target as Hex,
           selector: opts.selector ?? (call.slice(0, 10) as Hex),
           data: `0x${call.slice(10)}${opts.trailing ?? ""}` as Hex,
-          expiresAt: 2_000_000_000n,
-          salt: `0x${"44".repeat(32)}` as Hex,
+          expiresAt: opts.expiresAt ?? 2_000_000_000n,
+          salt: opts.salt ?? (`0x${"44".repeat(32)}` as Hex),
         },
         customExternalCallSignature: opts.custom ?? "0x",
         maxUncreditedValue: opts.maxUncreditedValue ?? 0n,
@@ -512,16 +558,42 @@ describe("a purchase intent", () => {
 });
 
 describe("a NAME bought with Credits", () => {
-  const ROUTE = "0x00000000000000000000000000000000000000d0";
   const SIGNED = `0x${"66".repeat(65)}` as Hex;
-  const name = (over: Partial<NameIntent> = {}): NameIntent => ({ kind: "name", account: ACCOUNT, chainId: CHAIN_ID, manager: MANAGER.address, priceWei: PRICE, manaWei: 0n, ...over });
-  const route = (opts: Parameters<typeof useCredits>[2] = {}) => metaTx(MANAGER, useCredits(`0x12345678${"00".repeat(32)}` as Hex, ROUTE, { custom: SIGNED, ...opts }));
+  // The node's own route: its manager (the deployment's), its buyer and NAME, and the call it signed.
+  const OWN: ContractInfo = { ...MANAGER, address: SIGNED_ROUTE.creditsManager as ContractInfo["address"] };
+  const BUYER = SIGNED_ROUTE.beneficiary;
+  const CALL = SIGNED_ROUTE.externalCall;
+  const ROUTE_CALL = `${CALL.selector}${CALL.data.slice(2)}` as Hex;
+  const name = (over: Partial<NameIntent> = {}): NameIntent => ({
+    kind: "name",
+    account: BUYER,
+    chainId: CHAIN_ID,
+    manager: OWN.address,
+    priceWei: PRICE,
+    manaWei: 0n,
+    name: SIGNED_ROUTE.name,
+    ...over,
+  });
+  const route = (opts: Parameters<typeof useCredits>[2] = {}, target: string = CALL.target, manager: ContractInfo = OWN) =>
+    metaTx(manager, useCredits(ROUTE_CALL, target, { custom: SIGNED, expiresAt: BigInt(CALL.expiresAt), salt: CALL.salt, ...opts }), { from: BUYER });
+  const random = CALL.salt.slice(34);
 
-  it("signs one credit for the confirmed price, the route the node signed, and no MANA beyond the rail's", () => {
+  it("reads the node's route as the node built it: its executor, the executor's execute, and the binding in its salt", () => {
+    expect(NAME_ROUTE_SELECTOR).toBe("0xfd165a73");
+    expect(CALL.selector).toBe(NAME_ROUTE_SELECTOR);
+    expect(CALL.target).toBe(SIGNED_ROUTE.executor);
+    expect(SIGNED_ROUTE.chainId).toBe(CHAIN_ID);
+    expect(nameRouteBinding(SIGNED_ROUTE.name, BUYER)).toBe(SIGNED_ROUTE.binding);
+    expect(CALL.salt.slice(0, 34)).toBe(SIGNED_ROUTE.binding);
+  });
+
+  it("signs one credit for the confirmed price, the node's route for the confirmed NAME and account, and no MANA beyond the rail's", () => {
     expect(outcome(name(), route())).toEqual([]);
     const gap = 25n * MANA_WEI;
     expect(outcome(name({ manaWei: gap }), route({ maxUncreditedValue: gap }))).toEqual([]);
     expect(outcome(name({ manaWei: gap }), route({ maxUncreditedValue: gap - 1n }))).toEqual([]);
+    // The account however it is cased: the binding is over the address.
+    expect(outcome(name({ account: BUYER.toUpperCase().replace("0X", "0x") }), route())).toEqual([]);
   });
 
   it("refuses another price, more MANA, two credits or no route signature", () => {
@@ -537,9 +609,34 @@ describe("a NAME bought with Credits", () => {
 
   it("refuses another CreditsManager, account or call", () => {
     expect(outcome(name({ manager: "0x00000000000000000000000000000000000c0de1" }), route())).toBe("domain");
-    expect(outcome(name(), metaTx(MANAGER, useCredits(`0x12345678${"00".repeat(32)}` as Hex, ROUTE, { custom: SIGNED }), { from: ATTACKER }))).toBe("from");
-    expect(outcome(name(), metaTx(STORE, storeBuy([{}])))).toBe("domain");
-    expect(outcome(name(), metaTx(MANAGER, storeBuy([{}])))).toBe("call");
+    expect(outcome(name(), metaTx(OWN, useCredits(ROUTE_CALL, CALL.target, { custom: SIGNED, salt: CALL.salt }), { from: ATTACKER }))).toBe("from");
+    expect(outcome(name(), metaTx(STORE, storeBuy([{}]), { from: BUYER }))).toBe("domain");
+    expect(outcome(name(), metaTx(OWN, storeBuy([{}]), { from: BUYER }))).toBe("call");
+  });
+
+  it("refuses a route for another NAME or another account", () => {
+    // The route's own NAME is not what is pinned: the confirmed one is, as typed.
+    for (const other of ["DclOne2", "dclone1", "DCLONE1", "DclOne"]) expect(outcome(name({ name: other }), route()), other).toBe("call");
+    // A salt bound to another NAME, or to another account, however the rest of the route reads.
+    expect(outcome(name(), route({ salt: `${nameRouteBinding("Someone", BUYER)}${random}` as Hex }))).toBe("call");
+    expect(outcome(name(), route({ salt: `${nameRouteBinding(SIGNED_ROUTE.name, ATTACKER)}${random}` as Hex }))).toBe("call");
+    expect(outcome(name({ account: ATTACKER }), metaTx(OWN, useCredits(ROUTE_CALL, CALL.target, { custom: SIGNED, salt: CALL.salt }), { from: ATTACKER }))).toBe("call");
+    // The binding is the salt's first half; the second is the node's random half, read by nothing here.
+    expect(outcome(name(), route({ salt: `${SIGNED_ROUTE.binding}${"00".repeat(16)}` as Hex }))).toEqual([]);
+    expect(outcome(name(), route({ salt: `0x${random}${SIGNED_ROUTE.binding.slice(2)}` as Hex }))).toBe("call");
+  });
+
+  it("refuses a route through another executor, or another call on it", () => {
+    for (const target of ["0x00000000000000000000000000000000000000d0", OWN.address, STORE.address, ATTACKER]) {
+      expect(outcome(name(), route({}, target)), target).toBe("call");
+    }
+    expect(outcome(name(), route({ selector: "0x12345678" }))).toBe("call");
+    expect(outcome(name(), route({ selector: USE_CREDITS_SELECTOR }))).toBe("call");
+  });
+
+  it("refuses even the node's route when the book pairs no executor with the intent's CreditsManager", () => {
+    // The registry's CreditsManager has no NAME executor: a credit spent through it registers no NAME.
+    expect(outcome(name({ manager: MANAGER.address }), route({}, CALL.target, MANAGER))).toBe("call");
   });
 
   it("refuses a store or marketplace call as its route, whatever sits in the custom signature", () => {
@@ -558,21 +655,32 @@ describe("a NAME bought with Credits", () => {
       [acceptWithCoupon([listing()], [coupon()]), MARKET.address],
       [executeOrder, legacy],
       [safeExecuteOrder, legacy],
+      // On the executor itself, with the route's own salt: still a venue's call, refused as one.
+      [storeBuy([{ beneficiary: ATTACKER }]), CALL.target],
     ];
     for (const [call, target] of venues) {
       for (const custom of [`0x${"01".repeat(65)}` as Hex, SIGNED, "0x01" as Hex]) {
-        expect(outcome(name(), metaTx(MANAGER, useCredits(call, target, { custom })))).toBe("call");
-        expect(outcome(name({ manaWei: 5n }), metaTx(MANAGER, useCredits(call, target, { custom, maxUncreditedValue: 5n })))).toBe("call");
+        expect(outcome(name(), metaTx(OWN, useCredits(call, target, { custom, salt: CALL.salt }), { from: BUYER }))).toBe("call");
+        expect(outcome(name({ manaWei: 5n }), metaTx(OWN, useCredits(call, target, { custom, salt: CALL.salt, maxUncreditedValue: 5n }), { from: BUYER }))).toBe("call");
       }
     }
-    // The route the node signed, on a target that takes the custom path, still signs.
+    // The route the node signed, on the executor that takes the custom path, still signs.
     expect(outcome(name(), route())).toEqual([]);
   });
 
   it("is refused when it can't hold a call", () => {
-    for (const bad of [name({ priceWei: 0n }), name({ manaWei: -1n }), name({ manaWei: PRICE + 1n }), name({ account: "someone" }), name({ manager: "nope" })]) {
-      expect(outcome(bad, route())).toBe("intent");
-    }
+    const bad = [
+      name({ priceWei: 0n }),
+      name({ manaWei: -1n }),
+      name({ manaWei: PRICE + 1n }),
+      name({ account: "someone" }),
+      name({ manager: "nope" }),
+      name({ name: "a" }),
+      name({ name: "Dcl One" }),
+      name({ name: "DclOne1234567890" }),
+      name({ name: 7 as unknown as string }),
+    ];
+    for (const intent of bad) expect(outcome(intent, route())).toBe("intent");
   });
 });
 

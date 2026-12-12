@@ -60,6 +60,8 @@ pub mod across;
 pub mod route;
 
 #[cfg(test)]
+mod fork_tests;
+#[cfg(test)]
 mod route_tests;
 #[cfg(test)]
 mod tests;

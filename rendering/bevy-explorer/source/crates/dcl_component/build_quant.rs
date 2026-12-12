@@ -112,6 +112,10 @@ pub fn generate(descriptor_bytes: &[u8], out_path: &std::path::Path) {
                      /// Quantize a float into `{name}` (\u{00b1}{max}, power-law pow {pow}, {bits} bits).\n    \
                      pub fn {name}_quantized(value: f32) -> u32 {{\n        \
                      quantize_power(value, {max}f32, {pow}f32, {bits})\n    \
+                     }}\n    \
+                     /// The least and greatest values sent as `value` is in `{name}`.\n    \
+                     pub fn {name}_cell(value: f32) -> (f32, f32) {{\n        \
+                     power_cell(value, {max}f32, {pow}f32, {bits})\n    \
                      }}",
                 )
                 .unwrap();

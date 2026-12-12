@@ -34,6 +34,22 @@ fn quantize_power(value: f32, max: f32, pow: f32, bits: u32) -> u32 {
     (magnitude << 1) | sign
 }
 
+/// The least and greatest values that [`quantize_power`] sends as it sends `value`.
+#[inline]
+fn power_cell(value: f32, max: f32, pow: f32, bits: u32) -> (f32, f32) {
+    let mag_steps = ((1u32 << (bits - 1)) - 1) as f32;
+    let level = (quantize_power(value, max, pow, bits) >> 1) as f32;
+    let low = max * ((level - 0.5).max(0.0) / mag_steps).powf(pow);
+    let high = max * ((level + 0.5).min(mag_steps) / mag_steps).powf(pow);
+    if level == 0.0 {
+        (-high, high)
+    } else if value > 0.0 {
+        (low, high)
+    } else {
+        (-high, -low)
+    }
+}
+
 #[cfg(test)]
 mod quantization_tests {
     use super::*;
@@ -71,5 +87,28 @@ mod quantization_tests {
         assert_eq!(dequantize_power(0, 50.0, 2.0, 8).to_bits(), 0);
         assert_eq!(dequantize_power(254, 50.0, 2.0, 8), 50.0);
         assert_eq!(dequantize_power(255, 50.0, 2.0, 8), -50.0);
+    }
+
+    #[test]
+    fn a_power_cell_holds_the_values_sent_alike() {
+        let sent = |value: f32| quantize_power(value, 50.0, 2.0, 8);
+        for value in [
+            0.0, 0.001, -0.002, 0.3, -1.5, 4.0, -8.0, 20.0, 49.9, 50.0, -50.0, 70.0,
+        ] {
+            let (low, high) = power_cell(value, 50.0, 2.0, 8);
+            let inside = (high - low) * 1e-3;
+            assert!(low < high, "{value}: {low}..{high}");
+            if value.abs() <= 50.0 {
+                assert!((low..=high).contains(&value), "{value}: {low}..{high}");
+            }
+            assert_eq!(sent(low + inside), sent(value), "{value}: least");
+            assert_eq!(sent(high - inside), sent(value), "{value}: greatest");
+            if low > -50.0 {
+                assert_ne!(sent(low - inside), sent(value), "{value}: under");
+            }
+            if high < 50.0 {
+                assert_ne!(sent(high + inside), sent(value), "{value}: over");
+            }
+        }
     }
 }

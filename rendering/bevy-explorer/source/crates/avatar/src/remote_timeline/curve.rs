@@ -191,8 +191,8 @@ pub(crate) enum EdgeMode {
     /// its rest along `1 − (1 − u)^α` instead of overshooting: a take-off does not dip under the
     /// ground, a landing does not sink under it, and a stop arrives at rest without passing its
     /// point. Only the vertical axis between two airborne samples is left unclamped, so a jump arc
-    /// keeps its apex.
-    #[default]
+    /// keeps its apex. The remote playback settings switch to it, to compare against
+    /// [`Self::TwoPiece`].
     SharedTangent,
     /// Each segment starts on the sent velocity, and on an axis whose velocity changed by more
     /// than [`EDGE_SPEED_CHANGE`], or across a take-off, landing or jump impulse, ends on
@@ -204,6 +204,103 @@ pub(crate) enum EdgeMode {
     /// received states, which ignores their velocities. The remote playback settings switch to it,
     /// to compare against the curves.
     Straight,
+    /// Each pair is drawn from its own two states alone ([`fitted`]): one cubic through both sent
+    /// velocities where quantization alone explains the pair's travel; else the first velocity up
+    /// to the moment a step to the second would give that travel, and the second after it; else a
+    /// straight line. No flag of the states is read.
+    #[default]
+    TwoPiece,
+}
+
+/// The velocities that are sent as `v` on `axis`, m/s: the wire's quantization cell.
+fn velocity_cell(axis: usize, v: f32) -> (f32, f32) {
+    use dcl_component::proto_components::pulse::PlayerStateDeltaTier0 as Wire;
+    [
+        Wire::velocity_x_cell,
+        Wire::velocity_y_cell,
+        Wire::velocity_z_cell,
+    ][axis](v)
+}
+
+/// How [`EdgeMode::TwoPiece`] draws a pair.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Fitted {
+    /// One cubic through both sent velocities: a velocity that changed evenly from the first to
+    /// the second gives the pair's travel, within the quantization of both states.
+    Smooth,
+    /// The first sent velocity up to `share` of the pair, the second after it: a step from one to
+    /// the other at that moment gives the pair's travel.
+    Stepped { share: f32 },
+    /// A straight line: the pair's travel is not one a step between the two velocities gives, or
+    /// a state carries no velocity.
+    Line,
+}
+
+/// How the pair `a`–`b` is drawn from its own two states. On each axis the mean of the two sent
+/// velocities, each anywhere in its quantization cell, carries the pair some distance within an
+/// interval, and the sent positions, each anywhere in its box, lie some distance apart within
+/// another; where the two intervals meet on every axis the pair is [`Fitted::Smooth`]. Else, where
+/// the travel's mean velocity lies between the two sent ones (within half their difference of
+/// their mean), a step between them explains it, at the share of the pair that gives the travel.
+pub(crate) fn fitted(a: &Point, b: &Point) -> Fitted {
+    let (Some(va), Some(vb)) = (a.velocity, b.velocity) else {
+        return Fitted::Line;
+    };
+    let span = (b.s - a.s) as f32;
+    let moved = b.observed - a.observed;
+    let reach = a.half_step + b.half_step;
+    let explained = (0..3).all(|axis| {
+        let (low_a, high_a) = velocity_cell(axis, va[axis]);
+        let (low_b, high_b) = velocity_cell(axis, vb[axis]);
+        let (low, high) = (0.5 * span * (low_a + low_b), 0.5 * span * (high_a + high_b));
+        moved[axis] + reach[axis] >= low - 1e-4 && moved[axis] - reach[axis] <= high + 1e-4
+    });
+    if explained {
+        return Fitted::Smooth;
+    }
+    let mean = (b.position - a.position) / span;
+    let change = va - vb;
+    if change.length_squared() < 1e-9 || (mean - 0.5 * (va + vb)).length() > 0.5 * change.length() {
+        return Fitted::Line;
+    }
+    let share = ((mean - vb).dot(change) / change.length_squared()).clamp(0.0, 1.0);
+    Fitted::Stepped { share }
+}
+
+/// Position on the pair `a`–`b` at `u ∈ [0, 1)` and its derivative in `u`, as
+/// [`EdgeMode::TwoPiece`] draws it.
+fn fitted_segment(a: &Point, b: &Point, u: f64) -> (Vec3, Vec3) {
+    let span = (b.s - a.s) as f32;
+    let chord = b.position - a.position;
+    let u = u as f32;
+    let (offset, slope) = match (fitted(a, b), a.velocity, b.velocity) {
+        (Fitted::Smooth, Some(va), Some(vb)) => {
+            let chord = chord.to_array().map(f64::from);
+            let (m0, m1) = (va * span, vb * span);
+            let mut offset = [0.0f32; 3];
+            let mut slope = [0.0f32; 3];
+            for axis in 0..3 {
+                let (value, derivative) = hermite(
+                    chord[axis],
+                    f64::from(m0[axis]),
+                    f64::from(m1[axis]),
+                    f64::from(u),
+                );
+                offset[axis] = value as f32;
+                slope[axis] = derivative as f32;
+            }
+            (Vec3::from(offset), Vec3::from(slope))
+        }
+        (Fitted::Stepped { share }, Some(va), Some(vb)) => {
+            // What the two pieces leave of the travel, spread along the pair.
+            let left = chord - span * (share * va + (1.0 - share) * vb);
+            let offset = span * (u.min(share) * va + (u - share).max(0.0) * vb) + u * left;
+            let slope = span * if u < share { va } else { vb } + left;
+            (offset, slope)
+        }
+        _ => (chord * u, chord),
+    };
+    (a.position + offset, slope)
 }
 
 /// The pose of a path at one server time.
@@ -271,6 +368,9 @@ fn hold(point: &Point) -> CurvePose {
 /// Position on segment `i` at `u ∈ [0, 1)` and its derivative in `u`.
 fn segment_position(points: &[Point], i: usize, u: f64, edge: EdgeMode) -> (Vec3, Vec3) {
     let (a, b) = (&points[i], &points[i + 1]);
+    if edge == EdgeMode::TwoPiece {
+        return fitted_segment(a, b, u);
+    }
     let span = b.s - a.s;
     let chord = (b.position - a.position).to_array().map(f64::from);
     if edge == EdgeMode::SharedTangent && !unexplained_hole(a, b) {
@@ -309,8 +409,8 @@ fn segment_position(points: &[Point], i: usize, u: f64, edge: EdgeMode) -> (Vec3
                 m0 = chord;
                 m1 = chord;
             }
-            // Drawn by `shared_segment` above.
-            EdgeMode::SharedTangent => {}
+            // Drawn by `shared_segment` and `fitted_segment` above.
+            EdgeMode::SharedTangent | EdgeMode::TwoPiece => {}
         }
     }
     if a.synthetic {
@@ -1612,6 +1712,33 @@ mod tests {
     fn millis(from: f64, to: f64) -> impl Iterator<Item = f64> {
         let steps = ((to - from) * 1000.0).round() as usize;
         (0..=steps).map(move |k| from + k as f64 * 0.001)
+    }
+
+    #[test]
+    fn the_two_piece_mode_draws_each_pair_from_its_own_two_states() {
+        let run = Vec3::X * 6.0;
+        let pair = |end: Pose| buffer_of([(0.0, moving(Vec3::ZERO, run, true)), (0.1, end)]);
+        let fit = |buffer: &SampleBuffer| fitted(&buffer.points()[0], &buffer.points()[1]);
+
+        // a steady run: its velocities give its travel
+        let steady = pair(moving(run * 0.1, run, true));
+        assert_eq!(fit(&steady), Fitted::Smooth);
+
+        // a stop 30 ms into the pair: the run up to there, then standing
+        let stopped = pair(moving(run * 0.03, Vec3::ZERO, true));
+        let Fitted::Stepped { share } = fit(&stopped) else {
+            panic!("{:?}", fit(&stopped));
+        };
+        assert!((share - 0.3).abs() < 0.01, "{share}");
+        let at = |t| pose_at(&stopped, t, EdgeMode::TwoPiece).position;
+        assert!((at(0.015) - run * 0.015).length() < 1e-3, "{}", at(0.015));
+        assert!((at(0.06) - run * 0.03).length() < 1e-3, "{}", at(0.06));
+
+        // moved further than either velocity carries it: no step explains it
+        let carried = pair(moving(run * 0.2, run, true));
+        assert_eq!(fit(&carried), Fitted::Line);
+        let midway = pose_at(&carried, 0.05, EdgeMode::TwoPiece).position;
+        assert!((midway - run * 0.1).length() < 1e-3, "{midway}");
     }
 
     #[test]

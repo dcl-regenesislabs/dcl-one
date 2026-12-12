@@ -230,6 +230,8 @@ mod tests {
             teleport: false,
             continuous: true,
             synthetic: false,
+            observed: Vec3::ZERO,
+            half_step: Vec3::ZERO,
         }
     }
 

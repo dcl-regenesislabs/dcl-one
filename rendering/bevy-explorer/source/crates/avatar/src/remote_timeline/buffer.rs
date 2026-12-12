@@ -66,6 +66,10 @@ pub(crate) struct Point {
     pub(crate) continuous: bool,
     /// Synthesized by the buffer: the moment an avatar at rest starts moving.
     pub(crate) synthetic: bool,
+    /// The position as it was sent, before the quantization box moved it.
+    pub(crate) observed: Vec3,
+    /// Half the quantization step of the sent position on each axis; zero for an exact one.
+    pub(crate) half_step: Vec3,
 }
 
 /// What [`SampleBuffer::insert`] did with a sample.
@@ -361,6 +365,8 @@ impl SampleBuffer {
                 teleport: sample.kind == SampleKind::Teleport,
                 continuous: false,
                 synthetic: false,
+                observed: sample.pose.position,
+                half_step: sample.pose.half_step,
             };
             if let Some(&previous) = self.points.last() {
                 let gap = sample.server_secs - previous.s;

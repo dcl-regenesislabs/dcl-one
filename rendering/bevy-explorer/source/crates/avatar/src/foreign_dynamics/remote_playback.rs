@@ -215,6 +215,7 @@ fn edges_name(edge: EdgeMode) -> &'static str {
         EdgeMode::SharedTangent => "shared",
         EdgeMode::OneSidedHermite => "old",
         EdgeMode::Straight => "linear",
+        EdgeMode::TwoPiece => "two-piece",
     }
 }
 
@@ -223,7 +224,10 @@ fn edges_named(name: &str) -> Result<EdgeMode, String> {
         "shared" => Ok(EdgeMode::SharedTangent),
         "old" => Ok(EdgeMode::OneSidedHermite),
         "linear" => Ok(EdgeMode::Straight),
-        other => Err(format!("edges `{other}`: use shared, old or linear")),
+        "two-piece" => Ok(EdgeMode::TwoPiece),
+        other => Err(format!(
+            "edges `{other}`: use shared, old or linear, or two-piece"
+        )),
     }
 }
 
@@ -260,8 +264,9 @@ fn number(key: &str, value: &str, range: RangeInclusive<f64>) -> Result<f64, Str
 /// rate 1), `rate-min` (0.5 to 1, 0.9) and `rate-max` (1 to 2, 1.06), the dilation's bounds,
 /// `catch-up-rate` (1.1 to 4, 1.7), `catch-up-after-ms` (10 to 2000, 250: how far behind in motion
 /// the playhead catches up at that rate), `jump-ahead-ms` (100 to 5000, 700: how far behind it
-/// jumps instead), `edges` (`shared`, the default: one slope shared at each state; `old`: each
-/// segment starts on its sent velocity; `linear`: straight lines between states), `spring` (off:
+/// jumps instead), `edges` (`two-piece`, the default: each pair from its own two states;
+/// `shared`: one slope shared at each state; `old`: each segment starts on its sent velocity;
+/// `linear`: straight lines between states), `spring` (off:
 /// corrections snap), `extrapolation` (off: hold the newest state), `extrapolation-ms` (20 to
 /// 1000, 200: how long past the newest state the path runs on), `snap-m` (1 to 1000, 100: a
 /// correction past it snaps in view), `offscreen-snap` (off: a correction past 4 m out of view
@@ -421,6 +426,7 @@ const INPUTS: &[DebugInput<'static>] = &[
             ("Shared tangents", "shared"),
             ("Old edges: each segment from its sent velocity", "old"),
             ("Linear: straight lines between states", "linear"),
+            ("Two-piece: each pair from its own two states", "two-piece"),
         ]),
     },
     DebugInput {
@@ -556,7 +562,7 @@ mod tests {
             json!({
                 "delayMode": "responsive", "adaptiveDelay": true, "fixedDelayMs": 180.0,
                 "dilation": true, "rateMin": 0.9, "rateMax": 1.06, "catchUpRate": 1.7,
-                "catchUpAfterMs": 250.0, "jumpAheadMs": 700.0, "edges": "shared", "spring": true,
+                "catchUpAfterMs": 250.0, "jumpAheadMs": 700.0, "edges": "two-piece", "spring": true,
                 "extrapolation": true, "extrapolationMs": 200.0, "snapM": 100.0,
                 "offscreenSnap": true, "closingShare": 0.7, "closingFloor": 5.0,
                 "turnToCourse": true,

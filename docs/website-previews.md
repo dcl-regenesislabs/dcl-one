@@ -1,0 +1,24 @@
+# Website previews
+
+A pull request that changes the website or the services gets a link to its own copy of the website, connected to dcl.dev ([decision](adr/2026-12-12-website-previews-on-dcl-dev.md)). The link is the pull request's **View deployment** button and the summary of the **Website preview** run.
+
+Sign in only with a throwaway wallet. The preview runs the pull request's code, and dcl.dev's data and payments are real.
+
+## Enable it
+
+1. Create a Vercel project with no build settings and preview deployments without Vercel authentication, so reviewers open the link without a Vercel account.
+2. Set the repository secret `VERCEL_TOKEN`, and the variables `VERCEL_ORG_ID` and `SITES_PREVIEW_VERCEL_PROJECT_ID`.
+3. Set the repository variable `SITES_PREVIEW_ENABLED` to `true`.
+
+`SITES_PREVIEW_BACKEND` sets another node than `https://dcl.dev`.
+
+## Build one locally
+
+```sh
+cd apps/sites
+pnpm run build
+pnpm exec vite build --config scripts/preview/vite.config.mts
+node scripts/preview/assemble.mts build/preview-output
+```
+
+`build/preview-output` is the layout `vercel deploy --prebuilt` uploads from `.vercel/output`.

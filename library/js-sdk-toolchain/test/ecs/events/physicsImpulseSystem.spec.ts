@@ -162,4 +162,29 @@ describe('Physics impulse helper system should', () => {
     expect(frame2.vector).toEqual({ x: 0, y: 0, z: 7 })
     expect(frame2.eventId).toBe(2)
   })
+
+  it('write a new-style impulse to physicsVector, apart from the legacy ones of the same frame', async () => {
+    const { engine, physics, PhysicsCombinedImpulse, tick } = setup()
+
+    await tick()
+    physics.applyImpulseToPlayer({ x: 0, y: 4, z: 0 })
+    physics.applyImpulseToPlayer({ x: 0, y: 1, z: 0 }, 6, { legacy: false })
+    physics.applyImpulseToPlayer({ x: 2, y: 0, z: 0 }, { legacy: false })
+
+    const impulse = PhysicsCombinedImpulse.get(engine.PlayerEntity)
+    expect(impulse.vector).toEqual({ x: 0, y: 4, z: 0 })
+    expect(impulse.physicsVector).toEqual({ x: 2, y: 6, z: 0 })
+    expect(impulse.eventId).toBe(1)
+  })
+
+  it('write a new-style impulse alone with no legacy vector', async () => {
+    const { engine, physics, PhysicsCombinedImpulse, tick } = setup()
+
+    await tick()
+    physics.applyImpulseToPlayer({ x: 0, y: 3, z: 0 }, { legacy: false })
+
+    const impulse = PhysicsCombinedImpulse.get(engine.PlayerEntity)
+    expect(impulse.vector).toBeUndefined()
+    expect(impulse.physicsVector).toEqual({ x: 0, y: 3, z: 0 })
+  })
 })

@@ -177,4 +177,25 @@ describe('Physics force helper system should', () => {
       physics.applyForceToPlayer(srcA, { x: 5, y: 0, z: 0 })
     }).not.toThrow()
   })
+
+  it('sum new-style forces into physicsVector, apart from legacy ones', async () => {
+    const { engine, physics, PhysicsCombinedForce } = setup()
+    const srcA = engine.addEntity()
+    const srcB = engine.addEntity()
+    const srcC = engine.addEntity()
+
+    await engine.update(1)
+    physics.applyForceToPlayer(srcA, { x: 0, y: 11, z: 0 })
+    physics.applyForceToPlayer(srcB, { x: 0, y: 1, z: 0 }, 15, { legacy: false })
+    physics.applyForceToPlayer(srcC, { x: 3, y: 0, z: 0 }, { legacy: false })
+
+    const force = PhysicsCombinedForce.get(engine.PlayerEntity)
+    expect(force.vector).toEqual({ x: 0, y: 11, z: 0 })
+    expect(force.physicsVector).toEqual({ x: 3, y: 15, z: 0 })
+
+    physics.removeForceFromPlayer(srcA)
+    const left = PhysicsCombinedForce.get(engine.PlayerEntity)
+    expect(left.vector).toBeUndefined()
+    expect(left.physicsVector).toEqual({ x: 3, y: 15, z: 0 })
+  })
 })

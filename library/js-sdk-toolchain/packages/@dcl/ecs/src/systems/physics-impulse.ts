@@ -17,10 +17,40 @@ export enum KnockbackFalloff {
 }
 
 /**
+ * @public
+ * How a push on the player acts.
+ */
+export interface PushOptions {
+  /**
+   * Under the legacy push rules (the default), which scenes built before this option rely on: an impulse adds to a
+   * push velocity of its own that fades over time, and a force's vertical part acts against gravity. `false`: a
+   * push that changes the player's velocity as a physical one would, alongside gravity. Explorers that predate the
+   * option apply only legacy pushes.
+   */
+  legacy?: boolean
+}
+
+/** @internal */
+export type PushField = 'vector' | 'physicsVector'
+
+/** @internal */
+export function pushField(options?: PushOptions): PushField {
+  return options?.legacy === false ? 'physicsVector' : 'vector'
+}
+
+/** @internal the magnitude and options of a call whose magnitude may be left out */
+export function magnitudeAndOptions(
+  magnitudeOrOptions?: number | PushOptions,
+  options?: PushOptions
+): [number | undefined, PushOptions | undefined] {
+  return typeof magnitudeOrOptions === 'number' ? [magnitudeOrOptions, options] : [undefined, magnitudeOrOptions]
+}
+
+/**
  * @internal
  */
 export interface PhysicsImpulseHelper {
-  applyImpulseToPlayer(vector: Vector3Type, magnitude?: number): void
+  applyImpulseToPlayer(vector: Vector3Type, magnitudeOrOptions?: number | PushOptions, options?: PushOptions): void
   applyKnockbackToPlayer(
     fromPosition: Vector3Type,
     magnitude: number,
@@ -39,7 +69,13 @@ export function createPhysicsImpulseHelper(engine: IEngine): PhysicsImpulseHelpe
   let lastWrittenEventId = 0
   let lastWrittenTick = -1
 
-  function applyImpulseToPlayer(vector: Vector3Type, magnitude?: number): void {
+  function applyImpulseToPlayer(
+    vector: Vector3Type,
+    magnitudeOrOptions?: number | PushOptions,
+    pushOptions?: PushOptions
+  ): void {
+    const [magnitude, options] = magnitudeAndOptions(magnitudeOrOptions, pushOptions)
+    const field = pushField(options)
     let finalVector: Vector3Type
 
     if (typeof magnitude === 'number') {
@@ -60,18 +96,19 @@ export function createPhysicsImpulseHelper(engine: IEngine): PhysicsImpulseHelpe
       )
     }
 
-    if (lastWrittenTick === currentTick && existing) {
-      finalVector = Vector3.add(existing.vector ?? { x: 0, y: 0, z: 0 }, finalVector)
+    // the impulses of one tick add up, each style apart
+    const tickSoFar = lastWrittenTick === currentTick ? existing : null
+    if (tickSoFar) {
+      finalVector = Vector3.add(tickSoFar[field] ?? { x: 0, y: 0, z: 0 }, finalVector)
     } else {
       lastWrittenEventId = ++impulseEventId
     }
 
     lastWrittenTick = currentTick
 
-    PhysicsCombinedImpulse.createOrReplace(engine.PlayerEntity, {
-      vector: finalVector,
-      eventId: lastWrittenEventId
-    })
+    const value = { vector: tickSoFar?.vector, physicsVector: tickSoFar?.physicsVector, eventId: lastWrittenEventId }
+    value[field] = finalVector
+    PhysicsCombinedImpulse.createOrReplace(engine.PlayerEntity, value)
   }
 
   function applyKnockbackToPlayer(

@@ -11,8 +11,8 @@ use common::{
     inputs::MOVE_SET,
     sets::{PostUpdateSets, SceneSets},
     structs::{
-        avatar_tilt_quat, AppConfig, AvatarDynamicState, EngineMovementControl, LocomotionSpeeds,
-        PlayerModifiers, PrimaryPlayerRes, PrimaryUser, SceneDrivenAnim,
+        avatar_tilt_quat, AppConfig, AvatarDynamicState, EngineMovementControl, GroundCarry,
+        LocomotionSpeeds, PlayerModifiers, PrimaryPlayerRes, PrimaryUser, SceneDrivenAnim,
         SceneDrivenAnimationFeedback, SceneDrivenAnimationRequest, EMOTE_TRANSITION_SECONDS,
     },
 };
@@ -44,7 +44,7 @@ use scene_runner::{
         },
         AddCrdtInterfaceExt,
     },
-    ContainingScene, SceneEntity, SceneUpdates,
+    ContainerEntity, ContainingScene, SceneEntity, SceneUpdates,
 };
 
 pub struct AvatarMovementPlugin;
@@ -69,6 +69,7 @@ impl Plugin for AvatarMovementPlugin {
         );
 
         app.init_resource::<AvatarMovementInfo>();
+        app.init_resource::<GroundCarry>();
         app.init_resource::<LastMovementStep>();
         app.register_required_components::<PrimaryUser, LocomotionSpeeds>();
         app.register_required_components::<RendererSceneContext, MovementPeriod>();
@@ -943,19 +944,31 @@ fn is_startup_portable(scene: &RendererSceneContext, portables: &PortableScenes)
 pub struct GroundCollider(pub Option<(Entity, ColliderId, GlobalTransform)>);
 
 fn apply_ground_collider_movement(
-    ground_transforms: Query<(&GlobalTransform, &PreviousColliderTransform)>,
+    ground_transforms: Query<(
+        &GlobalTransform,
+        &PreviousColliderTransform,
+        &ContainerEntity,
+    )>,
+    scenes: Query<&RendererSceneContext>,
     mut player: Query<(&mut Transform, &GroundCollider), With<PrimaryUser>>,
     frame: Res<FrameCount>,
     // mut info: ResMut<AvatarMovementInfo>,
     // time: Res<Time>,
     movement_control: Res<EngineMovementControl>,
+    mut carry: ResMut<GroundCarry>,
+    // How far the ground has moved the player since the last tick of the ground's scene.
+    mut moved_since_tick: Local<Vec3>,
 ) {
     if movement_control.avatar_physics_suppressed() {
+        carry.velocity = Vec3::ZERO;
+        *moved_since_tick = Vec3::ZERO;
         return;
     }
 
     let Ok((mut transform, GroundCollider(Some((ground_entity, _, _))))) = player.single_mut()
     else {
+        carry.velocity = Vec3::ZERO;
+        *moved_since_tick = Vec3::ZERO;
         return;
     };
 
@@ -965,8 +978,11 @@ fn apply_ground_collider_movement(
             prev_transform,
             updated,
         },
+        container,
     )) = ground_transforms.get(*ground_entity)
     else {
+        carry.velocity = Vec3::ZERO;
+        *moved_since_tick = Vec3::ZERO;
         return;
     };
 
@@ -990,11 +1006,22 @@ fn apply_ground_collider_movement(
             transform.translation, new_translation
         );
 
-        if (new_translation - transform.translation).length() < 5.0 {
+        let moved = new_translation - transform.translation;
+        if moved.length() < 5.0 {
             // don't add ground collider movement to external_velocity, else we bounce/slide off everything
             transform.translation = new_translation;
+            *moved_since_tick += moved;
         } else {
             debug!("skipped");
+        }
+    }
+
+    // On a frame the ground's scene ticked, the carry becomes the ground's move over that tick,
+    // over the tick's length; on any other frame it stays as it was.
+    if let Ok(scene) = scenes.get(container.root) {
+        if scene.last_update_frame == frame.0 && scene.last_update_dt > 0.0 {
+            carry.velocity = *moved_since_tick / scene.last_update_dt as f32;
+            *moved_since_tick = Vec3::ZERO;
         }
     }
 }

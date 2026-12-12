@@ -610,8 +610,9 @@ impl Received {
     /// A Pulse state is timed by its receipt: the server tick, the time the transport read it and
     /// the connection's clock epoch. A state without one is read as a regular delta stamped by its
     /// sender's own clock, received at this frame's real time, on [`SENDER_CLOCK_EPOCH`]. A state
-    /// flagged as a teleport snaps whatever its kind.
-    fn from_event(ev: &PlayerPositionEvent, real: &Time<Real>) -> Self {
+    /// flagged as a teleport snaps whatever its kind. `animated`: the sender plays a movement
+    /// animation.
+    fn from_event(ev: &PlayerPositionEvent, real: &Time<Real>, animated: bool) -> Self {
         let transform = DclTransformAndParent {
             translation: ev.translation,
             rotation: ev.rotation,
@@ -661,6 +662,7 @@ impl Received {
                         _ => Announced::None,
                     },
                     movement_blend: Some(ev.movement_blend),
+                    full_velocity: animated,
                     half_step: ev.precision,
                 },
             },
@@ -772,6 +774,9 @@ struct PendingSceneAnim {
     tilt: Quat,
     /// The lean drawn, following `tilt` with [`TILT_BLEND_SECS`] so a change blends in.
     shown_tilt: Quat,
+    /// The player has sent a movement animation: from then on its velocity is read as how the
+    /// body moves (see `Pose::full_velocity`).
+    animated: bool,
 }
 
 fn ingest_remote_samples(
@@ -793,7 +798,8 @@ fn ingest_remote_samples(
         let Ok((timeline, pending)) = players.get_mut(ev.player) else {
             continue;
         };
-        let received = Received::from_event(ev, &real);
+        let animated = pending.as_ref().is_some_and(|slot| slot.animated);
+        let received = Received::from_event(ev, &real, animated);
         let Some(mut timeline) = timeline else {
             first_seen
                 .entry(ev.player)
@@ -860,6 +866,7 @@ fn update_foreign_scene_anim(
             slot.received_at = now;
             slot.fire_on_next_movement = false;
             slot.tilt = tilt;
+            slot.animated |= ev.anim.is_some();
         } else {
             commands.entity(ev.player).try_insert(PendingSceneAnim {
                 pending: Some(ev.anim.clone()),
@@ -867,6 +874,7 @@ fn update_foreign_scene_anim(
                 fire_on_next_movement: false,
                 tilt,
                 shown_tilt: Quat::IDENTITY,
+                animated: ev.anim.is_some(),
             });
         }
     }
@@ -1488,6 +1496,38 @@ mod tests {
         assert!(app.world().get::<RemoteTimeline>(avatar).is_some());
         let x = rendered_x(&app, avatar);
         assert!((x - 3.0).abs() < 1e-5, "the avatar is drawn at x {x}");
+    }
+
+    /// A player's velocity is read as how the body moves from its first movement animation on,
+    /// and stays so when the animation is cleared.
+    #[test]
+    fn a_player_that_sent_a_movement_animation_sends_its_whole_velocity_from_then_on() {
+        let (mut app, avatar) = app_with_avatar(FRAME);
+        let full_velocity = |app: &App| {
+            let newest = timeline(app, avatar).newest.unwrap();
+            newest.sample.pose.full_velocity
+        };
+        let s = 7.0;
+        app.world_mut().send_event(event(avatar, s, 0.0, 1.0));
+        app.update();
+        assert!(!full_velocity(&app));
+
+        for (k, anim) in [Some(SceneDrivenAnimationRequest::default()), None]
+            .into_iter()
+            .enumerate()
+        {
+            app.world_mut().send_event(PlayerSceneAnimEvent {
+                player: avatar,
+                time: 0.0,
+                anim,
+                tilt: (0.0, 0.0),
+            });
+            app.update();
+            let s = s + 0.1 * (k + 1) as f64;
+            app.world_mut().send_event(event(avatar, s, 0.1, 1.0));
+            app.update();
+            assert!(full_velocity(&app), "state {k}");
+        }
     }
 
     /// The newest tick sent again, here as a teleport that took off, is the newest movement

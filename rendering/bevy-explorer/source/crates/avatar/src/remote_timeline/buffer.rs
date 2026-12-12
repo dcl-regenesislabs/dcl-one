@@ -55,6 +55,9 @@ pub(crate) struct Point {
     pub(crate) jump_count: u32,
     pub(crate) announced: Announced,
     pub(crate) movement_blend: Option<f32>,
+    /// The velocity is how the body moves, the ground it stands on included (see
+    /// [`Pose::full_velocity`](super::Pose)).
+    pub(crate) full_velocity: bool,
     /// The pair ending here is a discontinuity (a teleport, or a long jump its velocities do
     /// not explain): the pose holds the previous point and snaps here.
     pub(crate) snap: bool,
@@ -361,6 +364,7 @@ impl SampleBuffer {
                 jump_count: sample.pose.jump_count,
                 announced: sample.pose.announced,
                 movement_blend: sample.pose.movement_blend,
+                full_velocity: sample.pose.full_velocity,
                 snap: false,
                 teleport: sample.kind == SampleKind::Teleport,
                 continuous: false,

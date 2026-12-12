@@ -559,7 +559,7 @@ cells! {
 
     jump_running_scene_clean: Scenario::jump_running(true), Net::N0 => [Latency(175.0), WeightsP95(0.382), ClipOffset(76.4)];
     jump_running_scene_n1: Scenario::jump_running(true), Net::N1 => [];
-    jump_running_scene_n2: Scenario::jump_running(true), Net::N2 => [PosP95(28.6), Peak(17.1), Jerks(2.0), WeightsP95(0.444), ClipOffset(138.9)];
+    jump_running_scene_n2: Scenario::jump_running(true), Net::N2 => [PosP95(28.6), Peak(23.9), WeightsP95(0.444), ClipOffset(138.9)];
     jump_running_scene_n5_livekit_late: Scenario::jump_running(true), Net::N5_LIVEKIT_LATE => [ClipMismatch(3.25), WeightsP95(0.688), ClipOffset(166.7)];
     jump_running_scene_n5_pulse_late: Scenario::jump_running(true), Net::N5_PULSE_LATE => [Latency(170.0), ClipMismatch(13.2), WeightsP95(1.00), ClipOffset(233.3)];
 

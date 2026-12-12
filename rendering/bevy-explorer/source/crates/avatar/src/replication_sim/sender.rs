@@ -95,6 +95,7 @@ impl Sender {
             head_sync: HeadSync::default(),
             point_at: PointAtSync::default(),
             speeds: LocomotionSpeeds::default(),
+            ground_carry: Vec3::ZERO,
         };
         let address = self.address;
         let Outgoing {

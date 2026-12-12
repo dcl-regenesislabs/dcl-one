@@ -71,6 +71,9 @@ pub(crate) struct Pose {
     /// The sender's `movement_blend`, 0 to 3 over idle, walk, jog and run. `None` where the
     /// server sends none (the far tier).
     pub(crate) movement_blend: Option<f32>,
+    /// The sender plays a movement animation, so its velocity is how the body moves, the ground
+    /// it stands on included, and no gait is read from it.
+    pub(crate) full_velocity: bool,
     /// Half the quantization step of the position on each axis: the true position lies within
     /// `position ± half_step`. Zero for an exact position.
     pub(crate) half_step: Vec3,

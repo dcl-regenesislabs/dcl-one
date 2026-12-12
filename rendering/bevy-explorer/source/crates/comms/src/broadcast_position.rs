@@ -6,8 +6,8 @@ use common::{
     movement_clip::ClipMotion,
     sets::PostUpdateSets,
     structs::{
-        AvatarDynamicState, HeadSync, LocomotionSpeeds, MoveKind, PointAtSync, PrimaryUser,
-        SceneDrivenAnim, SceneDrivenAnimationRequest,
+        AvatarDynamicState, GroundCarry, HeadSync, LocomotionSpeeds, MoveKind, PointAtSync,
+        PrimaryUser, SceneDrivenAnim, SceneDrivenAnimationRequest,
     },
 };
 use dcl_component::{
@@ -88,6 +88,10 @@ pub struct PlayerFrame<'a> {
     pub head_sync: HeadSync,
     pub point_at: PointAtSync,
     pub speeds: LocomotionSpeeds,
+    /// The velocity the ground under the player carries it at ([`GroundCarry`]): the velocity
+    /// sent is the player's own plus this, so it explains the travel between two sent positions.
+    /// The gait and the falling flags are still read from the player's own velocity.
+    pub ground_carry: Vec3,
 }
 
 /// What one sent frame puts on the wire.
@@ -129,7 +133,10 @@ impl PositionSender {
             head_sync,
             point_at,
             speeds,
+            ground_carry,
         } = frame;
+        // What is sent as the velocity: the player's own with the ground's.
+        let sent_velocity = dynamics.velocity + ground_carry;
         let last_anim = &mut self.last_anim;
 
         // Latch any single-frame seek from the scene so we still send it even if the
@@ -184,7 +191,7 @@ impl PositionSender {
         // Pending seeks and the repeats of a clip change are ordinary movement, not edges: they
         // ride the next regular slot. The latch above already holds the most recent seek.
         let last_position = &self.last_position;
-        let velocity_change = (dynamics.velocity - last_position.2).length();
+        let velocity_change = (sent_velocity - last_position.2).length();
         let moved = (translation - last_position.0).length_squared()
             >= POSITION_DEAD_ZONE_M * POSITION_DEAD_ZONE_M
             || rotation != last_position.1
@@ -293,9 +300,9 @@ impl PositionSender {
                 .rem_euclid(360.0),
             // Raw velocity, which Pulse quantizes server-side.
             // z is negated to match the receiver's `-velocity_z` DCL-space flip.
-            velocity_x: dynamics.velocity.x,
-            velocity_y: dynamics.velocity.y,
-            velocity_z: -dynamics.velocity.z,
+            velocity_x: sent_velocity.x,
+            velocity_y: sent_velocity.y,
+            velocity_z: -sent_velocity.z,
             slide_blend_value: 0.0,
             is_long_jump: false,
             is_emoting: dynamics.move_kind == MoveKind::Emote,
@@ -317,11 +324,11 @@ impl PositionSender {
             ..animation
         };
 
-        self.last_position = (translation, rotation, dynamics.velocity);
+        self.last_position = (translation, rotation, sent_velocity);
         self.last_head_sync = head_sync;
         self.last_point_at = point_at;
         self.pacer
-            .record_send(time, dynamics.velocity.length() < REST_SPEED);
+            .record_send(time, sent_velocity.length() < REST_SPEED);
         Some(Outgoing {
             movement,
             scene_driven_animation,
@@ -348,6 +355,7 @@ fn broadcast_position(
     mut last_index: Local<u32>,
     time: Res<Time>,
     wallet: Res<Wallet>,
+    carry: Option<Res<GroundCarry>>,
 ) {
     // An authoritative server has no avatar to announce — hammurabi's reportPosition is
     // a no-op. Suppress so clients never see a ghost server player.
@@ -367,6 +375,7 @@ fn broadcast_position(
         head_sync: head_sync.copied().unwrap_or_default(),
         point_at: point_at.copied().unwrap_or_default(),
         speeds: speeds.copied().unwrap_or_default(),
+        ground_carry: carry.map_or(Vec3::ZERO, |carry| carry.velocity),
     };
     let Some(Outgoing {
         movement: movement_uncompressed,
@@ -569,6 +578,7 @@ pub(crate) mod tests {
                     head_sync: HeadSync::default(),
                     point_at: PointAtSync::default(),
                     speeds: LocomotionSpeeds::default(),
+                    ground_carry: Vec3::ZERO,
                 },
                 || None,
             )

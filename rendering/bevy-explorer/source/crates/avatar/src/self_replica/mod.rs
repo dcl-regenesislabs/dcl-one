@@ -44,8 +44,9 @@ use common::{
     dynamics::landed,
     sets::PostUpdateSets,
     structs::{
-        AvatarDynamicState, Clips, ForeignAvatar, HeadSync, LocomotionSpeeds, MoveKind,
-        PlayerTeleported, PointAtSync, PreviewMode, PrimaryCamera, PrimaryUser, SceneDrivenAnim,
+        AvatarDynamicState, Clips, ForeignAvatar, GroundCarry, HeadSync, LocomotionSpeeds,
+        MoveKind, PlayerTeleported, PointAtSync, PreviewMode, PrimaryCamera, PrimaryUser,
+        SceneDrivenAnim,
     },
 };
 use comms::{
@@ -1453,6 +1454,7 @@ fn send_to_loopback(
     mut teleports: EventReader<PlayerTeleported>,
     keys: Res<ButtonInput<KeyCode>>,
     player: SendingPlayer,
+    carry: Option<Res<GroundCarry>>,
 ) {
     // the latest teleport of the frame, as the client coalesces them
     let teleport = teleports.read().last().map(|teleport| teleport.position);
@@ -1477,6 +1479,7 @@ fn send_to_loopback(
             head_sync: head_sync.copied().unwrap_or_default(),
             point_at: point_at.copied().unwrap_or_default(),
             speeds: speeds.copied().unwrap_or_default(),
+            ground_carry: carry.map_or(Vec3::ZERO, |carry| carry.velocity),
         };
         if let Some(Outgoing {
             movement,

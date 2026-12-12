@@ -2806,6 +2806,15 @@ pub struct PlayerTeleported {
     pub position: Vec3,
 }
 
+/// The velocity the ground under the local player carries it at, m/s: how far that ground moved
+/// the player in the last completed tick of its scene, over that tick's length. Zero while the
+/// player stands on no moving ground. [`AvatarDynamicState::velocity`] does not hold it: the
+/// player's own movement leaves it out, and comms adds it to the velocity it sends.
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq)]
+pub struct GroundCarry {
+    pub velocity: Vec3,
+}
+
 /// The local player's parcel changed, the scene the realm lists at it did, or the player entered
 /// or left the world. `old` is the parcel before (`None` for the first; `parcel` itself when only
 /// the scene or `in_world` changed). `scene`: `None` unresolved, `Some(None)` an empty parcel,

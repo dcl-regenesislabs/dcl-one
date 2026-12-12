@@ -571,9 +571,11 @@ fn tangent(points: &[Point], k: usize, i: usize, span: f64, axis: usize) -> f64 
 /// slower than [`REST_SPEED`], while both pairs of the regular stream ending at it moved further
 /// than [`REST_POSITION`]. A player on a moving platform, a lift or a vehicle sends the velocity
 /// of its own walk, zero while it stands, and the position the ground carries it to. One such
-/// pair is no carry yet: a push or a correction of a standing player sends the same.
+/// pair is no carry yet: a push or a correction of a standing player sends the same. A sender
+/// whose velocity is how the body moves ([`Point::full_velocity`]) sends the ground's in it, and
+/// is never read as carried.
 fn carried(points: &[Point], k: usize) -> bool {
-    if k < 2 {
+    if k < 2 || points[k].full_velocity {
         return false;
     }
     let still = |p: &Point| p.velocity.is_some_and(|v| v.length() < REST_SPEED);
@@ -634,9 +636,10 @@ fn hermite(chord: f64, m0: f64, m1: f64, u: f64) -> (f64, f64) {
 /// chord of a regular last pair.
 /// No horizontal velocity the newest pair's own travel does not confirm, across a pause too (see
 /// [`overstated`]).
-/// A grounded avatar does not extrapolate vertically, and a falling one stops at the height it
-/// last stood at ([`last_floor`], `behind` the points), unless it is already below that (off a
-/// ledge).
+/// A grounded avatar does not extrapolate vertically unless its velocity is how the body moves
+/// (a slope or a lift under it: see [`Point::full_velocity`]), and a falling one stops at the
+/// height it last stood at ([`last_floor`], `behind` the points), unless it is already below
+/// that (off a ledge).
 ///
 /// A player can turn, stop or jump again at any instant, so the path only ever shortens that
 /// line, and only where the newest regular pair shows the body slowing down:
@@ -659,7 +662,7 @@ fn extrapolate(points: &[Point], t: f64, behind: Option<f32>, reach: f64) -> Cur
     if overstated(points) {
         velocity = Vec3::Y * velocity.y;
     }
-    if last.grounded {
+    if last.grounded && !last.full_velocity {
         velocity.y = 0.0;
     }
     let ahead = t - last.s;
@@ -1529,9 +1532,13 @@ fn drawn_cap(speeds: &SenderSpeeds, shaping: &Shaping) -> f64 {
 /// sent travel); zero otherwise. A player on a moving platform sends the velocity of its own walk
 /// and the position the platform carries it to ([`carried`] reads one that stands). A jump the
 /// path cannot draw moves one pair, and a state the uplink held up moves one pair further and the
-/// next one less, so neither reads as a carry.
+/// next one less, so neither reads as a carry. Nor does a sender whose velocity is how the body
+/// moves ([`Point::full_velocity`]).
 fn carried_walk_speed(points: &[Point], i: usize) -> f32 {
     let end = &points[i];
+    if end.full_velocity {
+        return 0.0;
+    }
     let mut j = i;
     while end.s - points[j].s < CARRY_SPAN_SECS {
         let regular = j > 0
@@ -2058,6 +2065,15 @@ mod tests {
         let walking = Vec3::new(2.0, 0.5, 0.0);
         let buffer = buffer_of([(0.0, moving(Vec3::ZERO, walking, true))]);
         assert_eq!(pose_at(&buffer, 0.5, EdgeMode::default()).position.y, 0.0);
+
+        // Unless its velocity is how the body moves: on a lift it rides on past its newest state.
+        let riding = Pose {
+            full_velocity: true,
+            ..moving(Vec3::ZERO, Vec3::Y * 5.0, true)
+        };
+        let buffer = buffer_of([(0.0, riding)]);
+        let height = pose_at(&buffer, 0.05, EdgeMode::default()).position.y;
+        assert!((height - 0.25).abs() < 1e-4, "{height} m");
     }
 
     #[test]
@@ -3989,6 +4005,25 @@ mod tests {
             let speed = horizontal(velocity).length();
             assert!((speed - 3.0).abs() < 0.01, "at {t}: {speed} m/s");
         }
+    }
+
+    #[test]
+    fn a_sender_of_its_whole_velocity_is_never_read_as_carried() {
+        // The same states from a sender whose velocity is how the body moves: at rest by a
+        // velocity that would hold the ground's, so no platform is guessed under it.
+        let buffer = buffer_of((0..=20).map(|k| {
+            let s = 0.1 * k as f64;
+            let pose = Pose {
+                full_velocity: true,
+                ..moving(Vec3::X * 3.0 * s as f32, Vec3::ZERO, true)
+            };
+            (s, pose)
+        }));
+        let points = buffer.points();
+        let last = points.len() - 1;
+        assert!(carried(carried_at(3.0).points(), last));
+        assert!(!carried(points, last));
+        assert_eq!(carried_walk_speed(points, last), 0.0);
     }
 
     #[test]

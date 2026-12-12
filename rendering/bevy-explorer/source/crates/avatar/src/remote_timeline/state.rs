@@ -226,6 +226,7 @@ mod tests {
             jump_count: 0,
             announced,
             movement_blend: None,
+            full_velocity: false,
             snap: false,
             teleport: false,
             continuous: true,

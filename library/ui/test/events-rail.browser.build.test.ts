@@ -43,15 +43,16 @@ beforeEach(async () => {
 
 describe('when the Live Now rail overlays its arrows on the cards', () => {
   it('should let the pointer press the next and then the previous arrow above the cards', async () => {
+    await expect.poll(currentPage, { timeout: 5_000 }).toBe('Page 1 of 2')
     const next = await arrow('Show next live events')
     expect(next.hitsArrow).toBe(true)
     await click(next)
-    expect(await currentPage()).toBe('Page 2 of 2')
+    await expect.poll(currentPage, { timeout: 5_000 }).toBe('Page 2 of 2')
     const previous = await arrow('Show previous live events')
     expect(previous.hitsArrow).toBe(true)
     await click(previous)
-    expect(await currentPage()).toBe('Page 1 of 2')
-  })
+    await expect.poll(currentPage, { timeout: 5_000 }).toBe('Page 1 of 2')
+  }, 30_000)
 })
 
 const tab = async (shift = false) => {
@@ -106,6 +107,8 @@ const focus = () =>
   })`)
 
 describe('when the keyboard tabs through the Live Now rail', () => {
+  beforeEach(() => expect.poll(currentPage, { timeout: 5_000 }).toBe('Page 1 of 2'))
+
   it('should reach every card whole, turn the page with the focus, and then reach the arrow and the dots', async () => {
     const seen: string[] = []
     for (let n = 0; n < 40; n++) {
@@ -129,8 +132,9 @@ describe('when the keyboard tabs through the Live Now rail', () => {
 
   it('should keep the focus on a whole card when Shift+Tab goes back from the previous arrow to the first page', async () => {
     for (let n = 0; n < 40 && (await focus()).name !== 'Show previous live events'; n++) await tab()
+    expect((await focus()).name).toBe('Show previous live events')
     await browser.evaluate(`document.activeElement.click()`)
-    expect(await currentPage()).toBe('Page 1 of 2')
+    await expect.poll(currentPage, { timeout: 5_000 }).toBe('Page 1 of 2')
     // The focus moved to the next arrow; the previous one stays in view, disabled at the start.
     expect(await focus()).toMatchObject({
       name: 'Show next live events',
@@ -182,6 +186,7 @@ describe('when the keyboard tabs into the second page with normal motion', () =>
       features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
     })
     await browser.session.navigate(browser.origin)
+    await expect.poll(currentPage, { timeout: 5_000 }).toBe('Page 1 of 2')
     for (let n = 0; n < 40 && (await focus()).name !== 'Live event 5'; n++) await tab()
     // Waits until the row stops moving, so a smooth scroll the browser cut short shows as a cut card.
     const settled = await browser.evaluate<boolean>(`(async () => {

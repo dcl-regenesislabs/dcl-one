@@ -184,30 +184,29 @@ function PlaceDetailPreview() {
   return (
     <>
       <Button onClick={() => setOpen(true)}>Open place details</Button>
-      {open && (
-        <Modal
-          layout="detail"
-          title="Genesis Plaza"
-          className={layout.placeDetails}
-          mobileBackLabel="Back to gallery"
-          onClose={() => setOpen(false)}
-          image={
-            <PlaceDetailPanel
-              title="Genesis Plaza"
-              image={covers.plaza}
-              description="Welcome to Genesis Plaza."
-              location="0,0"
-              online={2}
-              parcels={4}
-              categoryIds={['social']}
-              favorites="12"
-              likeRate="98%"
-              visits="813"
-              travel={<JumpInCTA href="#genesis" label="Jump in" />}
-            />
-          }
-        />
-      )}
+      <Modal
+        open={open}
+        layout="detail"
+        title="Genesis Plaza"
+        className={layout.placeDetails}
+        mobileBackLabel="Back to gallery"
+        onClose={() => setOpen(false)}
+        image={
+          <PlaceDetailPanel
+            title="Genesis Plaza"
+            image={covers.plaza}
+            description="Welcome to Genesis Plaza."
+            location="0,0"
+            online={2}
+            parcels={4}
+            categoryIds={['social']}
+            favorites="12"
+            likeRate="98%"
+            visits="813"
+            travel={<JumpInCTA href="#genesis" label="Jump in" />}
+          />
+        }
+      />
     </>
   )
 }

@@ -21,8 +21,8 @@
 .suffix {
   position: absolute;
   right: 0.9rem;
-  color: var(--accent-ink);
-  opacity: 0.45;
+  /* the light field's secondary ink, its placeholder's: 9.9:1 on the field */
+  color: var(--pale-black);
   font-weight: 600;
   pointer-events: none;
 }

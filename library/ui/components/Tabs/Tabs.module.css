@@ -99,6 +99,38 @@
     }
   }
 
+  /* tab-horizontal as the Shop's item page draws it (pdp-activity): explorer/button-lg, 16px semibold capitals that
+     stay so when selected, text/secondary (the underline's Silver, which it aliases) and text/primary over the 4px bar,
+     space/4 at its sides. On a phone the underline's 35px in label/xs-caps, with the same sides. */
+  .plain {
+    composes: underline;
+    padding: 0 var(--dcl-space-4);
+    line-height: normal;
+    letter-spacing: 0;
+  }
+
+  .plain[aria-selected='true'] {
+    color: var(--dcl-text-primary);
+    font-size: var(--dcl-font-size-label-md-caps);
+    font-weight: 600;
+  }
+
+  .plain.mobile {
+    padding: 0 var(--dcl-space-4);
+    font-size: var(--dcl-font-size-label-xs-caps);
+    line-height: 1.25;
+    letter-spacing: 0.5px;
+  }
+
+  @media (max-width: 767.98px) {
+    .plain:not(.desktop) {
+      padding: 0 var(--dcl-space-4);
+      font-size: var(--dcl-font-size-label-xs-caps);
+      line-height: 1.25;
+      letter-spacing: 0.5px;
+    }
+  }
+
   .pill {
     composes: text627574746f6e2f6c67 from '../../foundations/typography/text-styles.module.css';
     padding: var(--dcl-space-8) var(--dcl-space-16);

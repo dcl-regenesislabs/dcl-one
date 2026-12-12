@@ -107,4 +107,12 @@ describe("the eligibility a card reads", () => {
     expect(cardEligibility({ ...unifiedListingToItem(PRIMARY_WEARABLE, false), contractAddress: "nope" }, web2())).toBeNull();
     expect(cardEligibility({ ...unifiedListingToItem(PRIMARY_WEARABLE, false), itemId: null }, web2())).toBeNull();
   });
+
+  it("asks a web2 account for a wallet on a Polygon resale only when it's a legacy order, not a listed trade", () => {
+    const trade = unifiedListingToItem(RESALE_WEARABLE, false);
+    // a listed trade settles through the relayed `accept`: a web2 account pays its MANA with no wallet
+    expect(cardEligibility(trade, web2())?.guidance).toBeNull();
+    // with no trade it's a legacy order, the buyer's own wallet's executeOrder: a wallet, and its gas, are asked for
+    expect(cardEligibility({ ...trade, tradeId: undefined }, web2())?.guidance).toMatchObject({ nativeGasRequired: true });
+  });
 });

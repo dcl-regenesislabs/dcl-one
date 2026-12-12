@@ -13,6 +13,12 @@ export type ChipProps = {
    * filter in a web results bar, a small translucent pill in sentence case, removed whole.
    */
   variant?: 'light' | 'dark' | 'filter'
+  /**
+   * `plain` draws the `dark` pill's label as it is written, at 18px, with 14px a side: a row of
+   * categories with no icons. `caps`, the default, is the small capitals. The other variants keep
+   * their own label whatever this says.
+   */
+  labelStyle?: 'caps' | 'plain'
   onClick?: () => void
   /** Adds a clear button after the label. Its outline and glyph are drawn for a `selected` chip. */
   onClear?: () => void
@@ -54,6 +60,7 @@ export function Chip({
   icon,
   selected = false,
   variant = 'light',
+  labelStyle = 'caps',
   onClick,
   onClear,
   clearLabel = 'Clear',
@@ -62,7 +69,7 @@ export function Chip({
   accent,
   accentColors
 }: ChipProps) {
-  const classes = [styles.root, variant === 'dark' && styles.dark, variant === 'filter' && styles.filter, selected && styles.selected, accent === 'campaign' && styles.campaign, accent === 'holidays' && styles.holidays]
+  const classes = [styles.root, variant === 'dark' && styles.dark, variant === 'filter' && styles.filter, variant === 'dark' && labelStyle === 'plain' && styles.plain, selected && styles.selected, accent === 'campaign' && styles.campaign, accent === 'holidays' && styles.holidays]
     .filter(Boolean)
     .join(' ')
   const style = campaignGradient(accent, accentColors)

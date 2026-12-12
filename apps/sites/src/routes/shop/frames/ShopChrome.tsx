@@ -185,9 +185,10 @@ export default function ShopChromeHost({ children, topbar, footer, decorations =
   const eventAccent = useMemo(() => (campaign?.accent ? ([campaign.accent.from, campaign.accent.to] as const) : undefined), [campaign?.accent]);
   // The Marketplace's tabs (LAND, ...) only for a visitor who has it (market/access.tsx): anyone else stays on the
   // Shop's, and its pages send them to the overview anyway.
-  const marketplace = useMarketplace();
-  const set = marketplace ? navSetFor(pathname) : "shop";
   const signedIn = wallet.session.kind !== "signedOut";
+  // As the site's top bar: the Marketplace's pages are open to anyone, each gating its own actions, for a signed-in visitor.
+  const marketplace = useMarketplace("everyone") && signedIn;
+  const set = marketplace ? navSetFor(pathname) : "shop";
   // The store dashboard's way in is its tab, as the design's tabs bar draws it: signed in, behind its rollout.
   const storeAccess = useMyStoreAccess(wallet.account, wallet.resolving);
   const myStore = signedIn && storeAccess === "on";

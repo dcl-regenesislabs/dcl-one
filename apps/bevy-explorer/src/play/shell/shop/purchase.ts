@@ -25,6 +25,8 @@ import { readCartStamp } from '@shop/cart/inWorld'
 import type { CartAddInput, CartStore } from '@shop/cart/store'
 import { shopChainReader, type ChainReader } from '@dcl/one-ui/apps/shop/checkout/chain/rpc'
 import { liveResolvers, reviewCart, type SettlementResolvers } from '@dcl/one-ui/apps/shop/checkout/purchase/cart'
+import { purchaseIntent } from '@dcl/one-ui/apps/shop/checkout/purchase/intent'
+import { confirmIntent, intentProvider } from '@shop/market/lib/intentProvider'
 import type { Hex } from 'viem'
 import { releaseAuthorizing, runGroup, splitPriceOf, watchGroup, type AuthorizationDispatch, type CheckoutDeps, type GroupResult, type SplitPlan } from '@dcl/one-ui/apps/shop/checkout/purchase/executor'
 import type { BuiltUseCredits } from '@dcl/one-ui/apps/shop/checkout/purchase/credits'
@@ -3186,6 +3188,9 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
         resolve(granted)
       }
       const manager = svc.manager(part.group.key.chainId)!
+      // The guard holds the approval (`phase: 'approve'` signs no sale). The intent binds no approval; it holds any purchase
+      // call through this provider to what the buyer confirmed (the item, at the offer shown, its MANA the gap).
+      const confirmed = confirmIntent(purchaseIntent(quote.buyer, part.group.key.chainId, [{ key: part.group.key, priced: part.priced }], { lineId: part.priced[0]!.line.id, manaWei: gap }))
       const intent: PurchaseIntent = {
         buyer: quote.buyer,
         chainId: part.group.key.chainId,
@@ -3262,7 +3267,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
             auth,
             requiredWei: gap,
             exact: true,
-            provider: svc.guard(prompting(op, wallet, quote.kind), intent),
+            provider: svc.guard(prompting(op, intentProvider(wallet, confirmed, current), quote.kind), intent),
             account: quote.buyer,
             walletKind: quote.kind,
             reader: svc.reader(),
@@ -3330,6 +3335,9 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       publish(op)
       return { kind: 'failed', message, part, retry, ...(topUp != null ? { topUp } : {}), ...(switchTo != null ? { switchTo } : {}) }
     }
+    // What this attempt's buyer confirmed: the part's lines at the offers shown, and a split's MANA gap. Its wallet signs
+    // only that, each unit once, innermost: the prompt and the guard ask about what it will sign.
+    const confirmed = confirmIntent(purchaseIntent(quote.buyer, chainId, [{ key: group.key, priced: part.priced }], split ? { lineId: part.priced[0]!.line.id, manaWei: split.gapWei } : undefined))
     // The credit the node issued for a split's sale, once the executor has checked it: the only one its signature may spend.
     let issued: { id: string } | null = null
     const intent: PurchaseIntent = {
@@ -3387,7 +3395,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
         {
           // The buyer's confirmation still stands while the sign-in, the wallet and the quote it was given on do
           // (`current`): every credit, approval and sale of the run reads it right before starting (`@shop/model/review`).
-          ctx: { buyer: quote.buyer, provider: svc.guard(prompting(op, wallet, quote.kind), intent), reader: svc.reader(), client: quote.client, walletKind: quote.kind, ...rail, fetchImpl: relay, review: { live: current } },
+          ctx: { buyer: quote.buyer, provider: svc.guard(prompting(op, intentProvider(wallet, confirmed, current), quote.kind), intent), reader: svc.reader(), client: quote.client, walletKind: quote.kind, ...rail, fetchImpl: relay, review: { live: current } },
           store,
           guard: createSpendGuard(),
           // A part of a cart paid by both: its credit asked for under the plan's id for it, each request and the credit kept

@@ -22,6 +22,8 @@ export type ProgressBarProps = Omit<
     valueLabel?: ReactNode
     /** With it, a full bar shows the check mark and this text in place of the track. */
     completedLabel?: ReactNode
+    /** The track's height: `md` 10px (the default), `sm` 8px (an offer's claimed stock). */
+    size?: 'sm' | 'md'
   }
 
 const clamp = (value: number, max: number) => (Number.isFinite(value) ? Math.min(Math.max(value, 0), max) : 0)
@@ -36,6 +38,7 @@ export function ProgressBar({
   fraction,
   valueLabel,
   completedLabel,
+  size = 'md',
   className,
   style,
   ...rest
@@ -51,6 +54,7 @@ export function ProgressBar({
       aria-valuemin={0}
       aria-valuemax={top}
       aria-valuenow={now}
+      data-size={size === 'sm' ? 'sm' : undefined}
       className={[styles.root, className].filter(Boolean).join(' ')}
       style={{ ...style, '--progress-bar-share': `${share * 100}%` } as CSSProperties}
     >

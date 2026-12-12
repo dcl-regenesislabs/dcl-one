@@ -4,6 +4,17 @@ import { isModelAsset } from './types';
 
 const sampleIndex = (list: any[]) => Math.floor(Math.random() * list.length);
 
+/** The error a field shows for a dropped file it can't use; it names the types it takes when few. */
+export function invalidFileMessage(fileName: string, accept: string[]): string {
+  const types = accept.map(ext => ext.replace(/^\./, '').toUpperCase());
+  if (types.length === 0 || types.length > 4) return `${fileName} can't be used in this field.`;
+  const list =
+    types.length === 1
+      ? types[0]
+      : `${types.slice(0, -1).join(', ')} or ${types[types.length - 1]}`;
+  return `${fileName} can't be used here. Use ${list} files.`;
+}
+
 export function getRandomMnemonic() {
   return `${adjectives[sampleIndex(adjectives)]}-${nouns[sampleIndex(nouns)]}`;
 }

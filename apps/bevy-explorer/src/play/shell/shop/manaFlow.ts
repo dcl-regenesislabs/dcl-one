@@ -15,6 +15,8 @@ import { reviewCart, type ResolvedLine } from '@dcl/one-ui/apps/shop/checkout/pu
 import type { ApprovalRequest, GroupResult } from '@dcl/one-ui/apps/shop/checkout/purchase/executor'
 import type { RailContext } from '@dcl/one-ui/apps/shop/checkout/purchase/rail'
 import { createSpendGuard } from '@shop/checkout/purchase/spend-guard'
+import { purchaseIntent } from '@dcl/one-ui/apps/shop/checkout/purchase/intent'
+import { confirmIntent, intentProvider } from '@shop/market/lib/intentProvider'
 import { gaslessEnabled, settlementChainId } from '@dcl/one-ui/apps/shop/checkout/chain/config'
 import { chainLabel } from '@shop/model/chain'
 import { friendlyError, isRejection } from '@shop/checkout/lib/errors'
@@ -301,8 +303,9 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
     if (!(svc.rail().gasless ?? gaslessEnabled())) return null
     const priced = cartLines.map((line) => ({ line: { ...line, method: 'mana' as const }, offer: offers[line.id]! }))
     const ctx = { creditsBalance, manaBalance: manaBalance as ManaWei }
-    // A line only a web3 wallet pays in MANA (a Marketplace trade, a bundle: its MANA option asks for a wallet) is never
-    // paid here by an in-app account, as the web Shop refuses it too: none of the cart is.
+    // A line only a web3 wallet pays in MANA (its MANA option asks for a wallet: one settling on Ethereum, a legacy order
+    // or a rental) is never paid here by an in-app account, as the web Shop refuses it too: none of the cart is. A Polygon
+    // resale or bundle an in-app account pays through the relay.
     const walletOnly = priced.some(({ offer }) => offer && presentPayment(offer, session, ctx).options.some((o) => o.method === 'mana' && o.state.kind === 'walletRequired'))
     if (walletOnly) return null
     const partition = partitionCart(priced, session, ctx)
@@ -576,9 +579,12 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
       handOff: (a) => attempt.handOff(a),
       mayApprove: () => attempt.approving()
     }
+    // What the buyer confirmed: the group's lines at the offers shown. Bound innermost, on the wallet itself: the prompt, the
+    // attempt and the guard all see what it will sign.
+    const confirmed = confirmIntent(purchaseIntent(quote.buyer, chainId, [{ key: part.group.key, priced: part.priced }]))
     let provider: Eip1193Provider
     try {
-      provider = svc.manaGuard(attempt.observe(host.prompting(op, wallet, quote.kind)), intent)
+      provider = svc.manaGuard(attempt.observe(host.prompting(op, intentProvider(wallet, confirmed, () => current() && attempt.open()), quote.kind)), intent)
     } catch (e) {
       return refused(e instanceof WalletRefusal ? `${e.message} No MANA was spent.` : cannotPayMana(quote))
     }

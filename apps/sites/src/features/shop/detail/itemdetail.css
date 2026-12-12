@@ -53,32 +53,22 @@
   grid-template-columns: minmax(0, 1045fr) minmax(0, 514fr);
   gap: 48px;
   align-items: start;
-  --preview-col-w: calc((100% - 48px) * 1045 / 1559);
-  --glow-box: 1.76;
-}
-.shop-pdp .shop-detail__main::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  top: 0;
-  left: calc(var(--preview-col-w) / 2);
-  width: calc(var(--preview-col-w) * var(--glow-box));
-  aspect-ratio: 1045 / 752;
-  transform: translate(-50%, calc(50% / var(--glow-box) - 50%));
-  background: radial-gradient(
-    50% 50% at 50% 52%,
-    rgb(var(--glow-core, 41 230 255)) 0%,
-    rgb(var(--glow-rgb, 41 230 255) / 0.9) 20%,
-    45%,
-    rgb(var(--glow-rgb, 41 230 255) / 0) 100%
-  );
 }
 .shop-pdp .shop-detail__preview {
   position: relative;
   aspect-ratio: 1045 / 752;
   border-radius: 24px;
   overflow: hidden;
+}
+/* Figma pdp-preview's glow (rarity-glow): #289CFF at 40% at the centre, gone at the frame's edges, behind the preview
+   (every renderer draws without a background). The same for every rarity until Figma sets their colours; the colour has
+   no token. */
+.shop-pdp .shop-detail__preview::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(50% 50% at 50% 50%, rgb(40 156 255 / 0.4) 0%, rgb(40 156 255 / 0) 100%);
 }
 .shop-pdp .shop-detail__preview > .shop-preview {
   border-radius: inherit;
@@ -185,8 +175,7 @@
   color: var(--dcl-text-primary);
   overflow-wrap: anywhere;
 }
-.shop-pdp .shop-saletag,
-.shop-pdp [data-testid="detail-sale-badge"] {
+.shop-pdp .shop-saletag {
   align-self: flex-start;
 }
 
@@ -343,62 +332,21 @@
   border-top: 1px solid var(--dcl-transparencies-white-20);
 }
 
-.shop-pdp .shop-detail__sale {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin-top: 16px;
-}
-.shop-pdp .shop-detail__was {
-  color: var(--pdp-gray3);
-  text-decoration: line-through;
-  font-size: 20px;
-}
-.shop-pdp .shop-detail__units {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--pdp-red);
-}
-
+/* Figma pdp-buy-section, types owner-sale and owner-remove: the price when listed, then the lg buttons across the column,
+   16px apart. */
 .shop-pdp .shop-detail__manage {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin-top: 20px;
+  gap: var(--dcl-space-16);
+  margin-top: var(--dcl-space-16);
 }
 .shop-pdp .shop-detail__manage p {
   margin: 0;
   font-size: 13px;
   color: var(--pdp-gray4);
 }
-.shop-pdp .shop-detail__manage-links {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.shop-pdp .shop-detail__manage-links > a {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 48px;
-  border-radius: 16px;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.46px;
-  text-transform: uppercase;
-  text-decoration: none;
-  color: var(--pdp-soft);
-}
-.shop-pdp .shop-detail__manage-links > a[data-variant="dark"] {
-  background: #161518;
-}
-.shop-pdp .shop-detail__manage-links > a[data-variant="scrim"] {
-  background: rgba(0, 0, 0, 0.4);
-}
-.shop-pdp .shop-detail__manage-links > a:hover {
-  filter: brightness(1.25);
+.shop-pdp .shop-detail__manage-action {
+  width: 100%;
 }
 .shop-pdp .shop-detail__manage-more {
   display: flex;
@@ -417,12 +365,9 @@
   text-transform: uppercase;
   text-decoration: underline;
 }
-
-button.shop-pdp__textlink {
-  border: 0;
-  background: none;
-  font-family: inherit;
-  cursor: pointer;
+/* Figma's action: the library Button (text, lg) across the column. */
+.shop-pdp__resale {
+  width: 100%;
 }
 
 .shop-pdp__tip {
@@ -434,11 +379,86 @@ button.shop-pdp__textlink {
   text-align: center;
 }
 
+/* Notify me and the resale, 8px apart, 8px under the status row (Figma's "Notify and resale"). */
 .shop-pdp__ctas {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin-top: 20px;
+  gap: var(--dcl-space-8);
+  padding-top: var(--dcl-space-8);
+}
+/* Figma pdp-buy-section, type=not-on-sale: the status row, notify and resale, then the similar items, 16px apart. */
+.shop-pdp .shop-pdp__nfs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-16);
+}
+.shop-pdp__status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dcl-space-16);
+}
+.shop-pdp__status .shop-pay__price[data-variant="none"] {
+  gap: var(--dcl-space-4);
+  font-size: var(--dcl-font-size-body-md);
+  font-weight: 600;
+  line-height: 1.5;
+}
+/* label/xs-caps in text/secondary */
+.shop-pdp__out {
+  font-size: var(--dcl-font-size-label-xs-caps);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--dcl-text-secondary);
+}
+/* "Similar products on sale" (heading/4) and View all, 8px under the resale; three item-cards 140px high, 12px apart. */
+.shop-pdp__similar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-16);
+  padding-top: var(--dcl-space-8);
+}
+.shop-pdp__similar-head {
+  display: flex;
+  align-items: center;
+  gap: var(--dcl-space-16);
+}
+.shop-pdp__similar-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--dcl-font-size-heading-4);
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shop-pdp__similar-cards {
+  display: flex;
+  gap: var(--dcl-space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shop-pdp__similar-cards > li {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.shop-pdp__similar-cards a {
+  display: block;
+  border-radius: var(--dcl-radius-lg);
+}
+.shop-pdp__similar-cards a:focus-visible {
+  outline: 2px solid var(--dcl-neutrals-snow);
+  outline-offset: 2px;
+}
+.shop-pdp .shop-pdp__similar-thumb {
+  --item-thumb-size: 140px;
+  inline-size: 100%;
+  border-radius: var(--dcl-radius-lg);
 }
 .shop-pdp .shop-detail__offer,
 .shop-pdp .shop-detail__own {
@@ -454,61 +474,47 @@ button.shop-pdp__textlink {
   color: var(--pdp-soft);
   font-weight: 600;
 }
+/* Figma pdp-buy-section, type=not-on-sale: "Notify me when available" (body/sm, text/secondary) over the field row: the
+   semi-transparent 48px input and the primary lg button, 8px apart. Signed out, the button to sign in fills the row. */
 .shop-notify {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--dcl-space-8);
 }
-.shop-notify__field input {
-  width: 100%;
-  height: 44px;
-  padding: 0 14px;
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.2);
-  color: #fff;
-  font: inherit;
+.shop-notify__lead {
+  margin: 0;
+  font-size: var(--dcl-font-size-body-sm);
+  line-height: 20px;
+  color: var(--dcl-text-secondary);
 }
-.shop-notify__btn {
-  width: 100%;
-  height: 40px;
-  border: 0;
-  border-radius: 12px;
-  background: #fcfcfc;
-  color: #161518;
-  font: inherit;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.46px;
-  text-transform: uppercase;
-  cursor: pointer;
-}
-.shop-notify__btn:hover:not(:disabled) {
-  background: #fff;
-}
-.shop-notify__btn:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-.shop-notify__done {
+.shop-notify__row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: 14px;
+  gap: var(--dcl-space-8);
 }
-.shop-notify__check {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: #34ce77;
+.shop-notify__field {
+  flex: 1 1 auto;
+  min-width: 0;
 }
-.shop-notify__error {
-  margin: 0;
-  font-size: 13px;
-  color: #ff7439;
+.shop-notify__field input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 48px;
+  padding: 0 var(--dcl-space-16);
+  border: 1px solid var(--dcl-transparencies-white-40);
+  border-radius: var(--dcl-radius-md);
+  /* Figma's White 5: the design system has no colour variable for it (foundations/colors.css comes from Figma). */
+  background: rgb(255 255 255 / 0.05);
+  color: var(--dcl-text-primary);
+  font: inherit;
+  font-size: var(--dcl-font-size-body-md);
+  line-height: 1.5;
+}
+.shop-notify__field input::placeholder {
+  color: var(--dcl-text-secondary);
+}
+.shop-notify__signin {
+  width: 100%;
 }
 
 .shop-pdp__skel {
@@ -550,7 +556,6 @@ button.shop-pdp__textlink {
   border-radius: 16px !important;
 }
 
-.shop-pdp > .shop-resales,
 .shop-pdp > section,
 .shop-pdp > [data-testid="land-branch"] {
   margin-top: 40px;
@@ -720,9 +725,6 @@ button.shop-pdp__textlink {
     grid-template-columns: 1fr;
     gap: 24px;
   }
-  .shop-pdp .shop-detail__main::before {
-    display: none;
-  }
   .shop-pdp .shop-detail__preview {
     aspect-ratio: 1 / 1;
     width: 100vw;
@@ -746,7 +748,6 @@ button.shop-pdp__textlink {
   .shop-pdp .shop-detail__permissions {
     order: 2;
   }
-  .shop-pdp .shop-detail__sale,
   .shop-pdp .shop-pay,
   .shop-pdp .shop-pdp__nfs,
   .shop-pdp .shop-detail__manage {

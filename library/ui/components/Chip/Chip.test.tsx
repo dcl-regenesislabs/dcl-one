@@ -23,6 +23,31 @@ describe('Chip', () => {
       expect(toggle.parentElement!.className).toMatch(/selected/)
     })
 
+    it('should keep the small capitals unless asked for the plain label', () => {
+      render(
+        <>
+          <Chip label="Wearables" variant="dark" />
+          <Chip label="Explorer" variant="dark" labelStyle="plain" selected />
+        </>
+      )
+      expect(screen.getByRole('button', { name: 'Wearables' }).parentElement!.className).not.toMatch(/plain/)
+      const plain = screen.getByRole('button', { name: 'Explorer' })
+      expect(plain.parentElement!.className).toMatch(/plain/)
+      expect(plain.parentElement!.className).toMatch(/dark/)
+      expect(plain).toHaveAttribute('aria-pressed', 'true')
+    })
+
+    it('should keep the plain label to the dark pill', () => {
+      render(
+        <>
+          <Chip label="Rare" variant="filter" labelStyle="plain" />
+          <Chip label="Hats" labelStyle="plain" />
+        </>
+      )
+      expect(screen.getByRole('button', { name: 'Rare' }).parentElement!.className).not.toMatch(/plain/)
+      expect(screen.getByRole('button', { name: 'Hats' }).parentElement!.className).not.toMatch(/plain/)
+    })
+
     it('draws its icon inside the toggle and calls onClick', () => {
       const onClick = vi.fn()
       render(<Chip label="Hats" icon={<i data-testid="icon" />} onClick={onClick} />)

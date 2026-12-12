@@ -24,9 +24,14 @@
 //! on the window's time from an exact anchor, `chain_walk::time_at_most`);
 //! one the mirror reports only after the walk passed its creation gets a
 //! backfill lane (`nft_contract.backfill_from_block`), walked before the
-//! main range and refolded whole when it completes. A network publishes only
-//! with no backfill owed, and a fold that still owes one clears the publish
-//! marker in the transaction that commits its rows.
+//! main range and refolded whole when it completes. While a backfill is
+//! owed the walk holds its fold (`ChainIndex::holds_fold`), so the standing
+//! publication, which never held that collection, keeps serving while it is
+//! within `READY_WINDOW`; past it the close's fold or the next lanes withdraw
+//! it. A lane
+//! window that writes rows clears the publish marker in its transaction, as
+//! does a fold that still owes a backfill: a network publishes only with no
+//! backfill owed.
 
 pub(crate) mod deployments;
 
@@ -579,6 +584,17 @@ fn backfills_owed_sql() -> sqlx::AssertSqlSafe<String> {
     ))
 }
 
+/// Clears `net`'s publish marker on `conn`, with the rows that are not yet a
+/// complete index.
+async fn withdraw_publication(conn: &mut PgConnection, net: ChainNet) -> sqlx::Result<()> {
+    sqlx::query("UPDATE shop.chain_cursor SET folded_block = NULL, folded_at = NULL WHERE indexer = $1 AND network = $2")
+        .bind(INDEXER_NFT)
+        .bind(net.db_name())
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FoldCounts {
     pub nfts: u64,
@@ -624,7 +640,8 @@ async fn fold_settings(conn: &mut PgConnection) -> sqlx::Result<()> {
 /// whole history; `land_data` reads only the window. While a contract
 /// still owes its backfill the fold is unpublishable, and the same
 /// transaction clears the network's publish marker, so no reader takes
-/// these rows for a complete index.
+/// these rows for a complete index. The close holds such a fold
+/// (`ChainIndex::holds_fold`); the clear covers a fold run past that hold.
 pub async fn fold(
     pool: &PgPool,
     net: ChainNet,
@@ -693,11 +710,7 @@ pub async fn fold(
         .fetch_one(&mut *tx)
         .await?;
     if backfills_owed > 0 {
-        sqlx::query("UPDATE shop.chain_cursor SET folded_block = NULL, folded_at = NULL WHERE indexer = $1 AND network = $2")
-            .bind(INDEXER_NFT)
-            .bind(net.db_name())
-            .execute(&mut *tx)
-            .await?;
+        withdraw_publication(&mut tx, net).await?;
     }
     tx.commit().await?;
     Ok(FoldCounts {
@@ -819,7 +832,10 @@ async fn fold_registry_data(
 /// read. A row whose log has no positive time keeps what it has, and the
 /// reader takes the log, until a run after the log's time is set fills it: a
 /// row the fold stored with time `0` is matched as well as one whose stored
-/// time is for another block. Returns the rows filled.
+/// time is for another block. A lease handover inside a fill that changes
+/// rows can deadlock it with the new holder's fold: PostgreSQL aborts one of
+/// them after `deadlock_timeout`, a fill runs again after the next fold and a
+/// fold's attempt is retried, so nothing is lost. Returns the rows filled.
 pub(super) async fn fill_land_data_times(pool: &PgPool) -> anyhow::Result<u64> {
     Ok(sqlx::query(FILL_LAND_DATA_TIMES_SQL)
         .execute(pool)
@@ -1056,6 +1072,16 @@ impl ChainIndex for NftIndex {
         .bind(self.net.db_name())
         .fetch_one(pool)
         .await?)
+    }
+
+    /// A walk that owes a backfill leaves its fold to the pass whose lanes
+    /// complete it.
+    async fn holds_fold(&self, pool: &PgPool) -> anyhow::Result<bool> {
+        let owed: i64 = sqlx::query_scalar(backfills_owed_sql())
+            .bind(self.net.db_name())
+            .fetch_one(pool)
+            .await?;
+        Ok(owed > 0)
     }
 
     fn net(&self) -> ChainNet {
@@ -1359,6 +1385,24 @@ impl ChainIndex for NftIndex {
         .bind(self.net.db_name())
         .fetch_all(pool)
         .await?;
+        // A pass the lanes pause never closes: the hold's limit is kept here
+        // too, before the loop, so a lane that keeps failing cannot outlast it.
+        // A pass that completes the backfill republishes at its close.
+        if !owed.is_empty()
+            && chain_walk::standing_publication(pool, INDEXER_NFT, self.net).await? == Some(false)
+        {
+            let mut tx = pool.begin().await?;
+            owner.check(&mut tx).await?;
+            withdraw_publication(&mut tx, self.net).await?;
+            tx.commit().await?;
+            chain_walk::FOLD_HOLDS
+                .handle([INDEXER_NFT, self.net.db_name(), "expired"])
+                .increment(1);
+            tracing::warn!(
+                network = self.net.db_name(),
+                "nft index: a backfill is owed past the ready window; the publication is withdrawn"
+            );
+        }
         let mut used = chain_walk::Spent::default();
         // The cursor block's header that closed the last lane window opens
         // the next one: one read a window, the bracket unbroken.
@@ -1437,7 +1481,12 @@ impl ChainIndex for NftIndex {
                         .await?;
                 }
                 owner.check(&mut tx).await?;
-                insert_events(&mut tx, self.net, &rows).await?;
+                // Rows below the published block would read as published
+                // before their fold: withdraw it in this transaction.
+                let withdraws = insert_events(&mut tx, self.net, &rows).await? > 0;
+                if withdraws {
+                    withdraw_publication(&mut tx, self.net).await?;
+                }
                 sqlx::query(
                     "UPDATE shop.nft_contract SET backfilled_to_block = $3, refold_owed = ($3 >= walked_from_block - 1) \
                      WHERE network = $1 AND contract_address = $2",
@@ -1448,6 +1497,11 @@ impl ChainIndex for NftIndex {
                 .execute(&mut *tx)
                 .await?;
                 tx.commit().await?;
+                if withdraws {
+                    chain_walk::BACKFILL_WITHDRAWALS
+                        .handle([self.net.db_name()])
+                        .increment(1);
+                }
                 next = casts::to_i64(w.reached)? + 1;
             }
             tracing::info!(network = self.net.db_name(), contract = %contract.contract_address, "nft index: backfill complete; its tokens are refolded at the next fold");

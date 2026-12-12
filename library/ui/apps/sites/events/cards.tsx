@@ -5,13 +5,17 @@ import {
   EventCardActionLink,
   type EventCardCreator as PublicCreator
 } from '../../../components/EventCard/EventCard'
+import { AnchoredMenu } from '../../../components/ContextMenu/AnchoredMenu'
+import { useShareMenu } from '../shared/useShareMenu'
 import { Tooltip } from '../../../components/Tooltip/Tooltip'
 import { JumpInCTA } from '../../../components/JumpInCTA/JumpInCTA'
 import {
   GeneralAddToCalendar,
   GeneralReminderOff,
   GeneralReminderOn,
-  MenusShare
+  MenusShare,
+  SocialLink,
+  SocialX
 } from '../../../foundations/icons'
 import dclLogo from '../assets/dcl-logo.svg'
 import { useEventsCopy } from './locale'
@@ -52,12 +56,13 @@ function useCopyLink(href: string) {
     return () => clearTimeout(timer)
   }, [status])
 
+  const url = () => new URL(href, window.location.href).href
   const copy = async () => {
     const current = ++attempt.current
     setStatus('idle')
     let outcome: 'copied' | 'failed'
     try {
-      await navigator.clipboard.writeText(new URL(href, window.location.href).href)
+      await navigator.clipboard.writeText(url())
       outcome = 'copied'
     } catch {
       outcome = 'failed'
@@ -70,13 +75,13 @@ function useCopyLink(href: string) {
       : status === 'failed'
         ? text("Couldn't copy the link. Try again.")
         : ''
-  return { status: message, copy, dismiss: () => setStatus('idle') }
+  return { status: message, url, copy, dismiss: () => setStatus('idle') }
 }
 
 /**
  * The public EventCard's actions, with 24px glyphs. A day card: Remind me (with its label), Add to
- * calendar and Copy link. A small card: the same, icon-only. A live event: JUMP IN (when it has
- * somewhere to go, 48px in a day card) and Copy link.
+ * calendar and Share. A small card: the same, icon-only. A live event: JUMP IN (when it has
+ * somewhere to go, 48px in a day card) and Share.
  */
 function EventActions({
   title,
@@ -98,31 +103,56 @@ function EventActions({
   const [requestedReminder, setRequestedReminder] = useState(false)
   const [copyAnchor, setCopyAnchor] = useState<HTMLButtonElement | null>(null)
   const Reminder = remind?.active ? GeneralReminderOn : GeneralReminderOff
-  const Share = MenusShare
+  const { trigger, menu } = useShareMenu(
+    text('{action}: {title}', { action: text('Share'), title })
+  )
   const share = (
-    <Tooltip
-      anchor={copyAnchor}
-      surface="dark-bold"
-      label={copyFeedback.status}
-      open={Boolean(copyFeedback.status)}
-      trigger="manual"
-      closeOnScroll
-      onOpenChange={(open) => {
-        if (!open) copyFeedback.dismiss()
-      }}
-      side="top"
-      keepInViewport
-      maxWidth={240}
-    >
-      <EventCardAction
-        aria-label={text('{action}: {title}', { action: text('Copy link'), title })}
-        icon={<Share size={glyph} aria-hidden="true" />}
-        onClick={(event) => {
-          setCopyAnchor(event.currentTarget)
-          void copyFeedback.copy()
+    <>
+      <Tooltip
+        anchor={copyAnchor}
+        surface="dark-bold"
+        label={copyFeedback.status}
+        open={Boolean(copyFeedback.status)}
+        trigger="manual"
+        closeOnScroll
+        onOpenChange={(open) => {
+          if (!open) copyFeedback.dismiss()
         }}
+        side="top"
+        keepInViewport
+        maxWidth={240}
+      >
+        <EventCardAction
+          {...trigger}
+          icon={<MenusShare size={glyph} aria-hidden="true" />}
+          onClick={(event) => {
+            setCopyAnchor(event.currentTarget)
+            copyFeedback.dismiss()
+            trigger.onClick(event)
+          }}
+        />
+      </Tooltip>
+      <AnchoredMenu
+        {...menu}
+        items={[
+          {
+            label: text('Share on X'),
+            icon: <SocialX size={18} aria-hidden="true" />,
+            onClick: () => {
+              const intent = new URL('https://x.com/intent/post')
+              intent.searchParams.set('text', title)
+              intent.searchParams.set('url', copyFeedback.url())
+              window.open(intent.href, '_blank', 'noopener')
+            }
+          },
+          {
+            label: text('Copy link'),
+            icon: <SocialLink size={18} aria-hidden="true" />,
+            onClick: copyFeedback.copy
+          }
+        ]}
       />
-    </Tooltip>
+    </>
   )
   if (live)
     return (
@@ -176,9 +206,11 @@ function EventActions({
 
 /**
  * Upcoming, and the phone's single-day list: the public EventCard's small variant. A live event (the
- * phone list) shows its badges and JUMP IN instead of Remind me.
+ * phone list) shows its badges and JUMP IN instead of Remind me. The phone list puts the cover first
+ * (`coverPosition="start"`).
  */
 function UpcomingCard({
+  coverPosition,
   title,
   image,
   href,
@@ -190,13 +222,16 @@ function UpcomingCard({
   live = false,
   users,
   usersLabel,
-  jumpIn
-}: DayListCardProps) {
+  jumpIn,
+  reminderSurface = false
+}: DayListCardProps & { coverPosition?: 'start' | 'end'; reminderSurface?: boolean }) {
   const { text } = useEventsCopy()
   const copyFeedback = useCopyLink(href)
   return (
     <EventCard
       variant="small"
+      coverPosition={coverPosition}
+      reminderSurface={reminderSurface}
       liveLabel={text('LIVE')}
       byLabel={text('by')}
       title={title}

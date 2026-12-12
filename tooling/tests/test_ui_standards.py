@@ -1,5 +1,6 @@
 import json
 import importlib.util
+import posixpath
 import subprocess
 import sys
 import tempfile
@@ -362,6 +363,267 @@ class UiStandardsIntegrationTest(unittest.TestCase):
     def git(self, *args):
         return subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True,
                               encoding='utf-8').stdout
+
+    def test_shared_control_paint_tracks_both_the_jsx_binding_and_the_module(self):
+        source = self.path / 'Home.tsx'
+        css = self.path / 'Home.module.css'
+        consumer = ("import { JumpInCTA as CTA } from '@dcl/one-ui'\n"
+                    "import local from './Home.module.css'\n"
+                    "const home = <CTA appearance='hud' className={local.hangOut} />\n")
+        css.write_text('.hangOut { width: 240px; margin: auto }\n'
+                       '.other:hover { color: red }\n.hangOut:hover svg { fill: red }')
+        source.write_text(consumer)
+        self.assertEqual(ui_standards.check('HEAD'), [])
+        self.git('add', '.')
+        self.commit('layout and shared variant')
+        paint = ("\n.hangOut::before { border: 4px solid white; content: '' }\n"
+                 '@media (hover: hover) and (pointer: fine) {\n'
+                 ' .hangOut:hover:not([data-disabled], [data-loading]) { background-color: pink }\n'
+                 ' .hangOut:hover:not([data-disabled], [data-loading])::before { opacity: 1 }\n}'
+                 '\n.hangOut { &:focus-visible { outline: none } }')
+        css.write_text(css.read_text() + paint)
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 5)
+        for prop in ('border', 'content', 'background-color', 'opacity', 'outline'):
+            self.assertTrue(any(f'sets {prop} on a shared control' in issue for issue in issues), prop)
+        self.assertEqual(ui_standards.check('HEAD', staged=True), [])
+        self.git('add', '.')
+        self.assertEqual(ui_standards.check('HEAD', staged=True), issues)
+        source.write_text(consumer.replace("from '@dcl/one-ui'", "from './local'"))
+        self.assertEqual(ui_standards.check('HEAD'), [])
+        self.git('add', '.')
+        self.commit('local decoration')
+        source.write_text(consumer)
+        self.assertEqual(ui_standards.check('HEAD'), issues)
+
+    def test_shared_control_paint_ignores_reformatted_and_retokened_existing_declarations(self):
+        source = self.path / 'Home.tsx'
+        css = self.path / 'Home.module.css'
+        source.write_text("import { Button } from '@dcl/one-ui'\n"
+                          "import local from './Home.module.css'\n"
+                          "const home = <Button className={local.cta} />\n")
+        css.write_text('.cta { width: 240px; color: #fff }\n'
+                       '.cta:hover:not([data-disabled], [data-loading]) { box-shadow: 0 0 0 1px red }\n')
+        self.git('add', '.')
+        self.commit('existing paint')
+        css.write_text('.cta {\n  width: 320px;\n  margin: 0 auto;\n  color: var(--dcl-text-primary);\n}\n'
+                       '.cta:hover:not(\n  [data-disabled],\n  [data-loading]\n) {\n'
+                       '  box-shadow:\n    0 0 0 1px\n    red;\n}\n')
+        self.assertEqual(ui_standards.check('HEAD'), [])
+        css.write_text(css.read_text() + '.cta:hover:not([data-disabled], [data-loading]) { background: red }\n')
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 1)
+        self.assertIn('.cta:hover:not([data-disabled], [data-loading]) sets background', issues[0])
+
+    def test_shared_control_paint_keeps_descendant_combinators_significant(self):
+        css = self.path / 'Home.module.css'
+        self.bind_cta()
+        css.write_text('.cta { width: 240px }\n.cta [data-active] { color: red }\n')
+        self.git('add', '.')
+        self.commit('descendant paint')
+        css.write_text(css.read_text() + '.cta [data-other] { background: red }\n')
+        self.assertEqual(ui_standards.check('HEAD'), [])
+        css.write_text('.cta { width: 240px }\n.cta[data-active] { color: red }\n')
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn('.cta[data-active] sets color', issues[0])
+
+    def test_shared_control_paint_normalizes_quoted_attribute_values_in_the_report(self):
+        self.assertEqual(ui_standards.normalize_selector(".cta[data-x='1']"), '.cta[data-x="1"]')
+        self.assertEqual(ui_standards.normalize_selector('.cta[data-x="spaced  name"]'), '.cta[data-x="spaced  name"]')
+        self.assertEqual(ui_standards.normalize_selector('.cta [data-x]'), '.cta [data-x]')
+
+    def test_shared_control_paint_follows_a_moved_or_renamed_module(self):
+        self.bind_cta()
+        (self.path / 'Home.module.css').write_text('.cta { color: red }\n.cta:hover { background: blue }\n')
+        self.git('add', '.')
+        self.commit('existing paint')
+        self.git('mv', 'apps/sites/src/Home.module.css', 'apps/sites/src/Page.module.css')
+        (self.path / 'Home.tsx').write_text((self.path / 'Home.tsx').read_text().replace('Home.module', 'Page.module'))
+        self.assertEqual(ui_standards.check('HEAD'), [])
+        (self.root / 'library/ui/apps/sites').mkdir(parents=True)
+        self.git('mv', 'apps/sites/src', 'library/ui/apps/sites/home')
+        self.assertEqual(ui_standards.check('HEAD'), [])
+        self.assertEqual(ui_standards.check('HEAD', staged=True), [])
+
+    def test_shared_control_paint_credits_rewrites_but_not_paint_another_class_still_carries(self):
+        css = self.path / 'Home.module.css'
+        self.bind_cta()
+        css.write_text('.cta { background: #fff; border: 1px solid #fff }\n.cta:hover { color: red }\n'
+                       '.legacy { background: #111 }\n')
+        (self.path / 'Old.tsx').write_text("import { Button } from '@dcl/one-ui'\n"
+                                           "import local from './Home.module.css'\n"
+                                           'const old = <Button className={local.legacy} />\n')
+        self.git('add', '.')
+        self.commit('existing paint')
+        css.write_text('.cta { background-color: var(--bg); border-color: var(--line); border-style: solid;\n'
+                       '  border-radius: 0; border-width: 2px }\n.cta:hover:not([data-disabled]) { color: red }\n'
+                       '.legacy { background: #111 }\n')
+        self.assertEqual(ui_standards.check('HEAD'), [])
+        (self.path / 'Old.tsx').write_text("import local from './Home.module.css'\n"
+                                           'const old = <a className={local.legacy} />\n'
+                                           "import { Button } from '@dcl/one-ui'\n"
+                                           'const promo = <Button className={local.promo} />\n')
+        css.write_text(css.read_text() + '.promo { background: hotpink }\n')
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn('.promo sets background', issues[0])
+
+    def bind_cta(self, name='Home.tsx', cls='cta', control="Button } from '@dcl/one-ui'"):
+        (self.path / name).write_text(f"import {{ {control}\n"
+                                      "import local from './Home.module.css'\n"
+                                      f"const home = <Button className={{local.{cls}}} />\n")
+
+    def test_shared_control_paint_follows_a_moved_or_renamed_binding(self):
+        css = self.path / 'Home.module.css'
+        self.bind_cta()
+        css.write_text('.cta { color: red }\n.cta:hover { background: blue }\n')
+        self.git('add', '.')
+        self.commit('existing paint')
+        (self.path / 'Home.tsx').unlink()
+        self.bind_cta('Page.tsx')
+        self.assertEqual(ui_standards.check('HEAD'), [])
+        self.bind_cta('Page.tsx', 'primary')
+        css.write_text('.primary { color: red }\n.primary:hover { background: blue }\n')
+        self.assertEqual(ui_standards.check('HEAD'), [])
+        css.write_text(css.read_text() + '.primary:active { outline: 1px solid green }\n')
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn('.primary:active sets outline on a shared control in apps/sites/src/Page.tsx', issues[0])
+
+    def test_shared_control_paint_normalizes_legacy_pseudo_elements_and_attribute_quotes(self):
+        css = self.path / 'Home.module.css'
+        self.bind_cta()
+        css.write_text(".cta:before { color: red }\n.cta[data-x='1'] { color: red }\n")
+        self.git('add', '.')
+        self.commit('existing paint')
+        css.write_text('.cta::before { color: red }\n.cta[data-x="1"] { color: red }\n')
+        self.assertEqual(ui_standards.check('HEAD'), [])
+        css.write_text(css.read_text() + ".cta:after { content: '' }\n")
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn('.cta::after sets content', issues[0])
+
+    def test_shared_control_paint_covers_state_classes_and_every_paint_spelling(self):
+        self.bind_cta()
+        (self.path / 'Home.module.css').write_text(
+            '.cta.active { background: red }\n.cta { BORDER-TOP-COLOR: red; -webkit-box-shadow: none;\n'
+            '  border-radius: 0; border-width: 2px }\n')
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 3, issues)
+        for text in ('.cta.active sets background', '.cta sets border-top-color', '.cta sets -webkit-box-shadow'):
+            self.assertTrue(any(text in issue for issue in issues), text)
+
+    def test_shared_control_aliases_and_library_root_imports(self):
+        (self.path / 'Home.module.css').write_text('.cta { color: red }\n')
+        self.bind_cta(control="IconButton as Button } from '@dcl/one-ui'")
+        self.assertEqual(ui_standards.check('HEAD'), [])
+        page = self.root / 'library/ui/apps/sites/home'
+        page.mkdir(parents=True)
+        (page / 'Home.module.css').write_text('.cta { color: red }\n')
+        (page / 'Home.tsx').write_text("import { Button } from '../../../index'\n"
+                                       "import local from './Home.module.css'\n"
+                                       'const home = <Button className={local.cta} />\n')
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn('library/ui/apps/sites/home/Home.module.css: .cta sets color', issues[0])
+
+    def test_shared_control_paint_credits_existing_paint_only_in_its_own_state_and_property(self):
+        css = self.path / 'Home.module.css'
+        self.bind_cta()
+        css.write_text('.cta { width: 240px; background: var(--x); color: #fff;\n'
+                       '  background-size: cover; outline-offset: 2px }\n.legacy { background: #111 }\n')
+        (self.path / 'Old.tsx').write_text("import { Button } from '@dcl/one-ui'\n"
+                                           "import local from './Home.module.css'\n"
+                                           'const old = <Button className={local.legacy} />\n')
+        self.git('add', '.')
+        self.commit('resting paint')
+        css.write_text(css.read_text() + '.cta:hover { background: pink; color: red }\n'
+                       '.cta:focus-visible { outline: 3px solid lime }\n')
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 3, issues)
+        for text in ('.cta:hover sets background', '.cta:hover sets color', '.cta:focus-visible sets outline'):
+            self.assertTrue(any(text in issue for issue in issues), text)
+        css.write_text('.cta { width: 240px; background: var(--x); color: #fff }\n.cta { opacity: 1 }\n')
+        (self.path / 'Old.tsx').unlink()
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn('.cta sets opacity', issues[0])
+        css.write_text('.cta { width: 240px; background: var(--x); color: #fff }\n'
+                       '.promo:hover { background: hotpink }\n')
+        (self.path / 'Old.tsx').write_text("import { Button } from '@dcl/one-ui'\n"
+                                           "import local from './Home.module.css'\n"
+                                           'const promo = <Button className={local.promo} />\n')
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn('.promo:hover sets background', issues[0])
+
+    def test_shared_control_layout_longhands_do_not_credit_paint(self):
+        css = self.path / 'Home.module.css'
+        self.bind_cta()
+        css.write_text('.cta { width: 240px; background-size: cover; outline-offset: 2px }\n')
+        self.assertEqual(ui_standards.check('HEAD'), [])
+        self.git('add', '.')
+        self.commit('layout longhands')
+        css.write_text('.cta { width: 240px; background-size: cover; outline-offset: 2px;\n'
+                       '  background-color: hotpink; outline: 3px solid lime }\n')
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 2, issues)
+
+    def test_shared_control_paint_released_credit_goes_only_to_a_newly_bound_class(self):
+        css = self.path / 'Home.module.css'
+        self.bind_cta()
+        css.write_text('.cta { color: red }\n.legacy { background: #111 }\n')
+        (self.path / 'Old.tsx').write_text("import { Button } from '@dcl/one-ui'\n"
+                                           "import local from './Home.module.css'\n"
+                                           'const old = <Button className={local.legacy} />\n')
+        self.git('add', '.')
+        self.commit('two bound classes')
+        (self.path / 'Old.tsx').unlink()
+        css.write_text('.cta { color: red; background: #111 }\n')
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn('.cta sets background', issues[0])
+
+    def test_shared_control_paint_covers_token_overrides_and_nested_states(self):
+        self.bind_cta()
+        (self.path / 'Home.module.css').write_text(
+            '.cta { --dcl-bg-hover: pink; --button-color: red; --gap: 4px; text-shadow: none; all: unset }\n'
+            '.cta:where(:hover:not(.x)) { background: red }\n')
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 5, issues)
+        for text in ('sets --dcl-bg-hover', 'sets --button-color', 'sets text-shadow', 'sets all',
+                     '.cta:where(:hover:not(.x)) sets background'):
+            self.assertTrue(any(text in issue for issue in issues), text)
+
+    def test_shared_control_paint_leaves_the_in_world_shop_to_the_hud_kit(self):
+        shop = self.root / 'library/ui/apps/shop'
+        (shop / 'ui').mkdir(parents=True)
+        for path in ('ui/Card.tsx', 'InWorldShop.tsx', 'Web.tsx'):
+            (shop / path).write_text("import { Button } from '../../index'\n".replace('../../', '../../../' if '/' in path else '../../')
+                                     + "import local from './Home.module.css'\n"
+                                     'const action = <Button className={local.cta} />\n')
+            (shop / posixpath.dirname(path) / 'Home.module.css').write_text('.cta { color: red }\n')
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn('in library/ui/apps/shop/Web.tsx', issues[0])
+
+    def test_library_app_relative_control_import_and_component_owned_variants(self):
+        css = '.action:hover { background-color: pink }'
+        shared = self.root / 'library/ui/components/JumpInCTA'
+        shared.mkdir(parents=True)
+        (shared / 'JumpInCTA.tsx').write_text("import styles from './JumpInCTA.module.css'\n"
+                                              'export const JumpInCTA = () => <a className={styles.action} />')
+        (shared / 'JumpInCTA.module.css').write_text(css)
+        page = self.root / 'library/ui/apps/sites/home'
+        page.mkdir(parents=True)
+        (page / 'Home.tsx').write_text("import { JumpInCTA } from '../../../components/JumpInCTA/JumpInCTA'\n"
+                                       "import styles from './Home.module.css'\n"
+                                       'const action = <JumpInCTA className={styles.action} />')
+        (page / 'Home.module.css').write_text(css)
+        issues = ui_standards.check('HEAD')
+        self.assertEqual(len(issues), 1)
+        self.assertIn('library/ui/apps/sites/home/Home.module.css: .action:hover', issues[0])
 
     def check_in_locale(self, encoding):
         """check('HEAD') in a child interpreter whose locale encoding is `encoding`, as Windows' cp1252 is, with

@@ -7,6 +7,7 @@ import type { Setting } from '@explorer-core/engine/protocol'
 import type { SettingsState } from '../../features/session/useEngineSession'
 import { fakeProfileState, fakeSession } from '../harness'
 import { PREF, getPref } from '@explorer-core/lib/prefs'
+import { allowLaunchValues, allowedLaunchValues, resetLaunchAllowed } from '@explorer-core/lib/launchAllowed'
 
 vi.mock('@hud-host', async (original) => ({ ...(await original<object>()), CAN_ASK_BEFORE_LEAVING: true }))
 
@@ -297,5 +298,48 @@ describe('ask before leaving the page', () => {
     await userEvent.click(screen.getByRole('button', { name: /Reset all defaults/i }))
     expect(screen.getByRole('switch', { name })).not.toBeChecked()
     expect(getPref(PREF.askBeforeLeaving)).toBe('0')
+  })
+})
+
+// The launch values the gate no longer asks about (features/gate/UntrustedLaunchGate.tsx): listed
+// where the player can take them back.
+describe('launch values the player always allows', () => {
+  beforeEach(() => {
+    resetSettingsTab()
+    localStorage.clear()
+    resetLaunchAllowed()
+  })
+
+  const panel = (): void => {
+    const settings: SettingsState = { ...fakeSession().settings, open: true, list: [SELECT, base({ name: 'Constrain Scene Uis', category: 'Gameplay' })], set: vi.fn() }
+    render(<SettingsPanel lobbyStage={{ preset: 'halloween-2026', offered: ['game-world', 'halloween-2026', 'holidays-2026'], set: vi.fn() }} settings={settings} bindings={fakeSession().bindings} profile={fakeProfileState()} onNavigate={vi.fn()} />)
+  }
+  const remembered = { name: 'realm', value: 'https://realm.example.test', warning: 'w', canRemember: true }
+
+  it('shows nothing while there are none', async () => {
+    panel()
+    await userEvent.click(screen.getByRole('tab', { name: 'Gameplay' }))
+    expect(screen.queryByRole('list', { name: 'Launch values you always allow' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Forget All' })).toBeNull()
+  })
+
+  it('lists them in the Gameplay tab and forgets them', async () => {
+    allowLaunchValues([remembered])
+    panel()
+    expect(screen.queryByRole('list', { name: 'Launch values you always allow' })).toBeNull()
+    await userEvent.click(screen.getByRole('tab', { name: 'Gameplay' }))
+    const list = screen.getByRole('list', { name: 'Launch values you always allow' })
+    expect(within(list).getByText('https://realm.example.test')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Forget All' }))
+    expect(allowedLaunchValues()).toEqual([])
+    expect(screen.queryByRole('list', { name: 'Launch values you always allow' })).toBeNull()
+  })
+
+  it('forgets them with the tab reset: asking every time is the default', async () => {
+    allowLaunchValues([remembered])
+    panel()
+    await userEvent.click(screen.getByRole('tab', { name: 'Gameplay' }))
+    await userEvent.click(screen.getByRole('button', { name: /Reset all defaults/i }))
+    expect(allowedLaunchValues()).toEqual([])
   })
 })

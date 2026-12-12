@@ -1,0 +1,35 @@
+/* The icon's box: the design's 16px for each category, 14px for the creator's star. */
+.icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: var(--dcl-space-16);
+  height: var(--dcl-space-16);
+  color: var(--dcl-text-primary);
+}
+
+.icon[data-category='creator'] {
+  width: 14px;
+  height: 14px;
+}
+
+.icon img {
+  display: block;
+}
+
+.text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Two cards share a phone's width: the note takes two lines there (the card gives it their height). */
+@media (max-width: 720px) {
+  .text {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+  }
+}

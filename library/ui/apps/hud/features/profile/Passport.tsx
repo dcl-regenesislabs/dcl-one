@@ -6,6 +6,7 @@ import { offersInvite, useInviteToCommunityItems } from '../communities/InviteTo
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { openPopup, showConfirm } from '../../design'
 import { useSession } from '../session/SessionContext'
+import type { ShopItemKind } from '../session/useEngineSession'
 import { requestPassport, useProfile } from '../session/profileStore'
 import { relationshipOf } from '@explorer-core/lib/relationship'
 import { track } from '@explorer-core/lib/analytics'
@@ -57,26 +58,38 @@ export function Passport({
     },
     [onDirtyChange]
   )
-  // The Shop replaces the passport: only once the passport goes, which unsaved edits make it ask first.
-  const shopItem = (urn: string): void => {
-    if (openShopItem == null) return
-    const go = (): void => {
-      onClose()
-      openShopItem(urn)
-    }
+  // Another surface replaces the passport (the Shop, or the Backpack after a purchase): only once the passport goes,
+  // which unsaved edits make it ask first. `go` gets the surface's opener as the host offers it then.
+  const leaveFor = <T,>(current: { current: T | undefined }, go: (open: T) => void): void => {
     if (!dirty.current) {
-      go()
+      if (current.current == null) return
+      onClose()
+      go(current.current)
       return
     }
     void confirmDiscardEdits().then((discard) => {
       // the opener withdrawn while the player was asked: keep the draft and the passport, as Keep editing does
-      const opener = currentOpener.current
-      if (!discard || opener == null) return
+      const open = current.current
+      if (!discard || open == null) return
       if (discarded != null) discarded.current = true
       // nothing is left to lose, so the close it asks for goes through at once
       reportDirty(false)
       onClose()
-      opener(urn)
+      go(open)
+    })
+  }
+  const shopItem = (urn: string, kind: ShopItemKind): void => leaveFor(currentOpener, (open) => open(urn, kind))
+  // BUY buys over the passport, which stays (the host's purchase confirmation) until the purchase's Go to backpack;
+  // where that won't open, the Shop opens on the item as VIEW does. Another purchase still open keeps its own
+  // confirmation up.
+  const buyShopItem = session.shop.buyItem
+  const showBackpack = useRef(session.backpack.show)
+  showBackpack.current = session.backpack.show
+  const buyItem = (urn: string, kind: ShopItemKind, input: 'pointer' | 'keyboard'): void => {
+    if (buyShopItem == null) return shopItem(urn, kind)
+    const toBackpack = (): void => leaveFor(showBackpack, (show) => show())
+    void buyShopItem(urn, input, toBackpack).then((opening) => {
+      if (opening === 'unavailable') shopItem(urn, kind)
     })
   }
   // Fetch the rich profile (badges/about) on open; render identity-only until it lands.
@@ -160,6 +173,7 @@ export function Passport({
       avatarPending={!read && !waited}
       onPlayEmote={look != null ? playPassportEmote : undefined}
       onShopItem={openShopItem != null ? shopItem : undefined}
+      onBuyItem={openShopItem != null && buyShopItem != null ? buyItem : undefined}
       initialTab={initialTab}
       onDirtyChange={reportDirty}
       editing={

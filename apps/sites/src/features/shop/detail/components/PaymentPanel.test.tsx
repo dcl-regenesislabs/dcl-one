@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "../../test-setup";
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSplitPaymentForTests } from "@shop/payment/present";
@@ -9,7 +9,7 @@ import { setSplitPaymentForTests } from "@shop/payment/present";
 import { manaFromWhole, usdCents, type ManaWei, type UsdCents } from "@shop/model/money";
 import type { PurchaseOffer } from "@shop/model/purchase";
 import type { Session } from "@shop/model/settlement";
-import { nameRegistration, parcelResale, SIGNED_OUT, storeMint, wearableResale, web2, web3, BOOK } from "@shop/payment/fixtures";
+import { nameRegistration, nameResale, parcelResale, SIGNED_OUT, storeMint, wearableResale, web2, web3, BOOK } from "@shop/payment/fixtures";
 import { ruleFor } from "@shop/payment/rule";
 import { withCreditsOutage } from "../fixtures";
 import type { OffersStatus } from "@shop/checkout/offer-source";
@@ -31,6 +31,9 @@ function show(
     manaBalance?: ManaWei | null;
     setupUrl?: string;
     revalidation?: GuidanceRevalidation | null;
+    sale?: { was: number; until?: number; offerStock: { claimed: number; total: number } | null; unitsLeft: number | null } | null;
+    resale?: { soldOut: boolean; onViewAll(): void } | null;
+    onBuyNow?: () => void;
   } = {},
 ) {
   const onBuy = vi.fn();
@@ -50,6 +53,9 @@ function show(
         manaBalance={opts.manaBalance}
         setupUrl={opts.setupUrl}
         revalidation={opts.revalidation}
+        sale={opts.sale}
+        resale={opts.resale}
+        onBuyNow={opts.onBuyNow}
         onRetry={onRetry}
         onBuy={onBuy}
         onAddToCart={onAddToCart}
@@ -84,7 +90,13 @@ describe("an eligible primary wearable (a store mint)", () => {
   it("web3: choosing MANA buys with MANA and names its network", () => {
     const { onBuy } = show(storeMint(web3()), web3());
     fireEvent.click(screen.getByTestId("pay-mana"));
-    expect(screen.getByTestId("mana-network").textContent).toContain("Polygon");
+    // The network is the price's: named on hover and on focus, as the site's top bar names its balances.
+    expect(screen.queryByTestId("mana-network")).toBeNull();
+    const price = screen.getByTestId("price-network");
+    expect(price).toHaveAttribute("data-network", "polygon");
+    fireEvent.mouseEnter(price.parentElement!);
+    fireEvent.mouseEnter(price);
+    expect(screen.getByText("MANA on Polygon")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("cta-buy"));
     expect(onBuy).toHaveBeenCalledWith("mana", expect.anything(), undefined);
   });
@@ -197,6 +209,123 @@ describe("an eligible primary wearable (a store mint)", () => {
   });
 });
 
+describe("a creator's sale on the Credits price (Figma pdp-buy-section, type=offer)", () => {
+  const until = Date.now() + 3 * 86_400_000;
+
+  it("should strike the price before the sale next to the current one, with the time left as a tag, in the price row", () => {
+    show(storeMint(web3()), web3(), { sale: { was: 15, until, offerStock: null, unitsLeft: null } });
+    const row = screen.getByTestId("item-price");
+    const was = screen.getByTestId("detail-price-was");
+    expect(row).toContainElement(was);
+    expect(was.tagName).toBe("S");
+    expect(was.textContent).toContain("15");
+    expect(was.textContent).toContain("Original price: 15 Credits");
+    const timer = screen.getByTestId("detail-countdown");
+    expect(row).toContainElement(timer);
+    expect(timer).toHaveAttribute("data-variant", "label");
+    expect(timer.textContent).toMatch(/^Ends in \d+d/);
+  });
+
+  it("should draw the coupon's scale under the price row when the coupon limits the offer, and no units hint", () => {
+    show(storeMint(web3()), web3(), { sale: { was: 15, until, offerStock: { claimed: 12, total: 24 }, unitsLeft: 3 } });
+    const stock = screen.getByTestId("detail-offer-stock");
+    expect(stock.textContent).toContain("Limited offer stock");
+    expect(stock.textContent).toContain("12 of 24 claimed");
+    expect(stock.textContent).toContain("50% claimed");
+    expect(screen.queryByTestId("detail-units-left")).toBeNull();
+  });
+
+  it("should say how few units are left at that price when the coupon sets no limit worth a bar", () => {
+    show(storeMint(web3()), web3(), { sale: { was: 50, until, offerStock: null, unitsLeft: 8 } });
+    expect(screen.getByTestId("detail-units-left").textContent).toBe("Only 8 left at this price");
+    expect(screen.queryByTestId("detail-offer-stock")).toBeNull();
+  });
+
+  it("should draw none of it while MANA is the price shown", () => {
+    show(storeMint(web3()), web3(), { sale: { was: 15, until, offerStock: { claimed: 12, total: 24 }, unitsLeft: 3 } });
+    fireEvent.click(screen.getByTestId("pay-mana"));
+    expect(screen.queryByTestId("detail-price-was")).toBeNull();
+    expect(screen.queryByTestId("detail-countdown")).toBeNull();
+    expect(screen.queryByTestId("detail-offer-stock")).toBeNull();
+  });
+});
+
+describe("a resale offered on the item page (Figma pdp-buy-section, type=secondary)", () => {
+  it("should say Not for Sale and Sold out, label the MANA price as the resale's with its hint, and open the resellers", () => {
+    const onViewAll = vi.fn();
+    show(wearableResale(web3()), web3(), { resale: { soldOut: true, onViewAll }, onBuyNow: vi.fn() });
+    const status = screen.getByTestId("resale-status");
+    expect(status.textContent).toBe("Not for SaleSold out");
+    expect(screen.getByTestId("item-price").closest(".shop-pay__row")?.textContent).toContain("Resale price");
+    const mana = screen.getByTestId("resale-mana");
+    expect(mana).toHaveAttribute("tabindex", "0");
+    expect(mana).toHaveAttribute("aria-description", "A resale is paid in MANA, Decentraland's currency, on Polygon.");
+    fireEvent.click(screen.getByTestId("view-resellers"));
+    expect(onViewAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("should leave Sold out off while the creator's stock isn't gone", () => {
+    show(wearableResale(web3()), web3(), { resale: { soldOut: false, onViewAll: vi.fn() }, onBuyNow: vi.fn() });
+    expect(screen.getByTestId("resale-status").textContent).toBe("Not for Sale");
+  });
+
+  it("should keep the plain price row without a resale", () => {
+    show(storeMint(web3()), web3());
+    expect(screen.queryByTestId("resale-status")).toBeNull();
+    expect(screen.queryByTestId("resale-mana")).toBeNull();
+    expect(screen.queryByTestId("view-resellers")).toBeNull();
+  });
+});
+
+describe("the phone's pinned buy bar (Figma pdp-buy-bar)", () => {
+  let report: ((...intersecting: boolean[]) => void) | null = null;
+  beforeEach(() => {
+    report = null;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private cb: (entries: { isIntersecting: boolean }[]) => void) {}
+        observe() {
+          report = (...intersecting) => this.cb(intersecting.map((isIntersecting) => ({ isIntersecting })));
+        }
+        disconnect() {}
+      },
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("should stay hidden while the panel's own buttons are in view", () => {
+    show(storeMint(web3()), web3());
+    act(() => report!(true));
+    expect(screen.getByTestId("buy-bar")).not.toBeVisible();
+  });
+
+  it("should show the price, Buy now and the cart once the buttons are out of view, and act as they do", () => {
+    const { onBuy, onAddToCart } = show(storeMint(web3()), web3());
+    act(() => report!(false));
+    const bar = screen.getByTestId("buy-bar");
+    expect(bar).not.toHaveAttribute("hidden");
+    expect(bar.textContent).toContain("12");
+    fireEvent.click(within(bar).getByTestId("bar-buy"));
+    expect(onBuy).toHaveBeenCalledWith("credits", expect.anything(), undefined);
+    const cart = within(bar).getByTestId("bar-add-to-cart");
+    expect(cart).toHaveAccessibleName(screen.getByTestId("cta-add-to-cart").getAttribute("aria-label")!);
+    fireEvent.click(cart);
+    expect(onAddToCart).toHaveBeenCalledWith(null);
+    act(() => report!(true));
+    expect(bar).toHaveAttribute("hidden");
+  });
+
+  it("should follow the latest crossing when one callback carries several, oldest first", () => {
+    show(storeMint(web3()), web3());
+    // A fast fling: out of view, then back in, delivered together. The bar follows the "in", not the stale "out".
+    act(() => report!(false, true));
+    expect(screen.getByTestId("buy-bar")).toHaveAttribute("hidden");
+    act(() => report!(true, false));
+    expect(screen.getByTestId("buy-bar")).not.toHaveAttribute("hidden");
+  });
+});
+
 describe("a MANA-only purchase", () => {
   it("web3 resale: MANA only, no credit price, no top-up, no credits+MANA", () => {
     show(wearableResale(web3()), web3(), { creditsBalance: usdCents(5) });
@@ -204,33 +333,56 @@ describe("a MANA-only purchase", () => {
     expect(panel.dataset.manaOnly).toBeDefined();
     expect(screen.queryByTestId("pay-credits")).toBeNull();
     expect(panel.textContent).not.toMatch(/Credit/);
-    expect(screen.getByTestId("mana-only-reasons").textContent).toContain("This is a resale");
+    // Who the seller is paid by is no buyer's business: no reasons line under the price.
+    expect(screen.queryByTestId("mana-only-reasons")).toBeNull();
+    expect(panel.textContent).not.toContain("This is a resale");
     expect(screen.getByTestId("cta-buy")).toHaveAccessibleName("Buy with MANA");
   });
 
-  it("web2 resale: the network, exact MANA and wallet guidance, never credits", () => {
+  it("web2 resale on Polygon: MANA on Polygon, never credits, and no wallet asked for (its in-app signer pays it)", () => {
     show(wearableResale(web2()), web2());
     const panel = screen.getByTestId("payment-panel");
-    expect(panel.textContent).toContain("This purchase is paid in MANA");
-    expect(panel.textContent).toContain("Polygon");
+    expect(screen.getByTestId("price-network")).toHaveAttribute("data-network", "polygon");
     expect(panel.textContent).not.toMatch(/Credit/);
-    expect((screen.getByTestId("cta-buy") as HTMLButtonElement).disabled).toBe(true);
+    expect(panel.textContent).not.toContain("This purchase is paid in MANA");
+    expect(screen.queryByTestId("what-you-need")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Set up a wallet" })).toBeNull();
   });
 
-  it("web2 resale: the guidance carries the wallet setup path and the after-switch check", () => {
-    const onRetry = vi.fn();
-    show(wearableResale(web2()), web2(), { wallet: { walletAccount: null }, setupUrl: "https://wallets.test/setup", revalidation: { status: "failed", onRetry } });
-    expect(screen.getByRole("link", { name: "Set up a wallet" })).toHaveAttribute("href", "https://wallets.test/setup");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(onRetry).toHaveBeenCalled();
+  it("web2 NAME resale on Ethereum: the panel as ever, Buy and 'What do I need to buy this?' open what it takes, no cart", () => {
+    const switchAccount = vi.fn();
+    const { onBuy } = show(nameResale(web2()), web2(), { wallet: { onSwitchAccount: switchAccount }, setupUrl: "https://example.org/wallets" });
+    const panel = screen.getByTestId("payment-panel");
+    expect(screen.getByTestId("price-network")).toHaveAttribute("data-network", "ethereum");
+    expect(panel.textContent).not.toMatch(/Credit/);
+    // No guidance box in the panel: it is the dialog's.
+    expect(panel.textContent).not.toContain("This purchase is paid in MANA");
+    expect(screen.getByTestId("cta-add-to-cart")).toBeDisabled();
+    const buy = screen.getByTestId("cta-buy-guide");
+    expect(buy).toHaveAccessibleName("Buy with MANA");
+    fireEvent.click(buy);
+    expect(onBuy).not.toHaveBeenCalled();
+    const guide = screen.getByTestId("buy-guide");
+    expect(guide.textContent).toContain("MANA on Ethereum");
+    expect(guide.textContent).toContain("ETH on Ethereum");
+    expect(within(guide).getByRole("link", { name: "Learn how to set one up" })).toHaveAttribute("href", "https://example.org/wallets");
+    fireEvent.click(within(guide).getByRole("button", { name: "Switch to a web3 wallet" }));
+    expect(switchAccount).toHaveBeenCalledOnce();
   });
 
-  it("web2 LAND on Ethereum: MANA on Ethereum with gas, and no credit wording", () => {
+  it("web2 on Ethereum: 'What do I need to buy this?' opens the same guide", () => {
+    show(nameResale(web2()), web2());
+    fireEvent.click(screen.getByTestId("what-you-need"));
+    expect(screen.getByTestId("buy-guide")).toBeInTheDocument();
+  });
+
+  it("web2 LAND on Ethereum: MANA on Ethereum, what it takes (gas included) in the guide, and no credit wording", () => {
     show(parcelResale(web2()), web2());
     const panel = screen.getByTestId("payment-panel");
-    expect(panel.textContent).toContain("LAND, estates and rentals are sold in MANA");
-    expect(panel.textContent).toContain("Ethereum");
+    expect(screen.getByTestId("price-network")).toHaveAttribute("data-network", "ethereum");
     expect(panel.textContent).not.toMatch(/Credit/);
+    fireEvent.click(screen.getByTestId("what-you-need"));
+    expect(screen.getByTestId("buy-guide").textContent).toContain("ETH on Ethereum, to pay the network fee (gas)");
   });
 
   it("a wallet on another account than the session: explicit switch before a MANA purchase", () => {
@@ -287,9 +439,9 @@ describe("before the server answers", () => {
 
   it("a failed quote for a resale keeps it MANA only with the guidance", () => {
     const session = web2();
-    const resale = wearableResale(session);
+    const resale = nameResale(session);
     const eligibility = ruleFor(resale, session);
-    show(null, session, { status: "failed", listing: { eligibility, credits: null, mana: manaFromWhole(2), chainId: 137 } });
+    show(null, session, { status: "failed", listing: { eligibility, credits: null, mana: manaFromWhole(2), chainId: 1 } });
     const panel = screen.getByTestId("payment-panel");
     expect(panel.textContent).toContain("could not be loaded");
     expect(panel.textContent).toContain("This purchase is paid in MANA");

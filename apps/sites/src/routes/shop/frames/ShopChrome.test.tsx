@@ -188,7 +188,7 @@ describe("the Shop frame", () => {
     await chrome("/shop/items", "web2", createShopClient({ base: "http://shop.test", mode: "canonical", transport, signer: async () => signer }), true);
     const chip = await screen.findByTestId("navbar-credits");
     expect(chip).toHaveTextContent("12,345");
-    expect(chip.getAttribute("aria-label")).toBe("12,345 shop credits");
+    expect(chip).toHaveAccessibleName("12,345");
     expect(chip.getAttribute("href")).toBe("/shop/credits");
     expect(chip.compareDocumentPosition(screen.getByRole("button", { name: "Notifications" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

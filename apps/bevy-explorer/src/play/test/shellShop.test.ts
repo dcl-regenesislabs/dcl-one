@@ -10,14 +10,16 @@ import type { CheckoutDeps, GroupResult } from '@dcl/one-ui/apps/shop/checkout/p
 import type { CatalogItem } from '@shop/discovery/lib/catalogItem'
 import type { UsdCents } from '@shop/model/money'
 import type { GroupProgress } from '@shop/model/purchase'
-import { BOOK, creatorOrder, ITEM, storeMint } from '@shop/payment/fixtures'
+import { BOOK, creatorOrder, ITEM, storeMint, storePrice } from '@shop/payment/fixtures'
 import type { StoredLogin } from '@explorer-core/features/auth/sso'
 import { SHOP_BUSY, SHOP_EVENT, SHOP_PROTOCOL, type ShopItemOperation, type ShopNamesMode, type ShopOperation, type ShopOperationEvent } from '@dcl/one-ui/apps/shop/shopProtocol'
 import { claimLock, createShellShop, creditRecordOutcome, type ShellPurchaseHandlers, type ShellPurchaseView, type ShellShopServices, type ShellShopWallet } from '../shell/shop/purchase'
 import { NAME_SIMULATION_MS } from '../shell/shop/namePurchase'
 import { createLedger, type OperationRecord } from '../shell/shop/ledger'
 import type { PurchaseIntent } from '../shell/shop/walletGuard'
-import { encodeUseCredits, idToSalt, type UseCreditsArgs } from '@dcl/one-ui/apps/shop/checkout/purchase/encoding'
+import { buildStoreUseCreditsArgs, encodeUseCredits, idToSalt, type UseCreditsArgs } from '@dcl/one-ui/apps/shop/checkout/purchase/encoding'
+import { chainContracts } from '@dcl/one-ui/apps/shop/checkout/chain/contracts'
+import { registerBoundSigner } from '@shop/market/lib/intentProvider'
 import type { BuiltUseCredits } from '@dcl/one-ui/apps/shop/checkout/purchase/credits'
 import { keccak256, type Hex } from 'viem'
 import { cartStampFor } from './cartRecordFixture'
@@ -355,13 +357,49 @@ describe('the shell purchase', () => {
     const [deps] = t.run.mock.calls[0]
     expect(deps.ctx).toMatchObject({ buyer: BUYER, walletKind: 'managed' })
     const [provider, intent] = t.guard.mock.calls[0]
-    expect(provider).toBe(t.provider)
+    // The login's wallet, bound to the purchase confirmed (innermost: the guard asks about what it will sign).
+    expect(provider).not.toBe(t.provider)
+    await provider.request({ method: 'eth_chainId' })
+    expect(t.provider.requests.at(-1)!.method).toBe('eth_chainId')
     expect(intent).toMatchObject({ buyer: BUYER, chainId: 137, manager: TRUSTED, units: [{ contract: CONTRACT, itemId: '7' }], sale: { venue: BOOK.store.contract.toLowerCase(), call: 'storeBuy' } })
     expect(intent.current()).toBe(true)
     // The wallet's account was read before anything was reserved.
     expect(t.provider.requests[0].method).toBe('eth_accounts')
     expect(t.states()).toEqual(['reviewing', 'processing', 'succeeded'])
     expect(t.events.every((e) => e.type === SHOP_EVENT && e.v === SHOP_PROTOCOL)).toBe(true)
+  })
+
+  it('signs, through an in-app wallet, the confirmed item at its price and no other', async () => {
+    // The Credits call for a mint of `itemId` at `priceWei`, as the rail hands it to the wallet: the CreditsManager's meta-transaction.
+    const typed = (itemId: bigint, priceWei: bigint = storePrice('wearable')) => {
+      const manager = chainContracts(137)!.creditsManager!
+      const args = buildStoreUseCreditsArgs(BOOK.store.contract, [{ collection: CONTRACT, itemId: String(itemId), priceWei: priceWei.toString() }], BUYER, [{ id: '0x01', amount: '1000', availableAmount: '1000', expiresAt: '2000000000', signature: '0x5151' } as never], '1000')
+      return {
+        types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'verifyingContract', type: 'address' }, { name: 'salt', type: 'bytes32' }], MetaTransaction: [{ name: 'nonce', type: 'uint256' }, { name: 'from', type: 'address' }, { name: 'functionData', type: 'bytes' }] },
+        domain: { name: manager.name, version: manager.version, verifyingContract: manager.address, salt: `0x${(137).toString(16).padStart(64, '0')}` },
+        primaryType: 'MetaTransaction',
+        message: { nonce: '1', from: BUYER, functionData: encodeUseCredits(args) },
+      }
+    }
+    const signed: unknown[] = []
+    const t = setup({
+      run: async (deps) => {
+        const sign = (itemId: bigint, priceWei?: bigint) => deps.ctx.provider.request({ method: 'eth_signTypedData_v4', params: [BUYER, JSON.stringify(typed(itemId, priceWei))] }).catch((e: Error) => e)
+        // Another item; the confirmed item at a price above the one shown; then the confirmed item as shown.
+        signed.push(await sign(8n), await sign(ITEM, storePrice('wearable') + 1n), await sign(ITEM))
+        return { status: 'confirmed', txHash: TX }
+      },
+    })
+    const signBound = vi.fn(async () => `0x${'11'.repeat(64)}1b`)
+    registerBoundSigner(t.provider, signBound)
+    await t.buy()
+    ;(await t.until('confirm')).handlers.onConfirm?.()
+    await t.until('success')
+    expect(signed[0]).toMatchObject({ message: "This isn't what you confirmed, so nothing was signed." })
+    expect(signed[1]).toMatchObject({ message: "This isn't what you confirmed, so nothing was signed." })
+    expect(signed[2]).toBe(`0x${'11'.repeat(64)}1b`)
+    expect(signBound).toHaveBeenCalledTimes(1)
+    expect(t.provider.requests.some((r) => r.method === 'eth_signTypedData_v4')).toBe(false)
   })
 
   it('sends the HUD to the Backpack from the success dialog', async () => {

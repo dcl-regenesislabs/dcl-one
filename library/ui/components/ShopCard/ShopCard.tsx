@@ -13,6 +13,7 @@ import {
   GeneralMana,
   GeneralPolygonMana
 } from '../../foundations/icons/general'
+import { NavbarCredits } from '../../foundations/icons/navbar'
 import { ShopCredits } from '../../foundations/icons/shop'
 import { imageSource } from '../../link.helpers'
 import { FavoriteCounter } from '../FavoriteCounter/FavoriteCounter'
@@ -60,6 +61,11 @@ export type ShopCardProps = {
   subtitle?: ReactNode
   /** Additional stock detail below the main rows. */
   footer?: ReactNode
+  /**
+   * Why the card is shown (a suggestion's reason), one line under the creator. Where the card can be hovered it
+   * shows with the actions, on hover or keyboard focus, and the card grows by its line; elsewhere it always shows.
+   */
+  note?: ReactNode
   /** Compact action rendered alongside the price in narrow catalogue grids. */
   compactAction?: ReactNode
   image?: string
@@ -82,6 +88,8 @@ export type ShopCardProps = {
   flapSize?: 'regular' | 'large'
   /** A sale's tag over the thumbnail, e.g. "-20%", drawn as the design system's discount-badge. */
   discount?: string
+  /** A corner ribbon over the thumbnail's bottom right, e.g. "On sale": a word to a line along the diagonal. */
+  ribbon?: string
   creator?: ShopCardCreator
   /** Glyphs after the rarity label, e.g. body shape or smart wearable badges. */
   badges?: ReactNode
@@ -116,8 +124,11 @@ export type ShopCardProps = {
   /**
    * `shop` is the in-world Shop's card, its actions on hover or focus. `catalogue` is a web grid's, whose
    * actions a touch screen always shows. In both, a price too long to share the meta row wraps under the label.
+   * `tile` is a profile grid's short card: the name and the rarity label under the thumbnail, and, when it has
+   * a price or actions, a lift on hover or focus that shows them in a framed panel under the card, over the
+   * cards beside and below it.
    */
-  variant?: 'shop' | 'catalogue'
+  variant?: 'shop' | 'catalogue' | 'tile'
   /** Renders the name as a heading of this level, so a grid of cards can be navigated by heading. */
   headingLevel?: 2 | 3 | 4 | 5 | 6
 }
@@ -153,6 +164,7 @@ export function ShopCard({
   favorite,
   subtitle,
   footer,
+  note,
   compactAction,
   image,
   placeholder,
@@ -162,6 +174,7 @@ export function ShopCard({
   categoryIcon,
   flapSize = 'regular',
   discount,
+  ribbon,
   creator,
   badges,
   price,
@@ -190,6 +203,9 @@ export function ShopCard({
   const classes = [
     styles.card,
     variant === 'catalogue' && styles.catalogue,
+    variant === 'tile' && styles.tile,
+    variant === 'tile' && (price != null || actions != null) && styles.lifts,
+    variant === 'tile' && price != null && styles.priced,
     selected && styles.selected,
     actions != null && styles.hasActions
   ]
@@ -231,6 +247,11 @@ export function ShopCard({
       onClick={onSelect}
     />
   ) : null
+  const priceLine = (
+    <span className={styles.price} id={onSelect ? priceId : undefined}>
+      {price}
+    </span>
+  )
   return (
     <article
       {...articleAttributes}
@@ -241,6 +262,7 @@ export function ShopCard({
       data-rarity={tint}
       data-flap={flapSize === 'large' ? 'large' : undefined}
       data-compact={compactAction != null || undefined}
+      data-note={note != null || undefined}
     >
       {hit}
       {favorite != null && <span className={styles.favoriteSlot}>{favorite}</span>}
@@ -275,6 +297,12 @@ export function ShopCard({
           </span>
         )}
         {discount != null && <ShopDiscountBadge label={discount} className={styles.discount} />}
+        {ribbon != null && (
+          <span className={styles.ribbon}>
+            <FlapGlyph />
+            <span className={styles.ribbonText}>{ribbon}</span>
+          </span>
+        )}
       </span>
       <div className={styles.info}>
         {headingLevel ? (
@@ -310,6 +338,11 @@ export function ShopCard({
             </span>
           </span>
         )}
+        {note != null && (
+          <span className={styles.note} data-testid="card-note">
+            {note}
+          </span>
+        )}
         <span
           className={styles.meta}
           data-chips={actions != null || undefined}
@@ -324,9 +357,18 @@ export function ShopCard({
             )}
             {badges != null && <span className={styles.badges}>{badges}</span>}
           </span>
-          {price != null && <span className={styles.price} id={onSelect ? priceId : undefined}>{price}</span>}
+          {price != null && variant !== 'tile' && priceLine}
         </span>
-        {actions != null && <span className={styles.actions}>{actions}</span>}
+        {variant === 'tile' ? (
+          (price != null || actions != null) && (
+            <span className={styles.panel}>
+              {price != null && priceLine}
+              {actions != null && <span className={styles.actions}>{actions}</span>}
+            </span>
+          )
+        ) : (
+          actions != null && <span className={styles.actions}>{actions}</span>
+        )}
         {compactAction != null && <span className={styles.compactAction}>{compactAction}</span>}
         {footer}
       </div>
@@ -433,7 +475,13 @@ export function ShopCardFavorite({
 }
 
 export type ShopCardPriceProps =
-  | { kind: 'credits'; amount: string; title?: string }
+  | {
+      kind: 'credits'
+      amount: string
+      title?: string
+      /** The coloured Credits coin (the navigation bar's) in place of the outline mark. */
+      coin?: boolean
+    }
   | { kind: 'mana'; amount: string; network?: 'ethereum' | 'polygon'; title?: string }
   /** No price: why, e.g. "Not for sale" or "Credits price unavailable". */
   | { kind: 'none'; label: string }
@@ -446,7 +494,9 @@ export function ShopCardPrice(props: ShopCardPriceProps) {
   if (props.kind === 'none') return <span className={styles.unavailablePrice}>{props.label}</span>
   const Mark =
     props.kind === 'credits'
-      ? ShopCredits
+      ? props.coin
+        ? NavbarCredits
+        : ShopCredits
       : props.network === 'ethereum'
         ? GeneralMana
         : GeneralPolygonMana
@@ -465,14 +515,21 @@ export function ShopCardPrice(props: ShopCardPriceProps) {
 /** A ShopCard's place while the grid loads: the thumbnail and two bars under the purple sweep. */
 export function ShopCardSkeleton({
   variant = 'shop',
+  note = false,
   'data-testid': testId
-}: Pick<ShopCardProps, 'variant'> & { 'data-testid'?: string } = {}) {
+}: {
+  variant?: 'shop' | 'catalogue'
+  /** The cards it stands for carry a note (a suggestion's reason): it keeps the note's room where the note shows. */
+  note?: boolean
+  'data-testid'?: string
+} = {}) {
   return (
     <span
       className={
         variant === 'catalogue' ? `${styles.skeleton} ${styles.skeletonCatalogue}` : styles.skeleton
       }
       aria-hidden="true"
+      data-note={note || undefined}
       data-testid={testId}
     >
       <span className={`${styles.sheen} ${styles.skeletonTile}`} />

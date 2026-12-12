@@ -222,6 +222,7 @@ export function ShopLandAerial({ shot }: { shot: ShopLandAerialShot }) {
       ref={root}
       className={styles.root}
       data-active={(active && wide && state === 'ready') || undefined}
+      data-covers-flap={(active && wide && state === 'ready') || undefined}
       data-state={state}
       aria-hidden="true"
       style={{ '--shot-aspect': `${shot.width} / ${shot.height}`, '--shot-ratio': shot.width / shot.height } as CSSProperties}

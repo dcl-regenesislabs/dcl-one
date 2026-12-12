@@ -7,7 +7,7 @@ import { relationshipOf } from '@explorer-core/lib/relationship'
 import { useSession } from '../session/SessionContext'
 import { useProfile } from '../session/profileStore'
 import { openPassport } from '../profile/Passport'
-import { ProfileCardPresentation, type CardAction, type ChatUser, type MenuContext } from '../chat/ProfileCardPresentation'
+import { ProfileCardPresentation, type ChatUser, type MenuContext } from '../chat/ProfileCardPresentation'
 import { confirmBlock, confirmUnfriend, reportUser } from '../friends/friendDialogs'
 import { openFriendRequest } from '../friends/FriendRequestPopup'
 import { splitName } from '@explorer-core/lib/identity'
@@ -23,7 +23,6 @@ export function ProfileCard({
   y,
   above,
   context,
-  communityActions,
   invite = true,
   gift = true,
   onMessage,
@@ -35,7 +34,6 @@ export function ProfileCard({
   y: number
   above?: boolean
   context?: MenuContext
-  communityActions?: CardAction[]
   /** Offer Invite to Community (the voice panel's menu does not). */
   invite?: boolean
   /** Offer Gift where this session can gift (the voice panel's menu does not). */
@@ -61,11 +59,9 @@ export function ProfileCard({
       y={y}
       above={above}
       context={context}
-      communityActions={communityActions}
       inviteItems={inviteItems}
       me={session.profile.data}
       relationship={relationshipOf(session.friends, userId)}
-      blockedBy={session.friends.blockedBy.includes(userId.toLowerCase())}
       onAddFriend={(u) => openFriendRequest('send', u)}
       onUnfriend={(u) => void confirmUnfriend(u).then((ok) => ok && act('delete', u.address))}
       onCancelRequest={(u) => act('cancel', u.address)}
@@ -79,7 +75,7 @@ export function ProfileCard({
       hushed={session.nearbyMutes.muted.has(userId.toLowerCase())}
       onSetHushed={(u, hushed) => session.nearbyMutes.set(u.address, hushed)}
       onJump={canJumpToFriend(session.friends, userId)
-        ? (u) => void jumpToFriend(session.map, u.address, context === 'community' ? 'community_members_context_menu' : 'user_context_menu')
+        ? (u) => void jumpToFriend(session.map, u.address, 'user_context_menu')
         : undefined}
       onViewProfile={() => openPassport(userId)}
       onClose={onClose}
@@ -91,8 +87,6 @@ export interface ProfileCardOptions {
   /** (x, y) is the card's bottom-left; it grows upward (a row's menu button). */
   above?: boolean
   context?: MenuContext
-  /** 'community': the owner's or moderator's actions on the member. */
-  communityActions?: CardAction[]
   /** Offer Invite to Community; on unless false. */
   invite?: boolean
   /** Offer Gift where this session can gift; on unless false. */
@@ -108,7 +102,7 @@ export interface ProfileCardOptions {
 /** Open the world profile card as a popup, anchored at the given screen coords. */
 export function openProfileCard(userId: string, x: number, y: number, opts: ProfileCardOptions = {}): () => void {
   return openPopup(
-    (close) => <ProfileCard userId={userId} x={x} y={y} above={opts.above} context={opts.context} communityActions={opts.communityActions} invite={opts.invite} gift={opts.gift} onMessage={opts.onMessage} onCall={opts.onCall} onClose={close} />,
+    (close) => <ProfileCard userId={userId} x={x} y={y} above={opts.above} context={opts.context} invite={opts.invite} gift={opts.gift} onMessage={opts.onMessage} onCall={opts.onCall} onClose={close} />,
     { dim: false, onClose: opts.onClose }
   ) // anchored popover, no scrim dim
 }

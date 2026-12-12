@@ -52,8 +52,9 @@ the data and its operations.
    and blobs only where needed. Split out a payload relation only after
    measuring row width, updates and joins (TOAST already stores large values
    out of line).
-7. Land a DDL change twice once a database is stamped: in `schemas/*.sql` for
-   new databases and, when it touches an existing table, as an additive step in
+7. **Schema migrations.** Land a DDL change twice once a database is
+   stamped: in `schemas/*.sql` for new databases and, when it touches an
+   existing table, as an additive step in
    `schemas/migrations/` (`catalyst schema migrate` applies each once and
    records it in `meta.schema_steps`; `services/catalyst/tests/`). A step
    that drops, renames, retypes or deletes is refused: that change is its own
@@ -429,6 +430,9 @@ Operating the leases:
   lease moves: a request already on its way to an upstream, an email being
   sent. A stopped process ends its session, so its locks are free at once;
   one that lost only its session notices within about two keepalives.
+- An API replica with `FLEET_JOBS_STANDBY=true` is such a second process for
+  every job `serve` runs: it takes each lease the primary does not hold and
+  keeps it until its own process or session ends.
 - Who holds what, from any session of the database:
 
   ```sql
@@ -1543,7 +1547,7 @@ Workload (expected, not measured):
   write when a bake ends. It bakes one tile at a time: a queued tile is
   claimed within 5 seconds only while the baker is idle, and otherwise once
   the bakes before it have ended. A replica that stands fleet jobs down
-  (`FLEET_JOBS_ENABLED=false`) never takes the lease, and warns at startup
+  (`FLEET_JOBS_ENABLED=false` without `FLEET_JOBS_STANDBY`) never takes the lease, and warns at startup
   when it is configured to bake.
 - **Reads.** `/bvimposters/status` reads the open rows and the refused tiles
   of the bake realm, at most 200 rows, at most once in 10 seconds a replica
@@ -7920,12 +7924,45 @@ default, and social writes are), each a reader of tables other areas own, with o
   (one payment makes every good of the trade count). A free sale credits
   nobody and never waits for its item: it is passed at once, like a sale
   too old for a badge; progress already earned is kept. An off-chain good counts for
-  its `beneficiary` in `trade_event.assets`; a legacy order bought by a fiat
-  or cross-chain relay, a fee-taking order router or a CreditsManager counts
-  for the recipient of the relay's own first `transfer` of the token after
-  the order in the same block (older transfer rows keep no transaction hash), and
-  for nobody while a relay holds it (one `nft_event_token_idx` probe per
-  such order). Step
+  its `beneficiary` in `trade_event.assets`. A mint, an accepted bid, a
+  trade's good or a legacy order bought by a fiat or cross-chain relay, a
+  fee-taking order router or a CreditsManager (the beneficiary, the bidder,
+  the good's buyer or the order's buyer is one of them) counts for the
+  recipient of the relay's own first `shop.nft_event` `transfer` of the
+  token after the purchase in the same block and transaction (a transfer
+  row without `tx_hash`, indexed before it was recorded, is matched by
+  position), and for nobody while a relay holds it. The token is the
+  sale's or order's `token_id`, an ERC721 good's `value`, or any token of a
+  collection item good's item, so two units of one item relayed in one
+  trade credit the first forward's recipient once. A relay's accepted bid
+  credits nobody in practice (ERC721BidV2 delivers the token inside the
+  seller's transaction). Each paid relay purchase is one probe, in the
+  page's snapshot: a single token reads `nft_event_token_idx` (or
+  `nft_event_sale_issue`) at that token and block, a collection item good
+  reads the primary key range of the rows after the purchase in its block,
+  and `from_address` is compared through `lower` so the planner cannot
+  drive the probe by `nft_event_transfer_from_idx` (every transfer the
+  relay ever made). On 360,000 synthetic rows (a 60,000-token item, a relay
+  with 60,000 transfers) that cut an item probe from 1,369 buffers to 6,
+  under both custom and generic plans; no index is added. A sale or a
+  trade also reads `shop.nft_contract` by primary key. A relay purchase
+  that would earn a badge holds its log's cursor until the nft index's
+  publish marker covers its block and, for a sale or a trade, until a
+  `shop.nft_contract` row walks the contract at that block (`walked_from_block`
+  at or below it, or a completed backfill from at or below it: the publish
+  marker does not ask about backfills, and the window that registers a
+  backfill lane commits before the fold that withdraws the marker), so an
+  unindexed forward is never taken for a kept token; a sale or a trade by
+  any other wallet never waits for the nft index. With the default
+  `BADGES_EVENT_MAX_AGE_SECS=0` a stalled nft index therefore holds the
+  sales and trade cursors for every wallet (a growing
+  `badges_processor_cursor_lag`); with a maximum age, a held relay purchase
+  that grows older than it is passed without a badge, logged as a warning
+  and counted in `badges_relay_forward_expired_total{source}`. With no `nft`
+  cursor on `matic` (`MARKETPLACE_NFT_INDEX_ENABLED` off on every process)
+  a relay purchase credits nobody and never waits, and the job warns once
+  at its first pass; an nft cursor left behind by an index that was turned
+  off still holds them. Step
   `0040_shop_nft_event_tx_hash` adds `tx_hash` as a nullable column without
   a default (catalog only, no row rewritten); it takes ACCESS EXCLUSIVE on
   `shop.nft_event`, held until `migrate` commits, so the nft index's writes
@@ -8529,7 +8566,7 @@ processes with different projections enabled share a network. Each
 projection keeps its own cadence and backoff, though one that reached the
 target may join a due companion's shared walk ahead of its own turn, so
 projections walking together go at the faster cadence. A process that runs no fleet
-jobs (`FLEET_JOBS_ENABLED=false`) takes no lease and walks nothing.
+jobs (`FLEET_JOBS_ENABLED=false` without `FLEET_JOBS_STANDBY`) takes no lease and walks nothing.
 
 The projections a supervisor holds that read the same endpoint and stand at
 the same checkpoint (block, hash, whole history) walk their windows
@@ -13461,9 +13498,18 @@ commits in between is never half-seen:
   count of owed backfills is read in it, and the cursor's update is its last
   statement), so those rows are never read as complete, whatever stops the
   pass afterwards; the pass that finishes the backfill folds and publishes
-  again. A fold that owes nothing leaves the marker to the pass, which sets
-  it, or clears it when the pass is held short of the head or past the
-  publish lag, in a later statement after it reads the chain head again.
+  again. While a backfill is owed the pass leaves its fold to the pass that
+  finishes the backfill (`ChainIndex::holds_fold`), so the standing
+  publication, which never held the late collection, keeps serving, until it
+  is older than the ready window: the pass then folds, which clears the
+  marker, or its lanes clear it when they pause the pass. With nothing
+  published the pass folds as any other. A lane window that writes rows
+  clears the marker in its own transaction. `catalyst_index_fold_holds_total`
+  counts held and expired folds, and
+  `catalyst_index_nft_backfill_withdrawals_total` the lane withdrawals. A fold that owes nothing leaves the
+  marker to the pass, which sets it, or clears it when the pass is held
+  short of the head or past the publish lag, in a later statement after it
+  reads the chain head again.
   The safe head it compares with is the higher of that read and the one the
   pass walked toward: a safe head never goes back, so a lower read is an
   endpoint answering from a node behind. Every clearing is logged with its

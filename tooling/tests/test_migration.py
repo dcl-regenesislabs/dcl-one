@@ -135,6 +135,20 @@ class Manifests(unittest.TestCase):
         self.assertTrue(empty.startswith('SELECT ') and empty.endswith(' WHERE false'), empty)
         self.assertIn(empty, migrate.extract_sql(dataclasses.replace(step, extract=None), None, None))
 
+    def test_when_shared_window_is_not_a_boolean_it_should_refuse(self):
+        write_source(self.tmp, {**FILES, 'source.toml': MANIFEST.replace('database_env = "TOY_DATABASE_URL"',
+                                                                         'database_env = "TOY_DATABASE_URL"\nshared_window = 1')})
+        with self.assertRaisesRegex(migrate.MigrationError, '`shared_window` must be a boolean'):
+            migrate.discover(self.tmp)
+
+    def test_when_loading_the_builder_manifest_every_step_but_the_whole_ones_should_walk_by_a_watermark(self):
+        source = migrate.load_source(migrate.SOURCES / 'builder-server')
+        self.assertTrue(source.shared_window)
+        self.assertEqual({s.name: s.watermark for s in source.steps},
+                         {'collection': 'updated_at', 'item': 'changed_at', 'item_content': 'changed_at',
+                          'virtual_third_party': 'updated_at', 'collection_curation': None, 'item_curation': None,
+                          'collection_event': 'changed_at', 'slot_usage_cheque': None})
+
     def test_when_a_cursor_column_is_undeclared_it_should_refuse(self):
         write_source(self.tmp, {**FILES, 'source.toml': MANIFEST.replace('key = ["id"]', 'key = ["uuid"]')})
         with self.assertRaisesRegex(migrate.MigrationError, "cursor column 'uuid'"):
@@ -469,9 +483,9 @@ class Walks(unittest.TestCase):
         self.watermarked, self.plain = steps
         self.overlap = datetime.timedelta(minutes=10)
 
-    def plan(self, step, checkpoint, since=None, since_last=False, restart=False):
+    def plan(self, step, checkpoint, since=None, since_last=False, restart=False, floor=None):
         return migrate.plan_walk(step, checkpoint, since=since, since_last=since_last, overlap=self.overlap,
-                                 restart=restart)
+                                 restart=restart, floor=floor)
 
     def test_when_a_walk_was_interrupted_it_should_resume_its_cursor(self):
         cp = migrate.Checkpoint(cursor=['2026-01-01 00:00:00+00', '7'], walk_started_at='2026-02-01T00:00:00Z',
@@ -528,6 +542,25 @@ class Walks(unittest.TestCase):
                                 last_completed_walk_started_at='2026-02-01T00:00:00Z')
         walk = self.plan(self.watermarked, cp)
         self.assertEqual((walk.since, walk.cursor, walk.fresh), (None, None, True))
+
+    def test_when_the_source_shares_its_window_it_should_reread_from_the_earliest_step_start(self):
+        cp = migrate.Checkpoint(cursor=['2026-02-01 00:30:00+00', '1'], walk_started_at='2026-02-01T00:20:00Z',
+                                completed_at='2026-02-01T01:00:00Z',
+                                last_completed_walk_started_at='2026-02-01T00:20:00Z')
+        self.assertEqual(self.plan(self.watermarked, cp).since, '2026-02-01T00:10:00Z')
+        self.assertEqual(self.plan(self.watermarked, cp, floor='2026-02-01T00:00:00Z').since, '2026-01-31T23:50:00Z')
+        self.assertEqual(self.plan(self.watermarked, cp, floor='2026-02-01T00:40:00Z').since, '2026-02-01T00:10:00Z')
+
+    def test_when_a_step_gained_a_watermark_its_old_key_cursor_should_catch_up_from_the_last_walk(self):
+        cp = migrate.Checkpoint(cursor=['11111111-1111-4111-8111-111111111111'], walk_started_at='2026-02-01T00:00:00Z',
+                                completed_at='2026-02-01T01:00:00Z',
+                                last_completed_walk_started_at='2026-02-01T00:00:00Z')
+        walk = self.plan(self.watermarked, cp)
+        self.assertEqual((walk.cursor, walk.since, walk.fresh), (None, '2026-01-31T23:50:00Z', True))
+        interrupted = migrate.Checkpoint(cursor=['11111111-1111-4111-8111-111111111111'],
+                                         walk_started_at='2026-02-01T00:00:00Z')
+        with self.assertRaisesRegex(migrate.MigrationError, 'does not match.*--restart'):
+            migrate.extract_sql(self.watermarked, None, self.plan(self.watermarked, interrupted).cursor)
 
     def test_when_a_step_has_no_watermark_it_should_rescan_after_completing(self):
         cp = migrate.Checkpoint(cursor=['T9'], walk_started_at='2026-02-01T00:00:00Z', completed_at='2026-02-01T00:01:00Z')
@@ -926,6 +959,168 @@ class ShortResponse(io.BytesIO):
         return self.promised - self.tell()
 
 
+class HeadedResponse(io.BytesIO):
+    """An HTTP body with its headers and the `length` http.client counts down."""
+
+    def __init__(self, data, headers=None, length=True):
+        super().__init__(data)
+        self.headers = headers or {}
+        self.counted = length
+
+    @property
+    def length(self):
+        return len(self.getvalue()) - self.tell() if self.counted else None
+
+
+class FakeHttp:
+    """`urlopen` for `HttpSource`: answers per URL, in order; an int is an HTTP error status."""
+
+    def __init__(self):
+        self.answers, self.requests = {}, []
+
+    def __call__(self, request, timeout):
+        self.requests.append(request)
+        answers = self.answers.get(request.full_url) or [404]
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(request.full_url, answer, 'x', {}, None)
+        if isinstance(answer, Exception):
+            raise answer
+        return HeadedResponse(answer) if isinstance(answer, bytes) else answer
+
+
+class HttpBlobCopy(unittest.TestCase):
+    BASE = 'https://bucket.example.test/contents'
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.store = blobs.Store(self.tmp / 'node', tree='item-files')
+        self.http = FakeHttp()
+        self.source = blobs.HttpSource(self.BASE + '/', opener=self.http)
+        retry = unittest.mock.patch.object(blobs, 'RETRY_DELAY', 0)
+        retry.start()
+        self.addCleanup(retry.stop)
+
+    def serve(self, key, *answers):
+        self.http.answers[f'{self.BASE}/{key}'] = list(answers)
+
+    def copy(self, key):
+        return blobs.copy_one(self.source, self.store, key)
+
+    def test_when_the_file_is_served_it_should_store_it_by_hash_asking_with_a_fixed_user_agent(self):
+        data = pattern(blobs.READ_SIZE + 10)
+        key = blobs.hash_bytes_v1(data)
+        self.serve(key, data)
+        self.assertEqual(self.copy(key).status, 'copied')
+        self.assertEqual(self.store.path(key).read_bytes(), data)
+        request = self.http.requests[0]
+        self.assertEqual((request.full_url, request.get_header('User-agent'), request.get_header('Accept-encoding')),
+                         (f'{self.BASE}/{key}', 'dcl-migration', 'identity'))
+
+    def test_when_the_url_answers_404_it_should_record_the_file_missing_as_an_absent_s3_key(self):
+        outcome = self.copy(blobs.hash_bytes_v1(b'gone'))
+        self.assertEqual((outcome.status, outcome.reason), ('missing', 'absent upstream'))
+
+    def test_when_the_url_answers_403_before_any_file_read_it_should_stop_the_copy_and_after_one_record_it_missing(self):
+        key = blobs.hash_bytes_v1(b'hidden')
+        self.serve(key, 403)
+        with self.assertRaises(blobs.Denied):
+            self.copy(key)
+        self.source.readable = True
+        outcome = self.copy(key)
+        self.assertEqual(outcome.status, 'missing')
+        self.assertIn('access denied', outcome.reason)
+
+    def test_when_a_probed_file_reads_it_should_mark_the_source_readable(self):
+        data = b'present'
+        self.serve(blobs.hash_bytes_v1(data), data)
+        result = blobs.probe(self.source, [blobs.hash_bytes_v1(data), blobs.hash_bytes_v1(b'gone')])
+        self.assertEqual((result.readable, self.source.readable), (1, True))
+
+    def test_when_the_server_fails_or_times_out_once_it_should_retry_and_store_the_file(self):
+        for answer in (503, 429, urllib.error.URLError(TimeoutError('timed out'))):
+            data = repr(answer).encode()
+            key = blobs.hash_bytes_v1(data)
+            self.serve(key, answer, data)
+            self.assertEqual(self.copy(key).status, 'copied', answer)
+
+    def test_when_the_server_keeps_failing_it_should_report_the_file_failed(self):
+        key = blobs.hash_bytes_v1(b'x')
+        self.serve(key, 502)
+        outcome = self.copy(key)
+        self.assertEqual(outcome.status, 'failed')
+        self.assertIn('HTTP 502', outcome.reason)
+        self.assertEqual(len(self.http.requests), blobs.READ_ATTEMPTS)
+
+    def test_when_the_server_answers_another_client_error_it_should_stop_the_copy(self):
+        key = blobs.hash_bytes_v1(b'x')
+        self.serve(key, 400)
+        with self.assertRaisesRegex(blobs.SourceError, 'HTTP 400'):
+            self.copy(key)
+
+    def test_when_the_body_ends_before_its_content_length_it_should_retry_rather_than_call_it_corrupt(self):
+        data = pattern(5000)
+        key = blobs.hash_bytes_v1(data)
+        self.serve(key, ShortResponse(data[:100], len(data)), data)
+        self.assertEqual(self.copy(key).status, 'copied')
+        self.serve(key, *(ShortResponse(data[:100], len(data)) for _ in range(blobs.READ_ATTEMPTS)))
+        self.store.path(key).unlink()
+        outcome = self.copy(key)
+        self.assertEqual(outcome.status, 'failed')
+        self.assertIn('cut short', outcome.reason)
+
+    def test_when_the_bytes_do_not_hash_to_the_name_it_should_report_the_file_corrupt(self):
+        key = blobs.hash_bytes_v1(b'expected')
+        self.serve(key, b'something else')
+        self.assertEqual(self.copy(key).status, 'corrupt')
+        self.assertFalse(self.store.path(key).exists())
+
+    def test_when_the_file_is_gzip_encoded_it_should_store_the_inflated_bytes(self):
+        data = pattern(5000)
+        key = blobs.hash_bytes_v1(data)
+        self.serve(key, HeadedResponse(gzip.compress(data), {'Content-Encoding': 'gzip'}))
+        self.assertEqual(self.copy(key).status, 'copied')
+        self.assertEqual(self.store.path(key).read_bytes(), data)
+
+    def test_when_a_file_is_over_the_largest_the_node_keeps_it_should_fail_without_reading_it_again(self):
+        source = blobs.HttpSource(self.BASE, opener=self.http, cap=10)
+        for counted in (True, False):
+            with self.subTest(content_length=counted):
+                self.http.requests.clear()
+                data = pattern(11 + counted)
+                key = blobs.hash_bytes_v1(data)
+                self.serve(key, HeadedResponse(data, length=counted))
+                outcome = blobs.copy_one(source, self.store, key)
+                self.assertEqual(outcome.status, 'failed')
+                self.assertIn('over 10 bytes, the largest file the node keeps', outcome.reason)
+                self.assertEqual(len(self.http.requests), 1)
+                self.assertEqual(list((self.tmp / 'node').rglob('*.tmp')), [])
+                self.assertFalse(self.store.path(key).exists())
+
+    def test_when_the_base_is_not_an_http_url_it_should_refuse_it(self):
+        for base in ('s3://bucket/contents', 'bucket.example.test/contents', 'https://b.example.test/c?x=1', ''):
+            with self.assertRaises(ValueError, msg=base):
+                blobs.HttpSource(base)
+
+    def test_when_the_base_carries_a_query_or_fragment_it_should_refuse_it_without_naming_it(self):
+        for base in ('https://bucket.example.test/contents?X-Amz-Signature=sk-example123',
+                     'https://bucket.example.test/contents#sk-example123'):
+            with self.subTest(base=base), self.assertRaisesRegex(ValueError, 'query or fragment') as refused:
+                blobs.HttpSource(base, opener=self.http)
+            self.assertNotIn('sk-example123', str(refused.exception))
+        self.assertEqual(self.http.requests, [])
+
+    def test_when_the_base_carries_credentials_it_should_refuse_it_without_naming_them(self):
+        for base in ('https://jane:sk-example123@bucket.example.test/contents',
+                     'https://sk-example123@bucket.example.test/contents',
+                     'https://:sk-example123@bucket.example.test/contents', 'https://@bucket.example.test/contents'):
+            with self.subTest(base=base), self.assertRaisesRegex(ValueError, 'user or password') as refused:
+                blobs.HttpSource(base, opener=self.http)
+            self.assertNotIn('sk-example123', str(refused.exception))
+        self.assertEqual(self.http.requests, [])
+
+
 class BadgeArt(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -1277,6 +1472,34 @@ class ItemFilesTreeSelection(unittest.TestCase):
                     code, err = self.run_cli(*argv)
                     self.assertEqual((code, message in err), (1, True), err)
         self.assertFalse(Path(missing).exists())
+
+    def test_when_a_builder_copy_names_no_source_or_more_than_one_it_should_refuse_before_any_database(self):
+        os.environ['TARGET_DATABASE_URL'] = 'postgres://localhost/unused'
+        tree = ('--item-files-dir', str(self.item_files))
+        with unittest.mock.patch.object(migrate, 'psql', side_effect=AssertionError('no database access')):
+            for argv, message in (
+                    (('blobs', 'builder-server', *tree), 'exactly one of --from-dir DIR, --from-s3 BUCKET or --from-url BASE'),
+                    (('blobs', 'builder-server', *tree, '--from-url', 'https://b.example.test/contents',
+                      '--from-s3', 'bucket'), 'exactly one of'),
+                    (('blobs', 'builder-server', *tree, '--from-url', 'https://b.example.test/contents',
+                      '--from-dir', str(self.tmp)), 'exactly one of'),
+                    (('blobs', 'builder-server', *tree, '--from-url', 'https://b.example.test/contents',
+                      '--s3-prefix', 'contents/'), '--s3-prefix applies to --from-s3'),
+                    (('blobs', 'builder-server', *tree, '--from-url', 'ftp://b.example.test/contents'),
+                     'is not an http(s) base URL'),
+                    (('blobs', 'worlds-content-server', '--to', str(self.tmp), '--from-url', 'https://b.example.test'),
+                     '--from-url applies to `blobs badges`, `blobs builder-server`, `blobs events`, '
+                     '`blobs social-service-ea` only'),
+                    (('blobs', 'worlds-content-server', '--to', str(self.tmp), '--refresh'),
+                     '--refresh applies to `blobs badges` and `blobs shop-server` only'),
+                    (('blobs', 'builder-server', *tree, '--verify', '--from-url', 'https://b.example.test/contents'),
+                     '--verify reads only the node'),
+                    (('blobs', 'builder-server', *tree, '--verify', '--from-dir', str(self.tmp)), '--verify reads only the node'),
+                    (('blobs', 'worlds-content-server', '--to', str(self.tmp), '--verify', '--from-s3', 'bucket'),
+                     '--verify reads only the node')):
+                with self.subTest(argv=argv):
+                    code, err = self.run_cli(*argv)
+                    self.assertEqual((code, message in err), (1, True), err)
 
     def test_when_a_run_checks_builder_and_worlds_blobs_it_should_open_each_tree_from_its_own_setting(self):
         content = self.tmp / 'shared' / 'content'
@@ -1644,6 +1867,21 @@ class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigration
         real = self.db_name(name)
         self.sql('postgres', f'DROP DATABASE IF EXISTS {real};\nCREATE DATABASE {real};\n')
         return name
+
+    def test_when_the_role_holds_no_privilege_on_an_existing_ledger_table_the_setup_should_not_alter_it(self):
+        db = self.fresh_db('ddl_unprivileged')
+        migrate.ensure_checkpoint_table(self.url(db))
+        role = f'ddl_unprivileged{self.suffix}'
+        self.sql(db, f"""CREATE ROLE {role} LOGIN PASSWORD 'test';
+                         GRANT CREATE ON DATABASE {self.db_name(db)} TO {role};
+                         GRANT USAGE, CREATE ON SCHEMA dcl_migration TO {role};\n""")
+        self.addCleanup(self.sql, 'postgres', f'DROP ROLE IF EXISTS {role};\n')
+        self.addCleanup(self.sql, db, f'DROP OWNED BY {role};\n')
+        host = urllib.parse.urlsplit(self.base).netloc.rsplit('@', 1)[-1]
+        migrate.ensure_checkpoint_table(f'postgres://{role}:test@{host}/{self.db_name(db)}')
+        with self.assertRaisesRegex(migrate.MigrationError, 'permission denied'):
+            migrate.psql(f'postgres://{role}:test@{host}/{self.db_name(db)}',
+                         'SELECT count(*) FROM dcl_migration.builder_imported;\n')
 
     def migrate(self, *args, sources_dir, seed_parents=True):
         """Runs the CLI. A `run` of real sources first records the sources they run after as

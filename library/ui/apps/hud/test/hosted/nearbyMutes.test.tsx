@@ -98,7 +98,7 @@ describe('saved mutes for nearby voice', () => {
     const { unmount } = render(<ProfileCardPresentation user={ALICE} x={0} y={0} me={{ address: '0xALICE' }} onSetHushed={onSetHushed} onClose={vi.fn()} />)
     expect(screen.queryByRole('button', { name: 'Hush' })).toBeNull()
     unmount()
-    for (const context of ['request', 'blocked', 'community'] as const) {
+    for (const context of ['request', 'blocked'] as const) {
       const card = render(<ProfileCardPresentation user={ALICE} x={0} y={0} me={{ address: '0xme' }} context={context} onViewProfile={vi.fn()} onSetHushed={onSetHushed} onClose={vi.fn()} />)
       expect(screen.queryByRole('button', { name: 'Hush' })).toBeNull()
       card.unmount()

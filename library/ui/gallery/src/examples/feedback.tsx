@@ -12,6 +12,7 @@ import {
   FriendEntry,
   ItemLabel,
   ItemThumb,
+  ManaAmount,
   Modal,
   ModalActions,
   ModalBackdrop,
@@ -25,6 +26,8 @@ import {
   type RarityTagRarity,
   Skeleton,
   Spinner,
+  Table,
+  type TableColumn,
   Tag,
   Toast,
   Tooltip,
@@ -82,6 +85,46 @@ type ModalDemoProps = Omit<ModalProps, 'onClose' | 'actions'> & {
   trigger: string
   /** Action labels, the main one last; each closes the dialog. */
   actions?: readonly string[]
+}
+
+type TableSale = { id: string; buyer: string; type: string; price: string }
+
+const tableSales: TableSale[] = [
+  { id: '1', buyer: '0x1a2b…9f3c', type: 'Listing', price: '1,200 MANA' },
+  { id: '2', buyer: 'genesis.dcl.eth', type: 'Bid', price: '85 MANA' },
+  { id: '3', buyer: '0x77de…04ab', type: 'Mint', price: '10 MANA' }
+]
+
+const tableColumns = (buyerCell: TableColumn<TableSale>['cell']): TableColumn<TableSale>[] => [
+  { id: 'buyer', header: 'Buyer', cell: buyerCell, rowHeader: true },
+  { id: 'type', header: 'Type', cell: (row) => row.type },
+  { id: 'price', header: 'Price', cell: (row) => row.price, align: 'end' }
+]
+
+function TableExample() {
+  const [picked, setPicked] = useState<string | null>(null)
+  return (
+    <Table
+      label="Sales"
+      columns={tableColumns((row) => (
+        <Button
+          variant="inline"
+          onClick={(event) => {
+            event.stopPropagation()
+            setPicked(row.buyer)
+          }}
+        >
+          {row.buyer}
+        </Button>
+      ))}
+      rows={tableSales}
+      rowKey={(row) => row.id}
+      empty="No sales yet"
+      minWidth={480}
+      onRowClick={(row) => setPicked(row.buyer)}
+      footer={picked ? `Picked ${picked}` : 'Click a row'}
+    />
+  )
 }
 
 // A dialog is rendered only while it is open; the trigger opens it again after it closes. Inside the Showcase it
@@ -1015,6 +1058,34 @@ export const feedbackEntries: GalleryEntry[] = [
     ]
   },
   {
+    name: 'Table',
+    group: 'Feedback',
+    summary:
+      'A native table in a dark rounded frame: an uppercase header row, striped rows and an empty row.',
+    components: ['Table'],
+    examples: [
+      {
+        id: 'rows',
+        title: 'Rows with a row header, an end-aligned column, clickable rows and a footer',
+        render: () => <TableExample />
+      },
+      {
+        id: 'empty',
+        title: 'No rows: the empty content spans every column',
+        render: () => (
+          <Table
+            label="Sales"
+            columns={tableColumns((row) => row.buyer)}
+            rows={[]}
+            rowKey={(row) => row.id}
+            empty="No sales yet"
+            minWidth={480}
+          />
+        )
+      }
+    ]
+  },
+  {
     name: 'EmptyState',
     group: 'Feedback',
     summary:
@@ -1201,6 +1272,30 @@ export const feedbackEntries: GalleryEntry[] = [
             <ScrollThumbExample tone="dark" />
             <ScrollThumbExample tone="solid" />
             <ScrollThumbExample tone="web" />
+          </div>
+        )
+      }
+    ]
+  },
+  {
+    name: 'ManaAmount',
+    group: 'Feedback',
+    summary: 'A MANA amount with its network mark: Ethereum or Polygon.',
+    components: ['ManaAmount'],
+    examples: [
+      {
+        id: 'networks',
+        title: 'Ethereum and Polygon, the unit hidden and shown',
+        render: () => (
+          <div className={layout.stack}>
+            <div className={layout.row}>
+              <ManaAmount amount="1,250.50" />
+              <ManaAmount amount="1,250.50" network="polygon" />
+            </div>
+            <div className={layout.row}>
+              <ManaAmount amount="12.00" unit="visible" />
+              <ManaAmount amount="12.00" network="polygon" unit="visible" iconSize={24} />
+            </div>
           </div>
         )
       }

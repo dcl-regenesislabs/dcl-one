@@ -448,18 +448,17 @@ describe('the in-world purchase with MANA', () => {
       expect(off.manaReads).toEqual([])
     })
 
-    it('is not offered to an in-app wallet holding MANA for a line only a web3 wallet pays in MANA, as on the web', async () => {
+    it('is offered to an in-app wallet holding MANA for a Polygon resale, which only MANA pays, as on the web', async () => {
       const w = world()
       w.chain.allowances.set(`137:${BUYER}:${BOOK.marketplace.contract.toLowerCase()}`, maxUint256)
       const listing = manaTrade()
-      // a resale on the marketplace: MANA only, which a web3 wallet pays
+      // a resale on the Polygon marketplace: MANA only, which the in-app signer pays through the relay
       const resale = (session: Session): PurchaseOffer =>
         serverOffer({ asset: itemAsset(CHAIN.POLYGON, BOOK.collection, ITEM), kind: 'wearable', sale: 'secondary', price: { manaWei: storePrice('wearable') }, venues: { mana: BOOK.marketplace }, call: { kind: 'accept' }, available: 1 }, session)
       const p = page(w, { kind: 'managed', offer: resale, trade: () => listing })
       await p.open()
-      await p.until('failed')
-      expect(p.shown.some((x) => x.view.step === 'method' || 'mana' in x.view)).toBe(false)
-      expect(relayedTo(w)).toEqual([])
+      const { view } = await p.until('method')
+      expect(view).toMatchObject({ mana: { price: BigInt(PRICE), pays: true } })
     })
 
     it('is offered for a cart, as for one item', async () => {

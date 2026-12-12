@@ -79,13 +79,30 @@
     padding: var(--dcl-space-4) var(--dcl-space-16) var(--dcl-space-4) 18px;
   }
 
-  /* Desktop uses the 135px square in the small design. */
+  /* The design's 135px square. In a narrow card it gives way to the actions row, but stays a square:
+     never narrower than tall, so a cover is never cropped to a portrait. The cover follows the title in
+     the markup, so it would sit over the card link's hit area: it leaves the pointer to the link. */
   .small .media {
+    flex: 0 1 135px;
+    pointer-events: none;
     align-self: center;
-    width: 135px;
-    height: 135px;
+    box-sizing: border-box;
+    width: auto;
+    min-width: 0;
+    height: auto;
+    aspect-ratio: 1;
     border-radius: var(--dcl-radius-lg);
     background: var(--dcl-neutrals-gray);
+  }
+
+  /* The actions row sets the text block's narrowest width, so the row never wraps (share stays beside
+     JUMP IN); the title, host and time take what is left and end in an ellipsis. */
+  .small .body {
+    min-width: auto;
+  }
+
+  .small .body > :not(.showOnHover) {
+    contain: inline-size;
   }
 
   .smallTitle {
@@ -154,7 +171,7 @@
   .small .actions {
     position: relative;
     z-index: 1;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: var(--dcl-space-8);
     width: fit-content;
     max-width: 100%;
@@ -214,6 +231,17 @@
     width: 5px;
     background: var(--event-card-live);
     pointer-events: none;
+  }
+
+  /* size=small-mobile (the phone's day list): the small card mirrored, cover first and the live bar on
+     the trailing edge. The text keeps its 18px inset, now beside the cover, and comes first in the
+     markup, so reading and tab order do not change. */
+  .small.coverStart {
+    flex-direction: row-reverse;
+  }
+
+  .small.coverStart.isLive::before {
+    inset-inline: auto 0;
   }
 
   /* A day column: a 16:9 cover above the text. A live event is marked on its leading edge. */
@@ -297,8 +325,10 @@
   }
 
   /* Remind Me uses its Figma palette. See a11y exception eventcard-reminder-on-contrast
-     (docs/ui-standards.md), pending Design sign-off. */
-  .day:not(.isLive):has(.action[aria-pressed='true']) {
+     (docs/ui-standards.md), pending Design sign-off. A small card takes it only with `reminderSurface`
+     (Sites Events), and with the day card's glow geometry, so both sizes read as the same state. */
+  .day:not(.isLive):has(.action[aria-pressed='true']),
+  .reminderSurface:not(.isLive):has(.action[aria-pressed='true']) {
     background:
       radial-gradient(33% 25% at 50% 115%, rgb(227 85 255 / 0.35), rgb(227 85 255 / 0.105) 60%, transparent),
       radial-gradient(53% 37% at 50% 115%, rgb(227 85 255 / 0.5), rgb(227 85 255 / 0.125) 60%, transparent),
@@ -437,7 +467,10 @@
   .small .badges {
     /* the design's 10px inset, no spacing token */
     top: 10px;
+    right: 10px;
     left: 10px;
+    /* A cover that gave way keeps the count, under LIVE. */
+    flex-wrap: wrap;
   }
 
   .small .live {
@@ -627,7 +660,8 @@
   }
 
   /* The pressed reminder turns the whole card to the Remind Me surface, so its glyph stays white. */
-  .day .action[aria-pressed='true'] {
+  .day .action[aria-pressed='true'],
+  .reminderSurface .action[aria-pressed='true'] {
     color: var(--dcl-neutrals-snow);
   }
 
@@ -673,20 +707,23 @@
       display: none;
     }
 
+    /* From a 340px card down to 320px the text insets close from the design's 18px and 16px to 12px,
+       so a phone's card keeps its full-height cover beside JUMP IN and share. */
     .small .body {
       padding-block: var(--dcl-space-12);
-    }
-
-    .small .media {
-      align-self: stretch;
-      /* Reserve a row for three tap targets, their gaps and the text insets. */
-      width: clamp(80px, calc(100% - 190px), 135px);
-      height: auto;
+      padding-inline: clamp(var(--dcl-space-12), 30% - 84px, 18px)
+        clamp(var(--dcl-space-12), 20% - 52px, var(--dcl-space-16));
     }
 
     .small .actions :is(button, a) {
       min-height: 44px;
       min-width: 44px;
+    }
+
+    /* The time tag sits on its line's top, so the line keeps no descender room under it: the open card's
+       text is 133px, the card keeps its 135px and its cover stays a full-height square. */
+    .smallTime {
+      vertical-align: top;
     }
 
     /* Without hover the actions row is always open, so the text block keeps the design's open height,
@@ -725,27 +762,6 @@
       transition: opacity var(--event-card-motion);
     }
 
-    .day.hasActions:is(:hover, :focus-within) .media {
-      margin-bottom: calc(-1 * var(--dcl-space-64));
-    }
-
-    .day.hasActions:is(:hover, :focus-within) .cover {
-      height: calc(100% - var(--dcl-space-64));
-    }
-
-    .day.hasActions:is(:hover, :focus-within) .cover img {
-      /* The design keeps the subject slightly above the thumbnail's centre on reveal. */
-      object-position: 50% 45%;
-    }
-
-    .day.hasActions:is(:hover, :focus-within) .body {
-      min-height: 160px; /* the design's text block with its actions; no token */
-    }
-
-    .day.hasActions:is(:hover, :focus-within) .decor {
-      opacity: 0;
-    }
-
     /* A small card folds the host away (and a live one its time) and opens the 32px actions row under
        the time, each row's height and opacity changing together; the actions also rise 8px.
        A folded row clips its content. */
@@ -764,11 +780,6 @@
       transition: height var(--event-card-motion);
     }
 
-    .small.hasActions:hover .body::before,
-    .small.hasActions:focus-within .body::before {
-      height: 0;
-    }
-
     .reveal {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
@@ -783,28 +794,20 @@
       min-height: 0;
     }
 
+    /* A small card's folded actions row still claims its width, so the cover gives way at rest, not
+       on hover, and the open row never wraps. */
+    .small .showOnHover {
+      grid-template-columns: minmax(max-content, 1fr);
+    }
+
     .showOnHover {
       grid-template-rows: 0fr;
       opacity: 0;
       transform: translateY(8px);
     }
 
-    .showOnHover .revealInner,
-    .hasActions:hover .hideOnHover .revealInner,
-    .hasActions:focus-within .hideOnHover .revealInner {
+    .showOnHover .revealInner {
       overflow: hidden;
-    }
-
-    .hasActions:hover .showOnHover,
-    .hasActions:focus-within .showOnHover {
-      grid-template-rows: 1fr;
-      opacity: 1;
-      transform: translateY(0);
-    }
-
-    .hasActions:hover .showOnHover .revealInner,
-    .hasActions:focus-within .showOnHover .revealInner {
-      overflow: visible;
     }
 
     /* Keep the whole action row visible while it fades out, then clip the collapsed grid. */
@@ -812,15 +815,56 @@
       transition: overflow 0s var(--event-card-motion-duration) allow-discrete;
     }
 
-    .day.hasActions:hover .showOnHover .revealInner,
-    .day.hasActions:focus-within .showOnHover .revealInner {
-      transition-delay: 0s;
-    }
+    /* An action's menu may move pointer and focus into a portal. Keep its anchor and the rest of
+       the revealed card in place until the menu closes. */
+    .hasActions:is(:hover, :focus-within, :has(:where(.actions [aria-haspopup='menu'])[aria-expanded='true'])) {
+      &.day .media {
+        margin-bottom: calc(-1 * var(--dcl-space-64));
+      }
 
-    .hasActions:hover .hideOnHover,
-    .hasActions:focus-within .hideOnHover {
-      grid-template-rows: 0fr;
-      opacity: 0;
+      &.day .cover {
+        height: calc(100% - var(--dcl-space-64));
+      }
+
+      &.day .cover img {
+        /* The design keeps the subject slightly above the thumbnail's centre on reveal. */
+        object-position: 50% 45%;
+      }
+
+      &.day .body {
+        min-height: 160px; /* the design's text block with its actions; no token */
+      }
+
+      &.day .decor {
+        opacity: 0;
+      }
+
+      &.small .body::before {
+        height: 0;
+      }
+
+      .showOnHover {
+        grid-template-rows: 1fr;
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      .showOnHover .revealInner {
+        overflow: visible;
+      }
+
+      &.day .showOnHover .revealInner {
+        transition-delay: 0s;
+      }
+
+      .hideOnHover {
+        grid-template-rows: 0fr;
+        opacity: 0;
+      }
+
+      .hideOnHover .revealInner {
+        overflow: hidden;
+      }
     }
   }
 
@@ -833,6 +877,75 @@
     }
   }
 
+  /* Attendees beside the count: overlapping faces with their white ring, then "+N" on a dark disc. */
+  .attendees {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .attendees > * + * {
+    margin-inline-start: calc(-1 * var(--dcl-space-8));
+  }
+
+  .moreFaces {
+    composes: text626f64792f736d2d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    display: inline-grid;
+    place-items: center;
+    min-width: 26px;
+    height: 26px;
+    padding-inline: var(--dcl-space-4);
+    box-sizing: border-box;
+    border-radius: var(--dcl-radius-full);
+    background: var(--dcl-neutrals-shadow);
+    color: var(--dcl-neutrals-snow);
+  }
+
+  /* size=web: the artwork alone, 16:9 inside an 8px frame, at most 750px wide. Hover fades in a 4px
+     Cerise ring on the frame; the card keeps its size in every state. */
+  .web {
+    width: 100%;
+    max-width: 750px;
+    padding: var(--dcl-space-8);
+    border-radius: var(--dcl-radius-xl);
+    background: none;
+  }
+
+  .web::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    padding: 4px;
+    border-radius: inherit;
+    background: var(--dcl-gradient-cerise);
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    opacity: 0;
+    transition: opacity var(--event-card-motion);
+    pointer-events: none;
+  }
+
+  .web:hover::before,
+  .web:has(.link:focus-visible)::before {
+    opacity: 1;
+  }
+
+  /* Inside the card, so a slide that clips its overflow keeps the outline; forced colours draw it too. */
+  .web:has(.link:focus-visible) {
+    outline-offset: -2px;
+  }
+
+  .web .link {
+    display: block;
+    width: 100%;
+  }
+
+  .webImage {
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border-radius: var(--dcl-radius-xl);
+  }
+
   /* Under reduced motion every state changes at once, in place. */
   @media (prefers-reduced-motion: reduce) {
     .action,
@@ -843,6 +956,7 @@
     .day.hasActions .decor,
     .small .body:has(> .reveal)::before,
     .day .showOnHover .revealInner,
+    .web::before,
     .reveal {
       transition: none;
     }

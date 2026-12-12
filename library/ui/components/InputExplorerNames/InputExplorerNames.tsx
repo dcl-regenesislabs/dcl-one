@@ -58,10 +58,13 @@ type HudProps = Omit<
   ref?: Ref<HTMLInputElement>
   /** The field's accessible name, when no label element gives it one. */
   label?: string
-  /** `light` is the pearl field of a solid panel. */
+  /** `light` is the white field of a solid panel, the fill and ink of the light `Dropdown`. */
   variant?: 'dark' | 'light'
-  /** `lg` is display-sized text, for a field that is the point of its page. */
-  fieldSize?: 'md' | 'lg'
+  /**
+   * `lg` is display-sized text, for a field that is the point of its page. `control` is the box and type of the
+   * `Dropdown` control, for a field that sits in a row with one.
+   */
+  fieldSize?: 'md' | 'lg' | 'control'
   /** A red border and `aria-invalid`, for a value the reader still has to fix. */
   invalid?: boolean
   /**
@@ -77,7 +80,7 @@ type HudProps = Omit<
   }
 }
 
-/** The `hud` field over several lines: a textarea the reader can resize downwards. */
+/** The `hud` field over several lines: a textarea the reader can resize downwards, unless `resize` is `none`. */
 type HudMultilineProps = Omit<
   TextareaHTMLAttributes<HTMLTextAreaElement>,
   'children' | 'dangerouslySetInnerHTML'
@@ -88,6 +91,10 @@ type HudMultilineProps = Omit<
   /** The field's accessible name, when no label element gives it one. */
   label?: string
   variant?: 'dark' | 'light'
+  /** `control` is the type and corners of the `Dropdown` control, for a field in a form that has one. */
+  fieldSize?: 'md' | 'control'
+  /** `none` is a box that stays the size its place gives it, with no grip. */
+  resize?: 'vertical' | 'none'
 }
 
 export type InputExplorerNamesProps = FigmaProps | FigmaMultilineProps | HudProps | HudMultilineProps
@@ -109,6 +116,7 @@ function HudInput({
         styles.hud,
         variant === 'light' ? styles.hudLight : styles.hudDark,
         fieldSize === 'lg' && styles.hudLarge,
+        fieldSize === 'control' && styles.hudControl,
         invalid && styles.hudInvalid,
         fieldAction && styles.hudWithAction,
         className
@@ -140,6 +148,8 @@ function HudInput({
 function HudTextArea({
   label,
   variant = 'dark',
+  fieldSize = 'md',
+  resize = 'vertical',
   rows = 4,
   className,
   ...textarea
@@ -149,7 +159,13 @@ function HudTextArea({
       aria-label={label || undefined}
       {...textarea}
       rows={rows}
-      className={[styles.hudArea, variant === 'light' ? styles.hudLight : styles.hudDark, className]
+      className={[
+        styles.hudArea,
+        variant === 'light' ? styles.hudLight : styles.hudDark,
+        fieldSize === 'control' && styles.hudAreaControl,
+        resize === 'none' && styles.hudAreaFixed,
+        className
+      ]
         .filter(Boolean)
         .join(' ')}
     />

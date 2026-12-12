@@ -114,20 +114,36 @@ fn resolve_params(
     ix: usize,
     params: Option<&SpringBoneModel>,
 ) -> SpringBoneParams {
+    resolve_along(
+        joints.len(),
+        |ix| joints.get(ix).map(|joint| (joint.name, joint.parent)),
+        ix,
+        params,
+    )
+}
+
+/// [`resolve_params`] over a skin of `len` joints that `joint` gives by place: each one's name and
+/// its parent's place.
+pub(super) fn resolve_along<'a>(
+    len: usize,
+    joint: impl Fn(usize) -> Option<(&'a str, Option<usize>)>,
+    ix: usize,
+    params: Option<&SpringBoneModel>,
+) -> SpringBoneParams {
     let Some(params) = params else {
         return DEFAULT_PARAMS;
     };
 
     let mut next = Some(ix);
     // a parent list is a tree, but it is the wearable's data: never walk it more than once round
-    for _ in 0..joints.len() {
-        let Some(joint) = next.and_then(|ix| joints.get(ix)) else {
+    for _ in 0..len {
+        let Some((name, parent)) = next.and_then(&joint) else {
             break;
         };
-        if let Some(found) = params.get(joint.name) {
+        if let Some(found) = params.get(name) {
             return *found;
         }
-        next = joint.parent;
+        next = parent;
     }
 
     DEFAULT_PARAMS

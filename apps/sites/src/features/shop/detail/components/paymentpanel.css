@@ -6,13 +6,13 @@
 .shop-pay {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--dcl-space-16);
   margin-top: 16px;
 }
 .shop-pay__block {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--dcl-space-16);
 }
 .shop-pdp__nfs {
   margin-top: 16px;
@@ -22,7 +22,7 @@
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--dcl-space-16);
   width: 100%;
 }
 .shop-pay__pricecol {
@@ -68,6 +68,49 @@
   gap: 8px;
   color: var(--dcl-text-primary);
 }
+/* Figma pdp-buy-section, type=secondary: "Not for Sale" (body/md-strong) on the status row, "Sold out" on its right. */
+.shop-pay__nfs {
+  font-size: var(--dcl-font-size-body-md);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--dcl-text-primary);
+}
+/* Figma pdp-buy-section, type=secondary: the resale price beside its caption on one line, and the stock as one body/md-strong
+   phrase on the right. */
+.shop-pay__row[data-resale] {
+  align-items: center;
+}
+.shop-pay__row[data-resale] .shop-pay__pricecol {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--dcl-space-8);
+}
+.shop-pay__row[data-resale] .shop-pay__stockcol {
+  flex-direction: row;
+  align-items: baseline;
+}
+.shop-pay__row[data-resale] .shop-pay__stockcol .shop-pay__caption {
+  font-size: var(--dcl-font-size-body-md);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--dcl-text-primary);
+}
+/* Figma pdp-buy-section, type=offer: the price before the sale, struck in body/md text/secondary, then the time left. */
+.shop-pay__was {
+  font-size: var(--dcl-font-size-body-md);
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--dcl-text-secondary);
+  text-decoration: line-through;
+}
+/* The few units left at the sale's price, when the coupon itself sets no limit worth a bar. */
+.shop-pay__units {
+  margin: 0;
+  font-size: var(--dcl-font-size-body-xs);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--dcl-feedback-error);
+}
 .shop-pay__price[data-variant="none"] {
   display: inline-flex;
   gap: 6px;
@@ -78,6 +121,11 @@
   display: inline-flex;
   color: #a09ba8;
   cursor: help;
+}
+.shop-pay__info:focus-visible {
+  border-radius: 50%;
+  outline: 2px solid var(--dcl-neutrals-snow);
+  outline-offset: 2px;
 }
 .shop-pay__noprice {
   font-size: 30px;
@@ -145,7 +193,6 @@
 .shop-pay__mixed input {
   accent-color: #ff2d55;
 }
-.shop-pay__network,
 .shop-pay__state {
   margin: 0;
   font-size: 13px;
@@ -153,12 +200,6 @@
 }
 .shop-pay__state {
   color: #ffb27d;
-}
-.shop-pay__reasons {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 13px;
-  color: #cfcdd4;
 }
 .shop-pay__outage,
 .shop-pay__mismatch {
@@ -180,7 +221,31 @@
 .shop-pay__ctas {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--dcl-space-16);
+}
+/* The phone's pinned bar (Figma pdp-buy-bar): never on a wider screen. */
+.shop-pay__bar,
+.shop-pay__bar[hidden] {
+  display: none;
+}
+.shop-pay__barprice {
+  flex: none;
+  display: inline-flex;
+}
+.shop-pay__barbuy {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 52px;
+}
+/* Figma's cart: the library Button (dark, icon only, the phone's 52px), its 36px glyph. */
+.shop-pay__barcart {
+  flex: none;
+  width: 52px;
+  min-width: 52px;
+  --button-icon-size: 36px;
+}
+.shop-pay__resellers {
+  width: 100%;
 }
 /* The buttons are the library's Button (primary and secondary, lg): only their width is the panel's. */
 .shop-pay__buy,
@@ -191,21 +256,6 @@
 .shop-pay__cart {
   --button-icon-size: 24px;
 }
-.shop-pay__ctaprice {
-  display: none;
-  align-items: center;
-  gap: 6px;
-}
-.shop-pay__ctaprice .shop-price__credits,
-.shop-pay__ctaprice .shop-price__mana {
-  font-size: 15px;
-  font-weight: inherit;
-}
-.shop-pay__ctaprice .shop-price__mark {
-  width: 18px !important;
-  height: 18px !important;
-}
-
 .shop-pay__skeleton {
   height: 30px;
   width: 40%;
@@ -219,39 +269,19 @@
 }
 
 @media (max-width: 900px) {
-  .shop-pdp .shop-pay__ctas[data-dual] {
+  /* Figma pdp-buy-bar: surface/brand, 16px around, the price (lg), Buy now filling the row and the 52px cart, 12px
+     apart, pinned to the bottom while the panel's own buttons are out of view. */
+  .shop-pdp .shop-pay__bar:not([hidden]) {
     position: fixed;
     left: 0;
     right: 0;
     bottom: 0;
     z-index: 40;
-    flex-direction: row;
-    align-items: stretch;
-    margin-top: 0;
-    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
-    background: #2b0e44;
-    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.35);
-  }
-  .shop-pdp .shop-pay__ctas[data-dual] .shop-pay__buy {
-    flex: 1 1 auto;
-    width: auto;
-  }
-  /* The pinned bar's Buy shows its price 8px after the label, both centred. */
-  .shop-pdp .shop-pay__ctas[data-dual] .shop-pay__buy [data-button-label] {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: var(--dcl-space-8);
-  }
-  .shop-pdp .shop-pay__ctas[data-dual] .shop-pay__ctaprice {
-    display: inline-flex;
-  }
-  .shop-pdp .shop-pay__ctas[data-dual] .shop-pay__cart {
-    flex: 0 0 auto;
-    width: 56px;
-    padding: 0;
-  }
-  .shop-pdp .shop-pay__ctas[data-dual] .shop-pay__cart [data-button-label] {
-    display: none;
+    gap: var(--dcl-space-12);
+    padding: var(--dcl-space-16) var(--dcl-space-16) calc(var(--dcl-space-16) + env(safe-area-inset-bottom));
+    background: var(--dcl-bg-surface-brand);
   }
   .shop-pay__options {
     grid-template-columns: 1fr;

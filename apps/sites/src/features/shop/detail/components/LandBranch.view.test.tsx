@@ -589,3 +589,20 @@ describe("the LAND page", () => {
     expect(within(page).getByTestId("land-preview-skeleton")).toBeInTheDocument();
   });
 });
+
+describe("a LAND page for a web3 kind the host only guessed (a sign-in it never recorded)", () => {
+  it("shows none of LAND's Ethereum actions, as for an email account", async () => {
+    const account = "0x00000000000000000000000000000000000a11ce" as EvmAddress;
+    const client = catalogClient("ok", { "/v1/nfts": { data: [parcel()], total: 1 }, "/v1/items": { data: [], total: 0 }, "/v3/catalog/unified": { data: [], total: 0 }, ...NO_ACTIVITY });
+    render(
+      <ShopHarness session="web3" client={client} host={fixtureHost("web3", account, { web3Usable: false })}>
+        <QueryClientProvider client={new QueryClient()}>
+          <LandBranch contractAddress={BOOK.land} tokenId="77" viewer={account} />
+        </QueryClientProvider>
+      </ShopHarness>,
+    );
+    expect(await screen.findByTestId("land-attributes")).toBeInTheDocument();
+    expect(screen.queryByTestId("make-offer")).toBeNull();
+    expect(screen.queryByTestId("land-buy")).toBeNull();
+  });
+});

@@ -81,14 +81,21 @@ export function ShopCatalogueManaAmount({
   wei,
   network = 'polygon',
   testId,
-  size
+  size,
+  markSize
 }: {
   wei: ManaWei
   network?: 'polygon' | 'ethereum'
   testId?: string
   size?: ShopCatalogueAmountSize
+  /**
+   * The MANA mark's size where it differs from the figure's: Figma's table-cell price draws the 20px (`lg`) mark
+   * beside a `sm` figure. The figure's own size by default.
+   */
+  markSize?: ShopCatalogueAmountSize
 }) {
   const amount = formatMana(wei, { group: true })
+  const mark = markSize ?? size
   return (
     <span
       className={`${styles.mana} shop-price__mana`}
@@ -96,7 +103,11 @@ export function ShopCatalogueManaAmount({
       data-size={size}
       title={`${amount} MANA`}
     >
-      <ShopManaMark size={size ? MARK_PX[size] : 14} network={network} className={`${styles.mark} shop-price__mark`} />
+      <ShopManaMark
+        size={mark ? MARK_PX[mark] : 14}
+        network={network}
+        className={`${styles.mark} shop-price__mark`}
+      />
       <span>{amount}</span>
       <span className={`${styles.unit} shop-sr`}> MANA</span>
     </span>

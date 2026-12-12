@@ -2,7 +2,7 @@
 // credits (with the mark and a screen-reader unit), and MANA to two decimals, rounded up, with its
 // network (the exact amount in its title).
 
-import { ShopManaMark } from './ShopManaMark'
+import { ManaAmount } from '../../components/ManaAmount/ManaAmount'
 import { isPolygon } from '../../../shop/model/chain'
 import { formatMana, formatManaPrice, type ManaWei } from '../../../shop/model/money'
 import { creditsUnit, formatCreditsFull } from '../../../shop/checkout/lib/currency'
@@ -39,15 +39,17 @@ export function ShopManaAmount({
   className?: string
 }) {
   return (
-    <span className={`${styles.root} ${className}`.trim()}>
-      <ShopManaMark
-        size={size}
-        network={chainId !== undefined && isPolygon(chainId) ? 'polygon' : 'ethereum'}
-      />
-      <span className={styles.value} title={`${formatMana(wei as ManaWei, { group: true })} MANA`}>
-        {formatManaPrice(wei as ManaWei)}
-      </span>
-      <span className={styles.unit}>MANA</span>
-    </span>
+    <ManaAmount
+      className={`${styles.root} ${className}`.trim()}
+      amount={
+        <span className={styles.value} title={`${formatMana(wei as ManaWei, { group: true })} MANA`}>
+          {formatManaPrice(wei as ManaWei)}
+        </span>
+      }
+      network={chainId !== undefined && isPolygon(chainId) ? 'polygon' : 'ethereum'}
+      iconSize={size}
+      unit="visible"
+      unitClassName={styles.unit}
+    />
   )
 }

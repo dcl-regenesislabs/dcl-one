@@ -39,6 +39,18 @@ applies the same rule to `?realm=` before the engine loads, with no exemption a 
 reads the server list only from a catalyst the gate does not ask about itself: with an untrusted
 `baseDomain`, `gateway` or `catalyst` in the link nothing is fetched before the player answers.
 
+The gate can stop asking about a value. Behind Advanced, "Always allow" remembers each exact
+`name=value` pair on the gate, on this device, when the player continues with it ticked. The next
+launch carrying exactly that pair does not stop on it; any other value of the same parameter does. Four
+kinds of row are asked about every time: one with no value of its own (`sceneJs`), a `gateway` value the
+Explorer refused, a `systemScene`, since it replaces the Explorer's interface and whoever serves that
+address later would take the session over, and an `http://` or `ws://` address that is not on this
+machine, since on another network someone else answers as that host. The pairs are kept with the HUD's
+stored values (the engine's `hud-prefs.json` on desktop), at most 50 of them, and Settings lists them
+in the Gameplay tab, where Forget All makes
+each ask again. On desktop the engine does not read the list: it still starts with the world held
+on the home realm for a `--realm` it does not trust, and the HUD then travels there without asking.
+
 For an isolated native session, set `DCL_PROFILE_DIR` to an absolute directory before launching.
 Config, logs and content cache use that directory instead of the OS profile. Temporary
 embedded-browser data continues to use the process's temporary directory. Relative or empty

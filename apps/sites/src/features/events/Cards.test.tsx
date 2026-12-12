@@ -73,10 +73,10 @@ describe("when event cards reveal their actions", () => {
           .getAttribute("href"),
       ).toBe(props.calendarHref);
     });
-    it("should keep Copy link as an independent button outside the card link", () => {
+    it("should keep Share as an independent button outside the card link", () => {
       expect(
         screen
-          .getByRole("button", { name: "Copy link: Poker Night" })
+          .getByRole("button", { name: "Share: Poker Night" })
           .closest("a"),
       ).toBeNull();
     });
@@ -87,7 +87,7 @@ describe("when event cards reveal their actions", () => {
       const card = screen.getByRole("article");
       expect(card.className).toContain("small");
       expect(card.textContent).toContain("by Host");
-      for (const name of ["Remind me: Poker Night", "Copy link: Poker Night"])
+      for (const name of ["Remind me: Poker Night", "Share: Poker Night"])
         expect(screen.getByRole("button", { name }).textContent).toBe("");
       expect(screen.queryByText("Remind me")).toBeNull();
     });
@@ -126,9 +126,9 @@ describe("when event cards reveal their actions", () => {
     it("should leave out Add to calendar", () => {
       expect(screen.queryByRole("link", { name: /Add to calendar/ })).toBeNull();
     });
-    it("should still offer Copy link", () => {
+    it("should still offer Share", () => {
       expect(
-        screen.getByRole("button", { name: "Copy link: Poker Night" }),
+        screen.getByRole("button", { name: "Share: Poker Night" }),
       ).toBeDefined();
     });
   });
@@ -158,11 +158,11 @@ describe("when event cards reveal their actions", () => {
       expect(onJumpIn).toHaveBeenCalledOnce();
       expect(open).not.toHaveBeenCalled();
     });
-    it("should show Copy link instead of Remind me and Add to calendar", () => {
+    it("should show Share instead of Remind me and Add to calendar", () => {
       expect(screen.queryByRole("button", { name: /Remind me/ })).toBeNull();
       expect(screen.queryByRole("link", { name: /Add to calendar/ })).toBeNull();
       expect(
-        screen.getByRole("button", { name: "Copy link: Poker Night" }),
+        screen.getByRole("button", { name: "Share: Poker Night" }),
       ).toBeDefined();
     });
   });
@@ -195,9 +195,9 @@ describe("when event cards reveal their actions", () => {
       it("should not offer Jump in", () => {
         expect(screen.queryByRole("link", { name: /Jump in/ })).toBeNull();
       });
-      it("should offer Copy link", () => {
+      it("should offer Share", () => {
         expect(
-          screen.getByRole("button", { name: "Copy link: Poker Night" }),
+          screen.getByRole("button", { name: "Share: Poker Night" }),
         ).toBeDefined();
       });
     });
@@ -213,9 +213,9 @@ describe("when event cards reveal their actions", () => {
       expect(screen.getByText("LIVE")).toBeDefined();
       expect(screen.queryByText(/online/)).toBeNull();
     });
-    it("should keep Copy link", () => {
+    it("should keep Share", () => {
       expect(
-        screen.getByRole("button", { name: "Copy link: Poker Night" }),
+        screen.getByRole("button", { name: "Share: Poker Night" }),
       ).toBeDefined();
     });
   });
@@ -244,22 +244,50 @@ describe("when event cards reveal their actions", () => {
       expect(open).not.toHaveBeenCalled();
     });
   });
+  it("should offer the card's URL and title on X without opening the event", async () => {
+    const popup = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      const title = "Poker & Prizes";
+      const href = "/events?id=poker&occurrence=2";
+      render(<DayCard {...props} title={title} href={href} live onOpen={open} />);
+      const trigger = screen.getByRole("button", { name: "Share: Poker & Prizes" });
+      await user.click(trigger);
+      const x = screen.getByRole("menuitem", { name: "Share on X" });
+      expect(document.activeElement).toBe(x);
+      await user.keyboard("{ArrowDown}");
+      expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Copy link" }));
+      await user.keyboard("{Escape}");
+      expect(document.activeElement).toBe(trigger);
+      await user.keyboard("{Enter}{Enter}");
+      const [destination, target, features] = popup.mock.calls[0]!;
+      const intent = new URL(String(destination));
+      expect(intent.origin + intent.pathname).toBe("https://x.com/intent/post");
+      expect(intent.searchParams.get("url")).toBe(new URL(href, location.href).href);
+      expect(intent.searchParams.get("text")).toBe(title);
+      expect([target, features]).toEqual(["_blank", "noopener"]);
+      expect(copy).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      popup.mockRestore();
+    }
+  });
   describe("and Copy link is clicked", () => {
     describe("and the clipboard accepts the link", () => {
       beforeEach(async () => {
         render(<UpcomingCard {...props} onOpen={open} />);
         await user.click(
-          screen.getByRole("button", { name: "Copy link: Poker Night" }),
+          screen.getByRole("button", { name: "Share: Poker Night" }),
         );
+        await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
       });
       it("should announce that the link was copied", async () => {
         await waitFor(() =>
           expect(screen.getByRole("status").textContent).toBe("Copied"),
         );
       });
-      it("should describe the Copy link button with the visible confirmation", async () => {
+      it("should describe the Share button with the visible confirmation", async () => {
         const tooltip = await screen.findByRole("tooltip", { name: "Copied" });
-        expect(screen.getByRole("button", { name: "Copy link: Poker Night" }).getAttribute("aria-describedby")).toBe(tooltip.id);
+        expect(screen.getByRole("button", { name: "Share: Poker Night" }).getAttribute("aria-describedby")).toBe(tooltip.id);
       });
       it("should copy the actual card link without navigating", async () => {
         await waitFor(() => expect(copy).toHaveBeenCalled());
@@ -274,8 +302,9 @@ describe("when event cards reveal their actions", () => {
         copy.mockRejectedValue(new Error("denied"));
         render(<UpcomingCard {...props} />);
         await user.click(
-          screen.getByRole("button", { name: "Copy link: Poker Night" }),
+          screen.getByRole("button", { name: "Share: Poker Night" }),
         );
+        await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
       });
       it("should report the clipboard failure", async () => {
         await waitFor(() =>
@@ -283,7 +312,7 @@ describe("when event cards reveal their actions", () => {
         );
       });
       it("should keep the failure visible after pointer leave and dismiss it on Escape", async () => {
-        const button = screen.getByRole("button", { name: "Copy link: Poker Night" });
+        const button = screen.getByRole("button", { name: "Share: Poker Night" });
         const tooltip = await screen.findByRole("tooltip");
         fireEvent.mouseLeave(button);
         expect(screen.getByRole("tooltip")).toBe(tooltip);
@@ -302,8 +331,9 @@ describe("when event cards reveal their actions", () => {
         vi.stubGlobal("navigator", {});
         render(<UpcomingCard {...props} />);
         await user.click(
-          screen.getByRole("button", { name: "Copy link: Poker Night" }),
+          screen.getByRole("button", { name: "Share: Poker Night" }),
         );
+        await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
       });
       it("should report the failure", async () => {
         await waitFor(() =>
@@ -318,13 +348,15 @@ describe("when event cards reveal their actions", () => {
       it("should recover and announce that the link was copied", async () => {
         render(<UpcomingCard {...props} />);
         const button = screen.getByRole("button", {
-          name: "Copy link: Poker Night",
+          name: "Share: Poker Night",
         });
         await user.click(button);
+        await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
         await waitFor(() =>
           expect(screen.getByRole("status").textContent).toContain("Couldn't copy"),
         );
         await user.click(button);
+        await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
         await waitFor(() =>
           expect(screen.getByRole("status").textContent).toBe("Copied"),
         );

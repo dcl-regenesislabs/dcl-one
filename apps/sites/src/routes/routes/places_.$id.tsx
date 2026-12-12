@@ -142,7 +142,7 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
           notFound={!place}
           livePlayers={livePlayers ?? 0}
           mobile={mobile}
-          onClose={() => location.state?.fromPlaces ? navigate(-1) : navigate("/places", { replace: true })}
+          onClose={() => location.state?.fromPlaces === true ? navigate(-1) : navigate("/places", { replace: true })}
           onCreator={(address) => navigate(`/profile/${address}`)}
           jumpHref={jumpHref}
           chat={chatView}

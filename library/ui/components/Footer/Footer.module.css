@@ -1,0 +1,292 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  .footer {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .footer p {
+    margin: 0;
+  }
+  /* The original Sites footer gradients and large-screen column spacing have no matching token. */
+  .main {
+    display: flex;
+    justify-content: space-between;
+    align-items: stretch;
+    padding: var(--dcl-space-32) 180px;
+    background: radial-gradient(
+      ellipse at 0% 0%,
+      rgba(121, 47, 158, 0.6) 0%,
+      rgba(74, 23, 102, 0.8) 25%,
+      rgba(51, 12, 74, 0.9) 50%,
+      rgba(27, 0, 46, 1) 75%
+    );
+  }
+  .start {
+    display: flex;
+    flex-direction: column;
+    gap: 40px;
+    padding: 40px 0;
+    max-width: 450px;
+  }
+
+  .connect {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-16);
+  }
+  .connectMobile {
+    display: none;
+  }
+  .title {
+    font-weight: 400;
+    font-size: var(--dcl-font-size-body-md);
+    line-height: 1.5;
+    color: var(--dcl-neutrals-gray);
+    text-transform: uppercase;
+  }
+  .socials {
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: var(--dcl-space-8);
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    color: var(--dcl-neutrals-white);
+  }
+  .columns {
+    display: flex;
+    gap: 180px;
+    padding: 40px 0;
+  }
+  .column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-16);
+  }
+  .link,
+  .menuLink {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dcl-space-8);
+  }
+  .link svg,
+  .menuLink svg {
+    flex-shrink: 0;
+  }
+  .link {
+    font-weight: 600;
+    font-size: var(--dcl-font-size-body-md);
+    line-height: 1.5;
+    color: var(--dcl-neutrals-white);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .link:hover {
+    text-decoration: underline;
+  }
+
+  .menu {
+    display: none;
+    flex-direction: column;
+    width: 100%;
+  }
+  .menuLabel {
+    padding: var(--dcl-space-12) 0;
+    border-bottom: 0.5px solid var(--dcl-transparencies-white-10);
+    font-size: var(--dcl-font-size-body-sm);
+    line-height: 1.75;
+    color: var(--dcl-neutrals-gray);
+    text-transform: uppercase;
+  }
+  .drop {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    padding: var(--dcl-space-24) var(--dcl-space-16) var(--dcl-space-24) 0;
+    border: none;
+    border-bottom: 0.5px solid var(--dcl-transparencies-white-10);
+    background: none;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 600;
+    font-size: var(--dcl-font-size-body-md);
+    line-height: 1.75;
+    color: var(--dcl-neutrals-white);
+    text-align: left;
+  }
+  .chevron {
+    display: flex;
+    color: var(--dcl-neutrals-white);
+    transform: rotate(0deg);
+    transition: transform 0.3s ease;
+  }
+  :where([aria-expanded='true']) .chevron {
+    transform: rotate(180deg);
+  }
+  .dropContent {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-16);
+    overflow: hidden;
+    max-height: 0;
+    opacity: 0;
+    transition:
+      max-height 0.3s ease,
+      opacity 0.3s ease,
+      padding 0.3s ease;
+  }
+  .dropContent[data-open] {
+    max-height: 400px;
+    opacity: 1;
+    padding: var(--dcl-space-16) 0 var(--dcl-space-8);
+  }
+  .menuLink {
+    min-height: 44px;
+    font-size: var(--dcl-font-size-button-lg);
+    line-height: 1.5;
+    color: var(--dcl-neutrals-snow);
+    text-decoration: none;
+    padding-left: var(--dcl-space-8);
+  }
+  .menuLink:hover {
+    text-decoration: underline;
+  }
+
+  .bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--dcl-space-16) var(--dcl-space-24);
+    background: var(--dcl-bg-page);
+    box-shadow: inset 0 1px 0 0 var(--dcl-neutrals-pale-black);
+  }
+  .barStart {
+    display: flex;
+    align-items: center;
+    gap: var(--dcl-space-16);
+  }
+  .legal {
+    display: flex;
+    align-items: center;
+    gap: var(--dcl-space-16);
+  }
+  .legalLink {
+    font-size: var(--dcl-font-size-body-sm);
+    line-height: 1.43;
+    color: var(--dcl-neutrals-silver);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .legalLink:hover {
+    color: var(--dcl-neutrals-gray);
+  }
+  .copyright {
+    font-size: var(--dcl-font-size-button-lg);
+    line-height: 24px;
+    color: var(--dcl-neutrals-silver);
+    white-space: nowrap;
+  }
+
+  /* The original footer layout switches at these widths. Its exact breakpoint and gutter sizes have no tokens. */
+  @media (max-width: 1279px) {
+    .main {
+      padding: var(--dcl-space-32) 80px;
+    }
+    .columns {
+      gap: 80px;
+    }
+  }
+  @media (max-width: 1023px) {
+    .main {
+      padding: var(--dcl-space-32) 40px;
+    }
+    .columns {
+      gap: var(--dcl-space-48);
+    }
+  }
+  @media (max-width: 990px) {
+    .main {
+      flex-direction: column;
+      align-items: center;
+      gap: var(--dcl-space-32);
+      padding: var(--dcl-space-48) var(--dcl-space-16);
+      background: radial-gradient(
+        ellipse at 0% 0%,
+        rgba(109, 34, 151, 1) 0%,
+        rgba(89, 26, 125, 1) 12%,
+        rgba(69, 18, 99, 1) 25%,
+        rgba(48, 9, 72, 1) 50%,
+        rgba(28, 1, 46, 1) 75%
+      );
+    }
+    .start {
+      padding: 0;
+      width: 100%;
+      max-width: 100%;
+      align-items: center;
+    }
+    .connectDesktop {
+      display: none;
+    }
+    .connectMobile {
+      display: flex;
+      width: 100%;
+      padding-top: var(--dcl-space-12);
+    }
+    .columns {
+      display: none;
+    }
+    .menu {
+      display: flex;
+    }
+    .bar,
+    .barStart {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--dcl-space-16);
+    }
+    .legal {
+      display: grid;
+      grid-auto-flow: column;
+      grid-template-rows: repeat(2, auto);
+      justify-content: start;
+      /* The tablet legal column gap preserves the Sites footer alignment and has no matching token. */
+      gap: var(--dcl-space-16) 142px;
+    }
+    .barEnd {
+      display: none;
+    }
+  }
+
+  @media (max-width: 599px) {
+    .connectMobile .socials {
+      width: auto;
+      margin-inline: calc(-1 * var(--dcl-space-8));
+    }
+    .barStart,
+    .legal {
+      width: 100%;
+    }
+    .legal {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--dcl-space-16);
+    }
+    .legalLink {
+      white-space: normal;
+    }
+  }
+
+  /* The links and the accordion's buttons; controls placed in the slots draw their own focus. */
+  .footer :where(.link, .menuLink, .legalLink, .drop):focus-visible {
+    outline: 2px solid var(--dcl-primary-primary);
+    outline-offset: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dropContent,
+    .chevron {
+      transition: none;
+    }
+  }
+}

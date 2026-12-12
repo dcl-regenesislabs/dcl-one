@@ -41,9 +41,9 @@ use common::{
     runtime_analytics::LoadingEvent,
     sets::SceneSets,
     structs::{
-        server_mode, AvatarDynamicState, CurrentRealm, EngineMovementControl, PermissionType,
-        PlayerAddress, PlayerTeleported, PreviewCommand, PreviewMode, PrimaryCamera, PrimaryUser,
-        SceneMeta, StartupScene, StartupScenes, ZOrder,
+        server_mode, AvatarDynamicState, CurrentRealm, EngineMovementControl, Landing,
+        PermissionType, PlayerAddress, PlayerTeleported, PreviewCommand, PreviewMode,
+        PrimaryCamera, PrimaryUser, SceneMeta, StartupScene, StartupScenes, ZOrder,
     },
     util::{AsH160, TaskCompat, TaskExt, UrlLoopbackExt},
 };
@@ -96,6 +96,17 @@ pub struct RestrictedActionsPlugin;
 
 impl Plugin for RestrictedActionsPlugin {
     fn build(&self, app: &mut App) {
+        // In the pass that received them, not after the loop: natively the loop ends in the
+        // sleep to the frame deadline. The publish is registered here too, chained after the
+        // send, so a scene's messages leave in that pass; comms also runs it in `Update` for
+        // messages queued outside the loop.
+        app.world_mut()
+            .resource_mut::<scene_runner::SceneLoopSchedule>()
+            .add_systems(
+                (send_scene_messages, comms::publish_outgoing_messages)
+                    .chain()
+                    .in_set(common::sets::SceneLoopSets::Lifecycle),
+            );
         app.add_event::<RpcCallEvent>();
         app.add_event::<LoadingEvent>();
         app.add_systems(
@@ -120,7 +131,6 @@ impl Plugin for RestrictedActionsPlugin {
                     event_player_disconnected,
                     event_player_moved_scene,
                     event_scene_ready,
-                    send_scene_messages,
                     teleport::landing_systems(),
                     announce_returned_to_world.after(handle_out_of_world),
                     open_nft_dialog,
@@ -238,6 +248,12 @@ fn release_timed_move(
     dynamics.velocity = Vec3::ZERO;
 }
 
+/// Whether a reload holds the player where they stand ([`Landing::Stay`]): a move is applied at once
+/// and a walk is refused until they land.
+fn held_by_reload(out_of_world: Option<&OutOfWorld>) -> bool {
+    out_of_world.is_some_and(|out_of_world| matches!(out_of_world.landing, Landing::Stay(_)))
+}
+
 fn cancel_active_move(
     commands: &mut Commands,
     entity: Entity,
@@ -267,6 +283,7 @@ pub fn handle_player_move_requests(
             &mut Transform,
             &mut AvatarDynamicState,
             Option<&ActivePlayerMove>,
+            Option<&mut OutOfWorld>,
         ),
         With<PrimaryUser>,
     >,
@@ -281,7 +298,7 @@ pub fn handle_player_move_requests(
     // within a frame, so a same-frame scene dispatch compares equal (and is treated
     // as stale by the strict `>` acceptance test in apply_movement).
     let now = time.elapsed_secs_f64();
-    let Ok((player_entity, _, _, _)) = player.single() else {
+    let Ok((player_entity, ..)) = player.single() else {
         return;
     };
 
@@ -409,6 +426,7 @@ fn apply_player_move(
             &mut Transform,
             &mut AvatarDynamicState,
             Option<&ActivePlayerMove>,
+            Option<&mut OutOfWorld>,
         ),
         With<PrimaryUser>,
     >,
@@ -421,7 +439,16 @@ fn apply_player_move(
         clippy::unwrap_used,
         reason = "PrimaryUser is a mandatory singleton; a missing player is an engine bug"
     )]
-    let (_, mut player_transform, mut dynamics, maybe_active) = player.single_mut().unwrap();
+    let (_, mut player_transform, mut dynamics, maybe_active, maybe_out_of_world) =
+        player.single_mut().unwrap();
+    let held = held_by_reload(maybe_out_of_world.as_deref());
+    let pending = match pending {
+        PendingPlayerMove::Walk { response, .. } if held => {
+            response.send(false);
+            return;
+        }
+        pending => pending,
+    };
     if let Some(active) = maybe_active {
         cancel_active_move(
             commands,
@@ -433,6 +460,10 @@ fn apply_player_move(
         );
     }
 
+    if let Some(mut out_of_world) = maybe_out_of_world.filter(|_| held) {
+        out_of_world.landing = Landing::Stay(world_target);
+    }
+
     match pending {
         PendingPlayerMove::Move {
             target,
@@ -442,6 +473,7 @@ fn apply_player_move(
             camera_rotation,
             origin,
         } => {
+            let duration = duration.filter(|_| !held);
             // The facing the request asks for: applied at once by a teleport, on arrival by a
             // timed move.
             let requested_rotation = looking_at.map(|looking_at| {
@@ -542,8 +574,9 @@ fn apply_player_move(
 /// their final in-world position by `handle_out_of_world`. Announce it so comms sends a Pulse
 /// teleport and peers snap to the new position rather than interpolating across the jump. This is the
 /// single funnel for every `OutOfWorld`-based reposition (`teleport_player` / `/goto`, the `/teleport`
-/// console command, and scene-change spawns); durationless `move_player_to` (which never goes
-/// `OutOfWorld`) announces itself directly in `apply_player_move`.
+/// console command, scene-change spawns, and reloads of the player's scene: `/reload`,
+/// `/clear_store`, the editor's and the preview server's hot-reload); durationless
+/// `move_player_to` announces itself directly in `apply_player_move`.
 fn announce_returned_to_world(
     mut returned: RemovedComponents<OutOfWorld>,
     players: Query<&Transform, With<PrimaryUser>>,
@@ -567,6 +600,7 @@ pub fn update_player_move(
             &mut AvatarDynamicState,
             &mut ActivePlayerMove,
             Ref<ActivePlayerComponent<AvatarMovement>>,
+            Option<&OutOfWorld>,
         ),
         With<PrimaryUser>,
     >,
@@ -574,12 +608,25 @@ pub fn update_player_move(
     mut movement_control: ResMut<EngineMovementControl>,
     mut movement_info: ResMut<AvatarMovementInfo>,
 ) {
-    let Ok((entity, mut transform, mut dynamics, mut active, movement)) = player.single_mut()
+    let Ok((entity, mut transform, mut dynamics, mut active, movement, out_of_world)) =
+        player.single_mut()
     else {
         movement_info.0.walk_target = None;
         movement_info.0.walk_threshold = None;
         return;
     };
+
+    if held_by_reload(out_of_world) {
+        cancel_active_move(
+            &mut commands,
+            entity,
+            &active,
+            &mut dynamics,
+            &mut movement_control,
+            &mut movement_info,
+        );
+        return;
+    }
 
     active.elapsed += time.delta_secs();
 
@@ -3832,6 +3879,168 @@ mod player_move_tests {
         let primary = app.world().get::<PrimaryCamera>(camera).unwrap();
         assert!((primary.yaw + FRAC_PI_2).abs() < 1e-5, "{}", primary.yaw);
         assert!(primary.pitch.abs() < 1e-5, "{}", primary.pitch);
+    }
+
+    #[test]
+    fn a_move_while_a_reload_holds_the_player_is_where_they_land() {
+        let (mut app, player, _) = app();
+        app.world_mut().entity_mut(player).insert(OutOfWorld {
+            landing: Landing::Stay(Vec3::new(3.0, 5.0, -3.0)),
+        });
+
+        app.world_mut()
+            .send_event(RpcCallEvent::engine(RpcCall::move_player(
+                [8.0, 0.0, 8.0],
+                None,
+                None,
+                None,
+                None,
+            )));
+        app.update();
+
+        let moved_to = app.world().get::<Transform>(player).unwrap().translation;
+        let landing = &app.world().get::<OutOfWorld>(player).unwrap().landing;
+        assert_eq!(landing, &Landing::Stay(moved_to));
+    }
+
+    #[test]
+    fn a_timed_move_while_a_reload_holds_the_player_takes_them_there_at_once() {
+        let (mut app, player, _) = app();
+        app.world_mut().entity_mut(player).insert(OutOfWorld {
+            landing: Landing::Stay(Vec3::new(3.0, 5.0, -3.0)),
+        });
+        let (response, mut moved) = RpcResultSender::<bool>::channel();
+
+        app.world_mut()
+            .send_event(RpcCallEvent::engine(RpcCall::move_player(
+                [8.0, 0.0, 8.0],
+                None,
+                None,
+                Some(2.0),
+                Some(response),
+            )));
+        app.update();
+
+        let target = Vec3::new(8.0, 0.0, -8.0);
+        assert_eq!(moved.poll_once(), Ok(Some(true)));
+        assert!(!app.world().entity(player).contains::<ActivePlayerMove>());
+        assert_eq!(
+            app.world().get::<Transform>(player).unwrap().translation,
+            target
+        );
+        let landing = &app.world().get::<OutOfWorld>(player).unwrap().landing;
+        assert_eq!(landing, &Landing::Stay(target));
+        assert!(!app
+            .world()
+            .resource::<EngineMovementControl>()
+            .suppress_avatar_physics
+            .contains("player_move"));
+    }
+
+    #[test]
+    fn a_walk_while_a_reload_holds_the_player_is_refused() {
+        let (mut app, player, _) = app();
+        let held = Vec3::new(3.0, 5.0, -3.0);
+        app.world_mut().entity_mut(player).insert(OutOfWorld {
+            landing: Landing::Stay(held),
+        });
+        let (response, mut walked) = RpcResultSender::<bool>::channel();
+
+        app.world_mut()
+            .send_event(RpcCallEvent::engine(RpcCall::WalkPlayer {
+                to: Vec3::new(8.0, 0.0, -8.0),
+                stop_threshold: 0.5,
+                timeout: None,
+                response,
+            }));
+        app.update();
+
+        assert_eq!(walked.poll_once(), Ok(Some(false)));
+        assert!(!app.world().entity(player).contains::<ActivePlayerMove>());
+        let landing = &app.world().get::<OutOfWorld>(player).unwrap().landing;
+        assert_eq!(landing, &Landing::Stay(held));
+    }
+
+    /// A reload starts holding the player where they stand, as `hold_in_place` does.
+    fn hold(app: &mut App, player: Entity) -> Vec3 {
+        let stood = app.world().get::<Transform>(player).unwrap().translation;
+        app.world_mut().entity_mut(player).insert(OutOfWorld {
+            landing: Landing::Stay(stood),
+        });
+        app.world_mut()
+            .resource_mut::<EngineMovementControl>()
+            .suppress_avatar_physics
+            .insert(EngineMovementControl::RELOAD_HOLD);
+        stood
+    }
+
+    #[test]
+    fn a_timed_move_under_way_when_a_reload_holds_the_player_stops_where_they_stood() {
+        let (mut app, player, _) = app();
+        let (response, mut moved) = RpcResultSender::<bool>::channel();
+        app.world_mut()
+            .send_event(RpcCallEvent::engine(RpcCall::move_player(
+                [8.0, 0.0, 8.0],
+                None,
+                None,
+                Some(2.0),
+                Some(response),
+            )));
+        for _ in 0..3 {
+            app.update();
+        }
+
+        let stood = hold(&mut app, player);
+        assert_ne!(stood, Vec3::ZERO);
+        app.update();
+        app.update();
+
+        assert_eq!(moved.poll_once(), Ok(Some(false)));
+        assert!(!app.world().entity(player).contains::<ActivePlayerMove>());
+        assert_eq!(
+            app.world().get::<Transform>(player).unwrap().translation,
+            stood
+        );
+        let landing = &app.world().get::<OutOfWorld>(player).unwrap().landing;
+        assert_eq!(landing, &Landing::Stay(stood));
+        let suppressed = &app
+            .world()
+            .resource::<EngineMovementControl>()
+            .suppress_avatar_physics;
+        assert!(!suppressed.contains("player_move"));
+        assert!(suppressed.contains(EngineMovementControl::RELOAD_HOLD));
+    }
+
+    #[test]
+    fn a_walk_under_way_when_a_reload_holds_the_player_is_refused() {
+        let (mut app, player, _) = app();
+        let (response, mut walked) = RpcResultSender::<bool>::channel();
+        app.world_mut()
+            .send_event(RpcCallEvent::engine(RpcCall::WalkPlayer {
+                to: Vec3::new(8.0, 0.0, -8.0),
+                stop_threshold: 0.5,
+                timeout: None,
+                response,
+            }));
+        app.update();
+        assert!(app
+            .world()
+            .resource::<AvatarMovementInfo>()
+            .0
+            .walk_target
+            .is_some());
+
+        hold(&mut app, player);
+        app.update();
+
+        assert_eq!(walked.poll_once(), Ok(Some(false)));
+        assert!(!app.world().entity(player).contains::<ActivePlayerMove>());
+        assert!(app
+            .world()
+            .resource::<AvatarMovementInfo>()
+            .0
+            .walk_target
+            .is_none());
     }
 }
 

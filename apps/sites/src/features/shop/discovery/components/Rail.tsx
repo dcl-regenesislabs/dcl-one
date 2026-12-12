@@ -9,9 +9,7 @@ import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { listingKey } from "@shop/discovery/lib/listingKey";
 import { railPageCount, railPageFromScroll } from "@shop/discovery/lib/pagedRail";
 import AssetCard, { type CardSource } from "./AssetCard";
-import { ShopGlyph as Icon, ShopSkeletonCards } from "@dcl/one-ui";
-import navChevronLeft from "../icons/nav-chevron-left.svg?url";
-import navChevronRight from "../icons/nav-chevron-right.svg?url";
+import { NavArrow, PaginationDots, ShopCardSkeleton, ShopSkeletonCards, TextArrow } from "@dcl/one-ui";
 import "./rail.css";
 
 const SKELETON_COUNT = 6;
@@ -29,9 +27,11 @@ export type RailProps = {
   className?: string;
   renderItem?: (item: CatalogItem, index: number) => ReactNode;
   headerExtra?: ReactNode;
+  /** Its cards carry a note (Suggested's reasons): each skeleton sits in a suggested cell and keeps the note's room. */
+  notes?: boolean;
 };
 
-export default function Rail({ title, items, loading = false, source = "grid", viewAllTo, testId, renderItem, headerExtra, variant, className }: RailProps) {
+export default function Rail({ title, items, loading = false, source = "grid", viewAllTo, testId, renderItem, headerExtra, variant, className, notes = false }: RailProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [pageCount, setPageCount] = useState(1);
   const [page, setPage] = useState(0);
@@ -75,21 +75,23 @@ export default function Rail({ title, items, loading = false, source = "grid", v
       <header className="shop-rail__head">
         <h2 className="shop-rail__title">{title}</h2>
         {headerExtra}
-        {viewAllTo ? (
-          <Link className="shop-rail__all" to={viewAllTo}>
-            {t("overview.viewAll")} <Icon name="view-all-arrow" size={18} />
-          </Link>
-        ) : null}
+        {viewAllTo ? <TextArrow as={Link} to={viewAllTo} className="shop-rail__all" label={t("overview.viewAll")} size="sm" /> : null}
       </header>
       <div className="shop-rail__viewport">
         {showControls ? (
-          <button type="button" className="shop-rail__arrow" data-side="left" onClick={() => scrollToPage(page - 1)} disabled={page <= 0} aria-label={t("overview.previous")}>
-            <img src={navChevronLeft} alt="" width={32} height={32} />
-          </button>
+          <NavArrow className="shop-rail__arrow" data-side="left" direction="left" onClick={() => scrollToPage(page - 1)} disabled={page <= 0} aria-label={t("overview.previous")} />
         ) : null}
         <div className="shop-rail__track" ref={trackRef} aria-busy={loading || undefined}>
           {loading ? (
-            <ShopSkeletonCards count={SKELETON_COUNT} />
+            notes ? (
+              Array.from({ length: SKELETON_COUNT }, (_, i) => (
+                <div className="shop-suggested" key={i}>
+                  <ShopCardSkeleton variant="catalogue" note data-testid="skeleton-card" />
+                </div>
+              ))
+            ) : (
+              <ShopSkeletonCards count={SKELETON_COUNT} />
+            )
           ) : (
             items.map((item, i) => (
               <div className="shop-rail__cell" key={listingKey(item)}>
@@ -99,25 +101,18 @@ export default function Rail({ title, items, loading = false, source = "grid", v
           )}
         </div>
         {showControls ? (
-          <button type="button" className="shop-rail__arrow" data-side="right" onClick={() => scrollToPage(page + 1)} disabled={page >= pageCount - 1} aria-label={t("overview.next")}>
-            <img src={navChevronRight} alt="" width={32} height={32} />
-          </button>
+          <NavArrow className="shop-rail__arrow" data-side="right" direction="right" onClick={() => scrollToPage(page + 1)} disabled={page >= pageCount - 1} aria-label={t("overview.next")} />
         ) : null}
       </div>
       {showControls ? (
-        <div className="shop-rail__dots" role="group" aria-label={t("overview.carouselPages", { title: label ?? "" })}>
-          {Array.from({ length: pageCount }, (_, i) => (
-            <button
-              key={i}
-              type="button"
-              className="shop-rail__dot"
-              data-active={i === page || undefined}
-              onClick={() => scrollToPage(i)}
-              aria-label={t("overview.goToPage", { page: i + 1 })}
-              aria-current={i === page ? "true" : undefined}
-            />
-          ))}
-        </div>
+        <PaginationDots
+          className="shop-rail__dots"
+          count={pageCount}
+          current={page}
+          onSelect={scrollToPage}
+          label={t("overview.carouselPages", { title: label ?? "" })}
+          pageLabel={(n) => t("overview.goToPage", { page: n })}
+        />
       ) : (
         <div className="shop-rail__dots" aria-hidden data-testid="rail-dots-reserved" />
       )}

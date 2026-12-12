@@ -41,6 +41,17 @@ const addDays = (value: string, days: number) => iso(new Date(parse(value).getTi
 const clamp = (value: string, low?: string, high?: string) =>
   low && value < low ? low : high && value > high ? high : value
 const lastDay = (month: string) => addDays(moveMonth(month, 1), -1)
+/**
+ * A range as one label, such as "Dec 11 – 13, 2026". Engines disagree on the spaces around the range separator
+ * (Node writes thin spaces, Chrome plain ones, Safari adds them where the others write "11–13 dic"), so the label
+ * always has one plain space on each side: a server render and its hydration read the same text in every browser.
+ */
+export function formatDateRange(range: DateRange, locale?: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' })
+    .formatRange(parse(range.start), parse(range.end))
+    .replace(/[\u2009\u202f]/g, ' ')
+    .replace(/ ?([–~\uff5e]) ?/g, ' $1 ')
+}
 /** The first visible month for a range: the months that end on `end`, moved inside `min` and `max` when they fall outside. */
 const firstMonth = (end: string, compact: boolean, min?: string, max?: string) => {
   const span = compact ? 0 : 1
@@ -121,6 +132,7 @@ export function DateRangeTrigger({
   expanded,
   controls,
   children,
+  iconOnMobile,
   triggerRef,
   onClick
 }: {
@@ -128,11 +140,12 @@ export function DateRangeTrigger({
   expanded: boolean
   controls: string
   children: ReactNode
+  iconOnMobile?: boolean
   triggerRef?: React.Ref<HTMLButtonElement>
   onClick: () => void
 }) {
   return (
-    <button ref={triggerRef} id={id} type="button" className={styles.trigger} aria-haspopup="dialog" aria-expanded={expanded} aria-controls={expanded ? controls : undefined} onClick={onClick}>
+    <button ref={triggerRef} id={id} type="button" className={styles.trigger} data-icon-on-mobile={iconOnMobile || undefined} aria-haspopup="dialog" aria-expanded={expanded} aria-controls={expanded ? controls : undefined} onClick={onClick}>
       <GeneralCalendar size={18} aria-hidden="true" />
       <span>{children}</span>
       <GeneralDownArrow className={styles.triggerChevron} size={18} aria-hidden="true" />
@@ -223,20 +236,33 @@ function Month({
   )
 }
 
-export function DateRangePicker({
-  value,
-  onApply,
-  onCancel,
-  min,
-  max,
-  presets = [],
-  locale,
-  labels = defaults,
-  theme = 'dark',
-  compact = false,
-  openOn
-}: PickerProps & { compact?: boolean }) {
-  const opening = openOn ?? value.end
+type SingleDayProps = {
+  selection: 'day'
+  value: string
+  today: string
+  todayLabel: string
+  onSelect: (date: string) => void
+  min?: string
+  max?: string
+  locale?: string
+  theme?: 'dark' | 'light'
+  labels?: Pick<DateRangeLabels, 'previousMonth' | 'nextMonth' | 'keyboardHint'>
+}
+
+type RangeProps = PickerProps & { selection?: 'range'; compact?: boolean }
+
+export function DateRangePicker(props: RangeProps) {
+  return <CalendarPicker {...props} />
+}
+
+function CalendarPicker(props: SingleDayProps | RangeProps) {
+  const { min, max, locale, theme = 'dark' } = props
+  const labels = { ...defaults, ...props.labels }
+  const single = props.selection === 'day'
+  const compact = single || Boolean(props.compact)
+  const presets = single ? [] : (props.presets ?? [])
+  const value = single ? { start: props.value, end: props.value } : props.value
+  const opening = (!single && props.openOn) || value.end
   const [draft, setDraft] = useState(value)
   const [choosingEnd, setChoosingEnd] = useState(false)
   const [month, setMonth] = useState(() => firstMonth(opening, compact, min, max))
@@ -278,9 +304,8 @@ export function DateRangePicker({
     setMonth(firstMonth(opening, compact, min, max))
     setActive(clamp(opening, min, max))
     setCustom(false)
-    onCancel()
+    if (!single) props.onCancel()
   }
-  const format = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' })
   const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
     const from = (event.target as HTMLElement).dataset.date
     const to = from && keyTarget(from, event.key, event.shiftKey)
@@ -295,6 +320,10 @@ export function DateRangePicker({
     focusActive.current = true
   }
   const pick = (date: string) => {
+    if (single) {
+      props.onSelect(date)
+      return
+    }
     setActive(date)
     if (choosingEnd) {
       setDraft(date < draft.start ? { start: date, end: draft.start } : { start: draft.start, end: date })
@@ -306,9 +335,9 @@ export function DateRangePicker({
   }
   const usable = (range: DateRange) => (!min || range.start >= min) && (!max || range.end <= max)
   const choosePreset = (range: DateRange) => {
-    if (!usable(range)) return
+    if (single || !usable(range)) return
     if (compact) {
-      onApply(range)
+      props.onApply(range)
     } else {
       setDraft(range)
       setChoosingEnd(false)
@@ -347,9 +376,15 @@ export function DateRangePicker({
             <button type="button" className={styles.next} aria-label={labels.nextMonth} disabled={Boolean(max && lastVisible >= moveMonth(max, 0))} onClick={() => setMonth(next)}>›</button>
           </div>
           <div ref={footer} className={styles.footer}>
-            <span aria-live="polite">{format.formatRange(parse(draft.start), parse(draft.end))}</span>
-            <Button size={compact ? 'md' : 'sm'} viewport={compact ? 'mobile' : 'desktop'} variant={theme === 'light' ? 'outlineOnLight' : 'outline'} onClick={cancel}>{labels.cancel}</Button>
-            <Button size={compact ? 'md' : 'sm'} viewport={compact ? 'mobile' : 'desktop'} variant={theme === 'light' ? 'secondary' : 'primary'} disabled={choosingEnd || !usable(draft)} onClick={() => onApply(draft)}>{labels.apply}</Button>
+            {single ? (
+              <Button size="md" viewport="mobile" variant={theme === 'light' ? 'outlineOnLight' : 'outline'} disabled={clamp(props.today, min, max) !== props.today} onClick={() => props.onSelect(props.today)}>{props.todayLabel}</Button>
+            ) : (
+              <>
+                <span aria-live="polite">{formatDateRange(draft, locale)}</span>
+                <Button size={compact ? 'md' : 'sm'} viewport={compact ? 'mobile' : 'desktop'} variant={theme === 'light' ? 'outlineOnLight' : 'outline'} onClick={cancel}>{labels.cancel}</Button>
+                <Button size={compact ? 'md' : 'sm'} viewport={compact ? 'mobile' : 'desktop'} variant={theme === 'light' ? 'secondary' : 'primary'} disabled={choosingEnd || !usable(draft)} onClick={() => props.onApply(draft)}>{labels.apply}</Button>
+              </>
+            )}
           </div>
         </>
       )}
@@ -361,11 +396,9 @@ export function DateRangePickerMobile(props: PickerProps) {
   return <DateRangePicker {...props} compact />
 }
 
-export function DateRangeDropdown({
-  triggerLabel,
-  compact,
-  ...picker
-}: PickerProps & { triggerLabel: string; compact?: boolean }) {
+/** A single-day calendar applies a choice immediately and offers Today inside the month. */
+export function DateRangeDropdown(picker: (RangeProps | SingleDayProps) & { triggerLabel: string }) {
+  const { triggerLabel } = picker
   const id = useId()
   const [open, setOpen] = useState(false)
   const narrow = useMediaQuery('(max-width: 767px)')
@@ -416,10 +449,14 @@ export function DateRangeDropdown({
         close()
       }
     }}>
-      <DateRangeTrigger triggerRef={trigger} id={`${id}-trigger`} expanded={open} controls={id} onClick={() => setOpen(!open)}>{triggerLabel}</DateRangeTrigger>
+      <DateRangeTrigger iconOnMobile={picker.selection === 'day'} triggerRef={trigger} id={`${id}-trigger`} expanded={open} controls={id} onClick={() => setOpen(!open)}>{triggerLabel}</DateRangeTrigger>
       {open && (
         <div ref={popover} id={id} className={styles.popover} role="dialog" aria-labelledby={`${id}-trigger`}>
-          <DateRangePicker {...picker} compact={compact ?? narrow} onCancel={() => { close(); picker.onCancel() }} onApply={(range) => { close(); picker.onApply(range) }} />
+          {picker.selection === 'day' ? (
+            <CalendarPicker {...picker} onSelect={(date: string) => { close(); picker.onSelect(date) }} />
+          ) : (
+            <DateRangePicker {...picker} compact={picker.compact ?? narrow} onCancel={() => { close(); picker.onCancel() }} onApply={(range) => { close(); picker.onApply(range) }} />
+          )}
         </div>
       )}
     </div>

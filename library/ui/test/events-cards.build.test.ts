@@ -73,6 +73,7 @@ describe('when Events cards reveal their controls', () => {
       configuration: 'desktop'
     })
     await session.navigate(server.resolvedUrls!.local[0]!)
+    await session.send('Page.bringToFront')
     await evaluate(
       `(async()=>{for(let n=0;n<100 && (document.querySelectorAll('article').length!==16||document.querySelectorAll(${JSON.stringify(LIVE_NOW_CARD)}).length!==2);n++)await new Promise(r=>setTimeout(r,100));await document.fonts.ready})()`
     )
@@ -497,7 +498,209 @@ describe('when Events cards reveal their controls', () => {
           visible: true
         })
       })
+
+      it('should put the cover first in the phone list, with the live bar on the trailing edge, and nowhere else', async () => {
+        await session.send('Emulation.setDeviceMetricsOverride', {
+          width: 390,
+          height: 900,
+          deviceScaleFactor: 1,
+          mobile: true
+        })
+        await session.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+        await session.navigate(server.resolvedUrls!.local[0]!)
+        await evaluate(
+          `(async () => { for (let i = 0; i < 100 && !document.querySelector('[data-calendar] article'); i++) await new Promise(resolve => setTimeout(resolve, 25)) })()`
+        )
+        const cards = await evaluate<
+          {
+            list: boolean
+            live: boolean
+            coverFirst: boolean
+            coverLast: boolean
+            gap: number
+            bar: string | null
+          }[]
+        >(`[...document.querySelectorAll('article[class*="small"]')].map((card) => {
+          const box = card.getBoundingClientRect()
+          const cover = card.querySelector('[class*="_media_"]').getBoundingClientRect()
+          const text = card.querySelector('[class*="_body_"]').getBoundingClientRect()
+          const live = card.className.includes('isLive')
+          const bar = getComputedStyle(card, '::before')
+          return {
+            list: Boolean(card.closest('[data-calendar]')),
+            live,
+            coverFirst: cover.left === box.left && text.left >= cover.right,
+            // The small card's leading inset mirrored: the design's 18px, closing to 12px in a card under 340px.
+            gap: Math.round(card.querySelector('h3').getBoundingClientRect().left - cover.right),
+            coverLast: cover.right === box.right && text.right <= cover.left,
+            bar: live ? (parseFloat(bar.left) === 0 ? 'start' : parseFloat(bar.left) === box.width - 5 ? 'end' : bar.left) : null
+          }
+        })`)
+        const list = cards.filter((card) => card.list)
+        const others = cards.filter((card) => !card.list)
+        expect(list.length).toBeGreaterThan(1)
+        expect(others.length).toBeGreaterThan(1)
+        for (const card of list) {
+          expect(card).toMatchObject({ coverFirst: true, coverLast: false })
+          expect(card.gap).toBeGreaterThanOrEqual(12)
+          expect(card.gap).toBeLessThanOrEqual(18)
+          if (card.live) expect(card.bar).toBe('end')
+        }
+        for (const card of others) {
+          expect(card).toMatchObject({ coverFirst: false, coverLast: true })
+          if (card.live) expect(card.bar).toBe('start')
+        }
+        expect(list.some((card) => card.live) && others.some((card) => card.live)).toBe(true)
+      })
+
+      // A small card's layout at a width: the cover's box, and the actions' rows.
+      const smallLayout = (selector: string) =>
+        evaluate<{
+          cover: { width: number; height: number }
+          card: number
+          rows: number[]
+          count: number
+          inside: boolean
+          clear: boolean
+          truncated: boolean
+        }>(`(() => {
+          const card = document.querySelector(${JSON.stringify(selector)})
+          const box = card.getBoundingClientRect()
+          const cover = card.querySelector('[class*="_media_"]').getBoundingClientRect()
+          const actions = [...card.querySelectorAll('[class*="showOnHover"] :is(a, button)')].map((el) => el.getBoundingClientRect())
+          return {
+            cover: { width: Math.round(cover.width * 10) / 10, height: Math.round(cover.height * 10) / 10 },
+            card: Math.round(box.height),
+            rows: [...new Set(actions.map((action) => Math.round(action.top)))],
+            count: actions.length,
+            truncated: (() => { const title = card.querySelector('h3'); return title.scrollWidth > title.clientWidth })(),
+            inside: actions.every((action) => action.left >= box.left && action.right <= box.right + 0.5),
+            // Every action on the text's side of the cover.
+            clear: actions.every((action) => cover.left > box.left + 1 ? action.right <= cover.left + 0.5 : action.left >= cover.right - 0.5)
+          }
+        })()`)
+      // A 390px touch screen, freshly loaded, so each case stands alone.
+      const phone = async () => {
+        await session.send('Emulation.setDeviceMetricsOverride', {
+          width: 390,
+          height: 900,
+          deviceScaleFactor: 1,
+          mobile: true
+        })
+        await session.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+        await session.navigate(server.resolvedUrls!.local[0]!)
+        await evaluate(
+          `(async () => { for (let i = 0; i < 100 && !document.querySelector('[data-live-small] article'); i++) await new Promise(resolve => setTimeout(resolve, 25)) })()`
+        )
+      }
+      const expectFits = (layout: Awaited<ReturnType<typeof smallLayout>>, actions: number) => {
+        expect(layout.cover.width).toBeGreaterThanOrEqual(layout.cover.height)
+        // A square: wider than tall only by subpixel rounding.
+        expect(layout.cover.width - layout.cover.height).toBeLessThanOrEqual(0.5)
+        expect(layout.cover.height).toBeGreaterThanOrEqual(40)
+        expect(layout.cover.width).toBeLessThanOrEqual(135)
+        expect(layout.cover.height).toBeLessThanOrEqual(layout.card)
+        expect(layout.count).toBe(actions)
+        expect(layout.rows).toHaveLength(1)
+        expect(layout.inside).toBe(true)
+        expect(layout.clear).toBe(true)
+      }
+      const LONG =
+        'A deliberately very long live event title that must end in an ellipsis beside the cover'
+
+      it.each([288, 300, 320, 340])(
+        'should keep a live card at %ipx with a square or wider cover and share beside JUMP IN',
+        async (width) => {
+          await phone()
+          await evaluate(`(() => {
+            const host = document.querySelector('[data-live-small]')
+            host.style.width = '${width}px'
+            host.querySelector('h3 a').textContent = ${JSON.stringify(LONG)}
+          })()`)
+          const layout = await smallLayout('[data-live-small] article')
+          expectFits(layout, 2)
+          expect(layout.truncated).toBe(true)
+        }
+      )
+
+      it.each([288, 300, 320, 340])(
+        'should keep an upcoming card at %ipx with a square or wider cover and its three actions on one row',
+        async (width) => {
+          await phone()
+          await evaluate(`(() => {
+            const host = document.querySelector('[data-live-small]')
+            host.style.width = ''
+            const card = document.querySelector('${UPCOMING}')
+            card.parentElement.style.width = '${width}px'
+            card.parentElement.style.flex = 'none'
+            card.querySelector('h3 a').textContent = ${JSON.stringify(LONG)}
+          })()`)
+          const layout = await smallLayout(UPCOMING)
+          expectFits(layout, 3)
+          expect(layout.truncated).toBe(true)
+        }
+      )
+
+      it('should keep every phone list card of a 320px phone square-covered with one row of actions', async () => {
+        await session.send('Emulation.setDeviceMetricsOverride', {
+          width: 390,
+          height: 900,
+          deviceScaleFactor: 1,
+          mobile: true
+        })
+        await session.navigate(server.resolvedUrls!.local[0]!)
+        await evaluate(
+          `(async () => { for (let i = 0; i < 100 && !document.querySelector('[data-calendar] article'); i++) await new Promise(resolve => setTimeout(resolve, 25)) })()`
+        )
+        // The fixture pins the calendar at 360px. On a 320px phone it has the whole screen, and its list
+        // cards are 288px wide; the fixture page's own 32px insets would leave less than any phone does.
+        await evaluate(`document.querySelector('[data-calendar]').style.width = '320px'`)
+        const cards = await evaluate<{ width: number; live: boolean }[]>(
+          `[...document.querySelectorAll('[data-calendar] article')].map((card) => ({ width: card.getBoundingClientRect().width, live: card.className.includes('isLive') }))`
+        )
+        expect(cards.length).toBeGreaterThan(1)
+        expect(cards.every((card) => card.width === 288)).toBe(true)
+        for (const [index, card] of cards.entries()) {
+          const layout = await smallLayout(`[data-calendar] li:nth-child(${index + 1}) article`)
+          expectFits(layout, card.live ? 2 : 3)
+        }
+      })
+
+      it('should keep a 300px live card square-covered with share beside JUMP IN on a desktop hover', async () => {
+        await session.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+        await session.send('Emulation.setDeviceMetricsOverride', {
+          width: 1280,
+          height: 900,
+          deviceScaleFactor: 1,
+          mobile: false
+        })
+        await session.navigate(server.resolvedUrls!.local[0]!)
+        await evaluate(
+          `(async () => { for (let i = 0; i < 100 && !document.querySelector('[data-live-small] article'); i++) await new Promise(resolve => setTimeout(resolve, 25)) })()`
+        )
+        await evaluate(`(() => {
+          const host = document.querySelector('[data-live-small]')
+          host.style.width = '300px'
+          host.querySelector('h3 a').textContent = ${JSON.stringify(LONG)}
+        })()`)
+        const rest = await smallLayout('[data-live-small] article')
+        await hover('[data-live-small] article')
+        const open = await smallLayout('[data-live-small] article')
+        expectFits(open, 2)
+        // Hover reveals the row without resizing the cover.
+        expect(open.cover).toEqual(rest.cover)
+      })
     })
+  })
+
+  it('should open the event detail from the cover of a small card under a desktop pointer', async () => {
+    await hover(UPCOMING)
+    const media = await rect(UPCOMING + ' [class*="_media_"]')
+    expect(
+      await evaluate(
+        `document.elementFromPoint(${media.x + media.width / 2}, ${media.y + media.height / 2})?.closest('a')?.getAttribute('href')`
+      )
+    ).toBe('/events?id=event')
   })
 
   it('should open the event detail from the visible image of a large card', async () => {
@@ -516,7 +719,7 @@ describe('when Events cards reveal their controls', () => {
     await evaluate(`Object.defineProperty(navigator, 'clipboard', {
       configurable: true, value: { writeText: async () => {} }
     })`)
-    for (const label of ['Remind me', 'Copy link']) {
+    for (const label of ['Remind me', 'Share']) {
       const selector = '[data-day] button[aria-label^="' + label + '"]'
       const box = await rect(selector)
       const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
@@ -534,11 +737,96 @@ describe('when Events cards reveal their controls', () => {
           await evaluate(`document.querySelector('${selector}').getAttribute('aria-pressed')`)
         ).toBe('true')
       } else {
-        expect(
-          await evaluate(`document.querySelector('[data-day] [role="status"]').textContent`)
-        ).toBe('Copied')
+        await evaluate(
+          `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === 'Copy link').click()`
+        )
+        await expect
+          .poll(() => evaluate(`document.querySelector('[data-day] [role="status"]').textContent`))
+          .toBe('Copied')
       }
     }
+  })
+
+  describe.each([
+    ['day', '[data-live-day] article'],
+    ['small', UPCOMING]
+  ])('and the %s card opens its Share menu', (_variant, selector) => {
+    const share = `${selector} button[aria-haspopup="menu"]`
+    const revealed = () =>
+      evaluate<{ opacity: string; coverHeight: number }>(`(() => {
+        const card = document.querySelector(${JSON.stringify(share)}).closest('article')
+        return {
+          opacity: getComputedStyle(card.querySelector('[class*="showOnHover"]')).opacity,
+          coverHeight: card.querySelector('[class*="_cover_"]').getBoundingClientRect().height
+        }
+      })()`)
+
+    it.each(['pointer', 'keyboard'])(
+      'should keep the action row and cover in place with the %s outside the card',
+      async (input) => {
+        if (input === 'pointer') {
+          await hover(selector)
+        } else {
+          await evaluate(`document.querySelector(${JSON.stringify(share)}).focus()`)
+          await evaluate('new Promise(resolve => setTimeout(resolve, 350))')
+        }
+        const before = await revealed()
+        expect(before.opacity).toBe('1')
+        expect(before.coverHeight).toBeGreaterThan(0)
+
+        if (input === 'pointer') {
+          const button = await rect(share)
+          for (const type of ['mousePressed', 'mouseReleased']) {
+            await session.send('Input.dispatchMouseEvent', {
+              type,
+              x: button.x + button.width / 2,
+              y: button.y + button.height / 2,
+              button: 'left',
+              clickCount: 1
+            })
+          }
+        } else {
+          await session.send('Input.dispatchKeyEvent', {
+            type: 'keyDown',
+            key: 'Enter',
+            code: 'Enter',
+            windowsVirtualKeyCode: 13,
+            nativeVirtualKeyCode: 13,
+            text: '\r'
+          })
+          await session.send('Input.dispatchKeyEvent', {
+            type: 'keyUp',
+            key: 'Enter',
+            code: 'Enter'
+          })
+        }
+
+        const item = '[role="menu"] [role="menuitem"]'
+        await expect.poll(() => evaluate(`Boolean(document.querySelector('${item}'))`)).toBe(true)
+        if (input === 'pointer') {
+          const menu = await rect(item)
+          await session.send('Input.dispatchMouseEvent', {
+            type: 'mouseMoved',
+            x: menu.x + menu.width / 2,
+            y: menu.y + menu.height / 2
+          })
+        }
+        await evaluate('new Promise(resolve => setTimeout(resolve, 350))')
+
+        expect(
+          await evaluate(`(() => {
+            const trigger = document.querySelector(${JSON.stringify(share)})
+            const card = trigger.closest('article')
+            return {
+              expanded: trigger.getAttribute('aria-expanded'),
+              hoveringCard: card.matches(':hover'),
+              focusInMenu: !!document.activeElement.closest('[role="menu"]')
+            }
+          })()`)
+        ).toEqual({ expanded: 'true', hoveringCard: false, focusInMenu: true })
+        expect(await revealed()).toEqual(before)
+      }
+    )
   })
 
   describe('and the card link is copied', () => {
@@ -547,7 +835,7 @@ describe('when Events cards reveal their controls', () => {
       expect(
         await evaluate(`(async () => {
           const card = document.querySelector('[data-day] article')
-          const copy = card.querySelector('button[aria-label^="Copy link"]')
+          const copy = card.querySelector('button[aria-label^="Share"]')
           const notice = card.querySelector('[role="status"]')
           let url
           Object.defineProperty(navigator, 'clipboard', {
@@ -568,10 +856,16 @@ describe('when Events cards reveal their controls', () => {
             }
             return false
           }
-          copy.click()
+          const chooseCopy = async () => {
+            copy.click()
+            await new Promise(requestAnimationFrame)
+            const item = [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === 'Copy link')
+            item.click()
+          }
+          await chooseCopy()
           const failure = await feedback("Couldn't copy the link. Try again.")
           navigator.clipboard.writeText = async (text) => { url = text }
-          copy.click()
+          await chooseCopy()
           const success = await feedback('Copied')
           return { failure, success, url: new URL(url).pathname + new URL(url).search }
         })()`)
@@ -580,6 +874,37 @@ describe('when Events cards reveal their controls', () => {
   })
 
   describe('and activating an event reminder', () => {
+    it('should use the active day card surface for new and saved small reminders and restore it on removal', async () => {
+      const saved = 'li:nth-child(2) ' + UPCOMING
+      const large = '[data-day] article'
+      const appearance = (selector: string) =>
+        evaluate<{ surface: string; control: string; icon: string }>(`(() => {
+          const card = document.querySelector(${JSON.stringify(selector)})
+          const button = card.querySelector('button[aria-pressed]')
+          return {
+            surface: getComputedStyle(card).background,
+            control: getComputedStyle(button).backgroundColor,
+            icon: getComputedStyle(button.querySelector('svg')).color
+          }
+        })()`)
+      const toggle = (selector: string) =>
+        evaluate(
+          `document.querySelector(${JSON.stringify(selector)}).querySelector('button[aria-pressed]').click()`
+        )
+
+      // `control` and `icon` read the same pressed or not; they check that both sizes match. `surface`
+      // is the field that shows the change.
+      const neutral = await appearance(UPCOMING)
+      await toggle(large)
+      const selected = await appearance(large)
+      expect(selected.surface).not.toBe(neutral.surface)
+      expect(await appearance(saved)).toEqual(selected)
+      await toggle(UPCOMING)
+      expect(await appearance(UPCOMING)).toEqual(selected)
+      await toggle(UPCOMING)
+      expect(await appearance(UPCOMING)).toEqual(neutral)
+    })
+
     it.each([
       ['no-preference', true],
       ['reduce', false]
@@ -654,7 +979,7 @@ describe('when Events cards reveal their controls', () => {
       share: boolean
       inside: boolean
     }>(
-      `(()=>{const card=document.querySelector(${JSON.stringify(selector)}),r=card.getBoundingClientRect(),jump=card.querySelector('a[aria-label^="Jump in"]'),b=jump.getBoundingClientRect();return {folded:[...card.querySelectorAll('[class*="hideOnHover"]')].map(el=>getComputedStyle(el).opacity),jump:getComputedStyle(jump.closest('[class*="showOnHover"]')).opacity==='1',share:Boolean(card.querySelector('button[aria-label^="Copy link"]')),inside:b.left>=r.left&&b.right<=r.right&&b.top>=r.top&&b.bottom<=r.bottom}})()`
+      `(()=>{const card=document.querySelector(${JSON.stringify(selector)}),r=card.getBoundingClientRect(),jump=card.querySelector('a[aria-label^="Jump in"]'),b=jump.getBoundingClientRect();return {folded:[...card.querySelectorAll('[class*="hideOnHover"]')].map(el=>getComputedStyle(el).opacity),jump:getComputedStyle(jump.closest('[class*="showOnHover"]')).opacity==='1',share:Boolean(card.querySelector('button[aria-label^="Share"]')),inside:b.left>=r.left&&b.right<=r.right&&b.top>=r.top&&b.bottom<=r.bottom}})()`
     )
     expect(state).toEqual({ folded: ['0', '0'], jump: true, share: true, inside: true })
   })
@@ -735,7 +1060,7 @@ describe('when Events cards reveal their controls', () => {
     const focused = await evaluate<{ label: string; first: boolean; opacity: string }>(
       `(()=>{const card=document.querySelector(${JSON.stringify(UPCOMING)});return {label:document.activeElement.getAttribute('aria-label'),first:card.contains(document.activeElement),opacity:getComputedStyle(card.querySelector('[class*="showOnHover"]')).opacity}})()`
     )
-    expect(focused.label).toContain('Copy link:')
+    expect(focused.label).toContain('Share:')
     expect(focused.first).toBe(true)
     expect(
       await evaluate(
@@ -788,7 +1113,8 @@ describe('when Events cards reveal their controls', () => {
       const buttons = [...card.querySelectorAll('button, a[aria-label]')].map(el => el.getBoundingClientRect())
       const bottom = Math.max(...buttons.map(b => b.bottom))
       return {
-        flush: media.top === r.top && media.right === r.right && media.bottom === r.bottom,
+        // At its edge and never narrower than tall: full height when the card has room, else a smaller square.
+        flush: media.right === r.right && media.width >= media.height - 0.5 && media.height <= r.height,
         centered: Math.abs((heading.top-r.top)-(r.bottom-bottom)) < 2 && heading.top-r.top >= 11,
         inside: buttons.every(b => b.left >= r.left && b.right <= media.left+1 && b.bottom <= r.bottom),
         hiddenHost: !card.querySelector('[class*="smallBy"]').getBoundingClientRect().height,
@@ -866,6 +1192,70 @@ describe('when Events cards reveal their controls', () => {
       await evaluate('new Promise(r=>setTimeout(r,280))')
       expect(await read()).toMatchObject({ moving: false })
     }
+  })
+
+  describe('and the viewport is a touch screen', () => {
+    // Records the link each tap activates, without leaving the page.
+    const tapTargets = async (card: string, points: ReadonlyArray<'cover' | 'title' | 'body'>) => {
+      await evaluate(
+        `(()=>{window.__taps=[];document.addEventListener('click',e=>{const a=e.target.closest('a');window.__taps.push(a?a.getAttribute('href'):null);e.preventDefault()},{capture:true})})()`
+      )
+      const hits: (string | null)[] = []
+      for (const point of points) {
+        const at = await evaluate<{ x: number; y: number }>(`(()=>{
+          const card=document.querySelector(${JSON.stringify(card)});card.scrollIntoView({block:'center'})
+          const part=${JSON.stringify(point)}==='cover'?card.querySelector('[class*="_media_"]'):${JSON.stringify(point)}==='title'?card.querySelector('h3 a, h2 a, p a'):card.querySelector('[class*="_body_"]')
+          const box=part.getBoundingClientRect()
+          const bounds=card.getBoundingClientRect(),left=Math.max(box.left,bounds.left),right=Math.min(box.right,bounds.right)
+          return ${JSON.stringify(point)}==='body'?{x:right-4,y:box.top+4}:{x:(left+right)/2,y:box.y+box.height/2}
+        })()`)
+        const before = await evaluate<number>('window.__taps.length')
+        await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+        await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        await evaluate('new Promise(r=>setTimeout(r,500))')
+        const taps = await evaluate<(string | null)[]>('window.__taps')
+        hits.push(taps.length === before + 1 ? taps[before]! : `${taps.length - before} clicks`)
+      }
+      return hits
+    }
+
+    beforeEach(async () => {
+      await session.send('Emulation.setDeviceMetricsOverride', {
+        width: 390,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: true
+      })
+      await session.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+      await session.navigate(server.resolvedUrls!.local[0]!)
+      await evaluate(
+        `(async()=>{for(let n=0;n<100 && document.querySelectorAll('article').length!==16;n++)await new Promise(r=>setTimeout(r,100))})()`
+      )
+    })
+
+    it('should open an Upcoming event with one tap on its cover, title or text', async () => {
+      expect(await evaluate<boolean>("matchMedia('(hover: none)').matches")).toBe(true)
+      const href = await evaluate<string>(
+        `document.querySelector(${JSON.stringify(UPCOMING)}).querySelector('h3 a').getAttribute('href')`
+      )
+      expect(await tapTargets(UPCOMING, ['cover', 'title', 'body', 'cover'])).toEqual([
+        href,
+        href,
+        href,
+        href
+      ])
+    })
+
+    it('should open a Live Now event with one tap on its cover or title', async () => {
+      const href = await evaluate<string>(
+        `document.querySelector(${JSON.stringify(LIVE_NOW_CARD)}).querySelector('a[href^="/events"]').getAttribute('href')`
+      )
+      expect(await tapTargets(LIVE_NOW_CARD, ['cover', 'title', 'cover'])).toEqual([
+        href,
+        href,
+        href
+      ])
+    })
   })
 })
 

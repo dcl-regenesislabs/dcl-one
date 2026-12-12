@@ -34,7 +34,14 @@
   letter-spacing: 0.00938em;
 }
 
+.liveScene {
+  display: grid;
+  flex: none;
+  gap: var(--dcl-space-16);
+}
+
 .viewer {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -106,8 +113,6 @@
   gap: var(--dcl-space-16);
 }
 
-/* The like, dislike and favorite buttons (Buttons / CardActionButton) with the counts; the reference has no such
-   row, so its spacing and text are the foundations tokens. In the bar it takes the left side. */
 .rating {
   display: flex;
   flex-wrap: wrap;
@@ -304,9 +309,8 @@
     padding-top: var(--dcl-space-96);
   }
 
-  .viewer {
-    grid-column: 1;
-    grid-row: 1;
+  .liveScene {
+    grid-template-columns: minmax(0, 1fr) clamp(300px, 22.97vw, 441px);
   }
 
   .chatColumn {

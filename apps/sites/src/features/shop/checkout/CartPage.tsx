@@ -72,7 +72,7 @@ function CartUpsell({ exclude }: { exclude: string[] }) {
     rowCount: personal.result?.data?.length ?? 0,
   });
   // Without the Marketplace (market/access.tsx) the upsell is creators' primary sales only, never a resale.
-  const marketplace = useMarketplace();
+  const marketplace = useMarketplace("mana");
   const generic = useShopQuery(
     personalHidden !== null ? ["upsell-listings", marketplace ? "all" : "primary"] : null,
     (signal) => fetchListings({ first: 40, listingType: listingTypeFor(marketplace) }, shopReads(signal)),
@@ -190,7 +190,7 @@ function CartScreen() {
     lines: buyable,
     views: co.views,
     creditsBalance: co.balance?.balanceCents ?? null,
-    manaBalance: (co.manaBalance ?? null) as ManaWei | null,
+    manaBalance: (co.railManaBalance ?? null) as ManaWei | null,
     manaChain: settlementChainId(),
     manaChainOf: (l) => {
       const offer = co.offers[l.id];
@@ -244,6 +244,16 @@ function CartScreen() {
   // A balance that could not be read prices no credits rail; the fallback would only guess, so it waits.
   const balanceUnknown = !signedOut && co.balanceError;
   const shownBlockers = co.blockers.filter((b) => b !== CREDITS_SHORT);
+  // What holds every rail: a short Credits balance doesn't (its button opens the top-up), nor MANA a web2 account can't
+  // pay now (the Credits rail moves its lines to Credits; the MANA rail can't confirm until the MANA is covered).
+  const railBlockers = co.blocks.filter((b) => b.kind !== "creditsShort" && b.kind !== "manaHeld");
+  // MANA held where the generic Checkout can change nothing: it puts each line back on its default way to pay, so it
+  // waits when every default is MANA (a bundle, a resale), or when every line is already on its default and no Credits
+  // shortfall would open their top-up. A line saved off its Credits default keeps it, for the Credits or their top-up.
+  const onDefaults = co.lines.every((l) => l.method == null || l.method === co.views[l.id]?.primary);
+  const manaOnlyHeld =
+    co.blocks.some((b) => b.kind === "manaHeld") &&
+    (co.lines.every((l) => (co.views[l.id]?.primary ?? "mana") === "mana") || (onDefaults && !co.blocks.some((b) => b.kind === "creditsShort")));
 
   // The cart's checkout dialog (upstream's CartCheckoutModal): the progress while the purchase runs (its approval draws
   // its own step), the failure once it stops, the packs when the Credits fall short.
@@ -392,7 +402,7 @@ function CartScreen() {
                   manaShortfall={signedOut ? null : summaryRails.manaShortfall}
                   // dcl-one keeps its guards: a price change to accept, an outage, a gone line or a wallet on
                   // another account holds every rail. A short balance does not: its button opens the top-up.
-                  busy={working || allUnavailable || (!signedOut && shownBlockers.length > 0)}
+                  busy={working || allUnavailable || (!signedOut && (railBlockers.length > 0 || manaOnlyHeld))}
                   working={working}
                   onPay={rails.pay}
                 />

@@ -51,6 +51,10 @@
   scrollbar-width: none;
 }
 
+.root[aria-busy='true'] .rail {
+  overflow-x: hidden;
+}
+
 .rail::-webkit-scrollbar {
   display: none;
 }
@@ -94,8 +98,18 @@
 /* Phones: one card per swipe, snapping, with dots instead of arrows. */
 @media (max-width: 767px) {
   .root {
-    padding: var(--dcl-space-16);
-    border-radius: var(--dcl-radius-xl);
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  /* Hold the pager's space until the real slides can be selected. */
+  .root[aria-busy='true']::after {
+    content: '';
+    display: block;
+    height: 14px;
+    margin-top: var(--dcl-space-16);
   }
 
   .heading {

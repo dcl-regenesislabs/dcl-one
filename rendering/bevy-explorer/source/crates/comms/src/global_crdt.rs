@@ -116,7 +116,9 @@ impl Plugin for GlobalCrdtPlugin {
                 process_transport_updates,
                 despawn_players,
             )
-                .chain(),
+                .chain()
+                // What arrived reaches the scenes this frame, not the next.
+                .in_set(common::sets::SceneSets::Input),
         );
         app.init_resource::<PlayerLanguage>();
         // a server has no local player, so no language to report
@@ -841,25 +843,37 @@ fn apply_foreign_movement(
             is_pointing: m.is_pointing_at,
         },
     ));
-    let pos = Vec3::new(m.position_x, m.position_y, -m.position_z);
-    let vel = Vec3::new(m.velocity_x, m.velocity_y, -m.velocity_z);
-    // Yaw only — the render-only lean is no longer composed here. It rides the
-    // SceneDrivenAnimation packet and is applied in `foreign_dynamics`, so the
-    // transform other clients read (and this CRDT entry) stays the bare yaw.
-    let rot = Quat::from_rotation_y(-m.rotation_y / 360.0 * TAU);
+    let event = position_event(m, entity, now, timestamp, teleport);
     let dcl_transform = DclTransformAndParent {
-        translation: DclTranslation::from_bevy_translation(pos),
-        rotation: DclQuat::from_bevy_quat(rot),
+        translation: event.translation,
+        rotation: event.rotation,
         scale: Vec3::ONE,
         parent: SceneEntityId::WORLD_ORIGIN,
     };
-
     state.update_crdt(
         SceneComponentId::TRANSFORM,
         CrdtType::LWW_ANY,
         scene_id,
         &dcl_transform,
     );
+    position_events.write(event);
+}
+
+/// The [`PlayerPositionEvent`] a foreign player's [`rfc4::Movement`] gives `foreign_dynamics`:
+/// `now` is the local receive time and `timestamp` the source clock, in seconds (see the event).
+pub fn position_event(
+    m: &rfc4::Movement,
+    player: Entity,
+    now: f64,
+    timestamp: f64,
+    teleport: bool,
+) -> PlayerPositionEvent {
+    let pos = Vec3::new(m.position_x, m.position_y, -m.position_z);
+    let vel = Vec3::new(m.velocity_x, m.velocity_y, -m.velocity_z);
+    // Yaw only — the render-only lean is no longer composed here. It rides the
+    // SceneDrivenAnimation packet and is applied in `foreign_dynamics`, so the
+    // transform other clients read (and this CRDT entry) stays the bare yaw.
+    let rot = Quat::from_rotation_y(-m.rotation_y / 360.0 * TAU);
     let remote_move_kind = remote_move_kind(
         m.glide_state(),
         m.jump_count,
@@ -873,18 +887,18 @@ fn apply_foreign_movement(
         .as_ref()
         .map(|p| Vec3::new(p.x, p.y, p.z))
         .unwrap_or(Vec3::ZERO);
-    position_events.write(PlayerPositionEvent {
-        player: entity,
+    PlayerPositionEvent {
+        player,
         time: now,
         timestamp,
-        translation: dcl_transform.translation,
-        rotation: dcl_transform.rotation,
+        translation: DclTranslation::from_bevy_translation(pos),
+        rotation: DclQuat::from_bevy_quat(rot),
         velocity: vel,
         grounded: Some(m.is_grounded),
         remote_move_kind,
         teleport,
         precision,
-    });
+    }
 }
 
 pub fn process_transport_updates(
@@ -1188,30 +1202,17 @@ pub fn process_transport_updates(
                             });
                         }
                         PlayerMessage::PlayerData(Message::SceneDrivenAnimation(sda)) => {
-                            // Standalone scene-driven animation (decoupled from movement). Order by the
-                            // sender's monotonic sequence — LiveKit is unreliable, so drop reordered /
-                            // duplicate datagrams. `foreign_dynamics` holds the resolved anim for the
-                            // foreign-position interpolation lag so it lands with the visible avatar.
-                            let sequence = sda.sequence();
-                            if remote_anim
-                                .last_sequence
-                                .get(&entity)
-                                .is_none_or(|&prev| sequence > prev)
-                            {
-                                remote_anim.last_sequence.insert(entity, sequence);
-                                let tilt = (sda.tilt_pitch(), sda.tilt_roll());
-                                let anim = resolve_remote_anim(
-                                    entity,
-                                    update.address,
-                                    &mut remote_anim.cache,
-                                    Some(sda),
-                                );
-                                anim_events.write(PlayerSceneAnimEvent {
-                                    player: entity,
-                                    time: time.elapsed_secs_f64(),
-                                    anim,
-                                    tilt,
-                                });
+                            // Standalone scene-driven animation (decoupled from movement).
+                            // `foreign_dynamics` holds the resolved anim for the foreign-position
+                            // interpolation lag so it lands with the visible avatar.
+                            if let Some(event) = scene_anim_event(
+                                &mut remote_anim,
+                                entity,
+                                update.address,
+                                sda,
+                                time.elapsed_secs_f64(),
+                            ) {
+                                anim_events.write(event);
                             }
                         }
                         PlayerMessage::PlayerData(Message::SceneEmote(scene_emote)) => {
@@ -1350,6 +1351,35 @@ pub struct CachedRemoteAnim {
     scene_hash: String,
     content_hash: String,
     urn: String,
+}
+
+/// The [`PlayerSceneAnimEvent`] a foreign player's standalone [`rfc4::SceneDrivenAnimation`] gives
+/// `foreign_dynamics`, received at `now` (local seconds). `None` for a datagram the unreliable
+/// transport reordered or repeated, judged by the sender's monotonic sequence.
+pub fn scene_anim_event(
+    state: &mut RemoteAnimState,
+    player: Entity,
+    sender: Address,
+    sda: rfc4::SceneDrivenAnimation,
+    now: f64,
+) -> Option<PlayerSceneAnimEvent> {
+    let sequence = sda.sequence();
+    if state
+        .last_sequence
+        .get(&player)
+        .is_some_and(|&prev| sequence <= prev)
+    {
+        return None;
+    }
+    state.last_sequence.insert(player, sequence);
+    let tilt = (sda.tilt_pitch(), sda.tilt_roll());
+    let anim = resolve_remote_anim(player, sender, &mut state.cache, Some(sda));
+    Some(PlayerSceneAnimEvent {
+        player,
+        time: now,
+        anim,
+        tilt,
+    })
 }
 
 fn resolve_remote_anim(

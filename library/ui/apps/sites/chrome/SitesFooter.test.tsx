@@ -1,7 +1,9 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { sitesFooterCopy } from './footer-copy'
 import SitesFooter from './SitesFooter'
+import { SitesLocaleContext } from './sites-locale'
 
 const docsUrl = (path = '') => `https://docs.example.org/${path}`
 
@@ -147,6 +149,58 @@ describe('SitesFooter newsletter', () => {
       it('should clear the message', () => {
         expect(screen.queryByRole('alert')).toBeNull()
       })
+    })
+  })
+})
+
+describe('SitesFooter navigation', () => {
+  it('shows decorative 16px icons for every localized destination in both link layouts', () => {
+    const copy = sitesFooterCopy.es
+    render(<SitesFooter docsUrl={docsUrl} footerCopy={copy} onSubscribe={vi.fn()} />)
+    for (const section of [copy.getting_started, copy.resources]) {
+      for (const [key, label] of Object.entries(section)) {
+        if (key === 'title') continue
+        const links = screen.getAllByText(label, { selector: 'a' })
+        expect(links).toHaveLength(2)
+        for (const link of links) {
+          const icon = link.querySelector('svg')
+          expect(icon).toHaveAttribute('aria-hidden', 'true')
+          expect(icon).toHaveAttribute('width', '16')
+          expect(link).toHaveAccessibleName(label)
+        }
+      }
+    }
+    expect(screen.getByRole('link', { name: copy.legal.privacy }).querySelector('svg')).toBeNull()
+  })
+})
+
+describe('SitesFooter language selection', () => {
+  describe('when a language is selected through the footer slot', () => {
+    let onSelect: Mock
+
+    beforeEach(async () => {
+      const user = userEvent.setup()
+      onSelect = vi.fn()
+      render(
+        <SitesLocaleContext.Provider value={{ locale: 'en', onSelect }}>
+          <SitesFooter docsUrl={docsUrl} onSubscribe={vi.fn()} />
+        </SitesLocaleContext.Provider>
+      )
+      const selector = screen.getByRole('combobox', { name: 'Change language: English' })
+      selector.focus()
+      await user.keyboard('{ArrowDown}{ArrowDown}{Enter}')
+    })
+
+    afterEach(() => {
+      document.cookie = 'lang=; path=/; max-age=0'
+    })
+
+    it('should select the language reached with the keyboard', () => {
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith('es')
+    })
+
+    it('should save the selection for the next request', () => {
+      expect(document.cookie).toContain('lang=es')
     })
   })
 })

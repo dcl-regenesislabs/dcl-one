@@ -37,12 +37,20 @@ export function shortDateText(ms: number): string {
 }
 
 const RELATIVE = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
+const COUNTED = new Intl.RelativeTimeFormat("en-US", { numeric: "always" });
 
-export function relativeText(ms: number, now: number = Date.now()): string {
+/**
+ * "yesterday", "in 3 days", "2 hours ago"; `counted` says "1 day ago" and "in 1 day", as the item page's tables do.
+ * Under an hour it counts minutes ("12 minutes ago"), and under a minute it says "now".
+ */
+export function relativeText(ms: number, now: number = Date.now(), { counted = false }: { counted?: boolean } = {}): string {
+  const format = counted ? COUNTED : RELATIVE;
   const days = Math.round((ms - now) / 86_400_000);
-  if (Math.abs(days) >= 1) return RELATIVE.format(days, "day");
+  if (Math.abs(days) >= 1) return format.format(days, "day");
   const hours = Math.round((ms - now) / 3_600_000);
-  return RELATIVE.format(hours, "hour");
+  if (Math.abs(hours) >= 1) return format.format(hours, "hour");
+  const minutes = Math.round((ms - now) / 60_000);
+  return minutes === 0 ? "now" : format.format(minutes, "minute");
 }
 
 /** Orders and listings carry expiry in seconds or milliseconds. */

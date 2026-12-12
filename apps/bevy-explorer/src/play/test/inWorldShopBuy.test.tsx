@@ -26,6 +26,7 @@ import InWorldShop, { type InWorldShopProps } from '@dcl/one-ui/apps/shop/InWorl
 import shopStyles from '@dcl/one-ui/apps/shop/InWorldShop.module.css'
 import { primeRemoteFlags } from '@dcl/one-ui/apps/shop/remote-flags'
 import { LEGACY_SHOP_BUSY_MESSAGE, SHOP_EVENT, shopBusy } from '@dcl/one-ui/apps/shop/shopProtocol'
+import { openItemPurchase, type SceneShell } from '@dcl/one-ui/apps/shop/scenePurchase'
 import type { Wearable } from '@explorer-core/engine/protocol'
 import { fakeProfileState } from '@hud/test/harness'
 import { PopupHost, resetPopups } from '@hud/design'
@@ -443,6 +444,18 @@ describe('buying in the in-world Shop', () => {
     expect(props.onNavigate).not.toHaveBeenCalledWith('backpack')
     emit({ state: 'succeeded', txHash: '0xabc', next: 'backpack' })
     expect(props.onNavigate).toHaveBeenCalledWith('backpack')
+  })
+
+  it("leaves the Go to backpack of a purchase a HUD surface opened (the passport's BUY) to that surface", async () => {
+    serveCatalogue()
+    answerShell()
+    const props = renderShop()
+    await screen.findByRole('status', { name: 'Credits balance: 700' })
+    const onBackpack = vi.fn()
+    const own: SceneShell = { request: (async () => ({ v: 1, operation: 'op-hud', buyer: BUYER, state: 'reviewing', items: [] })) as unknown as SceneShell['request'], listen: () => () => {} }
+    expect(await openItemPurchase({ contract: CONTRACT, itemId: '1' }, 'pointer', onBackpack, own)).toBe('opened')
+    emit({ operation: 'op-hud', state: 'succeeded', txHash: '0xabc', next: 'backpack' })
+    expect(props.onNavigate).not.toHaveBeenCalledWith('backpack')
   })
 
   it('asks the shell for its operations when it mounts, so a reloaded app follows them', async () => {

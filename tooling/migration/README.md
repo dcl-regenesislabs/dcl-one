@@ -10,7 +10,8 @@ would each re-implement them.
 
 It reads from the sources (sessions are read-only) and writes only to the
 target. It needs `psql` and libpq 16 or later (`sslrootcert=system`) and Python 3.11 or later
-(`tomllib`), nothing else; `blobs --from-s3` also needs `boto3`.
+(`tomllib`), nothing else; `blobs --from-s3` also needs `boto3` (`blobs builder-server
+--from-url` reads the same files without it).
 
 Out of scope: the Catalyst content servers (`content.*` comes from peer sync;
 their operator denylist file has its own import, below),
@@ -45,7 +46,8 @@ in-app purchases cannot be clawed back by a later Apple refund
   (world images are rewritten to the copied thumbnails' CIDs).
 - **Builder item files.** `migrate.py blobs builder-server --from-s3 BUCKET
   --item-files-dir "$STORAGE_ITEM_FILES_DIR"` copies the files and videos upstream
-  items name from the bucket's `contents/` into the node's item-files tree, the
+  items name from the bucket's `contents/` (or from the public URL that serves them,
+  `--from-url BASE`, with no credentials) into the node's item-files tree, the
   tree the node reads them from: `STORAGE_ITEM_FILES_DIR` when the node sets it,
   else `<STORAGE_ROOT_FOLDER>/item-files` (`--to "$STORAGE_ROOT_FOLDER"`).
   Run it, its `--verify` and `run builder-server` with the node's `STORAGE_*`
@@ -200,6 +202,7 @@ python3 tooling/migration/migrate.py run places --since last
 python3 tooling/migration/migrate.py blobs worlds-content-server --from-dir DIR --to "$STORAGE_ROOT_FOLDER"
 python3 tooling/migration/migrate.py blobs worlds-content-server --verify --to "$STORAGE_ROOT_FOLDER"
 python3 tooling/migration/migrate.py blobs builder-server --from-s3 BUCKET --item-files-dir "$STORAGE_ITEM_FILES_DIR"
+python3 tooling/migration/migrate.py blobs builder-server --from-url https://BUCKET-WEBSITE-HOST/contents --item-files-dir "$STORAGE_ITEM_FILES_DIR"
 python3 tooling/migration/migrate.py blobs builder-server --verify --item-files-dir "$STORAGE_ITEM_FILES_DIR"
 python3 tooling/migration/migrate.py blobs builder-server --from-s3 BUCKET --item-files-dir "$STORAGE_ITEM_FILES_DIR" --repair
 python3 tooling/migration/migrate.py blobs badges --to "$BADGES_ASSETS_DIR"   # after `run badges`
@@ -218,9 +221,10 @@ source is reserved for its separately planned service handover.
 The `builder-server` import's `collection` step also requires `FORUM_URL`,
 the forum origin builder-server is deployed with; see
 `sources/builder-server/MAPPING.md`. Run it while the node keeps creator
-writes closed, as often as you need (each run refreshes the node from
-upstream), then open them. It writes only into a node whose builder rows
-are exactly what it left there: each step refuses, before writing, a node
+writes closed, as often as you need (each run catches up with what upstream
+stamped since the last one; `--restart` reads everything again), then open
+them. It writes only into a node whose builder rows are exactly what it left
+there: each step refuses, before writing, a node
 that holds a builder row the import didn't write or changed or deleted one
 it did. Once writes are open, upstream is frozen for the node, the import
 refuses, and edits made upstream later are not carried over. A run doesn't
@@ -228,7 +232,15 @@ carry upstream deletions or URN swaps: make the final sync a start-over
 (`sources/builder-server/start_over.sql`, which refuses a node that took
 builder writes and empties the builder tables, the import's ledger and its
 checkpoints in one transaction) followed by a run, with no storage GC in
-between; see MAPPING.md "Start over".
+between; see MAPPING.md "Start over" and "Re-runs". `run builder-server --keep-node-rows`
+imports into a node that took builder writes: the node keeps its own rows,
+upstream wins where an upstream row shares an id or a key with one (the
+node's row is deleted, refused when it has a publication, a validation
+request, a curation, or a published or deployed item), and such a
+node can no longer start over: its full pass is `--keep-node-rows --restart`;
+see MAPPING.md "Keeping the node's rows". A plain rerun only catches up, so
+the final cutover sync is always a full pass: a start-over and a run, or
+`run builder-server --keep-node-rows --restart`.
 
 A configured `worlds-content-server` import also requires
 `--worlds-blocked-names blocked-names.json`: export its effective
@@ -335,6 +347,7 @@ Options of `run`:
 | `--since last` | `--since` the last completed walk of each step, minus `--overlap` (what a plain `run` does too). An interrupted walk is resumed instead. |
 | `--overlap DURATION` | How far back a catch-up re-reads (default `10m`). Set it above the longest source transaction plus the worst clock lag of any app that stamps a watermark. |
 | `--restart` | Ignores the stored checkpoint and starts the step over. |
+| `--keep-node-rows` | `builder-server` only: imports into a node that took builder writes, keeping the node's own rows and letting upstream win on a shared id or key (`sources/builder-server/MAPPING.md`, "Keeping the node's rows"). Refused on a run without `builder-server`. |
 | `--allow-empty SOURCE/STEP` | Lets that step apply an empty upstream set (repeatable). A step that deletes the rows upstream no longer holds refuses an empty set while it has imported rows, since a wrong source database looks the same; pass this only after confirming upstream really holds none. |
 | `--batch-size N` | Rows per batch (default 5000). |
 | `--lock-timeout DURATION` | Gives up waiting for a lock after this long, on the source and the target (default `1m`, `0s` never). |
@@ -398,7 +411,13 @@ before the last read but committed after it is not lost. Loads are idempotent,
 so the overlap only re-applies rows. A last watermark with no ISO form
 (`infinity`, a year past 9999) is ignored; `-infinity` or a BC date makes the
 next run walk the whole step. A step without a watermark re-scans fully
-on every run.
+on every run. In a source with `shared_window = true`, a catch-up of each
+step also re-reads from the earliest last walk start of the source's
+watermark steps, minus `--overlap`, so every step reads again each row
+stamped since the last run began. Without it, a row stamped between two
+steps' snapshots reaches the first step on the next run but, when the run
+took longer than `--overlap`, never the second, whose window starts at its own
+later snapshot.
 
 A source's `after` sources run first in the same run, or must have completed
 a walk of every step on this target; otherwise the run stops, including when
@@ -432,6 +451,7 @@ repository = "github.com/decentraland/places"
 revision = "<commit the mapping was written against>"
 database_env = "PLACES_DATABASE_URL"
 after = []                                        # sources migrated first
+shared_window = false                             # optional: see "How a step runs"
 notes = """What is not migrated and why."""
 
 [[step]]

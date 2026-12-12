@@ -32,6 +32,7 @@ import { ASSET_TYPE } from "@dcl/one-ui/apps/shop/checkout/purchase/encoding";
 import { SHOP_QUERY_KEYS } from "@shop/checkout/lib/after-purchase";
 import { readSplitHold, readSplitHoldRecord, SPLIT_EXPIRY_CONFIRM_MS, SPLIT_HOLD_MS, splitHoldLine, type SplitHold } from "@dcl/one-ui/apps/shop/checkout/purchase/splitHold";
 import { splitEnvelope, type SplitSale } from "@dcl/one-ui/apps/shop/checkout/purchase/splitEvidence";
+import { registerBoundSigner } from "@shop/market/lib/intentProvider";
 import CombinedBuy from "./CombinedBuy";
 
 afterEach(() => {
@@ -266,6 +267,43 @@ describe("buying with Credits and MANA", () => {
     expect(auth.map((r) => r.body)).toEqual([expect.objectContaining({ usdPriceCents: 30, creditsCents: 10, tradeId: "trade-creator-1" })]);
     const manager = requireContracts(CHAIN.POLYGON).creditsManager!.address.toLowerCase();
     expect(relayedApproval(demo.relay.posts[0])).toEqual({ owner: BOOK.buyer.toLowerCase(), spender: manager, amount: 61n });
+    expect(relayedUseCredits(demo.relay.posts[1])).toMatchObject({ maxCreditedValue: 30n, maxUncreditedValue: 61n });
+  });
+
+  it("through a wallet that signs only what was confirmed: its sale is held to this item and to the MANA shown, and signs", async () => {
+    // The split vector again, signed through a bound entry: the check refuses any useCredits but this item's, with no more
+    // MANA from the wallet than the 61 wei shown. A sale that completes here was held to the units and the gap this dialog
+    // confirmed.
+    const demo = createDemo({
+      session: "web3",
+      resolvers: {
+        trade: async () => creatorTrade({ received: [{ assetType: ASSET_TYPE.ERC20, contractAddress: BOOK.mana, amount: "91", extra: "0x", beneficiary: BOOK.creator }] }),
+      },
+      handlers: {
+        authorizeCredit: ({ body }) => {
+          const { usdPriceCents, creditsCents } = body as { usdPriceCents: number; creditsCents: number };
+          const value = ((91n * BigInt(creditsCents)) / BigInt(usdPriceCents)).toString();
+          const one = batchAuthorization([{ usdPriceCents: creditsCents }]);
+          return { ...one, credit: { ...one.credit, amount: value, availableAmount: value }, maxCreditedValue: value, usdCents: creditsCents };
+        },
+      },
+    });
+    const signBound = vi.fn(async () => `0x${"11".repeat(64)}1b`);
+    registerBoundSigner(demo.wallet, signBound);
+    const listed = creatorOrder(demo.session);
+    const offer: PurchaseOffer = { ...listed, quotes: [{ method: "credits", quoted: usdCents(30) }, { method: "mana", amount: 91n as ManaWei }], splittable: true };
+    const mixed = presentPayment(offer, demo.session, { creditsBalance: usdCents(10), report: () => {} }).options.find((o) => o.method === "mana")!.mixed!;
+    const line = { asset: offer.asset, listing: { tradeId: "trade-creator-1" }, display: { name: "Rainbow Hat" } };
+    render(
+      <DemoShell demo={demo} path="/shop/item/x/7">
+        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} />
+      </DemoShell>,
+    );
+    await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
+    await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
+    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    // The sale went through the bound entry (the approval, which binds nothing, through the wallet itself).
+    expect(signBound).toHaveBeenCalledTimes(1);
     expect(relayedUseCredits(demo.relay.posts[1])).toMatchObject({ maxCreditedValue: 30n, maxUncreditedValue: 61n });
   });
 

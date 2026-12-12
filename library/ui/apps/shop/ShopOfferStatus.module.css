@@ -7,16 +7,28 @@
     color: var(--dcl-feedback-warning);
   }
 
+  /* Figma pdp-buy-section, type=offer: the head, the bar and the share, 8px apart, in body/xs text/secondary. */
   .stock {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--dcl-space-8);
     font-size: var(--dcl-font-size-body-xs);
-    color: var(--dcl-neutrals-gray);
+    line-height: 1.5;
+    color: var(--dcl-text-secondary);
   }
 
   .heading {
     display: flex;
     justify-content: space-between;
+    align-items: baseline;
+    gap: var(--dcl-space-8);
+  }
+
+  /* label/xs-caps */
+  .caption {
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
   }
 }

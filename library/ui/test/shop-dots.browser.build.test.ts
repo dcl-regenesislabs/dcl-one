@@ -73,27 +73,111 @@ function record(mode: string, geometry: Geometry) {
   if (path) appendFileSync(path, JSON.stringify({ mode, ...geometry }) + '\n')
 }
 
-describe('when Shop Home draws the Outfits rail in the scaled HUD', () => {
+type Pager = {
+  /** From the cards' foot to the rail's. */
+  reserved: number
+  /** From the cards' foot to the pill's top. */
+  under: number | null
+  bottom: number | null
+  dot: number | null
+  pill: number | null
+  gap: number | null
+  target: number[] | null
+  pages: number
+  current: string | null
+  label: string | null
+  height: number | null
+  fill: string | null
+  arrows: { size: number[]; visibility: string; opacity: string }[]
+}
+
+/** A Shop Home carousel's pagination-carrousel: its page dots in the controls' pill under the cards, and the pill's arrows. */
+function measurePager(selector: string) {
+  return browser.evaluate<Pager>(`(() => {
+    const rail = document.querySelector(${JSON.stringify(selector)})
+    const card = rail.firstElementChild.firstElementChild.firstElementChild.firstElementChild
+    const dotRow = rail.querySelector('[data-appearance="lobby"]')
+    const pill = dotRow?.parentElement.parentElement
+    const active = dotRow?.querySelector('[aria-current="true"]')
+    const dot = dotRow?.querySelector('button:not([aria-current="true"])')
+    const scale = Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale'))
+    const rect = element => element.getBoundingClientRect()
+    const css = value => Math.round(value / scale * 10) / 10
+    const target = dot && getComputedStyle(dot, '::after')
+    const inset = name => parseFloat(target?.[name]) || 0
+    return {
+      reserved: css(rect(rail).bottom - rect(card).bottom),
+      under: pill ? css(rect(pill).top - rect(card).bottom) : null,
+      bottom: dotRow ? css(rect(rail).bottom - rect(dotRow).bottom) : null,
+      dot: dot ? css(rect(dot).width) : null, pill: active ? css(rect(active).width) : null,
+      gap: dotRow ? parseFloat(getComputedStyle(dotRow).gap) : null,
+      target: dot ? [css(rect(dot).width) - inset('left') - inset('right'), css(rect(dot).height) - inset('top') - inset('bottom')] : null,
+      pages: dotRow?.querySelectorAll('button').length ?? 0, current: active?.getAttribute('aria-label') ?? null,
+      label: dotRow?.getAttribute('aria-label') ?? null,
+      height: pill ? css(rect(pill).height) : null,
+      fill: pill ? getComputedStyle(pill).backgroundColor : null,
+      arrows: pill ? [...pill.querySelectorAll(':scope > button')].map(arrow => {
+        const style = getComputedStyle(arrow)
+        return { size: [css(rect(arrow).width), css(rect(arrow).height)], visibility: style.visibility, opacity: style.opacity }
+      }) : []
+    }
+  })()`)
+}
+
+function recordPager(mode: string, pager: Pager) {
+  const path = process.env.SHOP_DOTS_MEASURE
+  if (path) appendFileSync(path, JSON.stringify({ mode, ...pager }) + '\n')
+}
+
+/** Moves the pointer onto the middle of what `selector` finds, or off the page, and lets the controls' fade end. */
+async function hover(selector: string | null) {
+  const point = selector
+    ? await browser.evaluate<{ x: number; y: number }>(`(() => {
+        const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+      })()`)
+    : { x: 1, y: 1 }
+  await browser.session.send('Input.dispatchMouseEvent', {
+    type: 'mouseMoved',
+    x: point.x,
+    y: point.y
+  })
+  await browser.evaluate('new Promise(resolve => setTimeout(resolve, 250))')
+}
+
+const OUTFITS = '#shop [aria-labelledby="shop-home-outfits"] > div'
+const AT_REST = { visibility: 'hidden', opacity: '0' }
+const SHOWN = { size: [28, 28], visibility: 'visible', opacity: '1' }
+
+describe('when Shop Home draws its carousels in the scaled HUD', () => {
   it.each([
     ['wide', 1280, 720],
     ['narrow', 800, 600]
   ] as const)(
-    'should reserve 54px and place the shared dots 10px from its bottom in the %s layout',
+    "should draw the Outfits rail's page dots alone at rest, 24px under the cards, with a 24px target each, in the %s layout",
     async (mode, width, height) => {
       await open(mode, width, height)
-      const geometry = await measure('#shop [aria-labelledby="shop-home-outfits"] > div')
-      record(mode, geometry)
-      expect(geometry).toMatchObject({
-        reserved: 54,
-        bottom: 10,
+      await hover(null)
+      const pager = await measurePager(OUTFITS)
+      recordPager(mode, pager)
+      expect(pager).toMatchObject({
+        reserved: 64,
+        under: 24,
+        bottom: 17,
         dot: 14,
         pill: 40,
         gap: 10,
         target: [24, 24],
         label: 'Outfits pages',
-        current: 'Outfits page 1'
+        current: 'Outfits page 1',
+        height: 32,
+        fill: 'rgba(0, 0, 0, 0)'
       })
-      expect(geometry.pages).toBeGreaterThan(1)
+      expect(pager.pages).toBeGreaterThan(1)
+      expect(pager.arrows).toEqual([
+        expect.objectContaining(AT_REST),
+        expect.objectContaining(AT_REST)
+      ])
       expect(
         await browser.evaluate<string[]>(`(() => {
         const dot = document.querySelector('[aria-label="Outfits page 2"]')
@@ -107,13 +191,32 @@ describe('when Shop Home draws the Outfits rail in the scaled HUD', () => {
     }
   )
 
+  it("should turn the dots into the controls while the rail is hovered: the pill's fill and its two arrows beside them", async () => {
+    await open('wide', 1280, 720)
+    await hover(OUTFITS)
+    const pager = await measurePager(OUTFITS)
+    recordPager('hovered', pager)
+    expect(pager).toMatchObject({
+      fill: 'rgba(0, 0, 0, 0.6)',
+      height: 32,
+      current: 'Outfits page 1'
+    })
+    expect(pager.arrows).toEqual([SHOWN, SHOWN])
+    await hover(null)
+    expect((await measurePager(OUTFITS)).arrows).toEqual([
+      expect.objectContaining(AT_REST),
+      expect.objectContaining(AT_REST)
+    ])
+  })
+
   it.each([
-    ['none', 'var(--dcl-primary-alt-primary-alt)'],
+    ['none', 'var(--dcl-neutrals-snow)'],
     ['active', 'Highlight']
   ] as const)(
-    "should outline the dot Tab reaches in the rail's focus colour, or the system's when forced colours are %s",
+    'should outline the dot Tab reaches, and show the controls while the rail holds the focus, when forced colours are %s',
     async (forced, colour) => {
       await open('wide', 1280, 720)
+      await hover(null)
       await browser.session.send('Emulation.setEmulatedMedia', {
         features: [{ name: 'forced-colors', value: forced }]
       })
@@ -126,6 +229,7 @@ describe('when Shop Home draws the Outfits rail in the scaled HUD', () => {
             code: 'Tab',
             windowsVirtualKeyCode: 9
           })
+        await browser.evaluate('new Promise(resolve => setTimeout(resolve, 250))')
         const focus = await browser.evaluate<{
           name: string | null
           visible: boolean
@@ -148,29 +252,49 @@ describe('when Shop Home draws the Outfits rail in the scaled HUD', () => {
           visible: true,
           outline: `solid 2px ${focus.expected}`
         })
+        expect((await measurePager(OUTFITS)).arrows.map((arrow) => arrow.visibility)).toEqual([
+          'visible',
+          'visible'
+        ])
       } finally {
         await browser.session.send('Emulation.setEmulatedMedia', { features: [] })
       }
     }
   )
 
-  it('should keep Trending and New as arrows-only rails with no dots reservation', async () => {
+  it('should page Trending and New with the same pagination-carrousel', async () => {
     await open('wide', 1280, 720)
+    await hover(null)
     for (const name of ['Trending', 'New']) {
-      const geometry = await measure(`[aria-label="${name}"] > div:last-child`)
-      record(name, geometry)
-      expect(geometry).toMatchObject({ reserved: 0, bottom: null, pages: 0 })
-      expect(geometry.arrow?.slice(0, 2)).toEqual([31, 40])
+      const pager = await measurePager(`[aria-label="${name}"] > div:last-child`)
+      recordPager(name, pager)
+      expect(pager).toMatchObject({
+        reserved: 64,
+        under: 24,
+        bottom: 17,
+        dot: 14,
+        pill: 40,
+        gap: 10,
+        label: `${name} pages`,
+        current: `${name} page 1`
+      })
+      expect(pager.pages).toBe(2)
+      expect(pager.arrows).toEqual([
+        expect.objectContaining(AT_REST),
+        expect.objectContaining(AT_REST)
+      ])
     }
   })
 
-  it('should reserve the same space when all the outfits fit and render no dots', async () => {
+  it('should draw no pagination, and reserve no room for one, when all the outfits fit', async () => {
     await open('single', 1280, 720)
-    const geometry = await measure('#shop [aria-labelledby="shop-home-outfits"] > div')
-    record('single', geometry)
-    expect(geometry).toMatchObject({ reserved: 54, bottom: null, pages: 0 })
+    const pager = await measurePager(OUTFITS)
+    recordPager('single', pager)
+    expect(pager).toMatchObject({ reserved: 0, bottom: null, pages: 0, arrows: [] })
     expect(
-      await browser.evaluate(`document.querySelectorAll('#shop [data-appearance="lobby"]').length`)
+      await browser.evaluate(
+        `document.querySelectorAll('#shop [aria-labelledby="shop-home-outfits"] [data-appearance="lobby"]').length`
+      )
     ).toBe(0)
   })
 })

@@ -1,9 +1,14 @@
 import { DAY_PARAM, MAX_DAY_OFFSET } from "./view";
 
 /**
- * The /events date range: `?from=YYYY-MM-DD&to=YYYY-MM-DD`, calendar dates in the viewer's zone, both
- * inclusive. `?day=` stays the pager's position inside it. The All Events date control and a shared link set it.
+ * All Events links use a calendar date in the viewer's zone. Links with a legacy range or day offset still work.
  */
+export const DATE_PARAM = "date";
+/** Maximum number of days the responsive calendar can show at once. */
+export const MAX_DAY_COLUMNS = 5;
+/** How many days a dated read covers at a time, in blocks counted from `READ_BLOCK_ORIGIN`. */
+export const DATE_READ_BLOCK_DAYS = 14;
+const READ_BLOCK_ORIGIN = "1970-01-01";
 export const FROM_PARAM = "from";
 export const TO_PARAM = "to";
 
@@ -27,6 +32,16 @@ export function addDays(date: string, days: number): string {
 /** Whole days from `from` to `to` (negative when `to` is earlier). */
 export function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
+}
+
+/** The first visible day in a single-day link, when the calendar offers it. */
+function selectedDate(params: URLSearchParams, min: string, max: string): string | null {
+  const date = calendarDate(params.get(DATE_PARAM));
+  return date && date >= min && date <= max ? date : null;
+}
+
+export function readStartDate(params: URLSearchParams, today: string): string | null {
+  return selectedDate(params, today, addDays(today, MAX_DAY_OFFSET));
 }
 
 /**
@@ -55,9 +70,19 @@ export function dayBounds(range: DateRange | null, today: string): { min: number
  */
 export function calendarBound(params: URLSearchParams, now: number): string | undefined {
   const utcToday = new Date(now).toISOString().slice(0, 10);
+  const last = addDays(utcToday, MAX_DAY_OFFSET + 1);
+  const start = selectedDate(params, addDays(utcToday, -1), last);
+  // SSR and every viewport share a query that covers even the widest row from this starting day. The bound
+  // steps in fixed blocks of days, so paging the pager inside a block keeps the same read.
+  if (start) {
+    const end = addDays(start, MAX_DAY_COLUMNS - 1);
+    // Blocks are counted from a fixed day, so the key does not move when UTC's day changes.
+    const block = Math.ceil((daysBetween(READ_BLOCK_ORIGIN, end) + 1) / DATE_READ_BLOCK_DAYS) * DATE_READ_BLOCK_DAYS;
+    const blockEnd = addDays(READ_BLOCK_ORIGIN, block - 1);
+    return rangeUpperBound({ start, end: blockEnd > last ? last : blockEnd });
+  }
   const from = calendarDate(params.get(FROM_PARAM));
   const to = calendarDate(params.get(TO_PARAM));
-  const last = addDays(utcToday, MAX_DAY_OFFSET + 1);
   if (!from || !to || from > to || to < addDays(utcToday, -1) || from > last) return undefined;
   return rangeUpperBound({ start: from, end: to > last ? last : to });
 }
@@ -72,25 +97,20 @@ export function rangeUpperBound(range: DateRange): string {
   return `${addDays(range.end, 2)}T00:00:00.000Z`;
 }
 
-/** The days the page offers: today to a year ahead. Choosing all of them is choosing no range. */
-export function fullRange(today: string): DateRange {
-  return { start: today, end: addDays(today, MAX_DAY_OFFSET) };
+/** A selection replaces a legacy range and pager position, preserving unrelated query parameters. */
+/** A pager step in date mode: like a selection, but it stays on the dated read even when it lands on today. */
+export function withPagedDate(params: URLSearchParams, date: string, today: string): URLSearchParams {
+  const out = withStartDate(params, date, today);
+  out.set(DATE_PARAM, date);
+  return out;
 }
 
-/**
- * The URL after choosing a range: `from` and `to` set and the pager back at the range's first day. No range, or
- * one covering every day the page offers, removes both, so the page reads its undated calendar again.
- */
-export function withDateRange(params: URLSearchParams, range: DateRange | null, today: string): URLSearchParams {
+export function withStartDate(params: URLSearchParams, date: string, today: string): URLSearchParams {
   const out = new URLSearchParams(params);
+  out.delete(FROM_PARAM);
+  out.delete(TO_PARAM);
   out.delete(DAY_PARAM);
-  const full = fullRange(today);
-  if (!range || (range.start <= full.start && range.end >= full.end)) {
-    out.delete(FROM_PARAM);
-    out.delete(TO_PARAM);
-  } else {
-    out.set(FROM_PARAM, range.start);
-    out.set(TO_PARAM, range.end);
-  }
+  if (date === today) out.delete(DATE_PARAM);
+  else out.set(DATE_PARAM, date);
   return out;
 }

@@ -43,6 +43,11 @@ export interface UntrustedParam {
   value: string
   /** what the param would let the link do — the gate's copy */
   warning: string
+  /** Whether the gate may offer to stop asking about this exact value (lib/launchAllowed.ts). Not
+   *  for a row with no value of its own, which remembering would cover whole, nor for a value the
+   *  Explorer ignores, which continuing allows nothing of, nor for the interface scene, which
+   *  takes the session over. The store adds its own rule for cleartext addresses. */
+  canRemember?: boolean
 }
 
 /** How this host launches the web engine in its page. */

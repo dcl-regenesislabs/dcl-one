@@ -14,8 +14,10 @@ import type { ChainId } from "@shop/model/chain";
 import { CENTS_PER_CREDIT, formatUsd, usdCents } from "@shop/model/money";
 import { shopPath } from "@shop/route-pages";
 import { useShopProvider, useWalletBlock, useWrite, WriteStatus } from "../../market/components/kit";
-import { createPrimaryUsdPeggedListing, ensureMinter } from "../../market/lib/trades";
+import { createPrimaryUsdPeggedListing, ensureMinter, primaryListingUses, usdCentsToUsdWei } from "../../market/lib/trades";
 import type { PublishableItem } from "@shop/market/collections";
+import { confirmIntent, intentProvider } from "@shop/market/lib/intentProvider";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { postListingWithRetry } from "../lib/import";
 import { settlementChainId } from "@/data/lib/shop/checkout/chain/config";
 
@@ -23,6 +25,7 @@ const SIX_MONTHS_MS = 1000 * 60 * 60 * 24 * 182;
 
 export function PrimaryListForm({ item, chainId = settlementChainId(), onClose, now = Date.now }: { item: PublishableItem; chainId?: ChainId; onClose: () => void; now?: () => number }) {
   const qc = useQueryClient();
+  const { account } = useShopWallet();
   const provider = useShopProvider();
   const block = useWalletBlock("Putting an item on sale");
   const [credits, setCredits] = useState("");
@@ -57,13 +60,25 @@ export function PrimaryListForm({ item, chainId = settlementChainId(), onClose, 
         void write.run("Enabling sales for this collection…", "On sale.", async (progress, review) => {
           await ensureMinter({ provider, review, contractAddress: item.contractAddress, chainId });
           progress("Sign the listing in your wallet…");
+          const expiresAtMs = now() + SIX_MONTHS_MS;
+          // The listing as confirmed here: every remaining unit of this item, at this price, paid to this account.
+          const confirmed = confirmIntent({
+            kind: "listing",
+            account: account ?? "",
+            chainId,
+            asset: { kind: "item", contract: item.contractAddress, itemId: BigInt(item.blockchainItemId) },
+            price: { kind: "usdPegged", wei: BigInt(usdCentsToUsdWei(value * CENTS_PER_CREDIT)) },
+            beneficiary: account ?? "",
+            uses: primaryListingUses(item.remainingSupply),
+            expiresAtMs,
+          });
           const trade = await createPrimaryUsdPeggedListing({
-            provider,
+            provider: intentProvider(provider, confirmed, () => review.live()),
             review,
             item: { contractAddress: item.contractAddress, itemId: item.blockchainItemId, chainId },
             usdCents: value * CENTS_PER_CREDIT,
             uses: item.remainingSupply,
-            expiresAtMs: now() + SIX_MONTHS_MS,
+            expiresAtMs,
           });
           progress("Publishing your item…");
           const created = await postListingWithRetry(trade, { review });

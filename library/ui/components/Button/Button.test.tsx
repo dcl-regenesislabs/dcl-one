@@ -794,6 +794,23 @@ describe('when a Button takes the hud appearance', () => {
       expect(link).not.toHaveAttribute('type')
     })
 
+    it('should render the square beside a card action as a named link', () => {
+      render(
+        <Button
+          appearance="hud"
+          variant="secondary"
+          size="cardIcon"
+          href="/shop/item"
+          aria-label="Open the item on the web"
+        >
+          <svg aria-hidden="true" />
+        </Button>
+      )
+      const link = screen.getByRole('link', { name: 'Open the item on the web' })
+      expect(link).toHaveAttribute('data-size', 'cardIcon')
+      expect(link).toHaveAttribute('data-variant', 'secondary')
+    })
+
     it('should protect a link that opens another tab', () => {
       render(
         <Button appearance="hud" href="https://example.com" target="_blank" rel="noopener">
@@ -869,6 +886,15 @@ describe('when a hud Button is an icon control', () => {
     expect(button).toHaveAttribute('data-variant', 'faint')
     expect(button).toHaveAttribute('data-size', 'sm')
     expect(button).toHaveClass('mine')
+  })
+
+  it('should carry the smallest size, for a mark inside a row', () => {
+    render(
+      <Button appearance="hud" control="square" variant="solid" size="xs" aria-label="Clear">
+        ×
+      </Button>
+    )
+    expect(screen.getByRole('button', { name: 'Clear' })).toHaveAttribute('data-size', 'xs')
   })
 
   it('should carry a shape, which the plain hud button does not', () => {

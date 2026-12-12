@@ -320,14 +320,14 @@ function PlaceDetail({
         {detailSlot}
         {scenePicker && scenePicker.options.length > 1 && <ScenePicker {...scenePicker} />}
         {watching && (
-          <>
+          <div className={styles.liveScene}>
             <section className={styles.viewer} aria-label={place.title}>
               <SceneWatcher place={place} jumpHref={jumpHref} />
             </section>
             <div className={styles.chatColumn}>
               <SceneChatPanel chat={chat} title={place.title} jumpHref={jumpHref} />
             </div>
-          </>
+          </div>
         )}
       </JumpInModal>
     </div>

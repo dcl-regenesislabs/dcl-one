@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check mechanically detectable violations in changed web UI files.
 
-Best effort: a pass means no CSS-in-JS import or new same-name component
-stylesheet was detected in the changed files, not that they follow every rule
-in docs/ui-standards.md.
+The changed-files gate checks CSS-in-JS imports, same-name component stylesheets
+and local paint on direct CSS Module classes passed to shared buttons. See
+docs/ui-standards.md for the checked surfaces and the limits of the binding check.
 
 `--tokens PATH...` is a report instead of a check (exit 0): for every stylesheet
 and CSS Module under the given paths it counts the raw colour literals (hex,
@@ -322,6 +322,230 @@ def imported_paths(base_text, current_text):
     return frozenset(), []
 
 
+# The library-first Sites and Shop surfaces use these controls both through the public entry and
+# directly from library/ui/apps. A component's own CSS and prop-selected variants belong to it.
+CONTROL_SURFACES = ('apps/sites/', 'library/ui/apps/sites/', 'library/ui/apps/shop/')
+# The in-world Shop follows the Explorer HUD kit (docs/ui-standards.md, Composition), not the library-first rules.
+IN_WORLD_SHOP = ('library/ui/apps/shop/ui/', 'library/ui/apps/shop/InWorldShop.tsx', 'library/ui/apps/shop/ShopItems.tsx')
+SHARED_CONTROLS = {'Button', 'JumpInCTA', 'ButtonDownload', 'ButtonSplit'}
+# Paint longhands only: border width and radius, background size or position and outline offset are dimensions a
+# consumer may set. The custom properties are the ones Button paints from.
+PAINT = re.compile(r'(?:-[a-z]+-)?(?:background(?:-(?:color|image))?|'
+                   r'border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-(?:color|style))?|'
+                   r'border-image(?:-[\w-]+)?|box-shadow|text-shadow|outline(?:-(?:color|style))?|color|opacity|'
+                   r'(?:backdrop-)?filter|fill|stroke|all|'
+                   r'--(?:button-(?:background|border|color|hover|pressed)|'
+                   r'dcl-(?:bg|border|brand|feedback|neutrals|icon|text)-[\w-]+))', re.I)
+# Matches a class on the control itself with optional state classes, pseudo-classes and attributes, and a
+# pseudo-element. Combinators, including a space before a descendant's :hover, are deliberately outside this check.
+CONTROL_SELECTOR = re.compile(r'\.(?P<name>[\w-]+)(?:\.[\w-]+|:(?!:)[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?|\[[^\]]+\])*'
+                              r'(?P<pseudo>::before|::after)?')
+CSS_TOKENS = re.compile(r"""/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^{};'"/]+|.""", re.S)
+
+
+def shared_control_classes(path, source):
+    """Literal className={module.class} on JSX controls whose named import resolves to the library."""
+    if '.module.css' not in source or 'className' not in source:
+        return set()
+    items = tokens(source)
+    modules = {}
+    controls = set()
+    for index, token in enumerate(items[:-1]):
+        if token != ('word', 'import'):
+            continue
+        clause = import_clause(items, index + 1)
+        if not clause:
+            continue
+        names_, spec = clause
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(path), spec))
+        if spec.startswith('.') and spec.endswith('.module.css') and names_[1:] == ['from']:
+            modules[names_[0]] = target
+        if items[index + 1] != ('punct', '{'):
+            continue
+        for position, original in enumerate(names_):
+            if original in SHARED_CONTROLS and (spec == '@dcl/one-ui' or
+                    target.removesuffix('.tsx') == f'library/ui/components/{original}/{original}' or
+                    target.removesuffix('.ts') in ('library/ui', 'library/ui/index')):
+                if position and names_[position - 1] == 'as':
+                    continue
+                alias = names_[position + 1:position + 3]
+                controls.add(alias[1] if len(alias) == 2 and alias[0] == 'as' else original)
+    if not controls or not modules:
+        return set()
+    controls = {('word', name) for name in controls}
+    bindings = set()
+    for index, token in enumerate(items[:-1]):
+        if token != ('punct', '<') or items[index + 1] not in controls:
+            continue
+        depth = 0
+        for cursor in range(index + 2, len(items)):
+            kind, value = items[cursor]
+            if kind == 'punct' and value == '>' and depth == 0:
+                break
+            if not depth and (kind, value) == ('word', 'className'):
+                expr = items[cursor + 1:cursor + 7]
+                if (len(expr) == 6 and expr[:2] == [('punct', '='), ('punct', '{')] and
+                        expr[2][0] == 'word' and expr[2][1] in modules and expr[3] == ('punct', '.') and
+                        expr[4][0] == 'word' and expr[5] == ('punct', '}')):
+                    bindings.add((modules[expr[2][1]], expr[4][1]))
+            if kind == 'punct':
+                depth += (value == '{') - (value == '}')
+    return bindings
+
+
+def normalize_selector(selector):
+    """Drop only syntactic whitespace: a descendant combinator and the text of quoted values stay significant."""
+    out = []
+    depth = 0
+    for piece in re.findall(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[^"\']+', selector):
+        if piece[0] in '"\'':
+            # One quote style, as formatters rewrite it; the value itself is kept as written.
+            out.append(f'"{piece[1:-1]}"' if piece[0] == "'" and '"' not in piece else piece)
+            continue
+        text = re.sub(r'\s*([(),>+~])\s*', r'\1', re.sub(r'\s+', ' ', piece))
+        text = re.sub(r'(?<!:):(before|after)\b', r'::\1', text, flags=re.I)
+        chars = []
+        for char in text:
+            if char == ' ' and depth:
+                continue
+            depth += (char == '[') - (char == ']')
+            chars.append(char)
+        out.append(''.join(chars).replace(',', ', '))
+    return ''.join(out).strip()
+
+
+def control_paint(css, name):
+    """Direct selectors and nested & states. Only declarations applying to the control itself count."""
+    # Keep strings intact so braces, commas or semicolons in generated content don't start a rule.
+    stack = [('',)]
+    found = set()
+    parts = []
+    for token in CSS_TOKENS.findall(css):
+        if token.startswith('/*'):
+            continue
+        if token not in ('{', '}', ';'):
+            parts.append(token)
+            continue
+        text = ''.join(parts).strip()
+        parts.clear()
+        if token == '{':
+            parents = stack[-1]
+            if text.startswith('@'):
+                stack.append(parents)
+                continue
+            selectors = [s.strip() for s in re.split(r',(?![^()]*\))', text)]
+            stack.append(tuple((s.replace('&', parent) if '&' in s else f'{parent} {s}').strip()
+                               for s in selectors for parent in parents))
+            continue
+        prop, colon, _ = text.partition(':')
+        prop = prop.strip()
+        if colon:
+            for selector in stack[-1]:
+                # Normalized so that rewrapping a selector, or reformatting or retokening the value of paint
+                # that is already there, is not reported as new paint.
+                selector = normalize_selector(selector)
+                match = CONTROL_SELECTOR.fullmatch(selector)
+                if match and match['name'] == name and (PAINT.fullmatch(prop) or
+                                                        (match['pseudo'] and prop.lower() == 'content')):
+                    found.add((selector, prop.lower()))
+        if token == '}' and len(stack) > 1:
+            stack.pop()
+    return found
+
+
+def bound_scripts(modules, ref=None):
+    """Scripts in the control surfaces that name one of these modules, in the working tree or at ref."""
+    if not modules:
+        return set()
+    patterns = [arg for name in sorted(modules) for arg in ('-e', name)]
+    where = (ref,) if ref else ('--cached',) if ref == '' else ('--untracked',)
+    try:
+        files = git('grep', '-lzF', *patterns, *where, '--', *CONTROL_SURFACES)
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+        files = ''
+    found = {p.removeprefix(f'{ref}:') if ref else p for p in files.split('\0')}
+    return {p for p in found if p.endswith(COMPONENT_EXTENSIONS) and not p.startswith(IN_WORLD_SHOP)}
+
+
+def paint_families(css, names):
+    """(class, pseudo-element, state, property family) of each bound class's paint.
+
+    A family rather than the exact property, and a state without its :not() guards, so splitting a shorthand into
+    longhands, retokening it or narrowing :hover to :hover:not([data-disabled]) is not new paint."""
+    return {paint_family(name, selector, prop) for name in names for selector, prop in control_paint(css, name)}
+
+
+def paint_family(name, selector, prop):
+    pseudo = selector.rpartition('::')[2] if selector.endswith(('::before', '::after')) else ''
+    suffix = re.sub(r':not\((?:[^()]|\([^()]*\))*\)', '', selector[len(name) + 1:].removesuffix(f'::{pseudo}'))
+    state = frozenset(':focus' if token.startswith(':focus') else token
+                      for token in re.findall(r':[\w-]+|\.[\w-]+|\[[^\]]+\]', suffix)
+                      if token not in (':is', ':where'))
+    plain = re.sub(r'^-[a-z]+-', '', prop.lower())
+    family = plain if plain.startswith('--') else 'box-shadow' if plain.startswith('box-') else plain.split('-')[0]
+    return name, pseudo, state, family
+
+
+def module_renames(staged, base):
+    """Head path to base path of each CSS Module renamed or moved since base."""
+    fields = git('diff', *(('--cached',) if staged else ()), '--no-color', '--name-status', '-z', '-M',
+                 '--diff-filter=R', '--end-of-options', base, '--').split('\0')
+    return {fields[i + 2]: fields[i + 1] for i in range(0, len(fields) - 2, 3)
+            if fields[i].startswith('R') and fields[i + 2].endswith('.module.css')}
+
+
+def control_override_issues(changed, untracked, current, previous, staged, base='HEAD'):
+    """Compare both ends of a binding so changing only the JSX or only the CSS runs the guard.
+
+    The base side is every binding of the module at base, through a rename of the module, so moving a binding or
+    its stylesheet adds no paint. A renamed class keeps its paint only when the old class no longer carries it."""
+    scripts = {p for p in changed if p.startswith(CONTROL_SURFACES) and p.endswith(COMPONENT_EXTENSIONS)}
+    scripts.update(bound_scripts({posixpath.basename(p) for p in changed if p.endswith('.module.css')},
+                                 '' if staged else None))
+    scripts = {p for p in scripts if not p.startswith(IN_WORLD_SHOP)}
+    bindings = {}
+    for script in sorted(scripts):
+        for module, name in shared_control_classes(script, current(script)):
+            bindings.setdefault(module, {}).setdefault(name, script)
+    if not bindings:
+        return []
+    names_now = {module: set(names) for module, names in bindings.items()}
+    renames = module_renames(staged, base)
+    origin = {module: renames.get(module, module) for module in bindings}
+    basenames = {posixpath.basename(m) for m in bindings} | {posixpath.basename(m) for m in origin.values()}
+    for script in sorted(bound_scripts(basenames, '' if staged else None) - scripts):
+        for module, name in shared_control_classes(script, current(script)):
+            if module in names_now:
+                names_now[module].add(name)
+                bindings[module].setdefault(name, script)
+    names_then = {}
+    for script in sorted(bound_scripts(basenames, base)):
+        if script in untracked:
+            continue
+        for module, name in shared_control_classes(script, previous(script)):
+            names_then.setdefault(module, set()).add(name)
+    issues = []
+    for module in sorted(bindings):
+        try:
+            css = current(module)
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        old_names = names_then.get(origin[module], set())
+        before = paint_families(previous(origin[module]), old_names)
+        # Paint a base class no longer carries can follow it to a class this change binds, in the same state.
+        released = {key[1:] for key in before - paint_families(css, old_names)}
+        for name in sorted(names_now[module]):
+            for selector, prop in sorted(control_paint(css, name)):
+                key = paint_family(name, selector, prop)
+                if key in before or (name not in old_names and key[1:] in released):
+                    continue
+                issues.append(f'{module}: {selector} sets {prop} on a shared control in {bindings[module][name]}; '
+                              'use its appearance or state variant')
+    return issues
+
+
 def check(base='HEAD', staged=False):
     """List violations in changes from base to the working tree, or to the index when staged."""
     base = resolve_base(base)
@@ -357,6 +581,7 @@ def check(base='HEAD', staged=False):
     changed = names(diff, '--name-only', '--diff-filter=ACMR', '--end-of-options', base, '--') | untracked
     added = new_files(diff, base) | untracked
     exempt, issues = imported_paths(existing(at_base, IMPORTED), existing(current, IMPORTED))
+    issues.extend(control_override_issues(changed, untracked, current, previous, staged, base))
     imported = exempt & added
     for name in sorted(added - imported):
         if is_ui_source(name) and is_component_stylesheet(name, tracked):
@@ -772,7 +997,7 @@ def main():
     if issues:
         print('\n'.join(issues), file=sys.stderr)
         return 1
-    print('UI standards: checked changed files for CSS-in-JS imports and new component stylesheets')
+    print('UI standards: checked changed files for CSS-in-JS imports, new component stylesheets and shared control paint')
     return 0
 
 

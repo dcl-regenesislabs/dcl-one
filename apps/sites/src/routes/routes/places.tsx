@@ -32,6 +32,7 @@ import {
   CATEGORY_OPTIONS,
   effectiveSearch,
   liveFeedQuery,
+  LIVE_NOW_LIMIT,
   liveMinUsersFrom,
   parseCategory,
   parseSection,
@@ -54,6 +55,7 @@ import type { Route } from "./+types/places";
 
 const STORY: StoryId = "misc/browse-places";
 const SEARCH_DEBOUNCE_MS = 300;
+const MAX_SEARCH_SUGGESTIONS = 5;
 /** Placeholder cards while a section loads: one row on the widest grid. */
 const SKELETONS = 4;
 
@@ -265,6 +267,7 @@ function PlacesExplorer({ loaderSid, loaderPlatform, unavailable, liveMinUsers }
   const member = useMemberPlaces(view.section, hydrated ? identity : null);
 
   const liveRail = showsLive(view) ? live.rail : [];
+  const liveLoading = showsLive(view) && live.isPending;
   // Under a category the grid is the complete filtered result, so Live Now takes nothing out of it.
   const exploreRows = useMemo(() => {
     if (view.category !== "all") return browse.rows;
@@ -303,6 +306,8 @@ function PlacesExplorer({ loaderSid, loaderPlatform, unavailable, liveMinUsers }
 
   // Search types into the field at once and reaches the URL (and the feed) once typing pauses.
   const [searchInput, setSearchInput] = useState(rawSearch);
+  const searchResultsReady = view.search && view.search === effectiveSearch(searchInput) && !held;
+
   const lastPushed = useRef(rawSearch);
   useEffect(() => {
     // Back and forward bring another search: the field follows the URL.
@@ -387,15 +392,16 @@ function PlacesExplorer({ loaderSid, loaderPlatform, unavailable, liveMinUsers }
   }
 
   return (
-    <SitesLayout active="explore">
+    <SitesLayout active="explore" shadeOnScroll>
       <PlacesPage
         title="Places"
         status={status}
         live={
-          liveCards.length ? (
+          liveLoading || liveCards.length ? (
             <LiveNow
               title={COPY.live}
               cards={liveCards}
+              skeletons={liveLoading ? LIVE_NOW_LIMIT : 0}
               cardLabels={CARD_LABELS}
               labels={{ previous: "Previous live places", next: "More live places", goTo: (n, title) => `Show ${title} (${n})` }}
               renderActions={renderActions}
@@ -412,6 +418,7 @@ function PlacesExplorer({ loaderSid, loaderPlatform, unavailable, liveMinUsers }
             switched.current = true;
             setParam("tab", section === "all" ? null : section);
           }}
+          suggestions={{ places: searchResultsReady ? sectionCards.slice(0, MAX_SEARCH_SUGGESTIONS) : [], onOpen: onOpenLive }}
           search={searchInput}
           onSearch={setSearchInput}
           category={view.category}

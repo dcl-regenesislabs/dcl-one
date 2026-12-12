@@ -6,6 +6,7 @@ import { RemoteFlagsProvider } from "@dcl/one-ui/apps/shop/remote-flags";
 import { identitySigner } from "@web-core/auth/shopRequest";
 import { ShopServicesProvider, useShopServices, type ShopServices } from "@/features/shop/checkout/services";
 import ShopChrome from "./frames/ShopChrome";
+import { ShopManaHeldProvider } from "@/features/shop/market/mana-held";
 import ShopCreditsChip from "./frames/ShopCreditsChip";
 import { ShopWalletProvider, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";
@@ -65,7 +66,9 @@ export function ShopProviders({ host, services, children }: { host: ShopWalletHo
   return (
     <RemoteFlagsProvider reader={readDappsFlags}>
       <ShopWalletProvider host={host}>
-        <ShopServicesProvider value={value}>{children}</ShopServicesProvider>
+        <ShopServicesProvider value={value}>
+          <ShopManaHeldProvider>{children}</ShopManaHeldProvider>
+        </ShopServicesProvider>
       </ShopWalletProvider>
     </RemoteFlagsProvider>
   );
@@ -78,6 +81,7 @@ function ShopTopBar() {
     <SitesTopBar
       manaReader={reader}
       variant="sites"
+      shadeOnScroll
       active="shop"
       signedIn={wallet.session.kind !== "signedOut"}
       account={wallet.account ?? undefined}

@@ -46,6 +46,8 @@ import { isSettlementPending } from "@dcl/one-ui/apps/shop/checkout/purchase/gas
 import { purchaseTargetFor, resolveLine, tradeManaPrice } from "@dcl/one-ui/apps/shop/checkout/purchase/cart";
 import { buyMintWithCreditsAndMana, buyWithCreditsAndMana, manaSpenderFor, SaleCancelledError, splitTerms, type PurchaseTarget, type SplitDispatch } from "@dcl/one-ui/apps/shop/checkout/purchase/mana";
 import type { RailContext } from "@dcl/one-ui/apps/shop/checkout/purchase/rail";
+import { purchaseIntent } from "@dcl/one-ui/apps/shop/checkout/purchase/intent";
+import { confirmIntent, intentProvider, type ConfirmedIntent } from "@shop/market/lib/intentProvider";
 import {
   claimSplitHold,
   clearSettledSplitHold,
@@ -75,7 +77,7 @@ import { parseAssetKey } from "@shop/model/asset";
 import { Link } from "react-router";
 import { itemRoute, tokenRoute } from "@shop/discovery/lib/routes";
 import { formatMana } from "@shop/model/money";
-import type { CartLine, PurchaseOffer } from "@shop/model/purchase";
+import { offerSettlementKey, type CartLine, type PurchaseOffer } from "@shop/model/purchase";
 import type { MixedPayment } from "@shop/payment/present";
 import { subscribeWallet } from "@web-core/auth/wallet-events";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
@@ -284,6 +286,8 @@ export function useCombinedBuy({
   // reads it right before starting and after every wait on the wallet; a later press takes a new one.
   const attempts = useReviewAttempts(changed);
   const confirmed = useRef<ReviewToken>(NO_REVIEW);
+  // What that press confirmed (the item, its price, its coupon and the MANA its wallet pays), as its sale signs it.
+  const confirmedPurchase = useRef<ConfirmedIntent | null>(null);
   // The signed-in account and the wallet as last drawn: a step that waited reads them again, never what its click saw.
   const walletNow = useRef(wallet);
   useEffect(() => {
@@ -385,13 +389,14 @@ export function useCombinedBuy({
   const busy = phase.kind === "working";
   const blocked = !provider || !wallet.account ? NO_WALLET_ACCOUNT : wallet.accountMismatch ? OTHER_WALLET_ACCOUNT : null;
 
-  /** The rail context of the confirmation `review`. */
+  /** The rail context of the confirmation `review`: the press's own signs only what it confirmed. */
   function context(review: ReviewToken): RailContext | null {
     if (!provider || !wallet.account) return null;
+    const intent = review === confirmed.current ? confirmedPurchase.current : null;
     return {
       review,
       buyer: wallet.account,
-      provider,
+      provider: intent ? intentProvider(provider, intent, () => review.live()) : provider,
       reader: services.reader,
       client: services.client,
       walletKind: wallet.host?.walletKind ?? null,
@@ -409,8 +414,9 @@ export function useCombinedBuy({
     return getManaSpendingAuthorization(chainId, spender);
   }
 
-  async function resolveTarget(ctx: RailContext, offer: PurchaseOffer): Promise<PurchaseTarget> {
-    const cartLine: CartLine = {
+  /** The item as the purchase settles it: one unit, through the listing or the store the page shows, priced in MANA. */
+  function combinedLine(offer: PurchaseOffer): CartLine {
+    return {
       id: "combined",
       asset: line.asset,
       quantity: 1,
@@ -421,7 +427,17 @@ export function useCombinedBuy({
       seen: offer,
       addedAt: 0,
     };
-    const outcome = await resolveLine(cartLine, offer, wallet.session, ctx.buyer, services.resolvers);
+  }
+
+  /** What `buyer` confirms: this item, at the offer shown, paid with Credits and `mixed.manaWei` of MANA. */
+  function intentFor(buyer: string, offer: PurchaseOffer, mixed: MixedPayment) {
+    const key = offerSettlementKey(offer, "credits");
+    const groups = key ? [{ key, priced: [{ line: combinedLine(offer), offer }] }] : [];
+    return confirmIntent(purchaseIntent(buyer, key?.chainId ?? line.asset.chainId, groups, { lineId: "combined", manaWei: mixed.manaWei }));
+  }
+
+  async function resolveTarget(ctx: RailContext, offer: PurchaseOffer): Promise<PurchaseTarget> {
+    const outcome = await resolveLine(combinedLine(offer), offer, wallet.session, ctx.buyer, services.resolvers);
     if (outcome.status !== "buyable") {
       throw new Error(outcome.status === "own" ? "This is your own listing." : outcome.status === "stale" ? "The price changed. Check it again before buying." : "This item is no longer available.");
     }
@@ -433,6 +449,7 @@ export function useCombinedBuy({
     // This press's token: the one before (if any) is revoked.
     const review = attempts.begin();
     confirmed.current = review;
+    confirmedPurchase.current = wallet.account && offer && mixed ? intentFor(wallet.account, offer, mixed) : null;
     const ctx = context(review);
     if (!ctx || blocked || !offer || !mixed) return;
     // Sent from another tab since this screen opened: shown confirming, never a second one beside it.

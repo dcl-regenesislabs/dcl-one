@@ -4,7 +4,7 @@
 import { useEffect, useId, useState } from "react";
 import { useHref, useLinkClickHandler } from "react-router";
 
-import { Button } from "@dcl/one-ui";
+import { Button, ShopBuyGuideDialog, ShopOfferStock, ShopSaleTimer, Tooltip } from "@dcl/one-ui";
 import Icon from "../../discovery/components/Icon";
 import { useCreditsManaSplit } from "@dcl/one-ui/apps/shop/flags";
 import { pdpText } from "@shop/detail/lib/copy";
@@ -12,7 +12,7 @@ import { chainLabel } from "@shop/model/chain";
 import { creditsCeil, formatMana, type ManaWei, type UsdCents } from "@shop/model/money";
 import type { PurchaseOffer } from "@shop/model/purchase";
 import type { Eligibility, PaymentMethod, Reason, Session } from "@shop/model/settlement";
-import { optionStateText, outageText, reasonText } from "@shop/payment/copy";
+import { optionStateText, outageText } from "@shop/payment/copy";
 import { presentPayment, type MixedPayment, type OptionState, type PaymentOptionView } from "@shop/payment/present";
 import { SHOP_BASE } from "@shop/route-aliases";
 import ManaGuidance, { type GuidanceRevalidation } from "../../wallet/ManaGuidance";
@@ -20,6 +20,7 @@ import { CreditsAmount, ManaAmount } from "../../discovery/components/PriceTag";
 import { t } from "@shop/discovery/intl";
 import { CARD_CLOSED, type CardPurchases } from "@shop/credits/credits";
 import type { OffersStatus } from "@shop/checkout/offer-source";
+import accessibility from "../../ShopAccessibility.module.css";
 import "./paymentpanel.css";
 
 export type ListingPrice = {
@@ -57,6 +58,17 @@ export type PaymentPanelProps = {
   /** False while the page has no line to add: what it sells isn't known yet, or its read failed. */
   canAdd?: boolean;
   stock?: { supply: number; max: number } | null;
+  /**
+   * A creator's running sale on the Credits price (Figma pdp-buy-section, type=offer): the price before it, struck next
+   * to the current one with the time left as a tag, then the coupon's scale when it limits the offer, or the few units
+   * left at that price. Drawn only while Credits is the price shown.
+   */
+  sale?: { was: number; until?: number; offerStock: { claimed: number; total: number } | null; unitsLeft: number | null } | null;
+  /**
+   * Figma pdp-buy-section, type=secondary: the item sold out at its creator's price and is bought here from a reseller
+   * (MANA only). "Sold out" over the resale price, and View all resellers under the buttons.
+   */
+  resale?: { soldOut: boolean; onViewAll(): void } | null;
   setupUrl?: string;
   revalidation?: GuidanceRevalidation | null;
   onRetry(): void;
@@ -90,11 +102,11 @@ function OptionPrice({ row, listing, network, testId = `price-${row.method}`, si
 }
 
 /** Top up keeps the page a single-page app: the link opens the credits page through the router. */
-function TopUpButton({ to }: { to: string }) {
+function TopUpButton({ to, bar = false }: { to: string; bar?: boolean }) {
   const href = useHref(to);
   const onClick = useLinkClickHandler<HTMLAnchorElement>(to);
   return (
-    <Button variant="primary" size="lg" className="shop-pay__buy" href={href} onClick={onClick} data-testid="cta-top-up">
+    <Button variant="primary" size="lg" className={bar ? "shop-pay__barbuy" : "shop-pay__buy"} href={href} onClick={onClick} data-testid={bar ? "bar-top-up" : "cta-top-up"}>
       {t("itemDetail.topUp")}
     </Button>
   );
@@ -102,6 +114,23 @@ function TopUpButton({ to }: { to: string }) {
 
 export default function PaymentPanel(props: PaymentPanelProps) {
   const { offer, status, listing, session, wallet, item } = props;
+  // The phone's pinned bar shows while the panel's own buttons are out of view (Figma pdp-buy-bar); with no observer (a
+  // server render, a test) the buttons count as in view and the bar stays hidden.
+  const [ctas, ctasRef] = useState<HTMLDivElement | null>(null);
+  const [manaTipAnchor, setManaTipAnchor] = useState<HTMLSpanElement | null>(null);
+  // "What do I need to buy this?" (ShopBuyGuideDialog), for a session that can't pay this MANA itself.
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [ctasOut, setCtasOut] = useState(false);
+  useEffect(() => {
+    if (!ctas || typeof IntersectionObserver === "undefined") return;
+    // One callback can carry several crossings of the same target, oldest first: the last one is where the buttons are now.
+    const io = new IntersectionObserver((entries) => setCtasOut(!entries[entries.length - 1]!.isIntersecting));
+    io.observe(ctas);
+    return () => {
+      io.disconnect();
+      setCtasOut(false);
+    };
+  }, [ctas]);
   const cardClosed = props.cardPurchases === "paused" ? props.cardPurchases : null;
   const groupName = useId();
   const split = useCreditsManaSplit();
@@ -168,14 +197,91 @@ export default function PaymentPanel(props: PaymentPanelProps) {
 
   const stock = props.stock ?? null;
   const inDialog = !!props.onBuyNow;
+  const sale = current.method === "credits" ? (props.sale ?? null) : null;
+  const resale = props.resale ?? null;
+  const manaHint = pdpText("itemDetail.resaleManaHint", { network: chainLabel(chainId) });
+  const cartLabel = props.atStockCap ? t("itemDetail.maxInCart") : props.inCart ? t("itemDetail.inCart") : t("itemDetail.addToCart");
+  // An email account (web2) can't pay this MANA from its session (an Ethereum line, or Polygon without the relay): the
+  // panel stays as ever, and Buy, like "What do I need to buy this?", opens what it takes instead of a dead button.
+  const needsWallet = session.kind === "web2" && current.method === "mana" && current.state.kind === "walletRequired";
+  const cartDisabled = props.inCart || props.atStockCap || props.canAdd === false || needsWallet;
+  const addToCart = () => props.onAddToCart(current.method === primary ? null : current.method);
+  // The page's buy action, in the panel and in the phone's pinned bar (`bar`), which takes its own test ids.
+  const primaryCta = (bar: boolean) => {
+    const className = bar ? "shop-pay__barbuy" : "shop-pay__buy";
+    const id = (name: string) => (bar ? `bar-${name}` : `cta-${name}`);
+    if (inDialog)
+      return (
+        <Button variant="primary" size="lg" className={className} onClick={props.onBuyNow} data-testid={id("buy-now")}>
+          {pdpText("assetCard.buyNow")}
+        </Button>
+      );
+    if ((current.state.kind === "signInRequired" || deferToSignIn) && wallet.onSignIn)
+      return (
+        <Button variant="primary" size="lg" className={className} onClick={wallet.onSignIn} data-testid={id("sign-in")}>
+          {pdpText("assetCard.buyNow")}
+        </Button>
+      );
+    if (needsWallet)
+      return (
+        <Button variant="primary" size="lg" className={className} onClick={() => setGuideOpen(true)} data-testid={id("buy-guide")}>
+          {buyLabel}
+        </Button>
+      );
+    if (current.state.kind === "topUpRequired" && !cardClosed) return <TopUpButton to={`${SHOP_BASE}/credits?returnTo=${encodeURIComponent(item.href)}`} bar={bar} />;
+    if (current.state.kind === "walletRequired" && !guidance && wallet.onConnectWallet)
+      return (
+        <Button variant="primary" size="lg" className={className} onClick={wallet.onConnectWallet} data-testid={id("connect")}>
+          {t("itemDetail.connectWallet")}
+        </Button>
+      );
+    return (
+      <Button variant="primary" size="lg" className={className} onClick={() => offer && props.onBuy(current.method, offer, splitting ? mixed! : undefined)} disabled={!ready} data-testid={id("buy")}>
+        {buyLabel}
+      </Button>
+    );
+  };
   return (
     <div className="shop-pay" data-testid="payment-panel" data-mana-only={manaOnly || undefined}>
       <div className="shop-pay__block">
-        <div className="shop-pay__row">
+        {resale ? (
+          <div className="shop-pay__row" data-testid="resale-status">
+            <span className="shop-pay__nfs">{t("itemDetail.notForSale")}</span>
+            {resale.soldOut ? <span className="shop-pay__caption">{t("itemDetail.soldOut")}</span> : null}
+          </div>
+        ) : null}
+        <div className="shop-pay__row" data-resale={resale ? "" : undefined}>
           <div className="shop-pay__pricecol" data-method={current.method}>
-            <span className="shop-pay__caption">{t("itemDetail.price")}</span>
+            <span className="shop-pay__caption">{resale ? pdpText("itemDetail.resalePrice") : t("itemDetail.price")}</span>
             <div className="shop-pay__price" data-testid="item-price">
-              <OptionPrice row={current} listing={listing} network={network} testId={rows.length > 1 ? "price-current" : undefined} size="lg" />
+              {current.method === "mana" ? (
+                // Which MANA, on hover and on focus, as the site's top bar names its balances.
+                <Tooltip label={`MANA on ${chainLabel(chainId)}`} side="right" keepInViewport>
+                  <span className="shop-pay__manaprice" tabIndex={0} data-testid="price-network" data-network={network}>
+                    <OptionPrice row={current} listing={listing} network={network} testId={rows.length > 1 ? "price-current" : undefined} size="lg" />
+                  </span>
+                </Tooltip>
+              ) : (
+                <OptionPrice row={current} listing={listing} network={network} testId={rows.length > 1 ? "price-current" : undefined} size="lg" />
+              )}
+              {resale ? (
+                // A resale is paid in MANA only: the info mark after its price says so, on hover and on focus, as the
+                // page's "Not for Sale" mark does.
+                <Tooltip anchor={manaTipAnchor} label={manaHint} side="top" keepInViewport maxWidth={240} arrow tipClassName="shop-pdp__tip">
+                  <span ref={setManaTipAnchor} className="shop-pay__info" tabIndex={0} role="img" aria-label={pdpText("itemDetail.resaleManaInfo")} aria-description={manaHint} data-testid="resale-mana">
+                    <Icon name="info" size={16} />
+                  </span>
+                </Tooltip>
+              ) : null}
+              {sale ? (
+                <>
+                  <s className="shop-pay__was" data-testid="detail-price-was">
+                    <span aria-hidden="true">{sale.was.toLocaleString("en-US")}</span>
+                    <span className={accessibility.visuallyHidden}>{t("itemDetail.wasPrice", { price: t("assetCard.credits", { count: sale.was }) })}</span>
+                  </s>
+                  <ShopSaleTimer until={sale.until} appearance="tag" testId="detail-countdown" />
+                </>
+              ) : null}
             </div>
           </div>
           {stock ? (
@@ -187,6 +293,13 @@ export default function PaymentPanel(props: PaymentPanelProps) {
             </div>
           ) : null}
         </div>
+        {sale?.offerStock ? (
+          <ShopOfferStock claimed={sale.offerStock.claimed} total={sale.offerStock.total} testId="detail-offer-stock" />
+        ) : sale?.unitsLeft != null ? (
+          <p className="shop-pay__units" data-testid="detail-units-left">
+            {t("assetCard.unitsLeftAtThisPrice", { count: sale.unitsLeft })}
+          </p>
+        ) : null}
         {rows.length > 1 && !inDialog ? (
           <fieldset className="shop-pay__options">
             <legend>{t("itemDetail.payWith")}</legend>
@@ -210,19 +323,6 @@ export default function PaymentPanel(props: PaymentPanelProps) {
             </label>
           ) : null}
 
-          {current.method === "mana" ? (
-            <p className="shop-pay__network" data-testid="mana-network">
-              {t("itemDetail.manaNetwork", { network: chainLabel(chainId) })}
-            </p>
-          ) : null}
-
-          {manaOnly && reasons.length > 0 ? (
-            <ul className="shop-pay__reasons" data-testid="mana-only-reasons">
-              {reasons.map((r) => (
-                <li key={r}>{reasonText(r)}</li>
-              ))}
-            </ul>
-          ) : null}
 
           {outage ? (
             <div className="shop-pay__outage" role="status" data-testid="payment-outage">
@@ -262,7 +362,7 @@ export default function PaymentPanel(props: PaymentPanelProps) {
             </div>
           ) : null}
 
-          {guidance && current.method === "mana" ? (
+          {guidance && current.method === "mana" && !needsWallet ? (
             <ManaGuidance
               guidance={guidance}
               required={requiredMana}
@@ -283,46 +383,49 @@ export default function PaymentPanel(props: PaymentPanelProps) {
 
       {/* Figma's pdp-buy-section: Button primary and secondary, lg and full width. The price inside Buy shows only in
           the pinned mobile bar (paymentpanel.css), which keeps its own layout until the redesigned bar lands. */}
-      <div className="shop-pay__ctas" data-dual>
-        {inDialog ? (
-          <Button variant="primary" size="lg" className="shop-pay__buy" onClick={props.onBuyNow} data-testid="cta-buy-now">
-            {pdpText("assetCard.buyNow")}
-            <span className="shop-pay__ctaprice" aria-hidden>
-              <OptionPrice row={current} listing={listing} network={network} testId="" />
-            </span>
-          </Button>
-        ) : (current.state.kind === "signInRequired" || deferToSignIn) && wallet.onSignIn ? (
-          <Button variant="primary" size="lg" className="shop-pay__buy" onClick={wallet.onSignIn} data-testid="cta-sign-in">
-            {pdpText("assetCard.buyNow")}
-            <span className="shop-pay__ctaprice" aria-hidden>
-              <OptionPrice row={current} listing={listing} network={network} testId="" />
-            </span>
-          </Button>
-        ) : current.state.kind === "topUpRequired" && !cardClosed ? (
-          <TopUpButton to={`${SHOP_BASE}/credits?returnTo=${encodeURIComponent(item.href)}`} />
-        ) : current.state.kind === "walletRequired" && !guidance && wallet.onConnectWallet ? (
-          <Button variant="primary" size="lg" className="shop-pay__buy" onClick={wallet.onConnectWallet} data-testid="cta-connect">
-            {t("itemDetail.connectWallet")}
-          </Button>
-        ) : (
-          <Button variant="primary" size="lg" className="shop-pay__buy" onClick={() => offer && props.onBuy(current.method, offer, splitting ? mixed! : undefined)} disabled={!ready} data-testid="cta-buy">
-            {buyLabel}
-            <span className="shop-pay__ctaprice" aria-hidden>
-              <OptionPrice row={current} listing={listing} network={network} testId="" />
-            </span>
-          </Button>
-        )}
+      <div className="shop-pay__ctas" ref={ctasRef}>
+        {primaryCta(false)}
         <Button
           variant="secondary"
           size="lg"
           className="shop-pay__cart"
           startIcon={<Icon name="cart" size={24} />}
-          onClick={() => props.onAddToCart(current.method === primary ? null : current.method)}
-          disabled={props.inCart || props.atStockCap || props.canAdd === false}
-          aria-label={props.atStockCap ? t("itemDetail.maxInCart") : props.inCart ? t("itemDetail.inCart") : t("itemDetail.addToCart")}
+          onClick={addToCart}
+          disabled={cartDisabled}
+          aria-label={cartLabel}
           data-testid="cta-add-to-cart"
         >
-          <span className="shop-pay__cartlabel">{props.atStockCap ? t("itemDetail.maxInCart") : props.inCart ? t("itemDetail.inCart") : t("itemDetail.addToCart")}</span>
+          <span className="shop-pay__cartlabel">{cartLabel}</span>
+        </Button>
+        {needsWallet ? (
+          <Button variant="text" size="lg" className="shop-pay__resellers" onClick={() => setGuideOpen(true)} data-testid="what-you-need">
+            {pdpText("itemDetail.whatYouNeed")}
+          </Button>
+        ) : null}
+        {resale ? (
+          <Button variant="text" size="lg" className="shop-pay__resellers" onClick={resale.onViewAll} data-testid="view-resellers">
+            {pdpText("itemDetail.viewAllResellers")}
+          </Button>
+        ) : null}
+      </div>
+      {guideOpen ? (
+        <ShopBuyGuideDialog
+          network={network}
+          price={requiredMana !== null ? formatMana(requiredMana, { group: true }) : null}
+          onClose={() => setGuideOpen(false)}
+          onUseWallet={wallet.onSwitchAccount}
+          setupUrl={props.setupUrl}
+        />
+      ) : null}
+      {/* Figma pdp-buy-bar, on a phone only: the price, Buy now and the cart, pinned to the bottom of the screen while the
+          buttons above are out of view. Hidden, it is out of the page and its reading order. */}
+      <div className="shop-pay__bar" hidden={!ctasOut} data-testid="buy-bar">
+        <span className="shop-pay__barprice">
+          <OptionPrice row={current} listing={listing} network={network} testId="" size="lg" />
+        </span>
+        {primaryCta(true)}
+        <Button variant="dark" iconOnly size="lg" viewport="mobile" className="shop-pay__barcart" onClick={addToCart} disabled={cartDisabled} aria-label={cartLabel} data-testid="bar-add-to-cart">
+          <Icon name="cart" size={36} />
         </Button>
       </div>
     </div>

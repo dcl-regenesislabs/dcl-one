@@ -166,7 +166,7 @@ function renderShop(over: Partial<InWorldShopProps> = {}) {
   return { props, rerender, unmount: view.unmount, client }
 }
 
-async function openTab(name: 'Wearables' | 'Emotes' | 'All'): Promise<void> {
+async function openTab(name: 'Wearables' | 'Emotes' | 'All' | 'Names'): Promise<void> {
   await userEvent.click(screen.getByRole('tab', { name }))
 }
 
@@ -233,26 +233,46 @@ describe('in-world shop campaign', () => {
     expect(screen.queryByRole('region', { name: 'JollyDays' })).toBeNull()
   })
 
-  it('opens the catalogue scoped to the campaign, keeps the scope between Wearables and Emotes, and drops it on its chip', async () => {
+  it('opens the catalogue scoped to the campaign, keeps the scope between Wearables and Emotes, and turns it off and on with its toggle', async () => {
     const f = serve({ campaign: CAMPAIGN, byIds: [catalogueRow()], listings: [[listingRow()]], trending: [] })
     renderShop()
     await openTab('All')
+    expect(screen.queryByRole('switch', { name: 'JollyDays' })).toBeNull()
     await userEvent.click(await screen.findByRole('button', { name: 'Explore collection' }, { timeout: 5000 }))
-    const chip = await screen.findByRole('button', { name: 'Show the whole Shop, not only JollyDays' })
-    expect(chip).toHaveTextContent('JollyDays')
+    const toggle = await screen.findByRole('switch', { name: 'JollyDays' })
+    expect(toggle).toBeChecked()
+    // the bar's tools, first: before Filters
+    expect(toggle.compareDocumentPosition(screen.getByRole('button', { name: 'Filters' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'Wearables' })).toHaveAttribute('aria-selected', 'true')
     await waitFor(() => expect(calls(f, '/v3/catalog/unified').at(-1)?.searchParams.get('contractAddress')).toBe(CONTRACT))
 
     await openTab('Emotes')
-    expect(await screen.findByRole('button', { name: 'Show the whole Shop, not only JollyDays' })).toBeInTheDocument()
+    expect(await screen.findByRole('switch', { name: 'JollyDays' })).toBeChecked()
     await waitFor(() => {
       const last = calls(f, '/v3/catalog/unified').at(-1)!
       expect([last.searchParams.get('category'), last.searchParams.get('contractAddress')]).toEqual(['emote', CONTRACT])
     })
 
-    await userEvent.click(screen.getByRole('button', { name: 'Show the whole Shop, not only JollyDays' }))
-    expect(screen.queryByRole('button', { name: 'Show the whole Shop, not only JollyDays' })).toBeNull()
+    await userEvent.click(screen.getByRole('switch', { name: 'JollyDays' }))
+    expect(screen.getByRole('switch', { name: 'JollyDays' })).not.toBeChecked()
     await waitFor(() => expect(calls(f, '/v3/catalog/unified').at(-1)?.searchParams.has('contractAddress')).toBe(false))
+
+    // on again: the scope's page was read already, so it comes back from the cache, with its decorations
+    await userEvent.click(screen.getByRole('switch', { name: 'JollyDays' }))
+    expect(screen.getByRole('switch', { name: 'JollyDays' })).toBeChecked()
+    expect(await screen.findByTestId('holiday-lights')).toBeInTheDocument()
+
+    // a NAME or a LAND is in no campaign
+    await openTab('Names')
+    expect(screen.queryByRole('switch', { name: 'JollyDays' })).toBeNull()
+  })
+
+  it('offers the toggle off on Wearables while a campaign runs, and on Emotes', async () => {
+    serve({ campaign: CAMPAIGN, byIds: [catalogueRow()], listings: [[listingRow()]], trending: [] })
+    renderShop()
+    expect(await screen.findByRole('switch', { name: 'JollyDays' }, { timeout: 5000 })).not.toBeChecked()
+    await openTab('Emotes')
+    expect(screen.getByRole('switch', { name: 'JollyDays' })).not.toBeChecked()
   })
 
   it("hangs the holiday decorations only on the campaign's catalogue, with the night stage behind the avatar", async () => {
@@ -268,26 +288,26 @@ describe('in-world shop campaign', () => {
     expect(await screen.findByTestId('holiday-lights')).toBeInTheDocument()
     expect(screen.getByTestId('snowfall-back')).toHaveAttribute('data-area', 'parent')
     expect(screen.getByTestId('snowfall-front')).toHaveAttribute('data-area', 'parent')
-    expect(screen.getByRole('button', { name: 'Show the whole Shop, not only JollyDays' })).toHaveAttribute('data-accent', 'holidays')
+    expect(screen.getByRole('switch', { name: 'JollyDays' }).closest('label')?.className).toMatch(/campaignToggleHolidays/)
     expect(props.stage).toHaveBeenLastCalledWith(expect.anything(), 'catalog', 'holidays')
 
     await openTab('Emotes')
     expect(await screen.findByTestId('holiday-lights')).toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('button', { name: 'Show the whole Shop, not only JollyDays' }))
+    await userEvent.click(screen.getByRole('switch', { name: 'JollyDays' }))
     expect(screen.queryByTestId('holiday-lights')).toBeNull()
     expect(screen.queryByTestId('snowfall-front')).toBeNull()
     expect(props.stage).toHaveBeenLastCalledWith(expect.anything(), 'catalog', undefined)
   })
 
-  it('draws the chip of a campaign without the holiday theme in its own colours, and hangs nothing', async () => {
+  it('draws the toggle of a campaign without the holiday theme in the plain colour, and hangs nothing', async () => {
     serve({ campaign: { ...CAMPAIGN, theme: null, accent: { from: '#ff3355', to: '#ffd166' } }, byIds: [catalogueRow()], listings: [[listingRow()]], trending: [] })
     const { props } = renderShop()
     await openTab('All')
     await userEvent.click(await screen.findByRole('button', { name: 'Explore collection' }, { timeout: 5000 }))
-    const chip = await screen.findByRole('button', { name: 'Show the whole Shop, not only JollyDays' })
-    expect(chip).toHaveAttribute('data-accent', 'campaign')
-    expect(chip.style.getPropertyValue('--chip-campaign-gradient')).toBe('linear-gradient(90deg, #ff3355, #ffd166, #ff3355)')
+    const toggle = await screen.findByRole('switch', { name: 'JollyDays' })
+    expect(toggle).toBeChecked()
+    expect(toggle.closest('label')?.className).not.toMatch(/campaignToggleHolidays/)
     expect(screen.queryByTestId('holiday-lights')).toBeNull()
     expect(props.stage).toHaveBeenLastCalledWith(expect.anything(), 'catalog', undefined)
   })
@@ -338,17 +358,19 @@ describe('in-world shop campaign', () => {
     await openTab('All')
     const row = await screen.findByRole('region', { name: 'JollyDays' }, { timeout: 5000 })
     await userEvent.click(within(row).getByRole('button', { name: 'View all' }))
-    expect(await screen.findByRole('button', { name: 'Show the whole Shop, not only JollyDays' })).toBeInTheDocument()
+    expect(await screen.findByRole('switch', { name: 'JollyDays' })).toBeChecked()
     await openTab('All')
     await openTab('Wearables')
-    expect(screen.queryByRole('button', { name: 'Show the whole Shop, not only JollyDays' })).toBeNull()
+    expect(screen.getByRole('switch', { name: 'JollyDays' })).not.toBeChecked()
   })
 
-  const SCOPE_CHIP = 'Show the whole Shop, not only JollyDays'
+  const SCOPE = { name: 'JollyDays' }
+  /** The scope is on: its toggle stands checked. */
+  const scoped = (): boolean => (screen.queryByRole('switch', SCOPE) as HTMLInputElement | null)?.checked === true
   const openScope = async (): Promise<void> => {
     await openTab('All')
     await userEvent.click(await screen.findByRole('button', { name: 'Explore collection' }, { timeout: 5000 }))
-    await screen.findByRole('button', { name: SCOPE_CHIP })
+    expect(await screen.findByRole('switch', SCOPE)).toBeChecked()
   }
   const lastListing = (f: ReturnType<typeof vi.fn>): URL => calls(f, '/v3/catalog/unified').at(-1)!
 
@@ -365,7 +387,7 @@ describe('in-world shop campaign', () => {
     const row = await screen.findByRole('region', { name: 'JollyDays' }, { timeout: 5000 })
     await within(row).findAllByText('Moonwalk', {}, { timeout: 5000 })
     await userEvent.click(screen.getByRole('button', { name: 'Explore collection' }))
-    expect(await screen.findByRole('button', { name: SCOPE_CHIP })).toBeInTheDocument()
+    expect(await screen.findByRole('switch', SCOPE)).toBeChecked()
     expect(screen.getByRole('tab', { name: 'Emotes' })).toHaveAttribute('aria-selected', 'true')
     await waitFor(() => expect([lastListing(f).searchParams.get('category'), lastListing(f).searchParams.get('contractAddress')]).toEqual(['emote', CONTRACT]))
   })
@@ -383,12 +405,13 @@ describe('in-world shop campaign', () => {
     expect(screen.queryByRole('radiogroup', { name: 'Status' })).toBeNull()
   })
 
-  it("keeps the scope's chip out of the categories", async () => {
+  it("keeps the scope's toggle out of the categories", async () => {
     serve({ campaign: CAMPAIGN, byIds: [catalogueRow()], listings: [[listingRow()]], trending: [] })
     renderShop()
     await openScope()
     const categories = screen.getByRole('group', { name: 'Categories' })
-    expect(within(categories).queryByRole('button', { name: SCOPE_CHIP })).toBeNull()
+    expect(within(categories).queryByRole('switch', SCOPE)).toBeNull()
+    expect(within(categories).queryByText('JollyDays')).toBeNull()
     expect(within(categories).getByRole('button', { name: 'All' })).toBeInTheDocument()
   })
 
@@ -401,7 +424,7 @@ describe('in-world shop campaign', () => {
     fireEvent.change(screen.getByPlaceholderText('Search'), { target: { value: 'armor' } })
     await waitFor(() => expect(calls(f, '/v3/catalog/items').some((u) => u.searchParams.get('search') === 'armor')).toBe(true))
     expect(calls(f, '/v3/catalog/items').filter((u) => u.searchParams.has('contractAddress'))).toEqual([])
-    expect(screen.queryByRole('button', { name: SCOPE_CHIP })).toBeNull()
+    expect(scoped()).toBe(false)
   })
 
   it("leaves the scope on an empty scope's EXPLORE WEARABLES", async () => {
@@ -414,7 +437,7 @@ describe('in-world shop campaign', () => {
     renderShop()
     await openScope()
     await userEvent.click(await screen.findByRole('button', { name: 'EXPLORE WEARABLES' }, { timeout: 5000 }))
-    expect(screen.queryByRole('button', { name: SCOPE_CHIP })).toBeNull()
+    expect(scoped()).toBe(false)
     expect(await findCard()).toBeInTheDocument()
   })
 
@@ -438,12 +461,12 @@ describe('in-world shop campaign', () => {
     const other = '0x3333333333333333333333333333333333333333'
     serve({ campaign: { ...CAMPAIGN, collections: [{ tag: 'jollydays', network: 'matic', contractAddress: other }], updatedAt: 2 }, byIds: [catalogueRow()], listings: [[listingRow()]], trending: [] })
     await act(() => client.invalidateQueries({ queryKey: ['shop', 'campaign', 'active'] }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: SCOPE_CHIP })).toBeNull())
+    await waitFor(() => expect(scoped()).toBe(false))
 
     await openScope()
     serve({ byIds: [catalogueRow()], listings: [[listingRow()]], trending: [] })
     await act(() => client.invalidateQueries({ queryKey: ['shop', 'campaign', 'active'] }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: SCOPE_CHIP })).toBeNull())
+    await waitFor(() => expect(scoped()).toBe(false))
     expect(await findCard()).toBeInTheDocument()
   })
 
@@ -464,7 +487,7 @@ describe('in-world shop campaign', () => {
     await waitFor(() => expect(screen.queryByText(/Results for/)).toBeNull())
 
     const before = applied().length
-    await userEvent.click(screen.getByRole('button', { name: SCOPE_CHIP }))
+    await userEvent.click(screen.getByRole('switch', SCOPE))
     await waitFor(() => expect(applied().length).toBeGreaterThan(before))
     expect(applied().at(-1)).not.toHaveProperty('campaign')
   })
@@ -634,15 +657,19 @@ describe('in-world shop', () => {
     await waitFor(() => expect(calls(f, '/v3/catalog/trending').length).toBeGreaterThan(before))
   })
 
-  it("pages the home's rows with their arrows, without dots, as the design draws them", async () => {
+  it("pages the home's rows with the pagination-carrousel: a dot per page, and arrows beside them", async () => {
     const rows = Array.from({ length: 8 }, (_, i) => listingRow({ itemId: String(i + 1), name: `Item ${i + 1}` }))
     serve({ trending: rows, listings: [rows] })
     renderShop()
     await openTab('All')
     const trending = await screen.findByRole('region', { name: 'Trending' })
     await within(trending).findByText('Item 1', {}, { timeout: 5000 })
-    expect(within(trending).getByRole('button', { name: 'Next' })).toBeInTheDocument()
-    expect(within(trending).queryByRole('button', { name: /^Page \d/ })).not.toBeInTheDocument()
+    expect(within(trending).getByRole('group', { name: 'Trending pages' })).toBeInTheDocument()
+    expect(within(trending).getByRole('button', { name: 'Trending page 1' })).toHaveAttribute('aria-current', 'true')
+    expect(within(trending).getByRole('button', { name: 'Trending page 2' })).not.toHaveAttribute('aria-current', 'true')
+    // jsdom lays nothing out, so the paging itself is PagedRail's own tests' (and the browser build's)
+    expect(within(trending).getByRole('button', { name: 'Previous Trending' })).toBeDisabled()
+    expect(within(trending).getByRole('button', { name: 'Next Trending' })).toBeEnabled()
   })
 
   it('says so when the All home has nothing to show', async () => {
@@ -2171,9 +2198,9 @@ describe('in-world shop', () => {
   it('tells the engine where its stage image is drawn, and takes it back on close', () => {
     serve({})
     const { props, rerender } = renderShop()
-    // jsdom lays nothing out: the image's 1920×1080 at scale 1, its top 70px above the page (under the top bar). The
-    // avatar framed as the catalogue draws it, on the Shop's own stage.
-    expect(props.stage).toHaveBeenLastCalledWith({ x: 0, y: -70, width: 1920, height: 1080 }, 'catalog', undefined)
+    // jsdom lays nothing out: the image's 1920×1080 at scale 1, on the page's foot (at 0 here). The avatar framed as the
+    // catalogue draws it, on the Shop's own stage.
+    expect(props.stage).toHaveBeenLastCalledWith({ x: 0, y: -1080, width: 1920, height: 1080 }, 'catalog', undefined)
     rerender({ shop: { open: false, toggle: vi.fn() } })
     expect(props.stage).toHaveBeenLastCalledWith(null)
   })
@@ -2262,21 +2289,24 @@ describe('in-world shop', () => {
 describe('in-world shop opened on an item', () => {
   const MOONWALK_URN = `urn:decentraland:matic:collections-v2:${CONTRACT}:2`
   const moonwalk = (): Record<string, unknown> => catalogueRow({ id: `${CONTRACT}-2`, itemId: '2', name: 'Moonwalk', category: 'emote', data: { emote: { category: 'dance' } } })
-  const asked = (urn: string) => ({ open: true, toggle: vi.fn(), item: { urn } })
+  const asked = (urn: string, kind: 'wearable' | 'emote' = 'wearable') => ({ open: true, toggle: vi.fn(), item: { urn, kind } })
 
-  it('opens on its home with the asked wearable’s panel beside it, tried on over the look', async () => {
-    serve({ byIds: [catalogueRow()], trending: [] })
+  it('opens on Wearables with the asked wearable’s panel beside it, tried on over the look', async () => {
+    const f = serve({ byIds: [catalogueRow()], trending: [] })
     const { props } = renderShop({ shop: asked(ARMOR_URN) })
     expect(await screen.findByRole('complementary', { name: 'Golden Armor' }, { timeout: 5000 })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'All', selected: true })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Wearables', selected: true })).toBeInTheDocument()
+    await waitFor(() => expect(calls(f, '/v3/catalog/unified').at(-1)?.searchParams.get('category')).toBe('wearable'))
     // the shirt it replaces comes off, the rest of the look stays
     expect(props.preview).toHaveBeenLastCalledWith([BODY, 'urn:jeans', ARMOR_URN])
   })
 
-  it('plays an asked emote on the avatar', async () => {
-    serve({ byIds: [moonwalk()], trending: [] })
-    const { props } = renderShop({ shop: asked(MOONWALK_URN) })
+  it('opens on Emotes and plays an asked emote on the avatar', async () => {
+    const f = serve({ byIds: [moonwalk()], trending: [] })
+    const { props } = renderShop({ shop: asked(MOONWALK_URN, 'emote') })
     expect(await screen.findByRole('complementary', { name: 'Moonwalk' }, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Emotes', selected: true })).toBeInTheDocument()
+    await waitFor(() => expect(calls(f, '/v3/catalog/unified').at(-1)?.searchParams.get('category')).toBe('emote'))
     expect(props.emote).toHaveBeenCalledWith(MOONWALK_URN)
   })
 
@@ -2335,21 +2365,22 @@ describe('in-world shop opened on an item', () => {
 
   it('gives up an ask still being read once the player tries something on from a card', async () => {
     let release: () => void = () => {}
-    const f = serve({ byIds: [moonwalk()], trending: [listingRow()] })
+    const BOOTS_URN = `urn:decentraland:matic:collections-v2:${CONTRACT}:3`
+    const f = serve({ byIds: [catalogueRow()], listings: [[listingRow({ itemId: '3', name: 'Neon Boots', wearableCategory: 'feet' })]], trending: [] })
     const served = f.getMockImplementation() as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
     f.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), location.href)
       if (url.pathname.endsWith('/v3/catalog/items') && url.searchParams.has('id')) await new Promise<void>((r) => (release = r))
       return served(input, init)
     })
-    const { props } = renderShop({ shop: asked(MOONWALK_URN) })
-    const card = await cardOf()
+    const { props } = renderShop({ shop: asked(ARMOR_URN) })
+    const card = await cardOf('Neon Boots')
     await userEvent.click(within(card).getByRole('button', { name: 'TRY ON' }))
-    expect(props.preview).toHaveBeenLastCalledWith([BODY, 'urn:jeans', ARMOR_URN])
+    expect(props.preview).toHaveBeenLastCalledWith([BODY, 'urn:old-shirt', 'urn:jeans', BOOTS_URN])
     release()
     await new Promise((r) => setTimeout(r, 150))
-    expect(props.emote).not.toHaveBeenCalledWith(MOONWALK_URN)
-    expect(screen.queryByRole('complementary', { name: 'Moonwalk' })).toBeNull()
+    expect(props.preview).not.toHaveBeenCalledWith([BODY, 'urn:jeans', ARMOR_URN])
+    expect(screen.queryByRole('complementary', { name: 'Golden Armor' })).toBeNull()
   })
 
   it('gives up an ask still waiting for the look once the player types a search', async () => {

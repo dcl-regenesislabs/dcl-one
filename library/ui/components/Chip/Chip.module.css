@@ -24,6 +24,11 @@
     color: var(--dcl-neutrals-snow);
   }
 
+  /* Under the pointer a pill that is not the selected one lightens, as the filter chip does. */
+  .dark:not(.selected):hover {
+    background: var(--dcl-transparencies-white-20);
+  }
+
   /* Figma's filter-chip (Design System | Web): body/sm in text/primary-light on Transparencies/White 10, White 20
      under the pointer, at radius/full with 4px, 8px and 12px of space (12px before the label, 8px after the close
      icon, 4px around and between them). */
@@ -166,6 +171,18 @@
     font-weight: 600;
     text-transform: uppercase;
     white-space: nowrap;
+  }
+
+  /* A category named in its own case, on a pill with no icon: body/lg, and 14px a side selected or not. */
+  /* The dark pill's only: the component gives no other variant this class. */
+  .dark.plain .label {
+    font-size: var(--dcl-font-size-body-lg);
+    text-transform: none;
+  }
+
+  .dark.plain,
+  .dark.plain.selected {
+    padding: 0 14px;
   }
 
   /* The keyboard's focus: a ring in the chip's own text colour, so it shows on the light, the dark and the

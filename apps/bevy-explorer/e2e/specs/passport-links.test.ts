@@ -1,17 +1,20 @@
 // The QA Automation Suite's PROFILE cases beyond explorer-automation's PassportTests
 // (passport.test.ts: open, overview, rename, bio, equipped items): the passport's links, and the
-// name colour. The edit form (`Edit profile`) lists a link as two fields, `Link <n> title` and
-// `Link <n> URL`, with `Remove link <n>`, and `+ ADD LINK` while fewer than five are set
-// (ProfileEditForm.tsx); SAVE deploys the profile. The saved links show on the passport under a
-// `Links` heading, each a `link` named "🔗 <title>" (ProfilePassport.tsx).
+// name colour. The links are edited in the Overview card, behind `Edit links`: each link is a chip
+// with a `Remove link <title>` button, and `Add link` (while fewer than five are set) opens the
+// `Add Link` dialog with its `Link title` and `Link URL` fields and its own SAVE
+// (ProfileEditForm.tsx, AddLinkModal.tsx); the section's SAVE deploys the profile. The saved links
+// show on the passport under a `Links` heading, each a `link` named by its title
+// (ProfilePassport.tsx).
 //
 // | Suite case       | Here                                                                            | Class   |
 // | Edit about me    | a link added and saved shows on the passport as a link, and is removed again     | Partial |
 // | Edit name color  | a preset picked in the palette next to a claimed name is saved, then put back    | Partial |
 //
 // Partial, Edit about me: the bio half of the case is passport.test.ts's; this is its Links half. The
-// title is run-unique (the editor takes 15 characters), the link is removed and saved again whatever
-// the outcome, and an account with five links already is skipped, as none can be added.
+// title is run-unique (the dialog takes 15 characters) and is how the link is found again, the link
+// is removed and saved again whatever the outcome, and an account with five links already is
+// skipped, as none can be added.
 // Partial, Edit name color: beside the `Edit name` pencil, a claimed name has a `Name color` swatch
 // (ProfilePassport.tsx) that opens a `Name color` dialog of preset `radio`s named by their hex.
 // The colour is deployed as the passport closes (Passport.tsx), so the scenario picks a preset other
@@ -27,20 +30,25 @@ import { pressRailRow } from './pages.ts'
 const scenario = spec(import.meta.url)
 
 const PASSPORT: Selector = { name: 'Passport sections', role: 'tablist' }
-const BIO_FIELD: Selector = { name: 'About me', role: 'textbox' }
+// The pencil of the Links section: it stands down while the links editor is open, and comes back when it closes.
+const EDIT_LINKS: Selector = { name: 'Edit links', role: 'button' }
 const SAVE: Selector = { name: 'SAVE', role: 'button' }
-const ADD_LINK: Selector = { name: '+ ADD LINK', role: 'button' }
+const CANCEL: Selector = { name: 'CANCEL', role: 'button' }
+const ADD_LINK: Selector = { name: 'Add link', role: 'button' }
+const ADD_LINK_DIALOG: Selector = { name: 'Add Link', role: 'dialog' }
+const LINK_TITLE: Selector = { name: 'Link title', role: 'textbox' }
+const LINK_URL: Selector = { name: 'Link URL', role: 'textbox' }
+// The dialog opens over the links editor, whose SAVE comes first in the document: the dialog's is the second.
+const DIALOG_SAVE: Selector = { name: 'SAVE', role: 'button', index: 1 }
 const LINKS_HEADING: Selector = { name: 'Links', role: 'heading' }
 const EQUIPPED_WEARABLES: Selector = { name: 'Equipped Items', role: 'heading' }
-const LINK_URL = /^Link (\d+) URL$/
 const NAME_COLOR: Selector = { name: 'Name color', role: 'button' }
 const NAME_COLOR_DIALOG: Selector = { name: 'Name color', role: 'dialog' }
 const CLAIM_NAME: Selector = { name: 'CLAIM NAME', role: 'button' }
 const READY_TIMEOUT_MS = 40_000
 const SAVE_TIMEOUT_MS = 15_000
 
-const titleField = (n: number): Selector => ({ name: `Link ${n} title`, role: 'textbox' })
-const urlField = (n: number): Selector => ({ name: `Link ${n} URL`, role: 'textbox' })
+const removeButton = (title: string): Selector => ({ name: `Remove link ${title}`, role: 'button' })
 
 async function openOwnPassport(explorer: Explorer): Promise<void> {
   // the rail's Me panel holds the Profile row (#929), as passport.test.ts opens it
@@ -56,42 +64,38 @@ async function closePassport(explorer: Explorer): Promise<void> {
   await explorer.hud.waitHidden(PASSPORT, 20_000)
 }
 
-async function enterEditMode(explorer: Explorer): Promise<void> {
-  await explorer.hud.click({ name: 'Edit profile', role: 'button' })
-  await explorer.hud.wait(BIO_FIELD, { state: 'actionable', timeoutMs: READY_TIMEOUT_MS })
+async function editLinks(explorer: Explorer): Promise<void> {
+  await explorer.hud.click(EDIT_LINKS)
+  await explorer.hud.waitHidden(EDIT_LINKS, READY_TIMEOUT_MS)
+  await explorer.hud.wait(CANCEL, { state: 'actionable', timeoutMs: READY_TIMEOUT_MS })
 }
 
-/** The links of the open edit form, by number, with their URL. */
-async function formLinks(explorer: Explorer): Promise<{ n: number; url: string }[]> {
-  const links: { n: number; url: string }[] = []
-  for (const { name } of await explorer.hud.list('textbox')) {
-    const match = LINK_URL.exec(name)
-    if (match) links.push({ n: Number(match[1]), url: await explorer.hud.value(urlField(Number(match[1]))) })
-  }
-  return links
+/** Leave the links editor with nothing changed, so CANCEL asks nothing. */
+async function leaveLinks(explorer: Explorer): Promise<void> {
+  await explorer.hud.click(CANCEL)
+  await explorer.hud.wait(EDIT_LINKS, { timeoutMs: 10_000 })
 }
 
-/** Press SAVE and wait for the form to close and the profile version to grow. */
+/** Press the links editor's SAVE and wait for it to close and the profile version to grow. */
 async function save(explorer: Explorer): Promise<void> {
   const before = await explorer.profileVersion()
   await explorer.hud.wait(SAVE, { state: 'enabled', timeoutMs: 5_000 })
   // a save is a profile deployment, and the one before it may be seconds old
   await explorer.profileDeployWindow()
   await explorer.hud.click(SAVE)
-  await explorer.hud.waitHidden(BIO_FIELD, READY_TIMEOUT_MS)
+  await explorer.hud.wait(EDIT_LINKS, { timeoutMs: READY_TIMEOUT_MS })
   await until(() => explorer.profileVersion(), (version) => version > before, { timeoutMs: SAVE_TIMEOUT_MS, what: 'the profile version to grow after the save' })
 }
 
-/** Remove the link whose URL is `url` and save; nothing when the profile no longer has it. */
-async function removeLink(explorer: Explorer, url: string): Promise<void> {
-  await enterEditMode(explorer)
-  const link = (await formLinks(explorer)).find((entry) => entry.url === url)
-  if (!link) {
-    await explorer.hud.click({ name: 'CANCEL', role: 'button' })
-    await explorer.hud.waitHidden(BIO_FIELD, 10_000)
+/** Remove the link titled `title` and save; nothing when the profile no longer has it. */
+async function removeLink(explorer: Explorer, title: string): Promise<void> {
+  await editLinks(explorer)
+  if (!(await explorer.hud.isVisible(removeButton(title)))) {
+    await leaveLinks(explorer)
     return
   }
-  await explorer.hud.click({ name: `Remove link ${link.n}`, role: 'button' })
+  await explorer.hud.click(removeButton(title))
+  await explorer.hud.waitHidden(removeButton(title), 5_000)
   await save(explorer)
 }
 
@@ -102,10 +106,10 @@ scenario(
     const title = `e2e ${stamp}`
     const url = `https://decentraland.org/?e2e=${stamp}`
     await openOwnPassport(explorer)
-    await enterEditMode(explorer)
+    await editLinks(explorer)
     if (!(await explorer.hud.isVisible(ADD_LINK))) {
       t.skip('the profile already has five links, the most the editor takes')
-      await explorer.hud.click({ name: 'CANCEL', role: 'button' })
+      await leaveLinks(explorer)
       await closePassport(explorer)
       return
     }
@@ -115,23 +119,26 @@ scenario(
       if (!pending) return
       await explorer.escape()
       await openOwnPassport(explorer)
-      await removeLink(explorer, url)
+      await removeLink(explorer, title)
       await closePassport(explorer)
     })
 
-    const before = (await formLinks(explorer)).length
     await explorer.hud.click(ADD_LINK)
-    const n = before + 1
-    await explorer.hud.wait(urlField(n), { state: 'actionable', timeoutMs: 5_000 })
-    assert.equal((await explorer.hud.fill(titleField(n), title)).value, title, 'the link title field should hold the typed title')
-    assert.equal((await explorer.hud.fill(urlField(n), url)).value, url, 'the link URL field should hold the typed URL')
+    await explorer.hud.wait(LINK_URL, { state: 'actionable', timeoutMs: 5_000 })
+    assert.equal((await explorer.hud.fill(LINK_TITLE, title)).value, title, 'the link title field should hold the typed title')
+    assert.equal((await explorer.hud.fill(LINK_URL, url)).value, url, 'the link URL field should hold the typed URL')
+    // The dialog hands the link to the editor; only the editor's SAVE stores it.
+    await explorer.hud.wait(DIALOG_SAVE, { state: 'enabled', timeoutMs: 5_000 })
+    await explorer.hud.click(DIALOG_SAVE)
+    await explorer.hud.waitHidden(ADD_LINK_DIALOG, 10_000)
+    await explorer.hud.wait(removeButton(title), { timeoutMs: 5_000 })
     pending = true
     await save(explorer)
 
     await explorer.hud.wait(LINKS_HEADING, { timeoutMs: READY_TIMEOUT_MS })
     await explorer.hud.wait({ name: title, role: 'link', exact: false }, { timeoutMs: READY_TIMEOUT_MS })
 
-    await removeLink(explorer, url)
+    await removeLink(explorer, title)
     pending = false
     assert.equal(await explorer.hud.isVisible({ name: title, role: 'link', exact: false }), false, 'the removed link should no longer show on the passport')
     await closePassport(explorer)

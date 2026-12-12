@@ -82,6 +82,7 @@ describe('PlaceDetail', () => {
 
     it('should keep the live watcher and chat inside the place dialog', () => {
       const dialog = within(screen.getByRole('dialog', { name: place.title }))
+      expect(dialog.getAllByRole('heading', { name: place.title })).toHaveLength(1)
       expect(dialog.getByRole('region', { name: place.title })).toContainElement(
         dialog.getByRole('button', { name: 'Explore the scene' })
       )
@@ -413,6 +414,12 @@ describe('PlaceDetail', () => {
 
     it('should show the jump-in card', () => {
       expect(screen.getByRole('dialog')).toBeInTheDocument()
+    })
+
+    it('should keep the mobile detail free of the desktop viewer and chat', () => {
+      expect(screen.queryByRole('button', { name: 'Explore the scene' })).toBeNull()
+      expect(screen.queryByRole('heading', { name: 'In-World Chat' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Back to Places' })).toBeInTheDocument()
     })
 
     it('should show people online without marking a non-event live', () => {

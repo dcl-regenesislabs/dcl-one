@@ -123,7 +123,14 @@ Each pass of the loop runs four chained sets (`SceneLoopSets`):
    stamped with the scene's origin, and the scene's in-flight slot is freed.
 3. **`Lifecycle`**: `process_scene_entity_lifecycle` spawns bevy entities for the scene's
    newborn entity ids and despawns the dead, recording the dead in `DeletedSceneEntities` for
-   this pass.
+   this pass. In the same set, and in no order against it, `send_scene_messages` queues the
+   scenes' outgoing comms messages and `comms::publish_outgoing_messages` (chained after it)
+   publishes what is queued on the connected LiveKit rooms. They sit in `Lifecycle` so that they
+   read the `RpcCallEvent`s `ReceiveFromScene` wrote in this pass. Natively the messages then
+   leave before the loop's sleep to the frame deadline; on the web the publish tasks still
+   advance in `First`. Websocket and archipelago transports still flush in `Update`. Another
+   crate adds a system to the loop with `SceneLoopSchedule::add_systems`, while building its
+   plugin.
 4. **`UpdateWorld`**: one generated system per registered SDK component converts each delta
    into a bevy component (`C: TryFrom<D>`) on the matching entity. Registration is
    `add_crdt_lww_component` or `add_crdt_go_component` in `update_world`; the registration adds
@@ -162,6 +169,13 @@ a system in this set); see the
 [ADR](../../../../docs/adr/2026-11-02-explorer-nearest-first-priority.md). A scene is skipped
 while in flight, broken, or blocked (unless it is the system scene), and is not sent twice in
 one frame. A scene that has not replied for ten seconds is marked broken and its slot freed.
+
+Inbound LiveKit messages can reach the loop the frame they arrive: the room systems (room
+events, then participant payloads into the transport channels) run in `Init`, and the transport
+update that turns them into players and scene messages runs in `Input`. A payload goes straight
+into the channel only when every earlier send into the channels has completed and the channel
+has room; otherwise a task sends it, which can land a frame later (on the web, always).
+Websocket and Pulse transports are not covered by this.
 
 Everything downstream of the loop reads bevy components. A system that needs scene data never
 reads the CRDT store directly; it queries the component the `UpdateWorld` system wrote.

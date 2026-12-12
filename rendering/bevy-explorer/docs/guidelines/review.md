@@ -59,6 +59,8 @@ plumbing the problem didn't mention, independently useful diagnostics, tooling, 
 unrelated behaviour are separate PRs. One feature delivered end to end is one problem, and
 tooling that measured the change may stay with it. Intermediate states that build but cannot be
 exercised are not reviewable on their own. [Scope](contributing.md#scope)
+A related change that rides along is P2: name it, do not block on it. It is P1 only when it is
+larger than the change the PR is for, or changes behaviour in another subsystem.
 
 **R2. Nothing the change doesn't require · P2.** No reordering, restyling, renamed locals,
 tidied neighbours or unrelated `rustfmt` reflows. Remove what no longer changes behaviour:
@@ -88,6 +90,11 @@ Reading the diff does not settle R3; search the workspace at the merge base:
   HUD, or twice in Rust, is a duplicate even when the two copies agree today.
 - Check the kinds of piece in [reuse examples](reuse-examples.md), the duplicates this engine
   has already had.
+- The fix folds the new piece into the existing one. Moving the existing callers onto the new
+  piece is the fix only when the PR removes the old one.
+- Two places that decide the same fact are a P1 duplicate however small, because they drift: a
+  constant restated, a predicate re-derived, a counter kept beside the value it counts.
+- Repeated test scaffolding (a child-process runner, a fixture builder) is P2.
 
 ### Security and untrusted input
 
@@ -206,7 +213,7 @@ public module or item, and say whether the PR justifies it. An unexplained one i
 - The lock is edited by hand. Unrelated version flips from a re-resolve are rejected even when
   CI is green. A dependency nothing uses is removed with its lock entry.
 - Third-party dependencies are hoisted to `[workspace.dependencies]`.
-- A public item with no caller outside its crate is private.
+- A public item with no caller outside its crate is private. On its own this is P2.
 - No `test-support` or other test-only cargo features in this workspace: a test-only feature can
   change production types or paths under feature unification. Shared test setup goes in a
   dev-only crate, as `pipeline_test` does. The root `AGENTS.md` rule asking for `test-support`

@@ -1,4 +1,4 @@
-SCENE_COMPILED_JS_SIZE_PROD=778k bytes
+SCENE_COMPILED_JS_SIZE_PROD=780.5k bytes
 THE BUNDLE HAS SOURCEMAPS
 (start empty vm 0.21.0-3680274614.commit-1808aa1)
   OPCODES ~= 0k
@@ -12,7 +12,7 @@ EVAL test/snapshots/development-bundles/testing-fw.test.js
   REQUIRE: ~system/Runtime
   REQUIRE: ~system/Runtime
   OPCODES ~= 91k
-  MALLOC_COUNT = 23076
+  MALLOC_COUNT = 23082
   ALIVE_OBJS_DELTA ~= 4.63k
 CALL onStart()
   LOG: ["Adding one to position.y=0"]
@@ -60,4 +60,4 @@ CALL onUpdate(0.1)
   OPCODES ~= 7k
   MALLOC_COUNT = -40
   ALIVE_OBJS_DELTA ~= -0.01k
-  MEMORY_USAGE_COUNT ~= 1957.00k bytes
+  MEMORY_USAGE_COUNT ~= 1960.65k bytes

@@ -1,4 +1,4 @@
-SCENE_COMPILED_JS_SIZE_PROD=333.2k bytes
+SCENE_COMPILED_JS_SIZE_PROD=334.5k bytes
 (start empty vm 0.21.0-3680274614.commit-1808aa1)
   OPCODES ~= 0k
   MALLOC_COUNT = 1005
@@ -10,7 +10,7 @@ EVAL test/snapshots/production-bundles/schema-components.js
   REQUIRE: ~system/Runtime
   REQUIRE: ~system/Runtime
   OPCODES ~= 97k
-  MALLOC_COUNT = 19984
+  MALLOC_COUNT = 19990
   ALIVE_OBJS_DELTA ~= 4.43k
 CALL onStart()
   OPCODES ~= 1k
@@ -33,4 +33,4 @@ CALL onUpdate(0.1)
   OPCODES ~= 5k
   MALLOC_COUNT = 0
   ALIVE_OBJS_DELTA ~= 0.00k
-  MEMORY_USAGE_COUNT ~= 1369.86k bytes
+  MEMORY_USAGE_COUNT ~= 1372.26k bytes

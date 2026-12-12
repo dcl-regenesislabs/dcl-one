@@ -3101,7 +3101,14 @@ export interface PBAvatarMovementInfo {
     // (undocumented)
     activeInputModifier: PBInputModifier | undefined;
     actualVelocity: PBVector3 | undefined;
+    // (undocumented)
+    colliderVelocity?: PBVector3 | undefined;
+    controlled: boolean;
     externalVelocity: PBVector3 | undefined;
+    force?: PBVector3 | undefined;
+    impulse?: PBVector3 | undefined;
+    legacyForce?: PBVector3 | undefined;
+    legacyImpulse?: PBVector3 | undefined;
     previousStepTime: number;
     requestedVelocity: PBVector3 | undefined;
     stepTime: number;

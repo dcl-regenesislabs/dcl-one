@@ -138,6 +138,16 @@
   background: var(--dcl-bg-surface-brand);
 }
 
+/* The Buy Credits step's packs: two to a row, space/12 apart. */
+.packGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--dcl-space-12);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 /* The surface tokens a Tooltip host supplies, from the foundations. A portal tip takes them as its own class. */
 .tooltipHost {
   --panel: var(--dcl-neutrals-shadow);

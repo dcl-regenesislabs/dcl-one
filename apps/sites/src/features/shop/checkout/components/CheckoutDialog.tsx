@@ -23,7 +23,8 @@ import {
 
 import loaderLogo from "../../credits/assets/loader-logo.svg?url";
 import { useBalance, useCreditPacks } from "../../credits/hooks";
-import { CARD_CLOSED, cardPurchasesOf, cardRefusal, type CardPurchases } from "@shop/credits/credits";
+import { CARD_CLOSED, cardPurchasesOf, cardRefusal } from "@shop/credits/credits";
+import { useCardSwitch } from "../../credits/cardSwitch";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { isIapMode } from "@dcl/one-ui/apps/shop/iap";
 import { MAX_OFFER_PACKS, offerablePacks } from "@shop/credits/packs";
@@ -237,23 +238,6 @@ export function DialogAssetList({ children }: { children: ReactNode }) {
   );
 }
 
-/** How long the card switch read may go unanswered before Buy is let through, as /play's top-up waits for it (its
- *  `CARD_READ_BOUND_MS`): a node whose switch is off refuses the payment itself. */
-export const CARD_READ_BOUND_MS = 5_000;
-
-/** The card switch Buy follows: the read's answer, or `open` once the read has been pending for
- *  {@link CARD_READ_BOUND_MS}. An answer that lands later still decides, a `paused` one closing the packs again. */
-export function useCardSwitch(read: CardPurchases | undefined): CardPurchases | undefined {
-  const pending = read === undefined;
-  const [late, setLate] = useState(false);
-  useEffect(() => {
-    if (!pending) return;
-    const timer = setTimeout(() => setLate(true), CARD_READ_BOUND_MS);
-    return () => clearTimeout(timer);
-  }, [pending]);
-  return read ?? (late ? "open" : undefined);
-}
-
 /**
  * Not enough Credits and no MANA that can pay: what the buyer is short, the items, and the packs that finish the
  * purchase (all of them when none does), the cheapest of those picked. Buy leaves for the pack checkout through the
@@ -321,7 +305,7 @@ export function NoFundsBody(props: {
   // being read lets no pack be bought until it lands or `CARD_READ_BOUND_MS` passes, whichever is first.
   const { account } = useShopWallet();
   const balance = useBalance(account);
-  const card = useCardSwitch(!account || balance.isError ? "open" : cardPurchasesOf(balance.data));
+  const card = useCardSwitch(!account || balance.isError ? "open" : cardPurchasesOf(balance.data), account);
   const closed = card === "paused" ? card : null;
   const noPacks = iap || closed != null;
   const cardPending = card === undefined;

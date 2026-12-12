@@ -86,6 +86,7 @@ export {
 } from './names/ShopNamesHero'
 export { ShopNamesWhy } from './names/ShopNamesWhy'
 export { ShopNameCardArt } from './names/ShopNameCardArt'
+export { ShopCreditsCardArt } from './credits/ShopCreditsCardArt'
 export {
   NAME_PRICE_SLIDER_MAX,
   ShopNamesFilters,

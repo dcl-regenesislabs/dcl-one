@@ -310,6 +310,8 @@ export type {
   PaymentOptionCurrency,
   PaymentOptionProps
 } from './components/PaymentOption/PaymentOption'
+export { CreditsPack } from './components/CreditsPack/CreditsPack'
+export type { CreditsPackProps } from './components/CreditsPack/CreditsPack'
 
 export { Dropdown } from './components/Dropdown/Dropdown'
 export { LanguageDropdown } from './components/LanguageDropdown/LanguageDropdown'

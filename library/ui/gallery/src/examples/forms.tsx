@@ -20,6 +20,7 @@ import {
   QuantityStepper,
   PaymentOption,
   type PaymentOptionProps,
+  CreditsPack,
   Radio,
   RadioLabel,
   ResultsBlogEntry,
@@ -460,7 +461,48 @@ function PaymentChoice() {
   )
 }
 
+const galleryPacks = [
+  { value: 'pack_5', credits: '40', usd: '$5.99' },
+  { value: 'pack_10', credits: '100', usd: '$11.99' },
+  { value: 'pack_25', credits: '260', usd: '$29.99' },
+  { value: 'pack_50', credits: '540', usd: '$59.99' }
+]
+
+// The packs are one choice: the arrow keys move it.
+function PackChoice() {
+  const [picked, setPicked] = useState('pack_10')
+  return (
+    <div className={layout.purchaseSurface}>
+      <fieldset aria-label="Choose a Credits pack" className={layout.packGrid}>
+        {galleryPacks.map((pack) => (
+          <CreditsPack
+            key={pack.value}
+            {...pack}
+            name="packs-gallery"
+            checked={picked === pack.value}
+            onSelect={setPicked}
+          />
+        ))}
+      </fieldset>
+    </div>
+  )
+}
+
 export const formEntries: GalleryEntry[] = [
+  {
+    name: 'CreditsPack',
+    group: 'Forms',
+    summary:
+      'A Credits pack to pick in a purchase dialog, as a radio; the packs are one choice. Desktop, and the mobile size below 600px.',
+    components: ['CreditsPack'],
+    examples: [
+      {
+        id: 'choice',
+        title: 'Four packs, 100 Credits picked',
+        render: () => <PackChoice />
+      }
+    ]
+  },
   {
     name: 'PaymentOption',
     group: 'Forms',

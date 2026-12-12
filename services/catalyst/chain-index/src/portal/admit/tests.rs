@@ -1420,6 +1420,54 @@ async fn an_rpc_window_counts_every_request_it_sent() {
     assert_eq!(seen.load(Ordering::SeqCst), 4);
 }
 
+/// Over the real transport, a one-block `eth_getLogs` is read by its
+/// non-null `result`; a null or missing one falls to the `error` message, and
+/// an envelope with neither names that. A result that is not a log list is
+/// refused.
+#[tokio::test]
+async fn a_logs_answer_is_read_by_its_result_then_by_its_error() {
+    let log = json!({
+        "address": A, "topics": [T0], "data": "0x",
+        "blockNumber": "0x64", "logIndex": "0x0",
+    });
+    let (url, seen) = scripted_rpc(vec![
+        json!({"result": [log]}),
+        json!({"result": null, "error": {"code": -32602,
+            "message": "exceed max addresses or topics per search position"}}),
+        json!({"error": {"code": -32000, "message": "upstream unavailable"}}),
+        json!({"result": null}),
+        json!({}),
+        json!({"result": {"not": "logs"}}),
+    ])
+    .await;
+    let http = crate::http::Outbound::for_tests();
+    let rpc = crate::rpc::Rpc::at(&http, &url);
+    let (address, topics) = (json!([A]), json!([T0]));
+    let read = || rpc.get_logs_bounded(100, 100, &address, &topics, 1);
+    let (logs, upper, requests) = read().await.unwrap();
+    assert_eq!((logs.len(), upper, requests), (1, 100, 1));
+    assert_eq!(logs[0].block_number, "0x64");
+    let message = |r: Result<_, crate::rpc::RpcError>| match r {
+        Err(crate::rpc::RpcError::Rpc(m)) => m,
+        other => panic!(
+            "{:?}",
+            other.map(|(l, u, n): (Vec<_>, _, _)| (l.len(), u, n))
+        ),
+    };
+    assert_eq!(
+        message(read().await),
+        "exceed max addresses or topics per search position"
+    );
+    assert_eq!(message(read().await), "upstream unavailable");
+    assert_eq!(message(read().await), "no result and no error");
+    assert_eq!(message(read().await), "no result and no error");
+    assert!(
+        message(read().await).starts_with("cannot read logs: "),
+        "a result that is not a log list"
+    );
+    assert_eq!(seen.load(Ordering::SeqCst), 6);
+}
+
 /// A counter recorder for one test: the value of every counter by name and
 /// labels.
 #[derive(Default)]

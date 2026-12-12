@@ -94,6 +94,16 @@ Reading the diff does not settle R3; search the workspace at the merge base:
   piece is the fix only when the PR removes the old one.
 - Two places that decide the same fact are a P1 duplicate however small, because they drift: a
   constant restated, a predicate re-derived, a counter kept beside the value it counts.
+- Search what the engine's dependencies and generated code already give as well: a Bevy facility
+  (diagnostics, states, events, asset loading), a derive (`serde`), a generated accessor (`prost`
+  getters), a protocol or SDK type. A hand-written version of one is a duplicate.
+- A value the caller already holds is passed in. Parsing, querying or deriving it again in the
+  callee is a duplicate.
+- When the review is given the other pull requests on the same files, read them. One that is
+  open or recently merged and already solves, models or contradicts the same thing is named in
+  the finding, and the PR builds on it.
+- A duplicate finding names the existing piece by path and item. "May duplicate" without one is
+  an unfinished search, not a finding.
 - Repeated test scaffolding (a child-process runner, a fixture builder) is P2.
 
 ### Security and untrusted input

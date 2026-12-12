@@ -5,6 +5,10 @@ author or reviewer knows what to search for before adding one. They illustrate
 [R3](review.md). Every existing piece named here was checked against `main`; paths are relative to
 `rendering/bevy-explorer/`, and searches run from that folder.
 
+When a code owner's review blocks a duplicate that the automated review passed, the PR that fixes
+it adds the case here under its kind: the new piece, the existing one with its path, and the search
+that finds it.
+
 ## Console commands and debug surfaces
 
 - **New:** a set of console commands feeding their own action queue, with their own copy of the guest check.
